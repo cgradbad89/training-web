@@ -1255,7 +1255,7 @@ export default function RunDetailPage() {
     ? assignedShoe.name ||
       `${assignedShoe.brand} ${assignedShoe.model}`.trim()
     : null;
-  const activeShoes = shoes.filter((s) => !s.isRetired);
+  const assignableShoes = shoes.filter((shoe) => !shoe.isRetired || shoe.id === assignedShoeId);
 
   // Date formatting
   const startDate = new Date(displayWorkout.startDate);
@@ -1616,7 +1616,7 @@ export default function RunDetailPage() {
             <label className="text-xs text-textSecondary block mb-1">
               Shoe
             </label>
-            {activeShoes.length === 0 ? (
+            {assignableShoes.length === 0 ? (
               <p className="text-sm text-textSecondary">
                 No shoes registered —{" "}
                 <a href="/shoes" className="text-primary hover:underline">
@@ -1630,11 +1630,11 @@ export default function RunDetailPage() {
                 className="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-textPrimary focus:outline-none focus:ring-2 focus:ring-primary"
               >
                 <option value="">— No shoe —</option>
-                {activeShoes.map((shoe) => {
+                {assignableShoes.map((shoe) => {
                   const name = shoe.name || `${shoe.brand} ${shoe.model}`.trim();
                   return (
                     <option key={shoe.id} value={shoe.id}>
-                      {name}{shoe.brand && shoe.name ? ` · ${shoe.brand}` : ""}
+                      {name}{shoe.brand && shoe.name ? ` · ${shoe.brand}` : ""}{shoe.isRetired ? " (retired)" : ""}
                     </option>
                   );
                 })}

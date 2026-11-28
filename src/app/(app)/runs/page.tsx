@@ -408,6 +408,7 @@ function RunRow({
   const tag = classifyRun(run.displayType, run.distanceMiles);
 
   const assignedShoe = shoes.find((s) => s.id === assignedShoeId) ?? null;
+  const assignableShoes = isDropdownOpen ? shoes.filter((shoe) => !shoe.isRetired) : [];
   const shoeName = assignedShoe
     ? assignedShoe.name || `${assignedShoe.brand} ${assignedShoe.model}`.trim()
     : null;
@@ -509,12 +510,12 @@ function RunRow({
             </button>
           )}
 
-          {isDropdownOpen && shoes.length > 0 && (
+          {isDropdownOpen && (assignedShoeId || assignableShoes.length > 0) && (
             <div
               data-shoe-dropdown="true"
               className="absolute right-0 top-full mt-1 bg-card border border-border rounded-xl shadow-lg z-50 min-w-[160px] py-1"
             >
-              {shoes.map((shoe) => {
+              {assignableShoes.map((shoe) => {
                 const name = shoe.name || `${shoe.brand} ${shoe.model}`.trim();
                 return (
                   <button
@@ -873,11 +874,6 @@ export default function RunsPage() {
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, []);
-
-  const activeShoes = useMemo(
-    () => shoes.filter((s) => !s.isRetired),
-    [shoes]
-  );
 
   const handleAssign = useCallback(
     async (workoutId: string, shoeId: string | null) => {
@@ -1320,7 +1316,7 @@ export default function RunsPage() {
               wKey={wk}
               runs={runs}
               manualAssignments={manualAssignments}
-              shoes={activeShoes}
+              shoes={shoes}
               openDropdown={openDropdown}
               setOpenDropdown={setOpenDropdown}
               onAssign={handleAssign}
