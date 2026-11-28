@@ -148,6 +148,20 @@ describe("persisted shoe assignment publication", () => {
     expect(cardText("Shoe B")).toContain("3.0 mi");
   });
 
+  it("displays a saved retired shoe in Runs while offering active shoes for reassignment", async () => {
+    h.shoes[1].isRetired = true;
+    h.persisted = {};
+    h.automatic = { run: { shoeId: "B", ruleId: "old-rule" } };
+    await render("runs");
+    expect(runShoe()).toBe("Shoe B");
+    await click("Shoe B");
+    const choices = container.querySelector('[data-shoe-dropdown] > div')!;
+    expect(choices.textContent).toContain("Shoe A");
+    expect(choices.textContent).not.toContain("Shoe B");
+    await click("Unassigned", choices);
+    expect(runShoe()).toBe("— assign");
+  });
+
   it.each([{ label: "Keep existing assignments", expected: "keep" },
     { label: "Remove existing rule-based assignments", expected: "remove" }])(
     "asks before disabling and submits $expected only on confirmation", async ({ label, expected }) => {

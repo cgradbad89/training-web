@@ -946,6 +946,24 @@ describe("RunDetailPage shared override continuity", () => {
     expect(lastPatchedMap({ workout_123: edited })).toEqual({});
   });
 
+  it("retains the assigned retired shoe when editing a run", async () => {
+    shoeState.shoes = ["A", "B", "C"].map(id => ({
+      id, name: `Shoe ${id}`, brand: "", model: "", startMileageOffset: 0,
+      isRetired: id !== "B", addedAt: "2026-01-01",
+    }));
+    shoeState.assignments = { workout_123: "A" };
+    try {
+      await renderSettled();
+      await act(async () => container.querySelector<HTMLButtonElement>('button[title="Edit workout"]')!.click());
+      const select = container.querySelector<HTMLSelectElement>("select")!;
+      expect(select.value).toBe("A");
+      expect([...select.options].map(option => option.textContent)).toEqual(["— No shoe —", "Shoe A (retired)", "Shoe B"]);
+    } finally {
+      shoeState.shoes = [];
+      shoeState.assignments = {};
+    }
+  });
+
   it.each(["success", "failure"])("shoe assignment %s keeps the raw map consistent on re-derivation", async outcome => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     shoeState.shoes = ["A", "B"].map(id => ({ id, name: `Shoe ${id}`, brand: "", model: "", startMileageOffset: 0, isRetired: false, addedAt: "2026-01-01" }));
