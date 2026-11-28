@@ -12,6 +12,7 @@ import WeatherBackfillRunner from "@/components/WeatherBackfillRunner";
 import { MobileTabBar } from "@/components/layout/MobileTabBar";
 import { NAV_ITEMS } from "@/components/layout/navItems";
 import { AppDataProvider } from "@/contexts/AppDataContext";
+import { ShoeDataProvider } from "@/contexts/ShoeDataContext";
 import { HealthDataProvider } from "@/contexts/HealthDataContext";
 import { startClientNavigationPerformance } from "@/utils/clientPerformanceStore";
 
@@ -87,7 +88,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 <WeatherBackfillRunner />
               </>
             )}
-            {appShell}
+            <ShoeDataProvider key={`${user.uid}:${sessionEpoch}`} uid={user.uid} active={!isHealthRoute} sessionEpoch={sessionEpoch} isSessionCurrent={isSessionCurrent}>
+              {appShell}
+            </ShoeDataProvider>
           </HealthDataProvider>
         </AppDataProvider>
       )}

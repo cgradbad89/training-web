@@ -9,6 +9,7 @@ service cloud.firestore {
 
     match /users/{uid}/healthWorkouts/{docId} { allow read, write: if isOwner(uid); }
     match /users/{uid}/workoutOverrides/{docId} { allow read, write: if isOwner(uid); }
+    match /users/{uid}/shoes/{shoeId} { allow read, write: if isOwner(uid); }
     match /users/{uid}/shoeAssignments/{docId} { allow read, write: if isOwner(uid); }
     match /users/{uid}/plans/{planId} { allow read, write: if isOwner(uid); }
     match /users/{uid}/halfMarathonRaces/{raceId} { allow read, write: if isOwner(uid); }

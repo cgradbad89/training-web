@@ -35,6 +35,7 @@ import {
   doc,
   getCountFromServer,
   getDocs,
+  getDocsFromServer,
   getDoc,
   setDoc,
   onSnapshot,
@@ -198,7 +199,7 @@ export function docToHealthWorkout(
 
 export async function fetchHealthWorkouts(
   uid: string,
-  opts: { limitCount?: number } = {}
+  opts: { limitCount?: number; serverOnly?: boolean } = {}
 ): Promise<HealthWorkout[]> {
   const constraints: QueryConstraint[] = [orderBy("startDate", "desc")];
   if (opts.limitCount) constraints.push(limit(opts.limitCount));
@@ -207,7 +208,7 @@ export async function fetchHealthWorkouts(
     collection(db, "users", uid, "healthWorkouts"),
     ...constraints
   );
-  const snap = await getDocs(q);
+  const snap = await (opts.serverOnly ? getDocsFromServer(q) : getDocs(q));
   return snap.docs.map((d) =>
     docToHealthWorkout(d.id, d.data() as Record<string, unknown>)
   );

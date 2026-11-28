@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { Pencil, Trash2, Plus, X, Footprints } from "lucide-react";
+import React, { useState, useEffect, useMemo, useId, useRef } from "react";
+import { Pencil, Trash2, Plus, X, Footprints, History } from "lucide-react";
 
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -9,13 +9,16 @@ import { ShoesSkeleton } from "./ShoesSkeleton";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
+import { useShoeData } from "@/contexts/ShoeDataContext";
+import { fetchHealthWorkouts } from "@/services/healthWorkouts";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import {
-  fetchShoes,
+  changeShoeRule,
   createShoe,
   updateShoe,
   deleteShoe,
-  fetchManualShoeAssignmentsMap,
+  saveShoeRule,
+  type ShoeRuleAction,
   saveManualAssignments,
 } from "@/services/shoes";
 import { formatPace } from "@/utils/pace";
@@ -29,7 +32,7 @@ import {
   type RunningShoe,
   type ShoeAutoAssignRule,
 } from "@/types/shoe";
-import { evaluateAutoAssignRules } from "@/utils/shoeAutoAssign";
+import { belongsToShoeRule, LEGACY_SHOE_RULE_TIME_ZONE, type ShoeAssignmentConflict } from "@/utils/shoeAutoAssign";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import {
   shoeAssignedRuns,
@@ -56,9 +59,9 @@ function buildRuleDescription(rule: ShoeAutoAssignRule, shoeName: string): strin
   if (rule.minDistance != null && rule.maxDistance != null) {
     distText = ` between ${rule.minDistance}–${rule.maxDistance} miles`;
   } else if (rule.minDistance != null) {
-    distText = ` over ${rule.minDistance} miles`;
+    distText = ` at least ${rule.minDistance} miles`;
   } else if (rule.maxDistance != null) {
-    distText = ` under ${rule.maxDistance} miles`;
+    distText = ` up to ${rule.maxDistance} miles`;
   }
 
   let dateText = "";
@@ -259,17 +262,45 @@ function Modal({
   onSave?: () => void;
   children: React.ReactNode;
 }) {
+  const titleId = useId();
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement;
+    cancel.current?.focus();
+    return () => { if (previous instanceof HTMLElement) previous.focus(); };
+  }, []);
+
+  function handleKeys(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onClose();
+    }
+    if (event.key !== "Tab") return;
+    const focusable = event.currentTarget.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), a[href], select:not(:disabled), input:not(:disabled):not([type="radio"]), input[type="radio"]:checked:not(:disabled), textarea:not(:disabled)',
+    );
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 overflow-hidden"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="relative z-10 bg-card rounded-2xl shadow-xl border border-border w-full max-w-[480px] flex flex-col max-h-[90vh]">
+      <div role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={handleKeys} className="relative z-10 bg-card rounded-2xl shadow-xl border border-border w-full max-w-[480px] flex flex-col max-h-[90vh]">
         <div className="flex items-center justify-between p-4 border-b border-border sticky top-0 bg-card z-10">
-          <button onClick={onClose} className="text-sm text-textSecondary">
+          <button ref={cancel} onClick={onClose} className="text-sm text-textSecondary">
             Cancel
           </button>
-          <h2 className="text-sm font-semibold text-textPrimary">{title}</h2>
+          <h2 id={titleId} className="text-sm font-semibold text-textPrimary">{title}</h2>
           {onSave ? (
             <button onClick={onSave} className="text-sm font-semibold text-primary">
               Save
@@ -546,7 +577,10 @@ function AddEditRuleModal({
   onClose,
 }: AddEditRuleModalProps) {
   const isNew = !rule;
-
+  const [ruleId] = useState(() => rule?.id ?? crypto.randomUUID());
+  const [timeZone] = useState(() => rule
+    ? rule.timeZone ?? LEGACY_SHOE_RULE_TIME_ZONE
+    : Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [form, setForm] = useState<RuleFormState>(() => ({
     shoeId: rule?.shoeId ?? targetShoe?.id ?? activeShoes[0]?.id ?? "",
     scope: rule?.scope ?? "any",
@@ -561,38 +595,30 @@ function AddEditRuleModal({
   useUnsavedChanges(isDirty);
 
   const [error, setError] = useState("");
-  const [, setSaving] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   function set<K extends keyof RuleFormState>(field: K, value: RuleFormState[K]) {
     setForm((f) => ({ ...f, [field]: value }));
   }
 
   async function doSave() {
+    if (saving) return;
     setError("");
-
     if (!form.shoeId) { setError("Shoe is required."); return; }
-    const min = form.minDistance ? parseFloat(form.minDistance) : undefined;
-    const max = form.maxDistance ? parseFloat(form.maxDistance) : undefined;
-    if (min != null && max != null && min >= max) {
-      setError("Min distance must be less than max distance."); return;
-    }
-    if (form.startDate && form.endDate && form.startDate > form.endDate) {
-      setError("Start date must be before end date."); return;
-    }
 
     setSaving(true);
     try {
-      const built: ShoeAutoAssignRule = {
-        id: rule?.id ?? crypto.randomUUID(),
+      await onSave({
+        id: ruleId,
         shoeId: form.shoeId,
         isEnabled: form.isEnabled,
         scope: form.scope,
-        minDistance: min,
-        maxDistance: max,
+        minDistance: form.minDistance ? Number(form.minDistance) : undefined,
+        maxDistance: form.maxDistance ? Number(form.maxDistance) : undefined,
         startDate: form.startDate || undefined,
         endDate: form.endDate || undefined,
-      };
-      await onSave(built);
+        timeZone,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed.");
     } finally {
@@ -620,12 +646,14 @@ function AddEditRuleModal({
             Shoe <span className="text-danger">*</span>
           </label>
           <select
+            aria-label="Shoe"
+            disabled={!isNew}
             value={form.shoeId}
             onChange={(e) => set("shoeId", e.target.value)}
             className="w-full border border-border rounded-lg px-3 py-2 text-sm text-textPrimary bg-card focus:outline-none focus:ring-2 focus:ring-primary"
           >
             <option value="">Select shoe…</option>
-            {activeShoes.map((s) => (
+            {(targetShoe && !isNew ? [targetShoe] : activeShoes).map((s) => (
               <option key={s.id} value={s.id}>{s.name}</option>
             ))}
           </select>
@@ -694,6 +722,7 @@ function AddEditRuleModal({
             </label>
             <input
               type="date"
+              aria-label="Start Date"
               value={form.startDate}
               onChange={(e) => set("startDate", e.target.value)}
               className="w-full border border-border rounded-lg px-3 py-2 text-sm text-textPrimary bg-card focus:outline-none focus:ring-2 focus:ring-primary"
@@ -705,6 +734,7 @@ function AddEditRuleModal({
             </label>
             <input
               type="date"
+              aria-label="End Date"
               value={form.endDate}
               onChange={(e) => set("endDate", e.target.value)}
               className="w-full border border-border rounded-lg px-3 py-2 text-sm text-textPrimary bg-card focus:outline-none focus:ring-2 focus:ring-primary"
@@ -712,11 +742,15 @@ function AddEditRuleModal({
           </div>
         </div>
 
-        {/* Enabled toggle */}
-        <div className="flex items-center justify-between py-1">
+        <p className="text-xs text-textSecondary">Dates are inclusive and use {timeZone}.</p>
+
+        {isNew && <div className="flex items-center justify-between py-1">
           <span className="text-sm text-textPrimary">Enabled</span>
           <button
             type="button"
+            role="switch"
+            aria-label="Enabled"
+            aria-checked={form.isEnabled}
             onClick={() => set("isEnabled", !form.isEnabled)}
             className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors
               ${form.isEnabled ? "bg-primary" : "bg-border"}`}
@@ -726,11 +760,10 @@ function AddEditRuleModal({
                 ${form.isEnabled ? "translate-x-6" : "translate-x-1"}`}
             />
           </button>
-        </div>
+        </div>}
 
         {error && <p className="text-sm text-danger">{error}</p>}
 
-        <div className="hidden" />
       </form>
     </Modal>
   );
@@ -749,6 +782,7 @@ interface AutoAssignRulesSectionProps {
   onEditRule: (r: AggregatedRule) => void;
   onDeleteRule: (r: AggregatedRule) => void;
   onToggleRule: (r: AggregatedRule) => void;
+  onApplyRule: (r: AggregatedRule) => void;
 }
 
 function AutoAssignRulesSection({
@@ -757,6 +791,7 @@ function AutoAssignRulesSection({
   onEditRule,
   onDeleteRule,
   onToggleRule,
+  onApplyRule,
 }: AutoAssignRulesSectionProps) {
   const allRules: AggregatedRule[] = shoes.flatMap((shoe) =>
     (shoe.autoAssignRules ?? []).map((rule) => ({ rule, shoe }))
@@ -781,7 +816,7 @@ function AutoAssignRulesSection({
 
       <p className="text-sm text-textSecondary mb-4">
         Rules assign shoes to runs automatically. Manual assignments always override rules.
-        Rules are evaluated in order — first match wins.
+        More specific rules take priority. The first match wins among equally specific rules.
       </p>
 
       {allRules.length === 0 ? (
@@ -799,18 +834,13 @@ function AutoAssignRulesSection({
         />
       ) : (
         <div className="flex flex-col gap-2">
-          {allRules.map(({ rule, shoe }, idx) => (
+          {allRules.map(({ rule, shoe }) => (
             <div
-              key={rule.id}
+              key={`${shoe.id}:${rule.id}`}
               className={`bg-card rounded-xl border border-border p-4 flex items-center gap-3 ${
                 !rule.isEnabled ? "opacity-50" : ""
               }`}
             >
-              {/* Index */}
-              <span className="text-xs text-textSecondary w-5 shrink-0 tabular-nums text-center">
-                {idx + 1}
-              </span>
-
               {/* Enabled toggle */}
               <button
                 onClick={() => onToggleRule({ rule, shoe })}
@@ -831,6 +861,14 @@ function AutoAssignRulesSection({
 
               {/* Actions */}
               <div className="flex items-center gap-1 shrink-0">
+                {rule.isEnabled && <button
+                  onClick={() => onApplyRule({ rule, shoe })}
+                  aria-label="Apply rule to past runs"
+                  title="Apply rule to past runs"
+                  className="p-1.5 rounded-lg hover:bg-surface text-textSecondary transition-colors"
+                >
+                  <History size={13} />
+                </button>}
                 <button
                   onClick={() => onEditRule({ rule, shoe })}
                   aria-label="Edit rule"
@@ -851,6 +889,77 @@ function AutoAssignRulesSection({
         </div>
       )}
     </div>
+  );
+}
+
+type PendingRuleAction = AggregatedRule & { mode: "disable" | "enable" | "apply" };
+
+function RuleActionModal({ pending, count, miles, onConfirm, onClose }: {
+  pending: PendingRuleAction;
+  count: number;
+  miles: number | null;
+  onConfirm: (action: ShoeRuleAction) => Promise<void>;
+  onClose: () => void;
+}) {
+  const { rule, shoe, mode } = pending;
+  const disabling = mode === "disable";
+  const [action, setAction] = useState<ShoeRuleAction>(disabling ? "keep" : mode === "enable" ? "future" : "apply");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const lock = useRef(false);
+  const title = disabling ? "Disable Shoe Assignment Rule?" :
+    mode === "enable" ? "Enable Shoe Assignment Rule?" : "Apply Rule to Past Runs?";
+  const button = disabling ? "Disable Rule" : mode === "enable" ? "Enable Rule" : "Apply Rule";
+  const choices = disabling
+    ? [{ value: "keep" as const, label: "Keep existing assignments" },
+       { value: "remove" as const, label: "Remove existing rule-based assignments" }]
+    : [{ value: "future" as const, label: "Apply to newly processed activities only" },
+       { value: "retroactive" as const, label: "Also apply retroactively to qualifying activities" }];
+
+  async function confirm(event: React.FormEvent) {
+    event.preventDefault();
+    if (lock.current) return;
+    lock.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      await onConfirm(action);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The rule could not be updated.");
+      lock.current = false;
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal title={title} onClose={() => { if (!lock.current) onClose(); }}>
+      <form onSubmit={confirm} className="flex flex-col gap-4">
+        <p className="text-sm font-semibold text-textPrimary">{buildRuleDescription(rule, shoe.name)}</p>
+        {disabling ? <>
+          <p className="text-sm text-textSecondary">
+            Disabling this rule stops automatic assignments from this rule. Choose what to do with the assignments it already made.
+          </p>
+          <p className="text-sm text-textSecondary">
+            {count} {count === 1 ? "activity" : "activities"} assigned by this rule{miles != null ? ` · ${miles.toFixed(1)} mi` : ""}
+          </p>
+        </> : <p className="text-sm text-textSecondary">
+          Applying the rule to past runs preserves existing assignments and reports conflicts for review.
+        </p>}
+        {mode !== "apply" && <fieldset disabled={saving} className="flex flex-col gap-3">
+          <legend className="sr-only">Assignment options</legend>
+          {choices.map((choice) => (
+            <label key={choice.value} className="flex items-center gap-2 text-sm text-textPrimary">
+              <input type="radio" name="rule-action" checked={action === choice.value} onChange={() => setAction(choice.value)} />
+              {choice.label}
+            </label>
+          ))}
+        </fieldset>}
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        <button type="submit" disabled={saving} className={`self-end px-4 py-2 rounded-lg text-sm font-semibold text-white disabled:opacity-50 ${disabling ? "bg-danger" : "bg-primary"}`}>
+          {saving ? "Saving…" : button}
+        </button>
+      </form>
+    </Modal>
   );
 }
 
@@ -1104,186 +1213,102 @@ function RunsPanel({
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function ShoesPage() {
-  const { user, sessionEpoch, isSessionCurrent } = useAuth();
+  const { user } = useAuth();
   const uid = user?.uid ?? null;
-  const assignmentOwner = useRef(0);
+  const { workouts, overrides, plans, workoutsLoading, workoutsHistoryComplete } = useAppData();
+  const { shoes, assignments, manual, automatic, loading: shoesLoading, error } = useShoeData();
+  const [older, setOlder] = useState<{ uid: string; workouts: HealthWorkout[] } | null>(null);
+  const [historyError, setHistoryError] = useState(false);
+
+  // The shared list has a cap. Include older saved assignments in lifetime mileage.
   useEffect(() => {
-    assignmentOwner.current += 1;
-    return () => { assignmentOwner.current += 1; };
-  }, [uid, sessionEpoch]);
+    if (!uid || workoutsLoading || workoutsHistoryComplete !== false || older?.uid === uid) return;
+    let current = true;
+    fetchHealthWorkouts(uid, { serverOnly: true }).then((all) => {
+      if (current) setOlder({ uid, workouts: all });
+    }).catch((cause) => {
+      if (!current) return;
+      console.error("[Shoes] Unable to load full history", cause);
+      setHistoryError(true);
+    });
+    return () => { current = false; };
+  }, [uid, older, workoutsLoading, workoutsHistoryComplete]);
 
-  // Workouts + plans come from the shared AppDataContext (full/delta refresh);
-  // shoes and manual assignments remain a shoes-page-local fetch.
-  const {
-    workouts: rawActivities,
-    overrides,
-    plans,
-    workoutsLoading,
-  } = useAppData();
-  const activities = useMemo(
-    () => selectEffectiveWorkouts(rawActivities, overrides),
-    [rawActivities, overrides]
-  );
-  const [shoes, setShoes] = useState<RunningShoe[]>([]);
-  // Manual assignments exactly as fetched (pre-merge with auto-assignments).
-  const [rawAssignments, setRawAssignments] = useState<Record<string, string | null>>({});
-  const activeRunningPlan = useMemo(
-    () => findActiveRunningPlan(plans),
-    [plans]
-  );
-  const [shoesLoading, setShoesLoading] = useState(true);
-  const loading = shoesLoading || workoutsLoading;
-
-  // Modal state
+  const activities = useMemo(() => {
+    const complete = new Map(
+      (older && older.uid === uid ? older.workouts : []).map((run) => [run.workoutId, run]),
+    );
+    for (const run of workouts) complete.set(run.workoutId, run);
+    return selectEffectiveWorkouts([...complete.values()].sort((a, b) => b.startDate.getTime() - a.startDate.getTime()), overrides);
+  }, [workouts, older, uid, overrides]);
+  const activeRunningPlan = useMemo(() => findActiveRunningPlan(plans), [plans]);
+  const loading = shoesLoading || workoutsLoading ||
+    (workoutsHistoryComplete === false && older?.uid !== uid && !historyError);
   const [editingShoe, setEditingShoe] = useState<RunningShoe | null | "new">(null);
   const [editingRule, setEditingRule] = useState<{ rule: ShoeAutoAssignRule | null; shoe: RunningShoe | null } | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<RunningShoe | null>(null);
-  const [deleteRuleConfirm, setDeleteRuleConfirm] = useState<{
-    rule: ShoeAutoAssignRule;
-    shoe: RunningShoe;
-  } | null>(null);
-
-  // Slide-over panel state
+  const [deleteRuleConfirm, setDeleteRuleConfirm] = useState<AggregatedRule | null>(null);
+  const [pending, setPending] = useState<PendingRuleAction | null>(null);
+  const [result, setResult] = useState<{ count: number; conflicts: ShoeAssignmentConflict[] } | null>(null);
   const [runsPanel, setRunsPanel] = useState<RunningShoe | null>(null);
 
   useEffect(() => {
-    const isOpen =
-      editingShoe !== null ||
-      editingRule !== null ||
-      !!deleteConfirm ||
-      !!deleteRuleConfirm ||
-      !!runsPanel;
+    const isOpen = editingShoe !== null || editingRule !== null || !!deleteConfirm || !!deleteRuleConfirm || !!runsPanel || !!pending;
     document.body.style.overflow = isOpen ? "hidden" : "";
     return () => { document.body.style.overflow = ""; };
-  }, [editingShoe, editingRule, deleteConfirm, deleteRuleConfirm, runsPanel]);
-
-  const [savingAuto, setSavingAuto] = useState(false);
-  const [autoSaveMsg, setAutoSaveMsg] = useState<"success" | "error" | null>(null);
-
-  const loadShoesAndAssignments = useCallback(async () => {
-    if (!uid) return;
-    const generation = assignmentOwner.current;
-    const [fetchedShoes, fetchedAssign] = await Promise.all([
-      fetchShoes(uid),
-      fetchManualShoeAssignmentsMap(uid),
-    ]);
-    if (generation !== assignmentOwner.current || !isSessionCurrent(sessionEpoch)) return;
-    setShoes(fetchedShoes);
-    setRawAssignments(fetchedAssign);
-  }, [uid, sessionEpoch, isSessionCurrent]);
-
-  useEffect(() => {
-    if (!uid) return;
-    setShoesLoading(true);
-    let cancelled = false;
-    loadShoesAndAssignments()
-      .catch(console.error)
-      .finally(() => { if (!cancelled) setShoesLoading(false); });
-    return () => { cancelled = true; };
-  }, [uid, loadShoesAndAssignments]);
-
-  // Recompute auto-assignments whenever the run list, shoes, or manual
-  // assignments change. Previously computed inline in loadAll; now reactive
-  // because workouts arrive from the shared refreshable array rather than a
-  // one-shot fetch on this page.
-  const autoAssignedMap = useMemo(
-    () => evaluateAutoAssignRules(activities, shoes, rawAssignments),
-    [activities, shoes, rawAssignments]
-  );
-  const autoAssignedCount = Object.keys(autoAssignedMap).length;
-  const assignments = useMemo(
-    () => ({ ...autoAssignedMap, ...rawAssignments }),
-    [autoAssignedMap, rawAssignments]
-  );
+  }, [editingShoe, editingRule, deleteConfirm, deleteRuleConfirm, runsPanel, pending]);
 
   const activeShoes = shoes.filter((s) => !s.isRetired);
   const retiredShoes = shoes.filter((s) => s.isRetired);
+  const ruleRuns = new Set(pending ? Object.keys(automatic).filter((id) =>
+    !Object.hasOwn(manual, id) && belongsToShoeRule(automatic[id], { shoeId: pending.shoe.id, ruleId: pending.rule.id }),
+  ) : []);
+  const ruleMiles = ruleRuns.size ? activities.reduce((sum, run) =>
+    sum + (ruleRuns.has(run.workoutId) ? run.distanceMiles : 0), 0) : 0;
 
-  // ── Assignment change handler (used by RunsPanel) ────────────────────────
-  async function handlePanelAssignmentChange(
-    activityId: string,
-    shoeId: string | null
-  ) {
+  async function handlePanelAssignmentChange(activityId: string, shoeId: string | null) {
     if (!uid) return;
-    const generation = assignmentOwner.current;
     try {
       await saveManualAssignments(uid, { [activityId]: shoeId });
-      if (generation !== assignmentOwner.current || !isSessionCurrent(sessionEpoch)) return;
-      setRawAssignments((prev) => ({ ...prev, [activityId]: shoeId }));
-    } catch (err) {
-      console.error(err);
+    } catch (cause) {
+      console.error("[Shoes] Unable to change the assignment", cause);
     }
   }
 
-  // ── Shoe save handler ────────────────────────────────────────────────────
   async function handleSaveShoe(shoe: RunningShoe, isNew: boolean) {
     if (!uid) return;
-
     if (isNew) {
       await createShoe(uid, shoe);
     } else {
-      await updateShoe(uid, shoe.id, shoe);
+      await updateShoe(uid, shoe.id, {
+        name: shoe.name, brand: shoe.brand, model: shoe.model, purchaseDate: shoe.purchaseDate,
+        startMileageOffset: shoe.startMileageOffset, retirementMileageTarget: shoe.retirementMileageTarget,
+        notes: shoe.notes, isRetired: shoe.isRetired,
+      });
     }
-
     setEditingShoe(null);
-    await loadShoesAndAssignments();
   }
 
-  // ── Shoe delete handler ──────────────────────────────────────────────────
   async function handleDeleteShoe(shoe: RunningShoe) {
     if (!uid) return;
-    const generation = assignmentOwner.current;
-
-    const cleared: Record<string, null> = {};
-    for (const [actId, shoeId] of Object.entries(assignments)) {
-      if (shoeId === shoe.id) cleared[actId] = null;
-    }
-    if (Object.keys(cleared).length > 0) {
-      await saveManualAssignments(uid, cleared);
-      if (generation !== assignmentOwner.current || !isSessionCurrent(sessionEpoch)) return;
-      setRawAssignments((prev) => ({ ...prev, ...cleared }));
-    }
-
     await deleteShoe(uid, shoe.id);
     setDeleteConfirm(null);
     setEditingShoe(null);
-    await loadShoesAndAssignments();
+    setRunsPanel(null);
   }
 
-  // ── Rule save handler ────────────────────────────────────────────────────
   async function handleSaveRule(rule: ShoeAutoAssignRule) {
     if (!uid) return;
-    const shoe = shoes.find((s) => s.id === rule.shoeId);
-    if (!shoe) return;
-
-    const existing = shoe.autoAssignRules ?? [];
-    const isNew = !existing.find((r) => r.id === rule.id);
-    const updated = isNew
-      ? [...existing, rule]
-      : existing.map((r) => (r.id === rule.id ? rule : r));
-
-    await updateShoe(uid, shoe.id, { autoAssignRules: updated });
+    await saveShoeRule(uid, rule, !!editingRule?.rule);
     setEditingRule(null);
-    await loadShoesAndAssignments();
   }
 
-  // ── Rule toggle ───────────────────────────────────────────────────────────
-  async function handleToggleRule({ rule, shoe }: { rule: ShoeAutoAssignRule; shoe: RunningShoe }) {
+  async function handleRuleAction(item: AggregatedRule, action: ShoeRuleAction) {
     if (!uid) return;
-    const updated = (shoe.autoAssignRules ?? []).map((r) =>
-      r.id === rule.id ? { ...r, isEnabled: !r.isEnabled } : r
-    );
-    await updateShoe(uid, shoe.id, { autoAssignRules: updated });
-    await loadShoesAndAssignments();
-  }
-
-  // ── Rule delete ───────────────────────────────────────────────────────────
-  async function handleDeleteRule({ rule, shoe }: { rule: ShoeAutoAssignRule; shoe: RunningShoe }) {
-    if (!uid) return;
-    const updated = (shoe.autoAssignRules ?? []).filter((r) => r.id !== rule.id);
-    await updateShoe(uid, shoe.id, { autoAssignRules: updated });
+    const outcome = await changeShoeRule(uid, { shoeId: item.shoe.id, ruleId: item.rule.id }, action);
+    setResult(action === "retroactive" || action === "apply" ? outcome : null);
+    setPending(null);
     setDeleteRuleConfirm(null);
-    await loadShoesAndAssignments();
   }
 
   if (loading) {
@@ -1307,6 +1332,8 @@ export default function ShoesPage() {
         }
       />
 
+      {error && <p role="alert" className="mb-4 text-sm text-danger">{error}</p>}
+      {historyError && <p role="alert" className="mb-4 text-sm text-danger">Older activities could not be loaded. Displayed mileage may be incomplete.</p>}
       {/* Active shoes */}
       {shoes.length === 0 ? (
         <EmptyState
@@ -1365,54 +1392,35 @@ export default function ShoesPage() {
         onAddRule={() => setEditingRule({ rule: null, shoe: null })}
         onEditRule={({ rule, shoe }) => setEditingRule({ rule, shoe })}
         onDeleteRule={({ rule, shoe }) => setDeleteRuleConfirm({ rule, shoe })}
-        onToggleRule={handleToggleRule}
+        onToggleRule={(item) => setPending({ ...item, mode: item.rule.isEnabled ? "disable" : "enable" })}
+        onApplyRule={(item) => setPending({ ...item, mode: "apply" })}
       />
 
-      {/* Save auto-assignments */}
-      {autoAssignedCount > 0 && (
-        <div className="bg-card rounded-2xl border border-border p-5 mt-4">
-          <p className="text-sm font-semibold text-textPrimary">
-            {autoAssignedCount} {autoAssignedCount === 1 ? "run" : "runs"} matched auto-assignment rules
-          </p>
-          <p className="text-xs text-textSecondary mt-1 mb-3">
-            These runs have been temporarily assigned based on your rules. Save them to make the assignments permanent.
-          </p>
-          <button
-            onClick={async () => {
-              if (!uid) return;
-              const generation = assignmentOwner.current;
-              setSavingAuto(true);
-              setAutoSaveMsg(null);
-              try {
-                await saveManualAssignments(uid, autoAssignedMap);
-                if (generation !== assignmentOwner.current || !isSessionCurrent(sessionEpoch)) return;
-                setRawAssignments((prev) => ({ ...prev, ...autoAssignedMap }));
-                setAutoSaveMsg("success");
-                setTimeout(() => setAutoSaveMsg(null), 3000);
-              } catch (err) {
-                console.error(err);
-                setAutoSaveMsg("error");
-                setTimeout(() => setAutoSaveMsg(null), 5000);
-              }
-              setSavingAuto(false);
-            }}
-            disabled={savingAuto}
-            className="px-4 py-2 text-sm font-semibold text-white bg-primary rounded-xl hover:bg-primary/90 transition-colors disabled:opacity-50"
-          >
-            {savingAuto ? "Saving..." : "Save Auto-Assignments"}
-          </button>
-          {autoSaveMsg === "success" && (
-            <p className="text-sm text-success font-medium mt-2 transition-opacity">
-              Auto-assignments saved
-            </p>
-          )}
-          {autoSaveMsg === "error" && (
-            <p className="text-sm text-danger font-medium mt-2">
-              Failed to save. Please try again.
-            </p>
-          )}
-        </div>
-      )}
+      {result && <div className="bg-card rounded-xl border border-border p-4 mt-4">
+        <p role="status" className="text-sm text-textPrimary">{result.count} {result.count === 1 ? "assignment" : "assignments"} saved.</p>
+        {result.conflicts.length > 0 && <details className="mt-2 text-sm text-textSecondary">
+          <summary className="cursor-pointer">{result.conflicts.length} {result.conflicts.length === 1 ? "conflict" : "conflicts"} to review</summary>
+          <ul className="mt-2 space-y-1">
+            {result.conflicts.map((conflict) => (
+              <li key={conflict.workoutId}>
+                <a href={`/runs/${encodeURIComponent(conflict.workoutId)}`} className="text-primary hover:underline">
+                  {formatShortDate(conflict.date)} · {conflict.distanceMiles.toFixed(1)} mi
+                </a>
+                {" · "}{conflict.source === "precedence" ? "Higher-priority rule" : conflict.source === "manual" ? "Manual choice" : "Existing rule assignment"}
+                {" · "}{conflict.shoeId == null ? "No shoe" : shoes.find((shoe) => shoe.id === conflict.shoeId)?.name ?? "Unknown shoe"}
+              </li>
+            ))}
+          </ul>
+        </details>}
+      </div>}
+
+      {pending && <RuleActionModal
+        pending={pending}
+        count={ruleRuns.size}
+        miles={historyError ? null : ruleMiles}
+        onConfirm={(action) => handleRuleAction(pending, action)}
+        onClose={() => setPending(null)}
+      />}
 
       {/* Modals */}
       {editingShoe !== null && (
@@ -1437,10 +1445,10 @@ export default function ShoesPage() {
       <ConfirmDialog
         isOpen={!!deleteRuleConfirm}
         title="Delete this rule?"
-        message="Runs matched by this rule will no longer be auto-assigned."
+        message="This stops future automatic assignments. Existing shoe assignments are kept."
         confirmLabel="Delete Rule"
         confirmVariant="danger"
-        onConfirm={() => deleteRuleConfirm && handleDeleteRule(deleteRuleConfirm)}
+        onConfirm={() => deleteRuleConfirm && handleRuleAction(deleteRuleConfirm, "delete")}
         onCancel={() => setDeleteRuleConfirm(null)}
       />
 

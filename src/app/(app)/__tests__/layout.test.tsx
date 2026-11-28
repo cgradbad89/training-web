@@ -8,6 +8,9 @@ import AppLayout from "../layout";
 
 const h = vi.hoisted(() => ({ pathname: "/dashboard" }));
 
+vi.mock("@/contexts/ShoeDataContext", () => ({
+  ShoeDataProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
 vi.mock("next/navigation", () => ({
   usePathname: () => h.pathname,
 }));

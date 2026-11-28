@@ -5,6 +5,7 @@ import {
   deleteDoc,
   collection,
   getDocs,
+  getDocsFromServer,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { type WorkoutOverride } from "@/types/workoutOverride";
@@ -26,11 +27,11 @@ export async function fetchOverride(
 }
 
 export async function fetchAllOverrides(
-  uid: string
+  uid: string,
+  options: { serverOnly?: boolean } = {},
 ): Promise<Record<string, WorkoutOverride>> {
-  const snap = await getDocs(
-    collection(db, `users/${uid}/workoutOverrides`)
-  );
+  const ref = collection(db, `users/${uid}/workoutOverrides`);
+  const snap = await (options.serverOnly ? getDocsFromServer(ref) : getDocs(ref));
   const result: Record<string, WorkoutOverride> = {};
   snap.docs.forEach((d) => {
     result[d.id] = d.data() as WorkoutOverride;
