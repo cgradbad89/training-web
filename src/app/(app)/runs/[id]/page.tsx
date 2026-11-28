@@ -48,8 +48,8 @@ import { evictRoute, getRoutePoints, isRouteCached } from "@/utils/routeCache";
 import { hydrateFastFinishSplits } from "@/services/fastFinishSplits";
 import { fetchUserSettings } from "@/services/userSettings";
 import { fetchRaces } from "@/services/races";
-import { fetchShoes, fetchManualShoeAssignmentsMap, saveManualAssignments } from "@/services/shoes";
-import { useResolvedShoeAssignment } from "@/hooks/useResolvedShoeAssignment";
+import { saveManualAssignments } from "@/services/shoes";
+import { useShoeData } from "@/contexts/ShoeDataContext";
 import {
   fetchOverride,
   fetchAllOverrides,
@@ -61,7 +61,6 @@ import {
 import {
   type HealthWorkout,
 } from "@/types/healthWorkout";
-import { type RunningShoe } from "@/types/shoe";
 import {
   type WorkoutOverride,
   applyOverride,
@@ -249,10 +248,7 @@ export default function RunDetailPage() {
   const [manualDeleteError, setManualDeleteError] = useState<string | null>(null);
   const [workout, setWorkout] = useState<HealthWorkout | null>(null);
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
-  const [shoes, setShoes] = useState<RunningShoe[]>([]);
-  const [assignments, setAssignments] = useState<Record<string, string | null>>(
-    {}
-  );
+  const { shoes, assignments } = useShoeData();
   const [override, setOverride] = useState<WorkoutOverride | null>(null);
   const [perMileHR, setPerMileHR] = useState<Record<number, number>>({});
   // Raw mileSplits subcollection docs (null until read) and the splits rebuilt
@@ -444,15 +440,6 @@ export default function RunDetailPage() {
         )} ft`
       : undefined;
 
-  // Resolve the shoe the SAME way the listing page does: auto-assign rules
-  // overlaid with the manual map (manual wins, incl. explicit "no shoe").
-  // Hook called unconditionally before any early return; null workout → null.
-  const resolvedShoeId = useResolvedShoeAssignment(
-    displayWorkoutForSplits,
-    shoes,
-    assignments
-  );
-
   useEffect(() => {
     if (!uid || !workoutId || !isCurrentPage()) return;
     let cancelled = false;
@@ -466,7 +453,7 @@ export default function RunDetailPage() {
     setPerMileHR({});
 
     void (async () => {
-      // ── Wave 1: core doc + shoe/override/settings, and the mileSplits
+      // ── Wave 1: core doc + override/settings, and the mileSplits
       //    subcollection. All cheap (a single doc get + a small subcollection);
       //    none is the big `route` read. These decide whether the route read is
       //    needed at all, so they run first.
@@ -476,17 +463,13 @@ export default function RunDetailPage() {
         settings: UserSettings | null | undefined;
       } | null = null;
       try {
-        const [w, s, a, o, settings] = await Promise.all([
+        const [w, o, settings] = await Promise.all([
           fetchHealthWorkout(uid, workoutId),
-          fetchShoes(uid),
-          fetchManualShoeAssignmentsMap(uid),
           fetchOverride(uid, workoutId),
           fetchUserSettings(uid),
         ]);
         if (!isCurrent()) return;
         setWorkout(w);
-        setShoes(s);
-        setAssignments(a);
         setOverride(o);
         setUserSettings(settings);
         core = { w, o, settings };
@@ -1266,9 +1249,7 @@ export default function RunDetailPage() {
       override.durationSecondsOverride != null ||
       override.runTypeOverride != null);
 
-  // Shoe assignment — resolved above via useResolvedShoeAssignment so the
-  // detail page matches the listing page (auto-rule overlay; manual wins).
-  const assignedShoeId = resolvedShoeId;
+  const assignedShoeId = assignments[workout.workoutId] ?? null;
   const assignedShoe = shoes.find((s) => s.id === assignedShoeId) ?? null;
   const shoeName = assignedShoe
     ? assignedShoe.name ||
@@ -1341,7 +1322,6 @@ export default function RunDetailPage() {
       }));
       if (selectedShoeId !== assignedShoeId) {
         await saveManualAssignments(uid, { [workout.workoutId]: selectedShoeId });
-        setAssignments((prev) => ({ ...prev, [workout.workoutId]: selectedShoeId }));
       }
       setIsEditing(false);
     } catch (err) {

@@ -336,6 +336,7 @@ export async function deleteManualActivity(
   const ref = workoutRef(uid, workoutId);
   const ovRef = overrideRef(uid, workoutId);
   const shoeRef = manualShoeRef(uid);
+  const automaticShoeRef = doc(db, "users", uid, "shoeAssignments", "automatic");
 
   try {
     // Link checks and cleanup targets are read first: a transaction can't query.
@@ -369,12 +370,24 @@ export async function deleteManualActivity(
       if ((snap.data() as Record<string, unknown>).entrySource !== "manual") {
         throw new ManualActivityError("not_manual", "Apple Health activities can't be changed here.");
       }
-      const [ovSnap, shoeSnap] = await Promise.all([tx.get(ovRef), tx.get(shoeRef)]);
+      const [ovSnap, shoeSnap, automaticShoeSnap] = await Promise.all([
+        tx.get(ovRef), tx.get(shoeRef), tx.get(automaticShoeRef),
+      ]);
 
       tx.delete(ref);
       if (ovSnap.exists()) tx.delete(ovRef);
       if (shoeSnap.exists() && workoutId in (shoeSnap.data() as Record<string, unknown>)) {
         tx.set(shoeRef, { [workoutId]: deleteField() }, { merge: true });
+      }
+      const automaticShoe = automaticShoeSnap.data();
+      if (automaticShoe) {
+        const cleanup: Record<string, object> = {};
+        for (const key of ["assignments", "removedAt"]) {
+          if (Object.hasOwn(automaticShoe[key] ?? {}, workoutId)) {
+            cleanup[key] = { [workoutId]: deleteField() };
+          }
+        }
+        if (Object.keys(cleanup).length) tx.set(automaticShoeRef, cleanup, { merge: true });
       }
       for (const id of dismissedIds) {
         tx.delete(doc(db, "users", uid, "dismissedDuplicates", id));

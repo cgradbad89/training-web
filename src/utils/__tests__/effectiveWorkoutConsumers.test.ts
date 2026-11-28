@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { buildRunTitleMap } from "@/utils/runPlanTitle";
-import { evaluateAutoAssignRules } from "@/utils/shoeAutoAssign";
+import { planShoeAssignments } from "@/utils/shoeAutoAssign";
 import { shoeAssignedRuns, totalShoeMileage } from "@/utils/shoeMileage";
 import { buildCoachContext } from "@/utils/coachContext";
 import { type HealthWorkout } from "@/types/healthWorkout";
@@ -138,10 +138,10 @@ describe("canonical effective-workout consumer pipelines", () => {
     expect(shoeAssignedRuns(shoe, effective, assigned).map((run) => run.workoutId))
       .toEqual(["visible"]);
     expect(totalShoeMileage(shoe, effective, assigned)).toBe(6);
-    expect(evaluateAutoAssignRules(effective, [shoe], {})).toEqual({
-      visible: "shoe",
+    expect(planShoeAssignments(effective, [shoe], {}, {}).additions).toEqual({
+      visible: { shoeId: "shoe", ruleId: shoe.autoAssignRules![0].id },
     });
-    expect(evaluateAutoAssignRules(effective, [shoe], { visible: null })).toEqual(
+    expect(planShoeAssignments(effective, [shoe], { visible: null }, {}).additions).toEqual(
       {}
     );
   });

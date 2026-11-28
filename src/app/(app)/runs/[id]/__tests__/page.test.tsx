@@ -22,7 +22,7 @@ import {
   saveOverride,
 } from "@/services/workoutOverrides";
 import { fetchPlans } from "@/services/plans";
-import { fetchShoes, fetchManualShoeAssignmentsMap, saveManualAssignments } from "@/services/shoes";
+import { saveManualAssignments } from "@/services/shoes";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -93,9 +93,12 @@ vi.mock("firebase/firestore", async (importOriginal) => {
     getDoc: vi.fn().mockResolvedValue({ exists: () => false }),
   };
 });
+const shoeState = vi.hoisted(() => ({
+  shoes: [] as import("@/types/shoe").RunningShoe[],
+  assignments: {} as Record<string, string | null>,
+}));
+vi.mock("@/contexts/ShoeDataContext", () => ({ useShoeData: () => shoeState }));
 vi.mock("@/services/shoes", () => ({
-  fetchShoes: vi.fn().mockResolvedValue([]),
-  fetchManualShoeAssignmentsMap: vi.fn().mockResolvedValue({}),
   saveManualAssignments: vi.fn(),
 }));
 vi.mock("@/services/workoutOverrides", () => ({
@@ -945,9 +948,9 @@ describe("RunDetailPage shared override continuity", () => {
 
   it.each(["success", "failure"])("shoe assignment %s keeps the raw map consistent on re-derivation", async outcome => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(fetchShoes).mockResolvedValue(["A", "B"].map(id => ({ id, name: `Shoe ${id}`, brand: "", model: "", startMileageOffset: 0, isRetired: false, addedAt: "2026-01-01" })));
-    vi.mocked(fetchManualShoeAssignmentsMap).mockResolvedValue({ workout_123: "A" });
-    if (outcome === "success") vi.mocked(saveManualAssignments).mockResolvedValue(undefined);
+    shoeState.shoes = ["A", "B"].map(id => ({ id, name: `Shoe ${id}`, brand: "", model: "", startMileageOffset: 0, isRetired: false, addedAt: "2026-01-01" }));
+    shoeState.assignments = { workout_123: "A" };
+    if (outcome === "success") vi.mocked(saveManualAssignments).mockImplementation(async (_, patch) => { Object.assign(shoeState.assignments, patch); });
     else vi.mocked(saveManualAssignments).mockRejectedValue(new Error("offline"));
     await renderSettled();
     await act(async () => container.querySelector<HTMLButtonElement>('button[title="Edit workout"]')!.click());
@@ -961,8 +964,8 @@ describe("RunDetailPage shared override continuity", () => {
     // Reopening derives the form from the canonical assignment, not its draft.
     await act(async () => container.querySelector<HTMLButtonElement>('button[title="Edit workout"]')!.click());
     expect(container.querySelector<HTMLSelectElement>("select")!.value).toBe(outcome === "success" ? "B" : "A");
-    vi.mocked(fetchShoes).mockResolvedValue([]);
-    vi.mocked(fetchManualShoeAssignmentsMap).mockResolvedValue({});
+    shoeState.shoes = [];
+    shoeState.assignments = {};
     errorSpy.mockRestore();
   });
 

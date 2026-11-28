@@ -1,57 +1,45 @@
-import { type HealthWorkout, isRunWorkout } from "@/types/healthWorkout";
-import { type RunningShoe, type ShoeAutoAssignRule } from "@/types/shoe";
-import { parseLocalDate } from "@/utils/dates";
+import type { HealthWorkout } from "@/types/healthWorkout";
+import type { RunningShoe, RuleShoeAssignments, ShoeAutoAssignRule } from "@/types/shoe";
+import type { WorkoutOverride } from "@/types/workoutOverride";
 
-/**
- * Evaluates all active auto-assign rules across all shoes and returns
- * a map of workoutId -> shoeId for runs that match a rule and don't
- * already have a manual assignment.
- *
- * Rules are evaluated in priority order:
- * 1. More specific rules win over general ones
- * 2. Within equal specificity, the first matching rule wins
- * 3. Manual assignments always take precedence — never overwrite them
- */
-export function evaluateAutoAssignRules(
-  workouts: HealthWorkout[],
-  shoes: RunningShoe[],
-  existingAssignments: Record<string, string | null>
-): Record<string, string> {
-  const result: Record<string, string> = {};
+export const LEGACY_SHOE_RULE_TIME_ZONE = "America/New_York";
 
-  // Only process run-like workouts
-  const runs = workouts.filter((w) => isRunWorkout(w));
-
-  // Collect all enabled rules across all shoes, sorted by specificity
-  const allRules = shoes
-    .flatMap((shoe) =>
-      (shoe.autoAssignRules ?? [])
-        .filter((rule) => rule.isEnabled)
-        .map((rule) => ({ rule, shoe }))
-    )
-    .sort((a, b) => ruleSpecificity(b.rule) - ruleSpecificity(a.rule));
-
-  for (const run of runs) {
-    const workoutId = run.workoutId;
-
-    // Skip if manually assigned (manual assignments always win)
-    if (workoutId in existingAssignments) continue;
-
-    // Find first matching rule
-    for (const { rule, shoe } of allRules) {
-      if (ruleMatchesRun(rule, run)) {
-        result[workoutId] = shoe.id;
-        break;
-      }
-    }
-  }
-
-  return result;
+function validDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value);
 }
 
-/**
- * Higher score = more specific rule = higher priority
- */
+export function validateShoeRule(rule: ShoeAutoAssignRule) {
+  const { startDate, endDate, minDistance, maxDistance } = rule;
+  if ([startDate, endDate].some((date) => date != null && !validDate(date))) {
+    throw new Error("Enter valid calendar dates.");
+  }
+  if (startDate && endDate && startDate > endDate) {
+    throw new Error("Start date must be on or before the end date.");
+  }
+  if ([minDistance, maxDistance].some((miles) => miles != null && (!Number.isFinite(miles) || miles < 0))) {
+    throw new Error("Enter valid, nonnegative distances.");
+  }
+  if (minDistance != null && maxDistance != null && minDistance > maxDistance) {
+    throw new Error("Min distance must be at or below max distance.");
+  }
+  dateFormatter(rule.timeZone ?? LEGACY_SHOE_RULE_TIME_ZONE);
+}
+
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+function dateFormatter(timeZone: string) {
+  let formatter = formatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    });
+    formatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
 function ruleSpecificity(rule: ShoeAutoAssignRule): number {
   let score = 0;
   if (rule.scope !== "any") score += 10;
@@ -62,37 +50,109 @@ function ruleSpecificity(rule: ShoeAutoAssignRule): number {
   return score;
 }
 
-/**
- * Returns true if a rule matches a given run.
- */
-export function ruleMatchesRun(
-  rule: ShoeAutoAssignRule,
-  run: HealthWorkout
-): boolean {
-  // Scope check
-  if (rule.scope !== "any") {
-    const isTreadmill = run.displayType.toLowerCase().includes("treadmill");
-    if (rule.scope === "treadmill" && !isTreadmill) return false;
-    if (rule.scope === "outdoor" && isTreadmill) return false;
-  }
+export function ruleMatchesRun(rule: ShoeAutoAssignRule, run: HealthWorkout): boolean {
+  if (!run.isRunLike) return false;
+  const isTreadmill = run.displayType.toLowerCase().includes("treadmill");
+  if (rule.scope === "treadmill" && !isTreadmill) return false;
+  if (rule.scope === "outdoor" && isTreadmill) return false;
 
-  // Distance check
   const miles = run.distanceMiles ?? 0;
+  if (!Number.isFinite(miles) || miles < 0) return false;
   if (rule.minDistance != null && miles < rule.minDistance) return false;
-  if (rule.maxDistance != null && miles >= rule.maxDistance) return false;
+  if (rule.maxDistance != null && miles > rule.maxDistance) return false;
 
-  // Date range check
-  const runDate = new Date(run.startDate);
-  if (rule.startDate != null) {
-    const start = parseLocalDate(rule.startDate);
-    start.setHours(0, 0, 0, 0);
-    if (runDate < start) return false;
+  const start = new Date(run.startDate);
+  if (!Number.isFinite(start.getTime())) return false;
+  if (rule.startDate || rule.endDate) {
+    try {
+      const parts = dateFormatter(rule.timeZone ?? LEGACY_SHOE_RULE_TIME_ZONE).formatToParts(start);
+      const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+      const day = `${values.year.padStart(4, "0")}-${values.month}-${values.day}`;
+      if (rule.startDate && day < rule.startDate) return false;
+      if (rule.endDate && day > rule.endDate) return false;
+    } catch {
+      return false;
+    }
   }
-  if (rule.endDate != null) {
-    const end = parseLocalDate(rule.endDate);
-    end.setHours(23, 59, 59, 999);
-    if (runDate > end) return false;
-  }
-
   return true;
+}
+
+export interface ShoeRuleKey {
+  shoeId: string;
+  ruleId: string;
+}
+
+export function belongsToShoeRule(assignment: ShoeRuleKey | undefined, key: ShoeRuleKey): boolean {
+  return assignment?.shoeId === key.shoeId && assignment.ruleId === key.ruleId;
+}
+
+export function resolvePersistedShoeAssignments(
+  automatic: RuleShoeAssignments,
+  manual: Record<string, string | null>,
+): Record<string, string | null> {
+  return {
+    ...Object.fromEntries(Object.entries(automatic).map(([id, entry]) => [id, entry.shoeId])),
+    ...manual,
+  };
+}
+
+export interface ShoeAssignmentConflict {
+  workoutId: string;
+  date: Date;
+  distanceMiles: number;
+  shoeId: string | null;
+  source: "manual" | "automatic" | "precedence";
+}
+
+export function planShoeAssignments(
+  workouts: HealthWorkout[],
+  shoes: RunningShoe[],
+  manual: Record<string, string | null>,
+  automatic: RuleShoeAssignments,
+  options: {
+    retroactive?: ShoeRuleKey;
+    overrides?: Record<string, WorkoutOverride>;
+    removedAt?: Record<string, string>;
+  } = {},
+) {
+  const rules = shoes.flatMap((shoe) => (shoe.autoAssignRules ?? [])
+    .filter((rule) => rule.isEnabled)
+    .map((rule) => ({ rule, shoeId: shoe.id, ruleId: rule.id })))
+    .sort((a, b) => ruleSpecificity(b.rule) - ruleSpecificity(a.rule));
+  const additions: RuleShoeAssignments = {};
+  const conflicts: ShoeAssignmentConflict[] = [];
+  const target = options.retroactive;
+  const targetRule = target && rules.find((rule) => belongsToShoeRule(rule, target));
+
+  for (const run of workouts) {
+    if (target && (!targetRule || !ruleMatchesRun(targetRule.rule, run))) continue;
+    const id = run.workoutId;
+    const existing = automatic[id];
+    if (Object.hasOwn(manual, id) || existing) {
+      if (target) {
+        const isManual = Object.hasOwn(manual, id);
+        const shoeId = isManual ? manual[id] : existing.shoeId;
+        if (shoeId !== target.shoeId) {
+          conflicts.push({ workoutId: id, date: run.startDate, distanceMiles: run.distanceMiles, shoeId, source: isManual ? "manual" : "automatic" });
+        }
+      }
+      continue;
+    }
+    const processedAt = Math.max(
+      run.syncedAt?.getTime() || 0,
+      Date.parse(options.overrides?.[id]?.updatedAt ?? "") || 0,
+    );
+    if (!target && processedAt <= Date.parse(options.removedAt?.[id] ?? "")) continue;
+    const winner = rules.find(({ rule, shoeId, ruleId }) =>
+      ((!rule.assignFrom || processedAt >= Date.parse(rule.assignFrom)) ||
+        (target && belongsToShoeRule({ shoeId, ruleId }, target))) && ruleMatchesRun(rule, run),
+    );
+    if (!winner) continue;
+    if (target && !belongsToShoeRule(winner, target)) {
+      conflicts.push({ workoutId: id, date: run.startDate, distanceMiles: run.distanceMiles, shoeId: winner.shoeId, source: "precedence" });
+      continue;
+    }
+    additions[id] = { shoeId: winner.shoeId, ruleId: winner.ruleId };
+  }
+  return { additions, conflicts };
 }

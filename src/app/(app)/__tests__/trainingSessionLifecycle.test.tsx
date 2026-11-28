@@ -27,6 +27,9 @@ const h = vi.hoisted(() => ({
   idleStarts: 0, idleStops: 0, nextIdleId: 0,
   idle: new Map<number, () => void>(),
 }));
+vi.mock("@/contexts/ShoeDataContext", () => ({
+  ShoeDataProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
 vi.mock("next/navigation", () => ({
   usePathname: () => h.pathname,
   useSearchParams: () => new URLSearchParams(h.search),

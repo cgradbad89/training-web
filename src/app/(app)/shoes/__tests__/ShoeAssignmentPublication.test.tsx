@@ -2,30 +2,34 @@ import React, { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HealthWorkout } from "@/types/healthWorkout";
-import type { RunningShoe } from "@/types/shoe";
+import type { RunningShoe, RuleShoeAssignments } from "@/types/shoe";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const h = vi.hoisted(() => ({
   uid: "A", epoch: 1, currentEpoch: 1, current: (epoch: number): boolean => h.currentEpoch === epoch,
   overrides: {}, plans: [],
   workouts: [] as HealthWorkout[], shoes: [] as RunningShoe[], persisted: {} as Record<string, string | null>,
-  save: vi.fn(), fetch: vi.fn(), refresh: vi.fn(),
+  save: vi.fn(), subscribe: vi.fn(), refresh: vi.fn(), autoSave: vi.fn(), change: vi.fn(),
+  automatic: {} as RuleShoeAssignments,
+  publish: () => {},
+
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { uid: h.uid }, sessionEpoch: h.epoch, isSessionCurrent: h.current }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/runs" }));
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({
   workouts: h.workouts, overrides: h.overrides, plans: h.plans, maxHr: 185, restingHr: 60,
-  workoutsLoading: false, settingsResolution: "success", userSettings: null,
+  workoutsLoading: false, workoutsHistoryComplete: true, workoutsResolution: "success", overridesResolution: "success", settingsResolution: "success", userSettings: null,
   patchTrainingLoad: vi.fn(), patchOverrides: vi.fn(), refreshWorkouts: h.refresh,
 }) }));
 vi.mock("@/hooks/useEnrichTrainingLoads", () => ({ useEnrichTrainingLoads: vi.fn() }));
 vi.mock("@/utils/routeCache", () => ({ prefetchRoutes: vi.fn() }));
 vi.mock("@/hooks/useUnsavedChanges", () => ({ useUnsavedChanges: vi.fn() }));
 vi.mock("@/services/shoes", () => ({
-  fetchShoes: () => Promise.resolve(h.shoes), fetchManualShoeAssignmentsMap: h.fetch,
+  subscribeShoes: h.subscribe, persistNewShoeAssignments: h.autoSave, changeShoeRule: h.change, saveShoeRule: vi.fn(),
   saveManualAssignments: h.save, createShoe: vi.fn(), updateShoe: vi.fn(), deleteShoe: vi.fn(),
 }));
+import { ShoeDataProvider } from "@/contexts/ShoeDataContext";
 import RunsPage from "../../runs/page";
 import ShoesPage from "../page";
 
@@ -36,7 +40,9 @@ function deferred() {
   const promise = new Promise<void>(res => { resolve = res; }); return { promise, resolve };
 }
 async function render(surface: "runs" | "shoes", strict = false) {
-  const page = surface === "runs" ? <RunsPage /> : <ShoesPage />;
+  const page = <ShoeDataProvider key={`${h.uid}:${h.epoch}`} uid={h.uid} active>
+    {surface === "runs" ? <RunsPage /> : <ShoesPage />}
+  </ShoeDataProvider>;
   await act(async () => root.render(strict ? <StrictMode>{page}</StrictMode> : page));
 }
 async function click(text: string, scope: Element = container) {
@@ -55,8 +61,21 @@ beforeEach(() => {
   h.workouts = [{ workoutId: "run", isRunLike: true, hasRoute: false, activityType: "HKWorkoutActivityTypeRunning", displayType: "Outdoor Run", startDate: new Date(2026, 9, 5, 8), distanceMiles: 3, durationSeconds: 1800, avgPaceSecPerMile: 600, avgHeartRate: 140 } as HealthWorkout];
   h.shoes = ["A", "B"].map(id => ({ id, name: `Shoe ${id}`, brand: "", model: "", startMileageOffset: 0, isRetired: false, addedAt: "2026-01-01" }));
   h.persisted = { run: "A" };
-  h.fetch.mockReset().mockImplementation(async () => ({ ...h.persisted }));
-  h.save.mockReset().mockImplementation(async (_uid, patch) => { Object.assign(h.persisted, patch); });
+  h.automatic = {};
+  h.subscribe.mockReset().mockImplementation((_uid, onShoes, onAssignments) => {
+    h.publish = () => {
+      onShoes([...h.shoes]);
+      onAssignments({ manual: { ...h.persisted }, automatic: { assignments: { ...h.automatic } } });
+    };
+    h.publish();
+    return vi.fn();
+  });
+  h.save.mockReset().mockImplementation(async (_uid, patch) => {
+    Object.assign(h.persisted, patch);
+    h.publish();
+  });
+  h.autoSave.mockReset().mockResolvedValue({ count: 0, conflicts: [] });
+  h.change.mockReset().mockResolvedValue({ count: 0, conflicts: [] });
   h.refresh.mockReset().mockResolvedValue(undefined);
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
 });
@@ -68,11 +87,15 @@ describe("persisted shoe assignment publication", () => {
     await click("Shoe A"); await click("Shoe B");
     expect(h.persisted.run).toBe("B"); expect(runShoe()).toBe("Shoe B");
     for (let i = 0; i < 6; i++) await rederive("runs");
-    expect(runShoe()).toBe("Shoe B"); expect(h.fetch).toHaveBeenCalledOnce();
+    expect(runShoe()).toBe("Shoe B"); expect(h.subscribe).toHaveBeenCalledOnce();
   });
 
   it("Runs publishes only after persistence succeeds", async () => {
-    const save = deferred(); h.save.mockReturnValue(save.promise);
+    const save = deferred(); h.save.mockImplementation(async (_uid, patch) => {
+      await save.promise;
+      Object.assign(h.persisted, patch);
+      h.publish();
+    });
     await render("runs"); await click("Shoe A"); await click("Shoe B");
     expect(runShoe()).toBe("Shoe A"); await rederive("runs"); expect(runShoe()).toBe("Shoe A");
     await act(async () => save.resolve()); expect(runShoe()).toBe("Shoe B");
@@ -104,19 +127,62 @@ describe("persisted shoe assignment publication", () => {
     expect(h.persisted.run).toBe("A"); await rederive("shoes"); expect(container.querySelector('[aria-label="Remove assignment"]')).toBeTruthy();
   });
 
-  it("Shoes saves auto-assignments into raw canonical state before rule changes", async () => {
-    h.persisted = {}; h.shoes[1].autoAssignRules = [{ id: "rule", shoeId: "B", isEnabled: true, scope: "any" }];
-    await render("shoes"); expect(cardText("Shoe B")).toContain("3.0"); await click("Save Auto-Assignments");
-    expect(h.persisted.run).toBe("B"); expect(container.textContent).not.toContain("Save Auto-Assignments");
-    h.shoes[1].autoAssignRules = []; await rederive("shoes");
-    expect(cardText("Shoe B")).toContain("3.0"); expect(container.textContent).not.toContain("Save Auto-Assignments");
+  it("counts automatic mileage only after the persisted assignment is published", async () => {
+    h.persisted = {};
+    h.shoes[1].autoAssignRules = [{ id: "rule", shoeId: "B", isEnabled: true, scope: "any" }];
+    const pending = deferred();
+    h.autoSave.mockImplementation(async () => {
+      await pending.promise;
+      h.automatic = { run: { shoeId: "B", ruleId: "rule" } };
+      h.publish();
+    });
+    await render("shoes");
+    expect(h.autoSave).toHaveBeenCalled();
+    expect(cardText("Shoe B")).toContain("0.0 mi");
+    await act(async () => pending.resolve());
+    expect(cardText("Shoe B")).toContain("3.0 mi");
+    await render("runs");
+    expect(runShoe()).toBe("Shoe B");
+    await act(async () => root.render(null));
+    await render("shoes");
+    expect(cardText("Shoe B")).toContain("3.0 mi");
   });
 
-  it("Shoes failed auto-save remains unsaved and retryable", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {}); h.save.mockRejectedValue(new Error("offline"));
-    h.persisted = {}; h.shoes[1].autoAssignRules = [{ id: "rule", shoeId: "B", isEnabled: true, scope: "any" }];
-    await render("shoes"); await click("Save Auto-Assignments"); expect(h.persisted).toEqual({});
-    await rederive("shoes"); expect(container.textContent).toContain("Save Auto-Assignments");
+  it.each([{ label: "Keep existing assignments", expected: "keep" },
+    { label: "Remove existing rule-based assignments", expected: "remove" }])(
+    "asks before disabling and submits $expected only on confirmation", async ({ label, expected }) => {
+      h.persisted = {};
+      h.automatic = { run: { shoeId: "B", ruleId: "rule" } };
+      h.shoes[1].autoAssignRules = [{ id: "rule", shoeId: "B", isEnabled: true, scope: "any" }];
+      await render("shoes");
+      const toggle = () => container.querySelector<HTMLButtonElement>('[aria-label="Disable rule"]')!.click();
+      await act(async () => toggle());
+      const modal = container.querySelector('[role="dialog"]')!;
+      expect(modal.textContent).toContain("1 activity assigned by this rule · 3.0 mi");
+      expect(modal.querySelector<HTMLInputElement>('input[type="radio"]')?.checked).toBe(true);
+      expect(h.change).not.toHaveBeenCalled();
+      await click("Cancel", modal);
+      expect(h.change).not.toHaveBeenCalled();
+      expect(container.querySelector('[role="dialog"]')).toBeNull();
+      await act(async () => toggle());
+      const open = container.querySelector('[role="dialog"]')!;
+      const option = [...open.querySelectorAll("label")].find(node => node.textContent?.includes(label))!;
+      await act(async () => option.querySelector("input")!.click());
+      await click("Disable Rule", open);
+      expect(h.change).toHaveBeenCalledWith("A", { shoeId: "B", ruleId: "rule" }, expected);
+    },
+  );
+
+  it.each(["future", "retroactive"])("offers %s reactivation", async (mode) => {
+    h.shoes[1].autoAssignRules = [{ id: "rule", shoeId: "B", isEnabled: false, scope: "any" }];
+    await render("shoes");
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Enable rule"]')!.click());
+    const modal = container.querySelector('[role="dialog"]')!;
+    const choices = modal.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+    expect(choices[0].checked).toBe(true);
+    if (mode === "retroactive") await act(async () => choices[1].click());
+    await click("Enable Rule", modal);
+    expect(h.change).toHaveBeenCalledWith("A", { shoeId: "B", ruleId: "rule" }, mode);
   });
 
   it("a persisted Runs change is consistent on subsequent Shoes and Runs mounts", async () => {

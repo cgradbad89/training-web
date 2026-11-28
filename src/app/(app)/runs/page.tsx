@@ -20,11 +20,7 @@ import { MiniCalendar, toLocalIsoDateForCalendar } from "@/components/MiniCalend
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { useEnrichTrainingLoads } from "@/hooks/useEnrichTrainingLoads";
-import {
-  fetchShoes,
-  fetchManualShoeAssignmentsMap,
-  saveManualAssignments,
-} from "@/services/shoes";
+import { saveManualAssignments } from "@/services/shoes";
 
 import {
   resolveDisplayLoad,
@@ -53,7 +49,7 @@ import {
 } from "@/utils/activityTypes";
 import { type HealthWorkout } from "@/types/healthWorkout";
 import { type RunningShoe } from "@/types/shoe";
-import { evaluateAutoAssignRules } from "@/utils/shoeAutoAssign";
+import { useShoeData } from "@/contexts/ShoeDataContext";
 import { excludeWorkout } from "@/services/workoutOverrides";
 import { ExcludedItemsModal } from "@/components/ExcludedItemsModal";
 import { ExportModal } from "@/components/ExportModal";
@@ -748,13 +744,9 @@ function ShoesUsed({ runs, shoes, manualAssignments }: ShoesUsedProps) {
 
 export default function RunsPage() {
   const router = useRouter();
-  const { user, sessionEpoch, isSessionCurrent } = useAuth();
+  const { user } = useAuth();
   const uid = user?.uid ?? null;
-  const assignmentOwner = useRef(0);
-  useEffect(() => {
-    assignmentOwner.current += 1;
-    return () => { assignmentOwner.current += 1; };
-  }, [uid, sessionEpoch]);
+
 
   // Shared cross-page data from AppDataContext. As of 2026-07-17, workouts
   // are fetched once on mount (not a live listener) and refreshed on tab
@@ -821,11 +813,8 @@ export default function RunsPage() {
     }
   }, [refreshWorkouts]);
 
-  const [shoes, setShoes] = useState<RunningShoe[]>([]);
-  // Canonical persisted assignments; manual values (including null) win over rules.
-  const [rawAssignments, setRawAssignments] = useState<Record<string, string | null>>({});
+  const { shoes, assignments: manualAssignments, loading: shoesLoading } = useShoeData();
   const [showExcluded, setShowExcluded] = useState(false);
-  const [shoesLoading, setShoesLoading] = useState(true);
   const loading = shoesLoading || workoutsLoading;
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -885,34 +874,6 @@ export default function RunsPage() {
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  // Fetch shoes + manual assignments locally (not part of the shared context).
-  useEffect(() => {
-    if (!uid) return;
-    setShoesLoading(true);
-    let cancelled = false;
-    Promise.all([fetchShoes(uid), fetchManualShoeAssignmentsMap(uid)])
-      .then(([fetchedShoes, assignments]) => {
-        if (cancelled || !isSessionCurrent(sessionEpoch)) return;
-        setShoes(fetchedShoes);
-        setRawAssignments(assignments);
-      })
-      .catch((err) => console.error(err))
-      .finally(() => {
-        if (!cancelled) setShoesLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [uid, sessionEpoch, isSessionCurrent]);
-
-  // Recompute auto-assignments whenever the run list, shoes, or manual
-  // assignments change. Previously computed inside the local workouts listener
-  // callback; now reactive to the shared workouts array (manual wins on merge).
-  const manualAssignments = useMemo(() => {
-    const autoAssigned = evaluateAutoAssignRules(allRuns, shoes, rawAssignments);
-    return { ...autoAssigned, ...rawAssignments };
-  }, [allRuns, shoes, rawAssignments]);
-
   const activeShoes = useMemo(
     () => shoes.filter((s) => !s.isRetired),
     [shoes]
@@ -922,17 +883,13 @@ export default function RunsPage() {
     async (workoutId: string, shoeId: string | null) => {
       if (!uid) return;
       setOpenDropdown(null);
-      const generation = assignmentOwner.current;
       try {
         await saveManualAssignments(uid, { [workoutId]: shoeId });
-        if (generation !== assignmentOwner.current || !isSessionCurrent(sessionEpoch)) return;
-        // Publish only persisted assignments; later workout refreshes derive from this map.
-        setRawAssignments((prev) => ({ ...prev, [workoutId]: shoeId }));
       } catch (err) {
         console.error(err);
       }
     },
-    [uid, sessionEpoch, isSessionCurrent]
+    [uid]
   );
 
   const availableYears = useMemo(() => {

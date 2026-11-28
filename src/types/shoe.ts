@@ -23,6 +23,8 @@ export interface ShoeAutoAssignRule {
   maxDistance?: number;        // miles
   startDate?: string;          // ISO date string
   endDate?: string;            // ISO date string
+  timeZone?: string;           // IANA time zone for occurrence-date boundaries
+  assignFrom?: string;         // ISO instant for prospective processing
 }
 
 /** Legacy per-document assignment (one Firestore doc per activity) */
@@ -33,3 +35,11 @@ export interface ShoeAssignment {
 
 /** @deprecated Use ShoeAutoAssignRule instead */
 export type ShoeAutoAssignmentRule = ShoeAutoAssignRule;
+
+/** One automatic assignment per workout, stored in shoeAssignments/automatic. */
+export interface RuleShoeAssignment {
+  shoeId: string;
+  ruleId: string;
+}
+
+export type RuleShoeAssignments = Record<string, RuleShoeAssignment>;
