@@ -69,7 +69,7 @@ Deferred:         [anything not completed, or "none"]
 | Vercel project ID | prj_4SL79DFdWu56fzRrLSzxCQeA8fRd |
 | Vercel team ID | team_tsBCiUJBISkxn8eXQuT6EXkx |
 | Production URL | https://training-web-rho.vercel.app |
-| Local repo | /Users/johnfolstrom/Desktop/training-web |
+| Local repo | /Users/johnfolstrom/Desktop/Apps/training-web |
 | iOS sync repo | cgradbad89/MEA.git — do not modify from this repo |
 | Firestore rules | Firebase Console is authoritative; only the product owner may change production rules manually. Agents may inspect/report Console rules but never edit or deploy them. |
 | AI Coach credentials | Deployments use Vercel OIDC for AI Gateway; `AI_GATEWAY_API_KEY` is the optional server-only static-key alternative for local/CI use. |
@@ -88,7 +88,7 @@ src/
   services/         # All Firestore read/write (one file per collection)
   types/            # TypeScript interfaces mirroring Firestore documents
   utils/            # Domain logic: metrics, pace, dates, trainingLoad, riegelFit, etc.
-    __tests__/      # Vitest tests (full suite: 4,626 tests across 320 files)
+    __tests__/      # Vitest tests (historical 2026-11-28 suite: 4,626 tests across 320 files)
 ```
 
 **See also**: `PRD.md` — full domain reference (data model, invariants, calculations, backlog, services).
