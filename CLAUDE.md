@@ -12,7 +12,7 @@
 
 ## Garmin fixture verification
 
-P06a summaries and P06b detailed readers use invented data. Run application tests, including baseline and post-build suites, with synthetic Firebase configuration and OS-level outbound-network isolation inherited by test workers. Existing integration tests can initialize a Firestore listener. The P06b normalized reader has only an injected fixture loader. Keep the direct-Garmin summary guard until a separately authorized package establishes safe publication and compatibility. [Reader contract](docs/garmin/GARMIN_DATA_CONTRACTS.md#p06b-fixture-reader)
+P06a summaries and P06b detailed readers use invented data. Run application tests, including baseline and post-build suites, with synthetic Firebase configuration and OS-level outbound-network isolation inherited by test workers. Existing integration tests can initialize a Firestore listener. The P06b normalized reader has only an injected fixture loader and no ordinary production caller. December 1, 2026 delivery authorization covers protected-main delivery and associated deployments of the disabled foundations; live Garmin integration and production data operations remain unauthorized. Keep the direct-Garmin summary guard until a separately authorized package establishes safe publication and compatibility. [Reader contract](docs/garmin/GARMIN_DATA_CONTRACTS.md#p06b-fixture-reader)
 
 ## Firestore Security Rules — Console Is Authoritative
 
