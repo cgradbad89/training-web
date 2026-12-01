@@ -20,9 +20,10 @@
  * not what this field reports.
  */
 
+import { withProviderWorkoutSummary } from "@/utils/providerWorkoutSummary";
 import type { Plan } from "@/types/plan";
 import type { WorkoutOverride, OverridableWorkout } from "@/types/workoutOverride";
-import type { HealthWorkout } from "@/types/healthWorkout";
+import type { HealthWorkout, WorkoutSourceFields } from "@/types/healthWorkout";
 import type { HubRace, TrainingData } from "@/lib/hub-contract";
 import type { Race } from "@/types/race";
 import { RACE_DISTANCE_LABELS } from "@/types/race";
@@ -37,16 +38,16 @@ import { resolveActivityTitle } from "@/utils/resolveActivityTitle";
 import { manualWorkoutFields, workoutModelSummary } from "@/utils/workoutModelSummary";
 
 /** The slice of a workout this module reads (a HealthWorkout satisfies it). */
-export type HubWorkout = OverridableWorkout &
+export type HubWorkout = OverridableWorkout & WorkoutSourceFields &
   Pick<HealthWorkout, "isRunLike" | "startDate"> & { customTitle?: string };
 
 /** Raw `healthWorkouts` document → HubWorkout (no Firebase client import). */
-export function toHubWorkout(id: string, data: Record<string, unknown>): HubWorkout {
+export const toHubWorkout = withProviderWorkoutSummary<HubWorkout>((id, data) => {
   return {
     ...workoutModelSummary(id, data),
     customTitle: manualWorkoutFields(data).customTitle,
   };
-}
+});
 
 export interface TrainingWeekInput {
   plans: Plan[];

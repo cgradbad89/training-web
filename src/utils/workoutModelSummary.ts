@@ -1,6 +1,8 @@
 import { toDate } from "./dates";
 import type { WeatherSnapshot } from "@/types/weather";
 
+import { withProviderWorkoutSummary, workoutSourceFields } from "./providerWorkoutSummary";
+
 function parseWeather(value: unknown): WeatherSnapshot | undefined {
   if (!value || typeof value !== "object") return undefined;
   const r = value as Record<string, unknown>;
@@ -43,9 +45,10 @@ function parseWeather(value: unknown): WeatherSnapshot | undefined {
 }
 
 /** Shared normalization for the current-estimate parent fields, without a database client. */
-export function workoutModelSummary(id: string, data: Record<string, unknown>) {
+export const workoutModelSummary = withProviderWorkoutSummary((id, data) => {
   const displayType = (data.displayType as string) ?? "Workout";
   return {
+    ...workoutSourceFields(data),
     workoutId: (data.workoutId as string) ?? id,
     name: displayType,
     activityType: (data.activityType as string) ?? "",
@@ -67,7 +70,7 @@ export function workoutModelSummary(id: string, data: Record<string, unknown>) {
     weather: parseWeather(data.weather),
     routeClusterId: typeof data.routeClusterId === "string" && data.routeClusterId.length > 0 ? data.routeClusterId : undefined,
   };
-}
+});
 
 /**
  * Manual-entry display fields of a healthWorkouts document (pure). Shared by
@@ -75,7 +78,7 @@ export function workoutModelSummary(id: string, data: Record<string, unknown>) {
  * manual activity's owner-entered title resolves identically in both.
  */
 export function manualWorkoutFields(data: Record<string, unknown>) {
-  const isManual = data.entrySource === "manual";
+  const isManual = data.entrySource === "manual" && data.sourceProvider !== "garmin";
   return {
     entrySource: isManual ? ("manual" as const) : undefined,
     customTitle:
