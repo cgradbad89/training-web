@@ -788,7 +788,7 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 ## Section 8 — External Services & Keys
 
-**Garmin initiative:** Discovery and live validation are pending. The historical local audit at `audits/garmin/GARMIN_DISCOVERY_AUDIT_2026-11-30.md`, if available, records evidence and proposals; its proposed storage, schema and product decisions are not approved implementation contracts.
+**Garmin initiative.** Discovery and bounded initial API and FIT validation are complete for one outdoor run and a partial daily-health window. The owner accepted the core A1 original/display evidence with its transcription-only limitation, approved the Phase 3A product decision record and approved the Phase 3B-1 technical design with applicable validation and activation gates retained. The proposed P06a fixture-only implementation awaits separate authorization. The Garmin integration has no implementation or deployment. [Garmin architecture](docs/garmin/GARMIN_ARCHITECTURE.md) · [Owner decisions](docs/garmin/GARMIN_DECISION_LOG.md) · [Validation gates](docs/garmin/GARMIN_VALIDATION_PLAN.md#validation-gate-register) · [P06a entry criteria](docs/garmin/GARMIN_IMPLEMENTATION_PLAN.md#p06a-entry-criteria)
 
 **Prospective validation:** server-only `PREDICTION_VALIDATION_ENABLED=true` and `PREDICTION_VALIDATION_START_DATE=YYYY-MM-DD` enable the extension on `/api/half-marathon-capture`; existing `HM_CAPTURE_*` and `CRON_SECRET` are reused. Default off. No secret values or Firebase rule changes. See [activation, read-only modes, rollback, cost measurements](docs/automated-prediction-validation.md).
 
