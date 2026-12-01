@@ -16,7 +16,58 @@ import { type SimplifiedPathPoint } from "@/utils/simplifyPolyline";
 /** Display label written to `sourceName` on manually entered activities. */
 export const MANUAL_ACTIVITY_SOURCE_NAME = "Manual Entry";
 
-export interface HealthWorkout {
+/** Optional parent metadata. An absent historical provider tag stays absent. */
+export interface WorkoutSourceFields {
+  sourceProvider?: string;
+  activeGeneration?: string;
+  publicationRevision?: number;
+  publicationStatus?: "published" | "withdrawn";
+}
+
+export type WorkoutMeasurementChannel = "distanceMeters" | "avgHeartRate" | "cadenceSPM" | "elevationGainM";
+
+/** Normalized same-session evidence supplied in memory, never fetched by a summary reader. */
+export interface WorkoutSummaryEvidence {
+  workoutId: string;
+  activeGeneration?: string;
+  publicationRevision?: number;
+  environment: "indoor" | "outdoor" | "unknown";
+  sessionCount: number;
+  providerManual?: boolean;
+  unsupportedChannels?: readonly WorkoutMeasurementChannel[];
+  timerSeconds?: number;
+  elapsedSeconds?: number;
+}
+
+export type MeasurementAvailability = "measured" | "unavailable" | "unsupported";
+
+/** Nullable fixture view, deliberately separate from the numeric/date requirements of legacy consumers. */
+export interface ProviderWorkoutSummary extends WorkoutSourceFields {
+  workoutId: string;
+  sourceProvider: string;
+  sourceName: string;
+  activityType: string;
+  displayType: string;
+  name: string;
+  isRunLike: boolean;
+  importedAt: Date | null;
+  sourceUpdatedAt: Date | null;
+  startDate: Date | null;
+  endDate: Date | null;
+  durationSeconds: number | null;
+  elapsedSeconds: number | null;
+  distanceMeters: number | null;
+  distanceMiles: number | null;
+  avgPaceSecPerMile: number | null;
+  avgSpeedMPS: number | null;
+  avgHeartRate: number | null;
+  cadenceSPM: number | null;
+  elevationGainM: number | null;
+  calories: number | null;
+  availability: Record<WorkoutMeasurementChannel | "durationSeconds" | "elapsedSeconds" | "calories", MeasurementAvailability>;
+}
+
+export interface HealthWorkout extends WorkoutSourceFields {
   workoutId: string;
   /** Provenance marker: "manual" = entered by the owner in the web app. Absent
    *  on every Apple Health record, which is the only other source. This, never

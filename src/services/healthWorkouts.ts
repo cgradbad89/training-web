@@ -30,6 +30,7 @@
  *   efficiencyScore?  number
  */
 
+import { withProviderWorkoutSummary } from "@/utils/providerWorkoutSummary";
 import {
   collection,
   doc,
@@ -128,10 +129,7 @@ function positiveSafeInt(v: unknown): number | undefined {
   return typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined;
 }
 
-export function docToHealthWorkout(
-  id: string,
-  data: Record<string, unknown>
-): HealthWorkout {
+export const docToHealthWorkout = withProviderWorkoutSummary<HealthWorkout>((id, data) => {
   return {
     ...workoutModelSummary(id, data),
     ...manualWorkoutFields(data),
@@ -195,7 +193,7 @@ export function docToHealthWorkout(
     zoneBreakdown: parseZoneBreakdown(data.zoneBreakdown),
     simplifiedPath: parseSimplifiedPath(data.simplifiedPath),
   };
-}
+});
 
 export async function fetchHealthWorkouts(
   uid: string,
