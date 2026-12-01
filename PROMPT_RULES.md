@@ -2,6 +2,10 @@
 
 These portable standards guide prompts for coding agents. Apply current user instructions and the target repository's applicable `AGENTS.md`, `CLAUDE.md`, `PRD.md`, and approved architecture and decision records. Repository-specific policies and approved product requirements remain authoritative within their scope. Do not import one application's domain rules, tools, workflows, or design gates into another.
 
+## Execution recommendations
+
+Include a short execution brief in every coding-agent prompt. Recommend an execution environment, an available model and a reasoning-effort setting suited to the task's complexity, uncertainty and risk. Specify whether to start a new session or continue an existing one and identify any context the agent needs. State the work classification, permitted operations, environment boundaries and applicable execution limitations, including whether production access is allowed and whether that access permits reads or writes. Distinguish a recommended setup from granted authority.
+
 ## References and evidence
 
 Before drafting, inspect the applicable instructions, product and architecture documents, current repository state, and relevant source, configuration, and tests. Confirm referenced paths and commands; state when a requested reference is unavailable. Distinguish an approved requirement from current implementation and report conflicts instead of silently changing the requirement. Do not invent approvals, signatures, baseline counts, or operational facts.
