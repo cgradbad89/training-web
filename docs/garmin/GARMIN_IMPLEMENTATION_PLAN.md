@@ -86,6 +86,8 @@ P07 requires its own MEA authorization and installed-device coexistence evidence
 - **Security, risk and rollback.** Validate authorized HealthKit reads, owner scope and redacted diagnostics, with private cursor/recovery state. Bad bootstrap or mixed native builds can skip Apple data. Pause Garmin publication, restore a compatible prior MEA policy and safe Apple checkpoint, then run only approved bounded recovery and verify no gap or duplicate.
 - **Documentation and owner decisions.** Record category matrix, rollout/older-client rules, installed build evidence, cursor migration and recovery runbook. Owner approves category granularity, mirror adjudication, native rollout and recovery authorization.
 
+- **December 2026 mirror incident acceptance.** P07a must exercise one original Garmin mirror followed by equivalent HealthKit samples with new UUIDs. Verify checkpoint progression and later independent Apple arrivals separately from the identity outcome. Legacy UUID replay can admit each new UUID even with a healthy checkpoint. P07b must exercise `com.garmin.connect.mobile` source/category policy in foreground, observer, background, historical, retry, recent-missing and detail-repair paths. Preserve independently recorded Apple workouts, including near-overlaps.
+
 ## P08 — Garmin API acquisition and isolated FIT staging
 
 - **Objective and dependencies.** Exercise safe server-only acquisition and bounded normalization before any app publication. Depends on P05 and P06 interfaces. G01/G02/G03/G07/G08/G11–G15/G17 apply to the relevant real/hosted slice. Synthetic/mock development may precede live gate closure.
@@ -103,6 +105,8 @@ P07 requires its own MEA authorization and installed-device coexistence evidence
 - **Tests and acceptance.** Fixture races, repeat deliveries, expired worker, failed upload, stale fencing, missing/corrupt detail, rollback, same-count corrections and 404, plus true/false duplicates and unaffected associations. Before shared production writes, validate P07/G09/G10. Publication must produce a complete verified generation or keep the prior state usable.
 - **Security, risk and rollback.** Deny wrong-owner, direct private-state, stale-generation and staged access. Verify Coach egress protection before visibility. Risks include access leaks, double counting and partially visible detail. Halt claims/publication, roll back pointers and reconciliation state with revision checks, and keep existing IDs and attachments.
 - **Documentation and owner decisions.** Record write ownership, transaction/fence semantics, review state, restoration runbook and eligible publication scope. Owner authorizes release, mapping/review policy and any future tombstone/lifecycle action.
+
+- **December 2026 mirror incident acceptance.** Rehearse four and eight legacy HealthKit UUIDs mapping to one verified, account-scoped direct Garmin identity per physical run. Compare all field and association snapshots before link, after acceptance and after undo. Preserve original UUIDs, manual fields, explicit-null and automatic shoe decisions, plan/race links and earlier visibility state.
 
 ## P10 — Existing analytical compatibility
 

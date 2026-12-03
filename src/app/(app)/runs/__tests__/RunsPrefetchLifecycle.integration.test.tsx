@@ -2,6 +2,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HealthWorkout } from "@/types/healthWorkout";
+import type { WorkoutOverride } from "@/types/workoutOverride";
 import type { RoutePoint } from "@/services/routes";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -11,17 +12,19 @@ const h = vi.hoisted(() => ({
   isSessionCurrent: (epoch: number): boolean => epoch === h.currentEpoch,
   workouts: [] as HealthWorkout[], routes: vi.fn(),
   prefetch: vi.fn(), push: vi.fn(), enrich: vi.fn(),
-  overrides: {}, plans: [], patch: vi.fn(), refresh: vi.fn(),
+  overrides: {} as Record<string, WorkoutOverride>, plans: [], patch: vi.fn(), refresh: vi.fn(),
+  exclude: vi.fn(), refreshOverrides: vi.fn(),
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({
   user: { uid: "synthetic-owner" }, sessionEpoch: h.epoch, isSessionCurrent: h.isSessionCurrent,
 }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }), usePathname: () => h.pathname }));
+vi.mock("@/services/workoutOverrides", () => ({ excludeWorkout: h.exclude }));
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({
   workouts: h.workouts, overrides: h.overrides, plans: h.plans, maxHr: 185, restingHr: 60,
-  workoutsLoading: false, settingsResolution: "success", userSettings: null,
-  patchTrainingLoad: h.patch, patchOverrides: h.patch, refreshWorkouts: h.refresh,
+  workoutsLoading: false, settingsResolution: "success", overridesResolution: "success", userSettings: null,
+  patchTrainingLoad: h.patch, patchOverrides: h.patch, refreshWorkouts: h.refresh, refreshOverrides: h.refreshOverrides,
 }) }));
 // Isolate the removed initiator: enrichment is independently allowed to read GPS.
 vi.mock("@/hooks/useEnrichTrainingLoads", () => ({ useEnrichTrainingLoads: h.enrich }));
@@ -59,6 +62,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.epoch = h.currentEpoch = 1;
   h.pathname = "/runs";
+  h.overrides = {};
   setRouteCacheSession("synthetic-owner"); clearRouteCache();
   h.routes.mockReset().mockResolvedValue([]);
   h.workouts = Array.from({ length: 9 }, (_, i) => ({
@@ -103,6 +107,7 @@ describe("Runs page without automatic full-route prefetch", () => {
       container.querySelector<HTMLButtonElement>('[title="Refresh runs"]')!.click();
     });
     expect(h.refresh).toHaveBeenCalledOnce();
+    expect(h.refreshOverrides).toHaveBeenCalledOnce();
     await waitPastPrefetch();
     expectNoPrefetch();
   });
@@ -140,5 +145,33 @@ describe("Runs page without automatic full-route prefetch", () => {
     expect(h.routes).toHaveBeenCalledOnce();
     expect(h.routes).toHaveBeenCalledWith("synthetic-owner", "synthetic-0", expect.any(Object));
     expect(h.prefetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("Garmin mirror review on Runs", () => {
+  it("links each matching copy to Run Detail and leaves exclusion to the owner", async () => {
+    const run = {
+      ...h.workouts[0],
+      endDate: new Date(2026, 9, 14, 8, 40),
+      syncedAt: new Date(2026, 9, 14, 9),
+      sourceBundle: "com.garmin.connect.mobile",
+      distanceMeters: 6400,
+      calories: 320,
+    };
+    h.workouts = [run, { ...run, workoutId: "replacement" }];
+    await mount();
+
+    const heading = Array.from(container.querySelectorAll("h2")).find(h => h.textContent?.includes("Possible Garmin duplicates"));
+    expect(heading?.parentElement?.textContent).toContain("2 matching runs");
+    expect(Array.from(heading?.parentElement?.querySelectorAll("a") ?? [], link => link.getAttribute("href")))
+      .toEqual(["/runs/synthetic-0", "/runs/replacement"]);
+    expect(container.querySelector("main")?.textContent).toContain("2 runs · 8.0 miles");
+    expect(h.exclude).not.toHaveBeenCalled();
+
+    h.overrides = { replacement: { isExcluded: true } as WorkoutOverride };
+    await mount();
+    expect(container.textContent).not.toContain("Possible Garmin duplicates");
+    expect(container.querySelector("main")?.textContent).toContain("1 run · 4.0 miles");
+    expect(h.exclude).not.toHaveBeenCalled();
   });
 });
