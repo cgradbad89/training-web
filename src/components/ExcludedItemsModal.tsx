@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { X, RotateCcw, Calendar, Clock, Heart } from "lucide-react";
 import { type HealthWorkout } from "@/types/healthWorkout";
+import { type WorkoutOverride } from "@/types/workoutOverride";
 import { restoreWorkout } from "@/services/workoutOverrides";
 import { formatDuration } from "@/utils/pace";
 
@@ -20,7 +21,7 @@ interface ExcludedItemsModalProps {
   onClose: () => void;
   excludedItems: HealthWorkout[];
   userId: string;
-  onRestored: (workoutId: string) => void;
+  onRestored: (workoutId: string, override: WorkoutOverride | null) => void;
 }
 
 export function ExcludedItemsModal({
@@ -37,8 +38,8 @@ export function ExcludedItemsModal({
   async function handleRestore(workoutId: string) {
     setRestoringId(workoutId);
     try {
-      await restoreWorkout(userId, workoutId);
-      onRestored(workoutId);
+      const persisted = await restoreWorkout(userId, workoutId);
+      onRestored(workoutId, persisted);
     } catch (err) {
       console.error("Failed to restore workout:", err);
     } finally {

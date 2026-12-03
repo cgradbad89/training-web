@@ -75,3 +75,42 @@ export function detectDuplicatePairs(
 
   return pairs;
 }
+
+const GARMIN_CONNECT_BUNDLE = "com.garmin.connect.mobile";
+
+/** Groups legacy Connect mirrors for review. Call with visible, unmodified summaries. */
+export function detectGarminMirrorGroups(activities: HealthWorkout[]): HealthWorkout[][] {
+  const groups = new Map<string, Map<string, HealthWorkout>>();
+
+  for (const workout of activities) {
+    if (
+      workout.sourceBundle !== GARMIN_CONNECT_BUNDLE ||
+      workout.sourceProvider !== undefined ||
+      workout.entrySource === "manual" ||
+      !workout.isRunLike ||
+      workout.activityType !== "running"
+    ) continue;
+
+    const start = workout.startDate.getTime();
+    const end = workout.endDate.getTime();
+    const measurements = [workout.durationSeconds, workout.distanceMeters, workout.avgHeartRate, workout.calories];
+    if (!Number.isFinite(start) || start <= 0 || !Number.isFinite(end) || end <= start ||
+        measurements.some(value => value === null || !Number.isFinite(value) || value <= 0)) {
+      continue;
+    }
+
+    // The source, exact time window, recorded duration/distance and energy
+    // agree. A mirror can arrive with revised average HR and still need review.
+    // Only original measurements establish the match.
+    const key = JSON.stringify([
+      start, end, workout.displayType, workout.durationSeconds, workout.distanceMeters, workout.calories,
+    ]);
+    const candidates = groups.get(key) ?? new Map<string, HealthWorkout>();
+    candidates.set(workout.workoutId, workout);
+    groups.set(key, candidates);
+  }
+
+  return [...groups.values()]
+    .filter(candidates => candidates.size > 1)
+    .map(candidates => [...candidates.values()]);
+}

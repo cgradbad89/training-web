@@ -7,6 +7,7 @@ import React, {
   useRef,
   useCallback,
 } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, AlertTriangle, EyeOff, Download, RefreshCw } from "lucide-react";
 
@@ -57,6 +58,7 @@ import { applyOverride } from "@/types/workoutOverride";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import {
   detectDuplicatePairs,
+  detectGarminMirrorGroups,
   type DuplicatePair,
 } from "@/utils/duplicateDetection";
 
@@ -759,12 +761,15 @@ export default function RunsPage() {
     plans,
     userSettings,
     settingsResolution,
+    overridesResolution,
+    workoutsResolution,
     maxHr,
     restingHr,
     workoutsLoading,
     patchOverrides,
     patchTrainingLoad,
     refreshWorkouts,
+    refreshOverrides,
   } = useAppData();
 
   const rawRuns = useMemo(() => workouts.filter((w) => w.isRunLike), [workouts]);
@@ -808,11 +813,11 @@ export default function RunsPage() {
   const handleManualRefresh = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      await refreshWorkouts();
+      await Promise.all([refreshWorkouts(), refreshOverrides()]);
     } finally {
       setIsRefreshing(false);
     }
-  }, [refreshWorkouts]);
+  }, [refreshWorkouts, refreshOverrides]);
 
   const { shoes, assignments: manualAssignments, loading: shoesLoading } = useShoeData();
   const [showExcluded, setShowExcluded] = useState(false);
@@ -966,6 +971,16 @@ export default function RunsPage() {
     return totalLoad / weeksSpanned;
   }, [displayedRuns, selectedYear, selectedMonth, maxHr, restingHr]);
 
+  const garminMirrorGroups = useMemo(() => {
+    if (isRefreshing || workoutsResolution !== "success" || overridesResolution !== "success") return [];
+    const candidates = rawRuns.filter(run =>
+      !overrides[run.workoutId]?.isExcluded &&
+      run.startDate.getFullYear() === selectedYear &&
+      (selectedMonth === null || run.startDate.getMonth() === selectedMonth)
+    );
+    return detectGarminMirrorGroups(candidates);
+  }, [isRefreshing, workoutsResolution, overridesResolution, rawRuns, overrides, selectedYear, selectedMonth]);
+
   // Detect duplicate pairs and derive badge IDs
   const duplicatePairs = useMemo(
     () => detectDuplicatePairs(visibleRuns),
@@ -974,9 +989,12 @@ export default function RunsPage() {
   const duplicateIds = useMemo(
     () =>
       new Set(
-        duplicatePairs.flatMap((p) => [p.otfWorkoutId, p.manualWorkoutId])
+        [
+          ...duplicatePairs.flatMap((p) => [p.otfWorkoutId, p.manualWorkoutId]),
+          ...garminMirrorGroups.flatMap(group => group.map(run => run.workoutId)),
+        ]
       ),
-    [duplicatePairs]
+    [duplicatePairs, garminMirrorGroups]
   );
 
   // Suggestion banner state — persisted to localStorage
@@ -1074,6 +1092,7 @@ export default function RunsPage() {
               className="p-2 rounded-xl hover:bg-surface text-textSecondary
                          transition-colors disabled:opacity-50"
               title="Refresh runs"
+              aria-label="Refresh runs"
             >
               <RefreshCw
                 className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`}
@@ -1210,6 +1229,47 @@ export default function RunsPage() {
           </span>
         </div>
 
+        {garminMirrorGroups.length > 0 && (
+          <div className="flex flex-col gap-3 mb-4">
+            {garminMirrorGroups.map(group => (
+              <section
+                key={group[0].workoutId}
+                className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-200"
+              >
+                <h2 className="text-sm font-semibold">
+                  Possible Garmin duplicates on {group[0].startDate.toLocaleString("en-US", {
+                    month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+                  })}
+                </h2>
+                <p className="mt-1 text-xs">
+                  {group.length} matching runs. Open each run to review its details and use Exclude on any surplus copies.
+                </p>
+                {group.some(run => run.avgHeartRate !== group[0].avgHeartRate) && (
+                  <p className="mt-1 text-xs">Recorded average heart rate differs across these runs.</p>
+                )}
+                <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                  {group.map((run, index) => (
+                    <li key={run.workoutId}>
+                      <Link
+                        href={`/runs/${encodeURIComponent(run.workoutId)}`}
+                        prefetch={false}
+                        className="inline-flex min-h-8 min-w-6 flex-wrap items-center gap-x-1 rounded px-1 focus-visible:outline-2 focus-visible:outline-current focus-visible:outline-offset-2"
+                      >
+                        <span className="font-semibold underline underline-offset-2">Review run {index + 1}</span>
+                        {run.syncedAt.getTime() > 0 && (
+                          <span>· Synced {run.syncedAt.toLocaleString("en-US", {
+                            month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit",
+                          })}</span>
+                        )}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        )}
+
         {/* Duplicate suggestion banners */}
         {suggestionPairs.length > 0 && (
           <div className="flex flex-col gap-3 mb-4">
@@ -1341,8 +1401,9 @@ export default function RunsPage() {
           onClose={() => setShowExcluded(false)}
           excludedItems={excludedRuns}
           userId={uid}
-          onRestored={(workoutId) => {
+          onRestored={(workoutId, persisted) => {
             patchOverrides((prev) => {
+              if (persisted) return { ...prev, [workoutId]: persisted };
               const updated = { ...prev };
               delete updated[workoutId];
               return updated;
