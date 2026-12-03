@@ -99,9 +99,12 @@ export function detectGarminMirrorGroups(activities: HealthWorkout[]): HealthWor
       continue;
     }
 
-    // The recorded duration/distance and corroborating HR/energy must agree.
-    // Use the original summary so owner overrides never create or hide a match.
-    const key = JSON.stringify([start, end, workout.displayType, ...measurements]);
+    // The source, exact time window, recorded duration/distance and energy
+    // agree. A mirror can arrive with revised average HR and still need review.
+    // Only original measurements establish the match.
+    const key = JSON.stringify([
+      start, end, workout.displayType, workout.durationSeconds, workout.distanceMeters, workout.calories,
+    ]);
     const candidates = groups.get(key) ?? new Map<string, HealthWorkout>();
     candidates.set(workout.workoutId, workout);
     groups.set(key, candidates);

@@ -13,17 +13,18 @@ const h = vi.hoisted(() => ({
   workouts: [] as HealthWorkout[], routes: vi.fn(),
   prefetch: vi.fn(), push: vi.fn(), enrich: vi.fn(),
   overrides: {} as Record<string, WorkoutOverride>, plans: [], patch: vi.fn(), refresh: vi.fn(),
-  exclude: vi.fn(), refreshOverrides: vi.fn(),
+  exclude: vi.fn(), restore: vi.fn(), refreshOverrides: vi.fn(),
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({
   user: { uid: "synthetic-owner" }, sessionEpoch: h.epoch, isSessionCurrent: h.isSessionCurrent,
 }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }), usePathname: () => h.pathname }));
-vi.mock("@/services/workoutOverrides", () => ({ excludeWorkout: h.exclude }));
+vi.mock("@/services/workoutOverrides", () => ({ excludeWorkout: h.exclude, restoreWorkout: h.restore }));
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({
   workouts: h.workouts, overrides: h.overrides, plans: h.plans, maxHr: 185, restingHr: 60,
-  workoutsLoading: false, settingsResolution: "success", overridesResolution: "success", userSettings: null,
+  workoutsLoading: false, workoutsResolution: "success", settingsResolution: "success",
+  overridesResolution: "success", userSettings: null,
   patchTrainingLoad: h.patch, patchOverrides: h.patch, refreshWorkouts: h.refresh, refreshOverrides: h.refreshOverrides,
 }) }));
 // Isolate the removed initiator: enrichment is independently allowed to read GPS.
@@ -63,6 +64,7 @@ beforeEach(() => {
   h.epoch = h.currentEpoch = 1;
   h.pathname = "/runs";
   h.overrides = {};
+  localStorage.removeItem("dismissedDuplicatePairs");
   setRouteCacheSession("synthetic-owner"); clearRouteCache();
   h.routes.mockReset().mockResolvedValue([]);
   h.workouts = Array.from({ length: 9 }, (_, i) => ({
@@ -149,8 +151,8 @@ describe("Runs page without automatic full-route prefetch", () => {
 });
 
 describe("Garmin mirror review on Runs", () => {
-  it("links each matching copy to Run Detail and leaves exclusion to the owner", async () => {
-    const run = {
+  function mirrorPair(): HealthWorkout[] {
+    const run: HealthWorkout = {
       ...h.workouts[0],
       endDate: new Date(2026, 9, 14, 8, 40),
       syncedAt: new Date(2026, 9, 14, 9),
@@ -158,13 +160,25 @@ describe("Garmin mirror review on Runs", () => {
       distanceMeters: 6400,
       calories: 320,
     };
-    h.workouts = [run, { ...run, workoutId: "replacement" }];
+    return [run, { ...run, workoutId: "replacement" }];
+  }
+
+  function reviewLinks() {
+    const heading = Array.from(container.querySelectorAll("h2")).find(h => h.textContent?.includes("Possible Garmin duplicates"));
+    return Array.from(heading?.parentElement?.querySelectorAll("a") ?? []);
+  }
+
+  it("links each matching copy to Run Detail and leaves exclusion to the owner", async () => {
+    h.workouts = mirrorPair();
     await mount();
 
     const heading = Array.from(container.querySelectorAll("h2")).find(h => h.textContent?.includes("Possible Garmin duplicates"));
     expect(heading?.parentElement?.textContent).toContain("2 matching runs");
-    expect(Array.from(heading?.parentElement?.querySelectorAll("a") ?? [], link => link.getAttribute("href")))
+    expect(reviewLinks().map(link => link.getAttribute("href")))
       .toEqual(["/runs/synthetic-0", "/runs/replacement"]);
+    expect(reviewLinks().map(link => link.textContent)).toEqual([
+      expect.stringContaining("Review run 1"), expect.stringContaining("Review run 2"),
+    ]);
     expect(container.querySelector("main")?.textContent).toContain("2 runs · 8.0 miles");
     expect(h.exclude).not.toHaveBeenCalled();
 
@@ -172,6 +186,51 @@ describe("Garmin mirror review on Runs", () => {
     await mount();
     expect(container.textContent).not.toContain("Possible Garmin duplicates");
     expect(container.querySelector("main")?.textContent).toContain("1 run · 4.0 miles");
+    expect(h.exclude).not.toHaveBeenCalled();
+  });
+
+  it("waits for both refreshes, then shows a new copy despite a legacy dismissal", async () => {
+    h.workouts = mirrorPair();
+    h.overrides = { replacement: { isExcluded: true } as WorkoutOverride };
+    localStorage.setItem("dismissedDuplicatePairs", JSON.stringify(["synthetic-0", "new-copy"]));
+    await mount();
+    expect(reviewLinks()).toHaveLength(0);
+    let resolveOverrides!: () => void;
+    h.refreshOverrides.mockImplementationOnce(() => new Promise<void>(resolve => { resolveOverrides = resolve; }));
+    h.refresh.mockImplementationOnce(async () => {
+      h.workouts = [...h.workouts, { ...h.workouts[0], workoutId: "new-copy", avgHeartRate: 142 }];
+    });
+    const refresh = container.querySelector<HTMLButtonElement>('button[aria-label="Refresh runs"]')!;
+    await act(async () => refresh.click());
+    await mount();
+    expect(refresh.disabled).toBe(true);
+    expect(reviewLinks()).toHaveLength(0);
+
+    await act(async () => resolveOverrides());
+    expect(refresh.disabled).toBe(false);
+    expect(reviewLinks().map(link => link.getAttribute("href"))).toEqual(["/runs/synthetic-0", "/runs/new-copy"]);
+    expect(container.textContent).toContain("Recorded average heart rate differs");
+    expect(container.querySelector("main")?.textContent).toContain("2 runs · 8.0 miles");
+    expect(h.exclude).not.toHaveBeenCalled();
+  });
+
+  it("restores a copy into review using its original match and its edited display mileage", async () => {
+    h.workouts = mirrorPair();
+    const restored = { workoutId: "replacement", isExcluded: false, distanceMilesOverride: 5 } as WorkoutOverride;
+    h.overrides = { replacement: { ...restored, isExcluded: true } };
+    h.restore.mockResolvedValueOnce(restored);
+    h.patch.mockImplementationOnce((update: (prev: typeof h.overrides) => typeof h.overrides) => {
+      h.overrides = update(h.overrides);
+    });
+    await mount();
+    expect(reviewLinks()).toHaveLength(0);
+
+    await click("1 Excluded");
+    await click("Restore");
+    await mount();
+    expect(h.restore).toHaveBeenCalledWith("synthetic-owner", "replacement");
+    expect(reviewLinks()).toHaveLength(2);
+    expect(container.querySelector("main")?.textContent).toContain("2 runs · 9.0 miles");
     expect(h.exclude).not.toHaveBeenCalled();
   });
 });

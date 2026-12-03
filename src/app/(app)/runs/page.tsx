@@ -762,6 +762,7 @@ export default function RunsPage() {
     userSettings,
     settingsResolution,
     overridesResolution,
+    workoutsResolution,
     maxHr,
     restingHr,
     workoutsLoading,
@@ -971,14 +972,14 @@ export default function RunsPage() {
   }, [displayedRuns, selectedYear, selectedMonth, maxHr, restingHr]);
 
   const garminMirrorGroups = useMemo(() => {
-    if (overridesResolution !== "success") return [];
+    if (isRefreshing || workoutsResolution !== "success" || overridesResolution !== "success") return [];
     const candidates = rawRuns.filter(run =>
       !overrides[run.workoutId]?.isExcluded &&
       run.startDate.getFullYear() === selectedYear &&
       (selectedMonth === null || run.startDate.getMonth() === selectedMonth)
     );
     return detectGarminMirrorGroups(candidates);
-  }, [rawRuns, overrides, overridesResolution, selectedYear, selectedMonth]);
+  }, [isRefreshing, workoutsResolution, overridesResolution, rawRuns, overrides, selectedYear, selectedMonth]);
 
   // Detect duplicate pairs and derive badge IDs
   const duplicatePairs = useMemo(
@@ -1091,6 +1092,7 @@ export default function RunsPage() {
               className="p-2 rounded-xl hover:bg-surface text-textSecondary
                          transition-colors disabled:opacity-50"
               title="Refresh runs"
+              aria-label="Refresh runs"
             >
               <RefreshCw
                 className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`}
@@ -1235,16 +1237,30 @@ export default function RunsPage() {
                 className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-200"
               >
                 <h2 className="text-sm font-semibold">
-                  Possible Garmin duplicates on {group[0].startDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                  Possible Garmin duplicates on {group[0].startDate.toLocaleString("en-US", {
+                    month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+                  })}
                 </h2>
                 <p className="mt-1 text-xs">
-                  {group.length} matching runs. Open each run to review its details and use Exclude on surplus copies.
+                  {group.length} matching runs. Open each run to review its details and use Exclude on any surplus copies.
                 </p>
-                <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-xs">
-                  {group.map(run => (
+                {group.some(run => run.avgHeartRate !== group[0].avgHeartRate) && (
+                  <p className="mt-1 text-xs">Recorded average heart rate differs across these runs.</p>
+                )}
+                <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                  {group.map((run, index) => (
                     <li key={run.workoutId}>
-                      <Link href={`/runs/${encodeURIComponent(run.workoutId)}`} prefetch={false} className="underline underline-offset-2">
-                        {run.syncedAt.getTime() > 0 ? `Synced ${run.syncedAt.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" })}` : "Open run details"}
+                      <Link
+                        href={`/runs/${encodeURIComponent(run.workoutId)}`}
+                        prefetch={false}
+                        className="inline-flex min-h-8 min-w-6 flex-wrap items-center gap-x-1 rounded px-1 focus-visible:outline-2 focus-visible:outline-current focus-visible:outline-offset-2"
+                      >
+                        <span className="font-semibold underline underline-offset-2">Review run {index + 1}</span>
+                        {run.syncedAt.getTime() > 0 && (
+                          <span>· Synced {run.syncedAt.toLocaleString("en-US", {
+                            month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit",
+                          })}</span>
+                        )}
                       </Link>
                     </li>
                   ))}
@@ -1385,8 +1401,9 @@ export default function RunsPage() {
           onClose={() => setShowExcluded(false)}
           excludedItems={excludedRuns}
           userId={uid}
-          onRestored={(workoutId) => {
+          onRestored={(workoutId, persisted) => {
             patchOverrides((prev) => {
+              if (persisted) return { ...prev, [workoutId]: persisted };
               const updated = { ...prev };
               delete updated[workoutId];
               return updated;

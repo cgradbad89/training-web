@@ -57,10 +57,18 @@ describe("Garmin mirror review", () => {
     expect(detectGarminMirrorGroups([original, mirror("first"), replacement])).toEqual([[original, replacement]]);
   });
 
+  it("offers a heart-rate revision for review without removing any version from totals", () => {
+    const original = mirror("first");
+    const replay = mirror("replay");
+    const revision = mirror("revised-hr", { avgHeartRate: 148 });
+    const workouts = [original, replay, revision];
+    expect(detectGarminMirrorGroups(workouts)).toEqual([workouts]);
+    expect(selectEffectiveWorkouts(workouts, {})).toEqual(workouts);
+  });
+
   it.each([
     ["a distance correction", { distanceMeters: 6600 }],
     ["a duration correction", { durationSeconds: 2300 }],
-    ["an HR correction", { avgHeartRate: 148 }],
     ["an energy correction", { calories: 372 }],
     ["a different activity", { activityType: "cycling" }],
     ["the same measurements later", { startDate: new Date("2025-06-01T11:00:00Z"), endDate: new Date("2025-06-01T11:40:00Z") }],
@@ -70,7 +78,7 @@ describe("Garmin mirror review", () => {
     ["an unknown direct provider", { sourceProvider: "another-provider" }],
     ["a manual entry", { entrySource: "manual" }],
     ["missing recorded meters", { distanceMeters: null }],
-    ["missing corroborating HR", { avgHeartRate: null }],
+    ["missing recorded HR", { avgHeartRate: null }],
     ["an invalid time window", { endDate: new Date("2025-06-01T09:59:00Z") }],
   ])("holds %s outside the review group", (_, data) => {
     expect(detectGarminMirrorGroups([mirror("first"), mirror("other", data)])).toEqual([]);
