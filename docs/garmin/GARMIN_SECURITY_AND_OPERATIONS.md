@@ -60,6 +60,23 @@ Most recent issue          <actionable class> · <support reference>
 
 Pause blocks admission and fences undispatched writes while preserving history and job receipts. Resume is bounded. A separate owner-confirmed disconnect would unbind credential access, invalidate transient tokens/fence work and mark the status disconnected. It must explain historical display, separate deletion choices and applicable retention. Recommend shipping pause first; defer disconnect with erasure semantics until lifecycle is approved. Never display a key/token, raw provider ID or private storage path even in errors or browser network payloads.
 
+### P08a fixture operations
+
+The disabled foundation provides a Node HTTPS adapter with certificate validation, an endpoint allowlist, fixed authentication headers and no redirect handling. Credential loading, owner/account binding, clock, fenced budget admission and durable cooldown are injected. A bound worker shares one client so concurrent callers coalesce token exchange. Tokens stay in that process's memory. JWT expiry is a renewal hint with a 60-second skew. The authoritative binding provides independent continuity evidence for the current credential and claim-key versions. An old execution holds across a version change, and a new fenced execution resumes only on verified continuity with the same internal account and namespace. Claim-key secrets belong to P09a.
+
+Each attempt is charged before dispatch, including token exchanges and failed calls. The admission adapter checks owner, account, policy, lease, fence, account cooldown, cancellation/deadline and execution limits at the applicable boundaries. Successful response bodies are charged by bytes consumed, including reads without a declared length. Over-limit and unsuccessful bodies are closed and discarded. One eligible resource 401 can re-exchange and replay; a repeated 401, exchange 401 or any 403 blocks the credential version. Response, transport and adapter failures expose coarse codes without raw bodies, identifiers or credentials.
+
+| Synthetic limit | Value |
+| --- | --- |
+| Request attempts / retry debits | 24 / 3 per execution, including authentication and eligible 401 replay |
+| Logical pages / rows per page | 8 per execution / 20 per page; a terminal empty page uses one logical page |
+| Token / JSON / original response | 8 KiB / 512 KiB / 8 MiB, also bounded by the execution response cap |
+| Body bytes per execution | 16 MiB cumulative |
+| Execution / date span | 30 seconds / 31 inclusive activity-local dates including overlap |
+| Concurrency | One discovery per owner/category and one renewal per bound client. Cross-process discovery depends on fenced admission. |
+
+Transient transport errors and HTTP 408, 429, 500, 502, 503 and 504 schedule a deferred retry. The exponential ceiling starts at 500 ms and saturates at 8 seconds, with jitter from one-half to the full ceiling. The private retry adapter preserves the later of existing cooldown, backoff and a valid numeric or HTTP-date Retry-After. A provider floor beyond the deadline remains in force for later executions and new epochs. Deferred work returns immediately. The limits above apply only to synthetic verification. G15 remains open for owner-approved live usage and R06 remains applicable to the chosen processing and data lifecycle. [Gate register](GARMIN_VALIDATION_PLAN.md#validation-gate-register)
+
 ## Firestore access and index proposal
 
 **Rule fragments for owner review before any deployment.** The Console is authoritative. Repository firestore.rules includes owner-UID matches for existing native paths and a recursive authenticated-read wildcard. Firestore grants access if *any* matching allow succeeds. A nested deny or private-looking collection name cannot defeat the wildcard. Firestore reads return complete documents; a secret field cannot be hidden by a field-level read rule. G13 requires owner-provided effective rules and index inventory, review of every overlapping allow and emulator negative cases before any use. Only the owner may subsequently change rules/indexes manually in Firebase Console. [Firestore rule matching](https://firebase.google.com/docs/firestore/security/rules-structure)

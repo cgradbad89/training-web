@@ -112,6 +112,23 @@ Candidate templates below use **W** = `users/{uid}/healthWorkouts/{workoutId}`, 
 
 Native category/checkpoint implementation should keep device-specific state separate from server-only Garmin state. See [native synchronization](GARMIN_SYNC_AND_MIGRATION.md#native-checkpoint-and-controls).
 
+### P08a private acquisition contracts
+
+`src/lib/garmin/client.ts` uses the token exchange and five fixed resource requests. The public Garmin Swagger contract and the November 30 validation establish the following paths and response shapes. [Personal API Swagger](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/) · [Bounded API evidence](../../audits/garmin/GARMIN_API_VALIDATION_2026-11-30.md#c-authentication-and-api-results)
+
+| Request | Acquisition contract |
+| --- | --- |
+| `POST /personalapitoken-service/personal-api/personal-api-key/token` | UTF-8 plain-text JWT with a finite, future expiry. See [operations](GARMIN_SECURITY_AND_OPERATIONS.md#p08a-fixture-operations). |
+| `GET /activitylist-service/activities/search/activities` | `start` is a zero-based offset, `limit` is a maximum, and `startDate` / `endDate` are inclusive dates based on each activity's local start. P08a sets `sortBy=startLocal`, `sortOrder=desc`, and `excludeChildren=true`. Validated identities contain the exact positive int64 ID as a decimal string, both provider start strings and the activity type key. |
+| `GET /activity-service/activity/activityTypes/simple` | Array of `key` and nullable `parent` pairs. |
+| `GET /activity-service/activity/{activityId}` | Identity-checked activity summary and a private projection of type, clocks, timezone, source update, original/manual flags and allowlisted summary measurements. GMT has UTC semantics. Local timestamps are wall time. |
+| `GET /activity-service/activity/{activityId}/workouts` | Array of associated workouts, possibly empty. Typed steps retain documented duration and target identifiers and values. Interpretation belongs to the downstream processing package. |
+| `GET /download-service/files/activity/{activityId}` | Bounded in-memory ZIP bytes and requested identity. Missing originals are unavailable. P08b owns integrity, extraction and normalization. |
+
+The discovery job freezes the scope, policy, request epoch, dates, overlap, initial offset and page size. The effective query begins at the overlap date and ends at the frozen upper date. Zero is the required initial offset. Exact IDs travel only with an authorized private scope. Raw DTOs, GPS, free text and identifying provider metadata stay out of receipts and status.
+
+The P08a interfaces model the candidate sync-state, job and page stores above. A fenced category slot selects the active job. The job digest keys the operation, owner/account namespace, category and request epoch. The immutable request-basis digest binds that key to its full window and policy. Before processing a validated page, the job stores a fingerprint of its ordered identities. Candidate receipts identify the exact source ID, cursor, identity digest and durable processed, pending, held or retryable disposition. A pending or retryable receipt requires a durable work item in the adapter. A page receipt binds the fingerprint and counts to the job's request basis, ordinal and cursor. The state adapter creates the receipt after the candidate acknowledgments and then uses the receipt to compare-and-set the cursor. The fixture adapters exercise these contracts in memory. Hosting and physical storage remain downstream.
+
 ## Generation and revision contract
 
 A staged manifest is immutable. The actual active pointer and job receipt establish the commit outcome. A restore references its earlier immutable manifest with a new parent publicationRevision; the manifest retains its original intended revision.
