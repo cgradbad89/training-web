@@ -414,6 +414,7 @@ interface ThisWeekRunsCardProps {
   weekStart: Date;
   maxHr: number;
   restingHr: number;
+  onRunDetailNavigate: () => void;
 }
 
 function ThisWeekRunsCard({
@@ -421,6 +422,7 @@ function ThisWeekRunsCard({
   weekStart,
   maxHr,
   restingHr,
+  onRunDetailNavigate,
 }: ThisWeekRunsCardProps) {
   const runs = useMemo(
     () =>
@@ -453,6 +455,7 @@ function ThisWeekRunsCard({
                 <Link
                   key={run.workoutId}
                   href={`/runs/${run.workoutId}`}
+                  onNavigate={onRunDetailNavigate}
                   className="flex items-center justify-between py-2 px-1 hover:bg-surface rounded-lg transition-colors cursor-pointer"
                 >
                   <span className="text-xs text-textSecondary w-20 shrink-0">
@@ -609,11 +612,12 @@ interface PlanProgressCardProps {
   overrides?: Record<string, WorkoutOverride>;
   weekStart: Date;
   weekEnd: Date;
+  onRunDetailNavigate: () => void;
 }
 
 type RunStatus = "met" | "partial" | "missed" | "upcoming";
 
-function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd }: PlanProgressCardProps) {
+function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd, onRunDetailNavigate }: PlanProgressCardProps) {
   // matchPlanToActual filters isRunLike internally and locks each run to at
   // most one planned entry via its usedGlobal Set. The Plans page and the
   // dashboard's WeekCalendar tile already call it with the same {plan,
@@ -772,6 +776,7 @@ function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd 
         matchedRun={selectedSession.matchedRun}
         status={selectedSession.status}
         sessionDate={selectedSession.date}
+        onRunDetailNavigate={onRunDetailNavigate}
       />
     )}
     </>
@@ -1610,17 +1615,57 @@ function WeekScoreBar({
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
+type DashboardRunReturn = {
+  weekStart: string;
+  documentTimeOrigin: number;
+};
+
+function isDesktopDashboard() {
+  return typeof window !== "undefined" && window.location.pathname === "/dashboard"
+    && window.matchMedia("(min-width: 64rem)").matches;
+}
+
+function initialWeekStart() {
+  if (isDesktopDashboard()) {
+    const saved = window.history.state?.dashboardRunReturn as DashboardRunReturn | undefined;
+    if (saved?.documentTimeOrigin === window.performance.timeOrigin && typeof saved.weekStart === "string") {
+      const savedWeekStart = parseIsoDate(saved.weekStart);
+      if (savedWeekStart.getDay() === 1 && toIsoDate(savedWeekStart) === saved.weekStart) {
+        return savedWeekStart;
+      }
+    }
+  }
+  return getWeekStart(new Date());
+}
+
 export default function DashboardPage() {
   const { user, sessionEpoch, isSessionCurrent } = useAuth();
   const uid = user?.uid ?? null;
 
-  const [selectedWeekStart, setSelectedWeekStart] = useState<Date>(() =>
-    getWeekStart(new Date())
-  );
+  const [selectedWeekStart, setSelectedWeekStart] = useState(initialWeekStart);
   const selectedWeekEnd = useMemo(() => getWeekEnd(selectedWeekStart), [selectedWeekStart]);
   // Date identities must not make a successful response trigger the same query.
   const weekFromIso = toIsoDate(selectedWeekStart);
   const weekToIso = toIsoDate(selectedWeekEnd);
+
+  function rememberWeekForRun() {
+    if (!isDesktopDashboard()) return;
+    // The entry belongs to the Dashboard we leave. A reload starts a new document.
+    const dashboardRunReturn: DashboardRunReturn = {
+      weekStart: weekFromIso,
+      documentTimeOrigin: window.performance.timeOrigin,
+    };
+    window.history.replaceState({ ...window.history.state, dashboardRunReturn }, "");
+  }
+
+  function changeSelectedWeek(weekStart: Date) {
+    if (weekStart.getTime() !== selectedWeekStart.getTime() && window.history.state?.dashboardRunReturn) {
+      const state = { ...window.history.state };
+      delete state.dashboardRunReturn;
+      window.history.replaceState(state, "");
+    }
+    setSelectedWeekStart(weekStart);
+  }
 
   // Shared cross-page data (workouts / plans / overrides / HR anchors) comes
   // from AppDataContext. As of 2026-07-17, workouts are fetched once on mount
@@ -1947,7 +1992,7 @@ export default function DashboardPage() {
           auto-appears when not on the current week. */}
       <WeekNavigator
         weekStart={selectedWeekStart}
-        onChange={setSelectedWeekStart}
+        onChange={changeSelectedWeek}
         disableFuture={false}
         showTodayReset
       />
@@ -1968,6 +2013,7 @@ export default function DashboardPage() {
           overrides={overrides}
           includeActualOnly
           onActualWorkoutClick={setSelectedWorkout}
+          onRunDetailNavigate={rememberWeekForRun}
           weekStart={selectedWeekStart}
         />
       </section>
@@ -2018,12 +2064,14 @@ export default function DashboardPage() {
           overrides={overrides}
           weekStart={selectedWeekStart}
           weekEnd={selectedWeekEnd}
+          onRunDetailNavigate={rememberWeekForRun}
         />
         <ThisWeekRunsCard
           workouts={activeWorkouts}
           weekStart={selectedWeekStart}
           maxHr={maxHr}
           restingHr={restingHr}
+          onRunDetailNavigate={rememberWeekForRun}
         />
       </div>
 
