@@ -82,7 +82,7 @@ interface CalendarViewProps {
   overrides: Record<string, WorkoutOverride>;
   maxHr: number;
   restingHr: number;
-  onWorkoutExcludeChange: (workoutId: string, excluded: boolean) => void;
+  onWorkoutExcludeChange: (workoutId: string, persisted: WorkoutOverride | null) => void;
 }
 
 export function CalendarView({
@@ -173,8 +173,8 @@ export function CalendarView({
       {selectedWorkout && userId && <WorkoutDetailModal workout={selectedWorkout}
         override={overrides[selectedWorkout.workoutId] ?? null} userId={userId}
         maxHr={maxHr} restingHr={restingHr} onClose={() => setSelectedWorkout(null)}
-        onExcludeChange={(workoutId, excluded) => {
-          onWorkoutExcludeChange(workoutId, excluded);
+        onExcludeChange={(workoutId, persisted) => {
+          onWorkoutExcludeChange(workoutId, persisted);
           setSelectedWorkout(null);
         }} />}
     </>

@@ -80,7 +80,7 @@ import {
   isSameWeek,
 } from "@/utils/dates";
 import { type HealthWorkout } from "@/types/healthWorkout";
-import { type WorkoutOverride } from "@/types/workoutOverride";
+import { type WorkoutOverride, withPersistedOverride } from "@/types/workoutOverride";
 import { RunStatusIcon } from "@/components/RunStatusIcon";
 import { WorkoutDetailModal } from "@/components/WorkoutDetailModal";
 import { AddActivityButton } from "@/components/manualActivity/AddActivityButton";
@@ -2065,22 +2065,8 @@ export default function DashboardPage() {
           maxHr={maxHr}
           restingHr={restingHr}
           onClose={() => setSelectedWorkout(null)}
-          onExcludeChange={(workoutId, excluded) => {
-            patchOverrides((prev) => ({
-              ...prev,
-              [workoutId]: {
-                ...prev[workoutId],
-                workoutId,
-                userId: uid,
-                isExcluded: excluded,
-                excludedAt: excluded ? new Date().toISOString() : null,
-                excludedReason: null,
-                distanceMilesOverride: null,
-                durationSecondsOverride: null,
-                runTypeOverride: null,
-                updatedAt: new Date().toISOString(),
-              },
-            }));
+          onExcludeChange={(workoutId, persisted) => {
+            patchOverrides((previous) => withPersistedOverride(previous, workoutId, persisted));
           }}
         />
       )}

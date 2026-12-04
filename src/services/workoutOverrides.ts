@@ -1,105 +1,105 @@
 import {
   doc,
-  getDoc,
-  setDoc,
-  deleteDoc,
+  getDocFromServer,
   collection,
-  getDocs,
   getDocsFromServer,
+  runTransaction,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { type WorkoutOverride } from "@/types/workoutOverride";
-
-function stripUndefined<T extends object>(obj: T): T {
-  return JSON.parse(JSON.stringify(obj)) as T;
-}
+import {
+  type WorkoutOverride,
+  type WorkoutOverrideFields,
+} from "@/types/workoutOverride";
 
 const overridePath = (uid: string, workoutId: string) =>
   `users/${uid}/workoutOverrides/${workoutId}`;
 
 export async function fetchOverride(
   uid: string,
-  workoutId: string
+  workoutId: string,
 ): Promise<WorkoutOverride | null> {
-  const snap = await getDoc(doc(db, overridePath(uid, workoutId)));
-  if (!snap.exists()) return null;
-  return snap.data() as WorkoutOverride;
+  const snap = await getDocFromServer(doc(db, overridePath(uid, workoutId)));
+  return snap.exists() ? snap.data() as WorkoutOverride : null;
 }
 
 export async function fetchAllOverrides(
   uid: string,
-  options: { serverOnly?: boolean } = {},
 ): Promise<Record<string, WorkoutOverride>> {
-  const ref = collection(db, `users/${uid}/workoutOverrides`);
-  const snap = await (options.serverOnly ? getDocsFromServer(ref) : getDocs(ref));
-  const result: Record<string, WorkoutOverride> = {};
-  snap.docs.forEach((d) => {
-    result[d.id] = d.data() as WorkoutOverride;
-  });
-  return result;
+  const snap = await getDocsFromServer(collection(db, `users/${uid}/workoutOverrides`));
+  if (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites) {
+    throw new Error("Workout overrides are not confirmed by the server");
+  }
+  return Object.fromEntries(snap.docs.map((entry) => [entry.id, entry.data() as WorkoutOverride]));
 }
 
-export async function saveOverride(
-  uid: string,
-  override: WorkoutOverride
-): Promise<WorkoutOverride> {
-  const ref = doc(db, overridePath(uid, override.workoutId));
-  const persisted = stripUndefined({
-    ...override,
-    updatedAt: new Date().toISOString(),
-  });
-  await setDoc(ref, persisted);
-  return persisted;
+const originalFields: WorkoutOverrideFields = {
+  distanceMilesOverride: null,
+  durationSecondsOverride: null,
+  runTypeOverride: null,
+};
+
+function defaultOverride(uid: string, workoutId: string): WorkoutOverride {
+  return {
+    workoutId, userId: uid, ...originalFields,
+    isExcluded: false, excludedAt: null, excludedReason: null, updatedAt: "",
+  };
 }
 
-export async function deleteOverride(
+type ExclusionFields = Pick<WorkoutOverride, "isExcluded" | "excludedAt" | "excludedReason">;
+
+function writeOverrideIntent(
   uid: string,
-  workoutId: string
-): Promise<void> {
-  await deleteDoc(doc(db, overridePath(uid, workoutId)));
+  workoutId: string,
+  changes: Partial<WorkoutOverrideFields & ExclusionFields>,
+): Promise<WorkoutOverride | null> {
+  const ref = doc(db, overridePath(uid, workoutId));
+  const defaults = defaultOverride(uid, workoutId);
+
+  return runTransaction(db, async (transaction) => {
+    const snap = await transaction.get(ref);
+    const existing = snap.exists() ? snap.data() as WorkoutOverride : null;
+    const next: WorkoutOverride = {
+      ...defaults, ...existing, ...changes, workoutId, userId: uid,
+      updatedAt: new Date().toISOString(),
+    };
+    const hasExtraFields = Object.keys(next).some((field) => !Object.hasOwn(defaults, field));
+    if (!next.isExcluded && !hasExtraFields &&
+        next.distanceMilesOverride == null && next.durationSecondsOverride == null &&
+        next.runTypeOverride == null) {
+      if (existing) transaction.delete(ref);
+      return null;
+    }
+    transaction.set(ref, next);
+    return next;
+  });
+}
+
+export function saveOverrideFields(
+  uid: string,
+  workoutId: string,
+  changes: Partial<WorkoutOverrideFields>,
+): Promise<WorkoutOverride | null> {
+  return writeOverrideIntent(uid, workoutId, changes);
+}
+
+export function resetOverrideFields(uid: string, workoutId: string): Promise<WorkoutOverride | null> {
+  return writeOverrideIntent(uid, workoutId, originalFields);
 }
 
 export async function excludeWorkout(
   uid: string,
   workoutId: string,
-  reason?: string
+  reason?: string,
 ): Promise<WorkoutOverride> {
-  const existing = await fetchOverride(uid, workoutId);
-  return saveOverride(uid, {
-    workoutId,
-    userId: uid,
-    isExcluded: true,
-    excludedAt: new Date().toISOString(),
-    excludedReason: reason ?? null,
-    distanceMilesOverride: existing?.distanceMilesOverride ?? null,
-    durationSecondsOverride: existing?.durationSecondsOverride ?? null,
-    runTypeOverride: existing?.runTypeOverride ?? null,
-    updatedAt: new Date().toISOString(),
+  const persisted = await writeOverrideIntent(uid, workoutId, {
+    isExcluded: true, excludedAt: new Date().toISOString(), excludedReason: reason ?? null,
   });
+  if (!persisted) throw new Error("Exclusion did not persist");
+  return persisted;
 }
 
-export async function restoreWorkout(
-  uid: string,
-  workoutId: string
-): Promise<WorkoutOverride | null> {
-  const existing = await fetchOverride(uid, workoutId);
-  if (!existing) return null;
-
-  // If no other overrides exist, delete the doc entirely
-  const hasOtherOverrides =
-    existing.distanceMilesOverride != null ||
-    existing.durationSecondsOverride != null ||
-    existing.runTypeOverride != null;
-
-  if (hasOtherOverrides) {
-    return saveOverride(uid, {
-      ...existing,
-      isExcluded: false,
-      excludedAt: null,
-      excludedReason: null,
-    });
-  }
-
-  await deleteOverride(uid, workoutId);
-  return null;
+export function restoreWorkout(uid: string, workoutId: string): Promise<WorkoutOverride | null> {
+  return writeOverrideIntent(uid, workoutId, {
+    isExcluded: false, excludedAt: null, excludedReason: null,
+  });
 }

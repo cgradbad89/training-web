@@ -215,7 +215,7 @@ describe("Phase 2A authenticated training session lifecycle", () => {
     expect(renders[before].data).toMatchObject({ workoutsLoading: true, plansLoading: true, racesLoading: true, overridesLoading: true, settingsLoading: true });
     loaders(1); expect(h.delta).not.toHaveBeenCalled();
     expect(latest.trainingActivated).toBe(true); expect(latest.workouts).toEqual(data().W);
-    expect(h.W).toHaveBeenCalledWith("A", { limitCount: 1000 });
+    expect(h.W).toHaveBeenCalledWith("A", { limitCount: 1000, serverOnly: true });
     expect(h.listenerStarts).toBe(1); expect(h.idleStarts).toBe(1);
     await runIdle(); expect(h.computePR).toHaveBeenCalledTimes(1);
   });
@@ -248,7 +248,7 @@ describe("Phase 2A authenticated training session lifecycle", () => {
     expectResident(refs); expect(container.textContent).not.toContain("cold-loading");
     expect(latest).toMatchObject({ workoutsRefreshing: true, plansRefreshing: true, racesRefreshing: true, overridesRefreshing: true, settingsRefreshing: true });
     expect(h.W).toHaveBeenCalledTimes(1); expect(h.delta).toHaveBeenCalledTimes(1);
-    expect(h.delta).toHaveBeenCalledWith("A", workoutDeltaStartDate(data().W[0].startDate));
+    expect(h.delta).toHaveBeenCalledWith("A", workoutDeltaStartDate(data().W[0].startDate), undefined, { serverOnly: true });
     for (const fn of [h.P, h.R, h.O, h.H]) expect(fn).toHaveBeenCalledTimes(2);
     await visible(); expect(h.delta).toHaveBeenCalledTimes(1);
     await finish(pending); await visible(); expect(h.delta).toHaveBeenCalledTimes(1);
@@ -486,10 +486,10 @@ describe("Phase 2A authenticated training session lifecycle", () => {
     const original = Array.from({ length: 1000 }, (_, i) => ({ ...data().W[0], workoutId: `w${i}` }));
     h.W.mockResolvedValueOnce(original); await mount();
     const oldWorkouts = deferred<HealthWorkout[]>(); h.W.mockReturnValueOnce(oldWorkouts.promise); await runIdle();
-    expect(h.W).toHaveBeenLastCalledWith("A", {}); h.tag = "B";
+    expect(h.W).toHaveBeenLastCalledWith("A", { serverOnly: true }); h.tag = "B";
     await act(async () => { h.authObserver?.(null); h.authObserver?.(user("B")); });
     await act(async () => oldWorkouts.resolve(data("A").W));
-    expect(h.computePR).not.toHaveBeenCalled(); expect(localStorage.getItem("pr_last_computed")).toBeNull();
+    expect(h.computePR).not.toHaveBeenCalled(); expect(localStorage.getItem("pr_last_computed:A")).toBeNull();
     expect(latest.workouts).toEqual(data("B").W);
   });
 

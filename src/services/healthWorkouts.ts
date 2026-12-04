@@ -225,7 +225,8 @@ export async function fetchHealthWorkouts(
 export async function fetchHealthWorkoutsInRange(
   uid: string,
   start: Date,
-  end?: Date
+  end?: Date,
+  options: { serverOnly?: boolean } = {},
 ): Promise<HealthWorkout[]> {
   const constraints: QueryConstraint[] = [where("startDate", ">=", start)];
   if (end) constraints.push(where("startDate", "<=", end));
@@ -235,27 +236,13 @@ export async function fetchHealthWorkoutsInRange(
     collection(db, "users", uid, "healthWorkouts"),
     ...constraints
   );
-  const snap = await getDocs(q);
+  const snap = await (options.serverOnly ? getDocsFromServer(q) : getDocs(q));
   return snap.docs.map((d) =>
     docToHealthWorkout(d.id, d.data() as Record<string, unknown>)
   );
 }
 
-/**
- * The most recent workout's ID (by `startDate`), or "" when the user has none.
- * A single 1-doc read — lets the run-detail page check aggregatedStats freshness
- * (isAggregatedStatsStale) WITHOUT loading the full workout set (whose narrowed
- * recency window can be empty for an inactive user).
- */
-export async function fetchLatestWorkoutId(uid: string): Promise<string> {
-  const q = query(
-    collection(db, "users", uid, "healthWorkouts"),
-    orderBy("startDate", "desc"),
-    limit(1)
-  );
-  const snap = await getDocs(q);
-  return snap.docs[0]?.id ?? "";
-}
+
 
 export async function fetchHealthWorkout(
   uid: string,

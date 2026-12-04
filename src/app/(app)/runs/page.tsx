@@ -55,6 +55,7 @@ import { excludeWorkout } from "@/services/workoutOverrides";
 import { ExcludedItemsModal } from "@/components/ExcludedItemsModal";
 import { ExportModal } from "@/components/ExportModal";
 import { applyOverride } from "@/types/workoutOverride";
+import { withPersistedOverride } from "@/types/workoutOverride";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import {
   detectDuplicatePairs,
@@ -766,6 +767,8 @@ export default function RunsPage() {
     maxHr,
     restingHr,
     workoutsLoading,
+    overridesLoading,
+    sourceHasLoaded,
     patchOverrides,
     patchTrainingLoad,
     refreshWorkouts,
@@ -821,7 +824,7 @@ export default function RunsPage() {
 
   const { shoes, assignments: manualAssignments, loading: shoesLoading } = useShoeData();
   const [showExcluded, setShowExcluded] = useState(false);
-  const loading = shoesLoading || workoutsLoading;
+  const loading = shoesLoading || workoutsLoading || overridesLoading;
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
 
@@ -1055,6 +1058,17 @@ export default function RunsPage() {
     return <RunsSkeleton />;
   }
 
+  if (overridesResolution === "error" && !sourceHasLoaded?.overrides) {
+    return (
+      <div className="p-6" role="alert">
+        <p>Workout exclusions could not be loaded.</p>
+        <button type="button" className="mt-2 underline" onClick={() => void handleManualRefresh()}>
+          Retry loading runs
+        </button>
+      </div>
+    );
+  }
+
   const totalWindowMiles = displayedRuns.reduce((s, r) => s + r.distanceMiles, 0);
 
   // Title for the summary tile — month-aware.
@@ -1279,22 +1293,8 @@ export default function RunsPage() {
                 pair={pair}
                 onExclude={async () => {
                   if (!uid) return;
-                  await excludeWorkout(uid, pair.otfWorkoutId);
-                  patchOverrides((prev) => ({
-                    ...prev,
-                    [pair.otfWorkoutId]: {
-                      ...prev[pair.otfWorkoutId],
-                      workoutId: pair.otfWorkoutId,
-                      userId: uid,
-                      isExcluded: true,
-                      excludedAt: new Date().toISOString(),
-                      excludedReason: "auto-suggested duplicate",
-                      distanceMilesOverride: null,
-                      durationSecondsOverride: null,
-                      runTypeOverride: null,
-                      updatedAt: new Date().toISOString(),
-                    },
-                  }));
+                  const persisted = await excludeWorkout(uid, pair.otfWorkoutId, "auto-suggested duplicate");
+                  patchOverrides((previous) => withPersistedOverride(previous, pair.otfWorkoutId, persisted));
                 }}
                 onDismiss={() => {
                   setDismissedPairIds((prev) => {

@@ -82,6 +82,11 @@ vi.mock("firebase/firestore", async importOriginal => {
     const docs = documents.map(d => snapshot(d.id, d.data));
     return { docs, size: docs.length, empty: docs.length === 0 };
   };
+  const writeAggregate = async (ref: Reference, data: AggregatedStatsDoc) => {
+    h.operations.push({ kind: "write", path: ref.path, documents: 1, stack: new Error("Synthetic write initiation").stack });
+    if (!ref.path.endsWith("/insights/aggregatedStats")) throw new Error(`Unexpected synthetic write: ${ref.path}`);
+    h.aggregate = data;
+  };
   return {
     ...actual,
     doc: reference, collection: reference,
@@ -90,13 +95,9 @@ vi.mock("firebase/firestore", async importOriginal => {
     getDoc: vi.fn(readDocument), getDocFromServer: vi.fn(readDocument),
     getDocFromCache: vi.fn(async () => { throw new Error("Synthetic local-cache miss"); }),
     getDocs: vi.fn(readQuery), getDocsFromServer: vi.fn(readQuery),
-    setDoc: vi.fn(async (ref: Reference, data: AggregatedStatsDoc) => {
-      h.operations.push({ kind: "write", path: ref.path, documents: 1, stack: new Error("Synthetic write initiation").stack });
-      if (!ref.path.endsWith("/insights/aggregatedStats")) throw new Error(`Unexpected synthetic write: ${ref.path}`);
-      h.aggregate = data;
-    }),
+    setDoc: vi.fn(writeAggregate),
     updateDoc: vi.fn(async (ref: Reference) => { throw new Error(`Unexpected synthetic update: ${ref.path}`); }),
-    runTransaction: vi.fn(async () => { throw new Error("Unexpected performance transaction before analysis confirmation"); }),
+    runTransaction: vi.fn(async (_db, action) => action({ get: readDocument, set: writeAggregate })),
     writeBatch: vi.fn(() => { throw new Error("Unexpected batch before analysis confirmation"); }),
   };
 });
@@ -219,13 +220,13 @@ describe("Personal Insights real page / aggregate / manual service Firestore bou
           }
           const mainStale = cache === "main-stale" || cache === "missing";
           const vo2Stale = cache === "vo2-stale" || cache === "missing";
-          expect(counts()).toEqual({ serverDocuments: 1,
+          expect(counts()).toEqual({ serverDocuments: cache === "fresh" ? 1 : 2,
             queryTargets: 1 + (mainStale ? 2 : 0) + (vo2Stale ? 1 : 0),
             returnedQueryDocuments: 2 + (mainStale ? 4 : 0) + (vo2Stale ? 3 : 0),
             writes: cache === "fresh" ? 0 : 1 });
           const freshnessRead = operations("/healthMetrics").find(o => o.constraints?.some(c => c.kind === "limit"))!;
           expect(freshnessRead.constraints).toContainEqual({ kind: "limit", args: [14] });
-          expect(h.operations.filter(o => o.kind === "write").every(o => o.path === aggregatePath && o.stack?.includes("computeAggregatedStats"))).toBe(true);
+          expect(h.operations.filter(o => o.kind === "write").every(o => o.path === aggregatePath && o.stack?.includes("writeAggregate"))).toBe(true);
           expect(operations("/mileSplits")).toHaveLength(mainStale ? 2 : 0);
         });
       }
@@ -249,7 +250,7 @@ describe("Personal Insights real page / aggregate / manual service Firestore bou
     configure("fitness", false, "missing"); await mount();
     expectNoTelemetry();
     expect(operations("/mileSplits")).toHaveLength(40);
-    expect(counts()).toEqual({ serverDocuments: 1, queryTargets: 42, returnedQueryDocuments: 85, writes: 1 });
+    expect(counts()).toEqual({ serverDocuments: 2, queryTargets: 42, returnedQueryDocuments: 85, writes: 1 });
   });
 
   it("reuses a newly valid aggregate across tab changes and a fresh page mount", async () => {

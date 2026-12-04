@@ -388,6 +388,7 @@ function AppDataProviderGeneration({
           if (mode === "full") {
             const loaded = await fetchHealthWorkouts(requestUid, {
               limitCount: APP_DATA_WORKOUTS_LIMIT,
+              serverOnly: true,
             });
             if (!isCurrentRequest(requestUid, generation)) return;
             setWorkouts(applyWorkoutMutations(loaded.map(workout => {
@@ -404,7 +405,8 @@ function AppDataProviderGeneration({
             const latestWorkout = workoutsRef.current[0];
             const delta = await fetchHealthWorkoutsInRange(
               requestUid,
-              workoutDeltaStartDate(latestWorkout?.startDate ?? new Date())
+              workoutDeltaStartDate(latestWorkout?.startDate ?? new Date()),
+              undefined, { serverOnly: true },
             );
             if (!isCurrentRequest(requestUid, generation)) return;
             const patchedDelta = delta.map(workout => {
@@ -606,7 +608,7 @@ function AppDataProviderGeneration({
         overridesLoadedRef.current = true;
         setOverridesResolution("success");
       } catch (err) {
-        if (!isCurrentRequest(requestUid, generation)) return;
+        if (!isCurrentRequest(requestUid, generation) || overridesMutationVersionRef.current !== mutationVersion) return;
         setOverridesResolution("error");
         console.error("[AppData] fetchAllOverrides", err);
       } finally {

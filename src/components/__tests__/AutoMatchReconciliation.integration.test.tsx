@@ -264,7 +264,9 @@ describe("delayed workout full-reconciliation AutoMatch integration", () => {
     expect(h.fetchHealthWorkoutsInRange).toHaveBeenCalledTimes(1);
     expect(h.fetchHealthWorkoutsInRange).toHaveBeenCalledWith(
       uid,
-      workoutDeltaStartDate(newestDate)
+      workoutDeltaStartDate(newestDate),
+      undefined,
+      { serverOnly: true }
     );
     expect(latest?.workouts.map((workout) => workout.workoutId)).not.toContain(
       delayedWorkout.workoutId

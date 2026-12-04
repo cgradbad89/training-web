@@ -259,7 +259,7 @@ function parseLocalIsoDate(iso: string): Date {
  * time (the accepted staleness tradeoff), NOT recomputed to "now".
  *
  * CALLER CONTRACT: only invoke when the cache is confirmed fresh
- * (isAggregatedStatsStale === false). A stale/absent cache must fall back to the
+ * with the current effective inputs. A stale/absent cache must fall back to the
  * live {@link computeCtlImpact} over a freshly read ≥180-day workout window.
  * Returns null when the series is empty.
  */

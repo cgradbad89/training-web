@@ -1,10 +1,14 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useLayoutEffect, useMemo, useRef } from "react";
 import {
   doc,
-  getDoc,
   getDocFromCache,
   getDocFromServer,
-  setDoc,
+  getDocsFromServer,
+  collection,
+  query,
+  where,
+  orderBy,
+  runTransaction,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { type HealthWorkout } from "@/types/healthWorkout";
@@ -13,7 +17,8 @@ import {
   type AggregatedStatsDoc,
   type AggregatedStatsFreshnessFingerprint,
   buildAggregatedStats,
-  computeWorkoutAggregationRevision,
+  aggregateWorkoutInputRevision,
+  stableRevision,
   computeFreshnessFingerprint,
   computeVo2FreshnessKey,
   isFingerprintStale,
@@ -22,9 +27,8 @@ import {
   reviveCompatibleAggregatedStats,
   reviveStoredAggregatedStats,
 } from "@/utils/aggregatedStats";
-import { getMileSplits } from "@/utils/mileSplitsCache";
+import { getAuthoritativeMileSplits, type MileSplitDoc } from "@/utils/mileSplitsCache";
 import { buildVo2History, vo2HistoryCutoffISO } from "@/utils/vo2History";
-import { collection, query, where, orderBy, getDocs } from "firebase/firestore";
 import { fetchLatestVo2SampleDate } from "@/services/healthMetrics";
 import {
   markClientPerformance,
@@ -58,6 +62,8 @@ export interface UseAggregatedStatsOptions {
   activeRaceId?: string | null;
   activeRaceDate?: string | null;
   overrides?: unknown;
+  sessionEpoch?: number;
+  isSessionCurrent?: (epoch: number) => boolean;
 }
 
 export type AggregationLogEvent =
@@ -67,7 +73,17 @@ export type AggregationLogEvent =
   | "complete"
   | "error";
 
-const aggregationInFlight = new Map<string, Promise<AggregatedStatsDoc>>();
+const aggregationInFlight = new Map<string, {
+  promise: Promise<AggregatedStatsDoc>;
+  isCurrent: () => boolean;
+}>();
+const currentAggregation = new Map<string, symbol>();
+
+function cacheRevision(value: AggregatedStatsDoc | null): string | null {
+  if (!value) return null;
+  const fingerprint = Object.entries(value.freshnessFingerprint).sort(([first], [second]) => first.localeCompare(second));
+  return JSON.stringify([value.computedAt, fingerprint, value.vo2FreshnessKey?.latestVo2SampleDate]);
+}
 
 export function getAggregationLockKey(
   uid: string,
@@ -108,11 +124,12 @@ async function computeAggregatedStats(
   restingHr: number,
   races: { raceDate: Date | string; distanceMiles: number }[],
   currentFingerprint: AggregatedStatsFreshnessFingerprint,
-  cachedStatsPromise?: Promise<AggregatedStatsDoc | null>
+  cachedStatsPromise: Promise<AggregatedStatsDoc | null> | undefined,
+  isCurrent: () => boolean,
 ): Promise<AggregatedStatsDoc> {
   const statsRef = doc(db, `users/${uid}/insights/aggregatedStats`);
   const loadCachedStats = async (): Promise<AggregatedStatsDoc | null> => {
-    const statsSnap = await getDoc(statsRef);
+    const statsSnap = await getDocFromServer(statsRef);
     return statsSnap.exists()
       ? reviveStoredAggregatedStats(statsSnap.data())
       : null;
@@ -123,6 +140,22 @@ async function computeAggregatedStats(
     cachedStatsPromise ?? loadCachedStats(),
     fetchLatestVo2SampleDate(uid),
   ]);
+  const assertCurrent = () => {
+    if (!isCurrent()) throw new Error("Aggregate inputs changed");
+  };
+  assertCurrent();
+  const persist = async (result: AggregatedStatsDoc) => {
+    assertCurrent();
+    await runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(statsRef);
+      assertCurrent();
+      const latest = snapshot.exists() ? reviveStoredAggregatedStats(snapshot.data()) : null;
+      // A calculation based on an older cache document cannot replace a newer write.
+      if (cacheRevision(latest) !== cacheRevision(cached)) return;
+      transaction.set(statsRef, stripUndefined(result));
+    });
+    assertCurrent();
+  };
   const currentVo2Key = computeVo2FreshnessKey(latestVo2SampleDate);
   const hasStoredVo2Baseline =
     cached !== null &&
@@ -150,7 +183,7 @@ async function computeAggregatedStats(
 
   if (vo2Stale) {
     const cutoffStr = vo2HistoryCutoffISO(new Date());
-    const metricsSnap = await getDocs(
+    const metricsSnap = await getDocsFromServer(
       query(
         collection(db, `users/${uid}/healthMetrics`),
         where("date", ">=", cutoffStr),
@@ -179,7 +212,7 @@ async function computeAggregatedStats(
       vo2FreshnessKey: observedVo2Key,
       latestVo2SampleDate: observedVo2Key.latestVo2SampleDate,
     };
-    await setDoc(statsRef, stripUndefined(vo2OnlyStats));
+    await persist(vo2OnlyStats);
     return vo2OnlyStats;
   }
 
@@ -199,20 +232,14 @@ async function computeAggregatedStats(
     .sort((a, b) => b.startDate.getTime() - a.startDate.getTime())
     .slice(0, 40);
 
-  const mileSplitsByWorkoutId: Record<string, any[]> = {};
+  const mileSplitsByWorkoutId: Record<string, MileSplitDoc[]> = {};
   const batchSize = 10;
   for (let i = 0; i < candidateRuns.length; i += batchSize) {
+    assertCurrent();
     const batch = candidateRuns.slice(i, i + batchSize);
-    await Promise.all(
-      batch.map(async (run) => {
-        try {
-          const splits = await getMileSplits(uid, run.workoutId);
-          mileSplitsByWorkoutId[run.workoutId] = splits;
-        } catch {
-          // Ignore failure
-        }
-      })
-    );
+    await Promise.all(batch.map(async (run) => {
+      mileSplitsByWorkoutId[run.workoutId] = await getAuthoritativeMileSplits(uid, run.workoutId);
+    }));
   }
 
   // Compute fresh aggregated stats
@@ -233,7 +260,7 @@ async function computeAggregatedStats(
   // rejected write propagates to the caller so the in-flight lock can release
   // and a later trigger can retry instead of treating an unpersisted result as
   // complete.
-  await setDoc(statsRef, stripUndefined(freshStats));
+  await persist(freshStats);
 
   return freshStats;
 }
@@ -245,22 +272,26 @@ export function fetchAndComputeAggregatedStats(
   restingHr: number,
   races: { raceDate: Date | string; distanceMiles: number }[],
   currentFingerprint: AggregatedStatsFreshnessFingerprint,
-  cachedStatsPromise?: Promise<AggregatedStatsDoc | null>
+  cachedStatsPromise?: Promise<AggregatedStatsDoc | null>,
+  callerIsCurrent: () => boolean = () => true,
 ): Promise<AggregatedStatsDoc> {
   const latestWorkoutId = currentFingerprint.latestWorkoutId;
   const lockKey = getAggregationLockKey(uid, JSON.stringify(currentFingerprint));
   const existing = aggregationInFlight.get(lockKey);
-  if (existing) {
+  if (existing?.isCurrent()) {
     logAggregationEvent("skip-in-flight", {
       uid,
       latestWorkoutId,
       lockKey,
     });
-    return existing;
+    return existing.promise;
   }
 
   logAggregationEvent("start", { uid, latestWorkoutId, lockKey });
 
+  const token = Symbol(uid);
+  currentAggregation.set(uid, token);
+  const isCurrent = () => currentAggregation.get(uid) === token && callerIsCurrent();
   const lockedPromise = computeAggregatedStats(
     uid,
     workouts,
@@ -268,14 +299,15 @@ export function fetchAndComputeAggregatedStats(
     restingHr,
     races,
     currentFingerprint,
-    cachedStatsPromise
+    cachedStatsPromise,
+    isCurrent,
   )
     .then((result) => {
       logAggregationEvent("complete", { uid, latestWorkoutId, lockKey });
       return result;
     })
     .catch((error: unknown) => {
-      logAggregationEvent("error", {
+      if (isCurrent()) logAggregationEvent("error", {
         uid,
         latestWorkoutId,
         lockKey,
@@ -284,12 +316,13 @@ export function fetchAndComputeAggregatedStats(
       throw error;
     })
     .finally(() => {
-      if (aggregationInFlight.get(lockKey) === lockedPromise) {
+      if (aggregationInFlight.get(lockKey)?.promise === lockedPromise) {
         aggregationInFlight.delete(lockKey);
       }
+      if (currentAggregation.get(uid) === token) currentAggregation.delete(uid);
     });
 
-  aggregationInFlight.set(lockKey, lockedPromise);
+  aggregationInFlight.set(lockKey, { promise: lockedPromise, isCurrent });
   return lockedPromise;
 }
 
@@ -303,14 +336,13 @@ export function useAggregatedStats(
   options?: UseAggregatedStatsOptions
 ): UseAggregatedStatsResult {
   const enabled = options?.enabled ?? true;
+  const { sessionEpoch, isSessionCurrent } = options ?? {};
   const [dataState, setDataState] = useState<{
     uid: string;
+    sessionEpoch?: number;
     data: AggregatedStatsDoc;
   } | null>(null);
-  const [loading, setLoading] = useState<boolean>(enabled);
   const [error, setError] = useState<Error | null>(null);
-  const [cacheResolvedUid, setCacheResolvedUid] = useState<string | null>(null);
-  const data = dataState?.uid === uid ? dataState.data : null;
   const serverStatsRef = useRef<{
     uid: string;
     promise: Promise<AggregatedStatsDoc | null>;
@@ -319,25 +351,19 @@ export function useAggregatedStats(
     null
   );
 
-  // Hydrate from IndexedDB as soon as auth is available, then replace it with
-  // the server document in the background. Validation still waits for
-  // workouts/settings/races/overrides and reuses that same server promise, so
-  // the cache-first presentation path adds no billable Firestore read.
-  useEffect(() => {
+  // Read the cache in parallel with prerequisites. A candidate becomes visible
+  // only when its fingerprint agrees with the resolved analytical inputs.
+  useLayoutEffect(() => {
     if (!enabled || !uid) {
       serverStatsRef.current = null;
       return;
     }
 
     let cancelled = false;
+    const ownsSession = () => !cancelled && (sessionEpoch === undefined || !isSessionCurrent || isSessionCurrent(sessionEpoch));
     let serverSettled = false;
     cachePresentedRef.current = { uid, presented: false };
-    queueMicrotask(() => {
-      if (!cancelled) {
-        setLoading(true);
-        setError(null);
-      }
-    });
+    queueMicrotask(() => { if (ownsSession()) setError(null); });
 
     const statsRef = doc(db, `users/${uid}/insights/aggregatedStats`);
     const serverPromise = getDocFromServer(statsRef).then((statsSnap) =>
@@ -349,16 +375,14 @@ export function useAggregatedStats(
 
     getDocFromCache(statsRef)
       .then((cached) => {
-        if (cancelled || serverSettled || !cached.exists()) return;
+        if (!ownsSession() || serverSettled || !cached.exists()) return;
         const cachedData = reviveCompatibleAggregatedStats(cached.data());
         if (!cachedData) return;
         cachePresentedRef.current = { uid, presented: true };
         markClientPerformance("training:personal-insights:cache-visible", {
           cacheSource: "local-cache",
         });
-        setCacheResolvedUid(uid);
-        setDataState({ uid, data: cachedData });
-        setLoading(false);
+        setDataState({ uid, sessionEpoch, data: cachedData });
       })
       .catch(() => {
         // Cache misses, unsupported IndexedDB, and corrupt local documents are
@@ -369,32 +393,26 @@ export function useAggregatedStats(
     serverPromise
       .then((serverData) => {
         serverSettled = true;
-        if (cancelled) return;
-        setCacheResolvedUid(uid);
+        if (!ownsSession()) return;
         const compatibleServerData =
           serverData?.computationVersion === AGGREGATED_STATS_VERSION
             ? serverData
             : null;
         if (compatibleServerData) {
-          setDataState({ uid, data: compatibleServerData });
-          setLoading(false);
-        } else if (!cachePresentedRef.current?.presented) {
-          setLoading(true);
+          setDataState({ uid, sessionEpoch, data: compatibleServerData });
         }
       })
       .catch((err) => {
         serverSettled = true;
-        if (!cancelled) {
-          setCacheResolvedUid(uid);
+        if (ownsSession()) {
           setError(err instanceof Error ? err : new Error(String(err)));
-          setLoading(false);
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [enabled, uid]);
+  }, [enabled, uid, sessionEpoch, isSessionCurrent]);
 
   const latestWorkoutStartTime = enabled
     ? workouts.reduce(
@@ -408,11 +426,11 @@ export function useAggregatedStats(
           current.startDate > latest.startDate ? current : latest
         ).workoutId
       : null;
-  const workoutAggregationRevision = useMemo(
-    () =>
-      enabled ? computeWorkoutAggregationRevision(workouts) : "disabled",
-    [enabled, workouts]
+  const workoutInputRevision = useMemo(
+    () => enabled ? aggregateWorkoutInputRevision(workouts, options?.overrides ?? {}) : "disabled",
+    [enabled, workouts, options?.overrides],
   );
+  const raceInputsRevision = races.length > 0 ? stableRevision(races) : undefined;
   const baseFingerprint = computeFreshnessFingerprint({
     latestWorkoutId,
     computationVersion: AGGREGATED_STATS_VERSION,
@@ -424,14 +442,19 @@ export function useAggregatedStats(
   });
   const currentFingerprint: AggregatedStatsFreshnessFingerprint = {
     ...baseFingerprint,
-    // The required schema has no separate workout revision field. Preserve the
-    // override revision and append a revision of already-loaded fields used by
-    // aggregation so same-id best-effort/load enrichment is not missed.
-    overridesRevision: `${baseFingerprint.overridesRevision}:${workoutAggregationRevision}`,
+    overridesRevision: workoutInputRevision,
+    raceInputsRevision,
   };
   const fingerprintRevision = JSON.stringify(currentFingerprint);
+  const ready = isAggregationReady(uid, prerequisiteState);
+  const candidate = dataState && dataState.uid === uid && dataState.sessionEpoch === sessionEpoch
+    ? dataState.data
+    : null;
+  const data = ready && candidate && !isFingerprintStale(candidate.freshnessFingerprint, currentFingerprint)
+    ? candidate
+    : null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) {
       return;
     }
@@ -446,11 +469,13 @@ export function useAggregatedStats(
     }
 
     let cancelled = false;
+    const ownsSession = () => !cancelled && (sessionEpoch === undefined || !isSessionCurrent || isSessionCurrent(sessionEpoch));
 
     const cachedStatsPromise =
       serverStatsRef.current?.uid === uid
         ? serverStatsRef.current.promise
         : undefined;
+    serverStatsRef.current = null;
     const validationStartMark = "training:insights-aggregate:start";
     const validationEndMark = "training:insights-aggregate:ready";
     markClientPerformance(validationStartMark);
@@ -462,7 +487,8 @@ export function useAggregatedStats(
       restingHr,
       races,
       currentFingerprint,
-      cachedStatsPromise
+      cachedStatsPromise,
+      ownsSession,
     )
       .then((result) => {
         markClientPerformance(validationEndMark, { status: "success" });
@@ -472,7 +498,7 @@ export function useAggregatedStats(
           validationEndMark,
           { status: "success" }
         );
-        if (!cancelled) {
+        if (ownsSession()) {
           markClientPerformance("training:personal-insights:data-ready", {
             cacheSource:
               cachePresentedRef.current?.uid === uid &&
@@ -480,9 +506,8 @@ export function useAggregatedStats(
                 ? "local-cache"
                 : "server",
           });
-          setDataState({ uid, data: result });
+          setDataState({ uid, sessionEpoch, data: result });
           setError(null);
-          setLoading(false);
         }
       })
       .catch((err) => {
@@ -493,9 +518,8 @@ export function useAggregatedStats(
           validationEndMark,
           { status: "error" }
         );
-        if (!cancelled) {
+        if (ownsSession()) {
           setError(err instanceof Error ? err : new Error(String(err)));
-          setLoading(false);
         }
       });
 
@@ -509,7 +533,8 @@ export function useAggregatedStats(
     fingerprintRevision,
     maxHr,
     restingHr,
-    JSON.stringify(races),
+    sessionEpoch,
+    isSessionCurrent,
     prerequisiteState.workouts,
     prerequisiteState.settings,
     prerequisiteState.races,
@@ -520,7 +545,7 @@ export function useAggregatedStats(
     data,
     loading:
       enabled && uid !== null
-        ? cacheResolvedUid !== uid || loading
+        ? !data && !error && (ready || Object.values(prerequisiteState).includes("loading"))
         : false,
     error: enabled ? error : null,
   };

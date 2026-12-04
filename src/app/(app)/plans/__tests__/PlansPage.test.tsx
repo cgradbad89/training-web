@@ -626,13 +626,13 @@ describe("Plans Calendar wiring", () => {
       userId: string;
       maxHr: number;
       restingHr: number;
-      onWorkoutExcludeChange: (id: string, excluded: boolean) => void;
+      onWorkoutExcludeChange: (id: string, persisted: WorkoutOverride | null) => void;
     };
     expect(props.actualWorkouts.map((workout) => workout.workoutId)).toEqual(["effective"]);
     expect(props.actualWorkouts[0].distanceMiles).toBe(5);
     expect(props.overrides).toBe(h.useAppDataReturn.overrides);
     expect(props).toMatchObject({ userId: "u1", maxHr: 177, restingHr: 62 });
-    props.onWorkoutExcludeChange("effective", true);
+    props.onWorkoutExcludeChange("effective", { ...props.overrides.effective, isExcluded: true });
     expect(h.patchOverrides).toHaveBeenCalledTimes(1);
   });
 });

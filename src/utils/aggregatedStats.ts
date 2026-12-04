@@ -28,6 +28,7 @@ export interface AggregatedStatsFreshnessFingerprint {
   activeRaceId: string | null;
   activeRaceDate: string | null;
   overridesRevision: string;
+  raceInputsRevision?: string;
   localCalendarDate: string;
   localCalendarYear: number;
 }
@@ -53,7 +54,7 @@ function stableSerialize(value: unknown): string {
     .join(",")}}`;
 }
 
-function stableRevision(value: unknown): string {
+export function stableRevision(value: unknown): string {
   const serialized = stableSerialize(value);
   let hash = 2166136261;
   for (let index = 0; index < serialized.length; index += 1) {
@@ -83,6 +84,8 @@ export function computeWorkoutAggregationRevision(
       syncedAt: workout.syncedAt,
       durationSeconds: workout.durationSeconds,
       distanceMiles: workout.distanceMiles,
+      avgPaceSecPerMile: workout.avgPaceSecPerMile,
+      cadenceSPM: workout.cadenceSPM,
       activityType: workout.activityType,
       sourceName: workout.sourceName,
       isRunLike: workout.isRunLike,
@@ -92,6 +95,24 @@ export function computeWorkoutAggregationRevision(
       trainingLoadV2: workout.trainingLoadV2,
     }))
   );
+}
+
+export function aggregateWorkoutInputRevision(workouts: HealthWorkout[], overrides: unknown): string {
+  return `${overridesRevision(overrides)}:${computeWorkoutAggregationRevision(workouts)}`;
+}
+
+export function isCtlAggregateCurrent(
+  cached: AggregatedStatsDoc | null,
+  input: { revision: string; maxHr: number; restingHr: number; now: Date },
+): cached is AggregatedStatsDoc {
+  const fingerprint = cached?.freshnessFingerprint;
+  return !!fingerprint &&
+    fingerprint.computationVersion === AGGREGATED_STATS_VERSION &&
+    fingerprint.overridesRevision === input.revision &&
+    fingerprint.maxHr === input.maxHr &&
+    fingerprint.restingHr === input.restingHr &&
+    fingerprint.localCalendarDate === localCalendarDate(input.now) &&
+    cached.trainingLoad.series.at(-1)?.date === localCalendarDate(input.now);
 }
 
 function localCalendarDate(now: Date): string {
@@ -136,6 +157,7 @@ export function isFingerprintStale(
     cached.activeRaceId !== current.activeRaceId ||
     cached.activeRaceDate !== current.activeRaceDate ||
     cached.overridesRevision !== current.overridesRevision ||
+    cached.raceInputsRevision !== current.raceInputsRevision ||
     cached.localCalendarDate !== current.localCalendarDate ||
     cached.localCalendarYear !== current.localCalendarYear
   );
@@ -161,23 +183,6 @@ export function isVo2CacheInconsistent(
   return (
     cached.latestVo2SampleDate !==
     ((cachedHistory ?? []).at(-1)?.date ?? null)
-  );
-}
-
-/**
- * Narrow compatibility check for the run-detail CTL shortcut, whose caller
- * does not own the full Insights dependency set. Personal Insights uses the
- * complete fingerprint checks above.
- */
-export function isAggregatedStatsStale(
-  cached: AggregatedStatsDoc | null,
-  latestWorkoutId: string | null
-): boolean {
-  if (!cached?.freshnessFingerprint) return true;
-  return (
-    cached.freshnessFingerprint.computationVersion !==
-      AGGREGATED_STATS_VERSION ||
-    cached.freshnessFingerprint.latestWorkoutId !== latestWorkoutId
   );
 }
 

@@ -1449,6 +1449,8 @@ export default function PersonalInsightsPage() {
     },
     {
       enabled: activeTab !== "workouts",
+      sessionEpoch,
+      isSessionCurrent,
       activeRaceId: activeRace?.id ?? null,
       activeRaceDate: activeRace?.raceDate.slice(0, 10) ?? null,
       overrides,

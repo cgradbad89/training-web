@@ -21,6 +21,7 @@ import {
   copyPlanWithNewStart,
   snapToMonday,
 } from "@/utils/planDateEdit";
+import { withPersistedOverride } from "@/types/workoutOverride";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { selectRuns } from "@/utils/runSelection";
 import {
@@ -663,23 +664,8 @@ export default function PlansPage() {
           overrides={overrides}
           maxHr={maxHr}
           restingHr={restingHr}
-          onWorkoutExcludeChange={(workoutId, excluded) => {
-            if (!user) return;
-            patchOverrides((previous) => ({
-              ...previous,
-              [workoutId]: {
-                ...previous[workoutId],
-                workoutId,
-                userId: user.uid,
-                isExcluded: excluded,
-                excludedAt: excluded ? new Date().toISOString() : null,
-                excludedReason: null,
-                distanceMilesOverride: null,
-                durationSecondsOverride: null,
-                runTypeOverride: null,
-                updatedAt: new Date().toISOString(),
-              },
-            }));
+          onWorkoutExcludeChange={(workoutId, persisted) => {
+            patchOverrides((previous) => withPersistedOverride(previous, workoutId, persisted));
           }}
         />
       ) : pageView === "goals" ? (

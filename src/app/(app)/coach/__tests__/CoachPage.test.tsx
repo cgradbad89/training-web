@@ -536,7 +536,7 @@ describe('CoachPage provider behavior', () => {
     await mount()
     await flush()
 
-    expect(h.fetchHealthWorkouts).toHaveBeenCalledWith('u1', { limitCount: 1000 })
+    expect(h.fetchHealthWorkouts).toHaveBeenCalledWith('u1', { limitCount: 1000, serverOnly: true })
     expect(h.hydrateFastFinishSplits).toHaveBeenCalledWith(
       'u1',
       [expect.objectContaining({ workoutId: 'w1' })],

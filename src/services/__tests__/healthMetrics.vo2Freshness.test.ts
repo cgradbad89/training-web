@@ -10,7 +10,7 @@ vi.mock("firebase/firestore", async (importOriginal) => {
   return {
     ...actual,
     collection: vi.fn(),
-    getDocs: vi.fn(),
+    getDocsFromServer: vi.fn(),
     limit: vi.fn((count) => ({ kind: "limit", count })),
     orderBy: vi.fn((field, direction) => ({ kind: "orderBy", field, direction })),
     query: vi.fn((...parts) => ({ parts })),
@@ -24,7 +24,7 @@ describe("fetchLatestVo2SampleDate", () => {
   });
 
   it("queries a small newest-first window instead of a 180-day range", async () => {
-    vi.mocked(firestore.getDocs).mockResolvedValue({ docs: [] } as any);
+    vi.mocked(firestore.getDocsFromServer).mockResolvedValue({ docs: [] } as any);
 
     await fetchLatestVo2SampleDate("uid-1");
 
@@ -39,7 +39,7 @@ describe("fetchLatestVo2SampleDate", () => {
   });
 
   it("returns the first qualifying VO2 date in newest-first results", async () => {
-    vi.mocked(firestore.getDocs).mockResolvedValue({
+    vi.mocked(firestore.getDocsFromServer).mockResolvedValue({
       docs: [
         { id: "2026-08-20", data: () => ({ date: "2026-08-20" }) },
         {
@@ -59,7 +59,7 @@ describe("fetchLatestVo2SampleDate", () => {
   });
 
   it("falls back to the document id when the date field is absent", async () => {
-    vi.mocked(firestore.getDocs).mockResolvedValue({
+    vi.mocked(firestore.getDocsFromServer).mockResolvedValue({
       docs: [{ id: "2026-08-14", data: () => ({ vo2_max: 50 }) }],
     } as any);
 
@@ -69,7 +69,7 @@ describe("fetchLatestVo2SampleDate", () => {
   });
 
   it("returns null when the bounded window has no positive VO2 sample", async () => {
-    vi.mocked(firestore.getDocs).mockResolvedValue({
+    vi.mocked(firestore.getDocsFromServer).mockResolvedValue({
       docs: [
         { id: "2026-08-20", data: () => ({ vo2_max: 0 }) },
         { id: "2026-08-19", data: () => ({}) },
