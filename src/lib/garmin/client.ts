@@ -113,6 +113,9 @@ export const garminHttpsTransport: GarminTransport = async input => {
         "Cache-Control": "no-store",
       },
     }, incoming => {
+      // An unread error response can reset before the body iterator is attached.
+      // The iterator still handles stream failures on responses it consumes.
+      incoming.on("error", () => undefined);
       resolve({
         status: incoming.statusCode ?? 0,
         headers: {

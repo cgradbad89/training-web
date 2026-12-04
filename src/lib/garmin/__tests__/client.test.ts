@@ -152,9 +152,10 @@ describe("Garmin private client authentication", () => {
   it("configures native HTTPS verification and returns redirect status without following it", async () => {
     const close = vi.fn();
     const end = vi.fn();
+    const onResponse = vi.fn();
     httpsRequest.mockClear();
     httpsRequest.mockImplementationOnce((_url, _options, receive) => {
-      receive({ statusCode: 302, headers: { location: "https://fixture.invalid" }, destroy: close });
+      receive({ statusCode: 302, headers: { location: "https://fixture.invalid" }, destroy: close, on: onResponse });
       return { on: vi.fn(), end };
     });
     const signal = new AbortController().signal;
@@ -168,6 +169,7 @@ describe("Garmin private client authentication", () => {
     }), expect.any(Function));
     expect(end).toHaveBeenCalledOnce();
     expect(native.status).toBe(302);
+    expect(onResponse).toHaveBeenCalledWith("error", expect.any(Function));
     native.close();
     expect(close).toHaveBeenCalledOnce();
   });
