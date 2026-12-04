@@ -78,6 +78,7 @@ interface WeekCalendarProps {
   prebuiltEvents?: CalendarEvent[];
   includeActualOnly?: boolean;
   onActualWorkoutClick?: (workout: HealthWorkout) => void;
+  onRunDetailNavigate?: () => void;
   weekStart?: Date;
   onEventClick?: (event: CalendarEvent) => void;
 }
@@ -85,7 +86,7 @@ interface WeekCalendarProps {
 /** Local event construction stays planned-only unless explicitly opted in. */
 export function WeekCalendar({
   plans, actualRuns, overrides, prebuiltEvents, includeActualOnly = false,
-  onActualWorkoutClick, weekStart, onEventClick,
+  onActualWorkoutClick, onRunDetailNavigate, weekStart, onEventClick,
 }: WeekCalendarProps) {
   const router = useRouter();
   const [selected, setSelected] = useState<{
@@ -107,6 +108,7 @@ export function WeekCalendar({
       return;
     }
     if (event.kind === "actual-run") {
+      onRunDetailNavigate?.();
       router.push(`/runs/${event.activity.workoutId}`);
       return;
     }
@@ -148,7 +150,8 @@ export function WeekCalendar({
       </div>
       {selected && (
         <RunActivityModal isOpen onClose={() => setSelected(null)} plannedEntry={selected.entry}
-          matchedRun={selected.activity} status={selected.status} sessionDate={selected.date} />
+          matchedRun={selected.activity} status={selected.status} sessionDate={selected.date}
+          onRunDetailNavigate={onRunDetailNavigate} />
       )}
     </>
   );

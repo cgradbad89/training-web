@@ -18,6 +18,7 @@ import { type RunEntryStatus } from "@/utils/planMatching";
 interface RunActivityModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onRunDetailNavigate?: () => void;
   /** Planned session data — always present. */
   plannedEntry: PlannedRunEntry;
   /** Actual matched run, if any. Absent/null ⇒ the session is still upcoming. */
@@ -107,6 +108,7 @@ function StatRow({
 export function RunActivityModal({
   isOpen,
   onClose,
+  onRunDetailNavigate,
   plannedEntry,
   matchedRun,
   status,
@@ -398,6 +400,7 @@ export function RunActivityModal({
           {matchedRun ? (
             <Link
               href={`/runs/${matchedRun.workoutId}`}
+              onNavigate={onRunDetailNavigate}
               className="text-sm font-medium text-primary hover:underline"
             >
               View Full Run →
