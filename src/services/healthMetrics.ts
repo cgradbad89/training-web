@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   limit,
   query,
   orderBy,
@@ -46,7 +47,7 @@ export const VO2_FRESHNESS_LOOKUP_LIMIT = 14;
 export async function fetchLatestVo2SampleDate(
   uid: string
 ): Promise<string | null> {
-  const snap = await getDocs(
+  const snap = await getDocsFromServer(
     query(
       collection(db, `users/${uid}/healthMetrics`),
       orderBy("date", "desc"),

@@ -14,12 +14,12 @@ import { getMileSplits } from "@/utils/mileSplitsCache";
 import { fetchWeatherForRun } from "@/lib/weather";
 import { BEST_EFFORTS_COMPUTATION_VERSION } from "@/utils/fastestMileSegment";
 import {
-  deleteOverride,
+  resetOverrideFields,
   excludeWorkout,
   fetchAllOverrides,
   fetchOverride,
   restoreWorkout,
-  saveOverride,
+  saveOverrideFields,
 } from "@/services/workoutOverrides";
 import { fetchPlans } from "@/services/plans";
 import { saveManualAssignments } from "@/services/shoes";
@@ -104,8 +104,8 @@ vi.mock("@/services/shoes", () => ({
 vi.mock("@/services/workoutOverrides", () => ({
   fetchOverride: vi.fn().mockResolvedValue(null),
   fetchAllOverrides: vi.fn().mockResolvedValue({}),
-  saveOverride: vi.fn(),
-  deleteOverride: vi.fn(),
+  saveOverrideFields: vi.fn(),
+  resetOverrideFields: vi.fn(),
   excludeWorkout: vi.fn(),
   restoreWorkout: vi.fn(),
 }));
@@ -269,10 +269,7 @@ describe("RunDetailPage Execution Structure", () => {
     };
     vi.mocked(fetchHealthWorkout).mockResolvedValue(viewed as never);
     vi.mocked(fetchOverride).mockResolvedValue(viewedOverride as never);
-    vi.mocked(fetchAllOverrides).mockResolvedValue({
-      workout_123: viewedOverride,
-      excluded: excludedOverride,
-    } as never);
+    appData.overrides = { workout_123: viewedOverride, excluded: excludedOverride };
     vi.mocked(fetchHealthWorkoutsInRange).mockImplementation(
       (_uid: string, _start: Date, end?: Date) =>
         Promise.resolve((end ? [competitor, viewed] : []) as never)
@@ -798,8 +795,8 @@ describe("RunDetailPage shared override continuity", () => {
     vi.mocked(fetchOverride).mockResolvedValue(null);
     vi.mocked(getMileSplits).mockResolvedValue([]);
     vi.mocked(getRoutePoints).mockResolvedValue([]);
-    vi.mocked(saveOverride).mockImplementation(async (_uid, value) => value);
-    vi.mocked(deleteOverride).mockResolvedValue(undefined);
+    vi.mocked(saveOverrideFields).mockImplementation(async (_uid, id, fields) => ({ ...workoutOverride({}), workoutId: id, ...fields }));
+    vi.mocked(resetOverrideFields).mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -860,7 +857,7 @@ describe("RunDetailPage shared override continuity", () => {
       await Promise.resolve();
     });
 
-    expect(saveOverride).toHaveBeenCalledTimes(1);
+    expect(saveOverrideFields).toHaveBeenCalledTimes(1);
     expect(lastPatchedMap().workout_123).toMatchObject({
       distanceMilesOverride: 4.2,
       durationSecondsOverride: 2400,
@@ -892,6 +889,7 @@ describe("RunDetailPage shared override continuity", () => {
   it("restore removes the shared entry when persistence deletes the document", async () => {
     const excluded = workoutOverride({ isExcluded: true });
     vi.mocked(fetchOverride).mockResolvedValue(excluded);
+    appData.overrides = { workout_123: excluded };
     vi.mocked(restoreWorkout).mockResolvedValue(null);
     await renderSettled();
 
@@ -915,6 +913,7 @@ describe("RunDetailPage shared override continuity", () => {
       distanceMilesOverride: 4,
     });
     vi.mocked(fetchOverride).mockResolvedValue(excluded);
+    appData.overrides = { workout_123: excluded };
     vi.mocked(restoreWorkout).mockResolvedValue(restored);
     await renderSettled();
 
@@ -931,6 +930,7 @@ describe("RunDetailPage shared override continuity", () => {
   it("reset/delete removes the shared override effect", async () => {
     const edited = workoutOverride({ distanceMilesOverride: 4 });
     vi.mocked(fetchOverride).mockResolvedValue(edited);
+    appData.overrides = { workout_123: edited };
     await renderSettled();
     await act(async () => {
       container.querySelector<HTMLButtonElement>('button[title="Edit workout"]')!.click();
@@ -942,7 +942,7 @@ describe("RunDetailPage shared override continuity", () => {
       await Promise.resolve();
     });
 
-    expect(deleteOverride).toHaveBeenCalledWith("u1", "workout_123");
+    expect(resetOverrideFields).toHaveBeenCalledWith("u1", "workout_123");
     expect(lastPatchedMap({ workout_123: edited })).toEqual({});
   });
 
@@ -989,7 +989,7 @@ describe("RunDetailPage shared override continuity", () => {
 
   it("does not publish a failed persistence attempt", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(saveOverride).mockRejectedValue(new Error("write failed"));
+    vi.mocked(saveOverrideFields).mockRejectedValue(new Error("write failed"));
     await renderSettled();
     await act(async () => {
       container.querySelector<HTMLButtonElement>('button[title="Edit workout"]')!.click();

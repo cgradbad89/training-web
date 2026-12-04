@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback, useLayoutEffect } from "react";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { ArrowLeft, Pencil, RotateCcw } from "lucide-react";
@@ -35,7 +35,6 @@ import {
   hasAttemptedBestEfforts,
   fetchHealthWorkout,
   fetchHealthWorkoutsInRange,
-  fetchLatestWorkoutId,
   fetchWorkoutsByRouteCluster,
   saveRouteClusterId,
   saveRunDetailCaches,
@@ -52,9 +51,8 @@ import { saveManualAssignments } from "@/services/shoes";
 import { useShoeData } from "@/contexts/ShoeDataContext";
 import {
   fetchOverride,
-  fetchAllOverrides,
-  saveOverride,
-  deleteOverride,
+  saveOverrideFields,
+  resetOverrideFields,
   excludeWorkout,
   restoreWorkout,
 } from "@/services/workoutOverrides";
@@ -63,7 +61,9 @@ import {
 } from "@/types/healthWorkout";
 import {
   type WorkoutOverride,
+  type WorkoutOverrideFields,
   applyOverride,
+  withPersistedOverride,
 } from "@/types/workoutOverride";
 import { formatPace, formatDuration } from "@/utils/pace";
 import { resolveActivityTitle } from "@/utils/resolveActivityTitle";
@@ -147,11 +147,11 @@ import {
   planTitleWindow,
 } from "@/utils/runDetailQueryWindows";
 import {
-  isAggregatedStatsStale,
-  reviveAggregatedStatsDates,
-  type AggregatedStatsDoc,
+  aggregateWorkoutInputRevision,
+  isCtlAggregateCurrent,
+  reviveStoredAggregatedStats,
 } from "@/utils/aggregatedStats";
-import { parseLocalDate } from "@/utils/dates";
+import { parseLocalDate, toLocalIsoDate } from "@/utils/dates";
 import { type Race, RACE_DISTANCE_MILES } from "@/types/race";
 import { type UserSettings } from "@/types/userSettings";
 import { doc, getDoc } from "firebase/firestore";
@@ -234,6 +234,10 @@ export default function RunDetailPage() {
   const {
     workouts: sharedWorkouts,
     overrides: sharedOverrides,
+    workoutsResolution,
+    overridesResolution,
+    workoutsHistoryComplete,
+    sourceHasLoaded,
     patchOverrides,
   } = useAppData();
   const effectiveSharedWorkouts = useMemo(
@@ -249,7 +253,10 @@ export default function RunDetailPage() {
   const [workout, setWorkout] = useState<HealthWorkout | null>(null);
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
   const { shoes, assignments } = useShoeData();
-  const [override, setOverride] = useState<WorkoutOverride | null>(null);
+  const [initialOverride, setOverride] = useState<WorkoutOverride | null>(null);
+  const override = overridesResolution === "success" || sourceHasLoaded?.overrides
+    ? sharedOverrides[workoutId] ?? null
+    : initialOverride;
   const [perMileHR, setPerMileHR] = useState<Record<number, number>>({});
   // Raw mileSplits subcollection docs (null until read) and the splits rebuilt
   // from them when the cache is complete (null = cache miss → compute from
@@ -274,10 +281,7 @@ export default function RunDetailPage() {
   const [allWorkoutsRaw, setAllWorkoutsRaw] = useState<HealthWorkout[] | null>(
     null
   );
-  const [allOverrides, setAllOverrides] = useState<Record<
-    string,
-    WorkoutOverride
-  > | null>(null);
+  const allOverrides = overridesResolution === "success" ? sharedOverrides : null;
   const [races, setRaces] = useState<Race[]>([]);
   // Plan-title mapping data source: a narrow ±2-day window around the VIEWED
   // run's date (not today), so this run gets the same plan-entry label the Runs
@@ -301,6 +305,7 @@ export default function RunDetailPage() {
   // Edit panel state
   const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const editBasis = useRef<{ distance: string; duration: string; type: string } | null>(null);
   const [formDistance, setFormDistance] = useState("");
   const [formDuration, setFormDuration] = useState("");
   const [formRunType, setFormRunType] = useState("");
@@ -819,14 +824,12 @@ export default function RunDetailPage() {
 
     Promise.all([
       fetchHealthWorkoutsInRange(uid, recentSince),
-      fetchAllOverrides(uid),
       fetchRaces(uid),
       fetchHealthWorkoutsInRange(uid, planWin.start, planWin.end),
     ])
-      .then(([recent, overrides, fetchedRaces, planWorkouts]) => {
+      .then(([recent, fetchedRaces, planWorkouts]) => {
         if (!isCurrent()) return;
         setAllWorkoutsRaw(recent);
-        setAllOverrides(overrides);
         setRaces(fetchedRaces);
         setPlanWindowWorkouts(planWorkouts);
 
@@ -1066,84 +1069,58 @@ export default function RunDetailPage() {
     isExperimentalHrEnhancedEstimateEnabled() && viewedIsRunLike
   );
 
-  // CTL impact — read from the cached aggregatedStats training-load series when
-  // it is FRESH (isAggregatedStatsStale === false), subtracting this run's own
-  // decayed EWMA contribution mathematically (no 180-day read). This page never
-  // triggers an aggregatedStats recompute: on a stale/absent cache it falls back
-  // to the live computeCtlImpact over a dedicated 180-day seed read so the EWMA
-  // keeps its full window. Freshness is checked against the latest workout id
-  // (a 1-doc read), independent of the narrowed recency window (which may be
-  // empty for an inactive user).
-  const [ctlImpact, setCtlImpact] = useState<CtlImpact | null>(null);
-  const runLoadV2 = workout?.trainingLoadV2 ?? null;
-  const runAvgHr = workout?.avgHeartRate ?? null;
-  useEffect(() => {
-    if (!uid || !workout || !isCurrentPage()) {
-      setCtlImpact(null);
-      return;
-    }
+  const ctlDay = toLocalIsoDate(new Date());
+  const ctlWorkoutId = workout?.workoutId;
+  const ctlBasis = useMemo(() => {
+    if (!uid || !ctlWorkoutId || !isCurrentPage() || !allOverrides || workoutsResolution !== "success") return null;
+    const now = parseLocalDate(ctlDay);
+    const seedStart = ctlSeedWindowStart(now);
+    const sharedCoversSeed = workoutsHistoryComplete ||
+      sharedWorkouts.some((entry) => entry.startDate < seedStart);
+    return {
+      uid, now, seedStart, sharedCoversSeed, effective: effectiveSharedWorkouts,
+      overrides: allOverrides, workoutId: ctlWorkoutId,
+      maxHr: resolvedMaxHR, restingHr: resolvedRestingHR,
+    };
+  }, [uid, ctlWorkoutId, isCurrentPage, allOverrides, workoutsResolution, ctlDay,
+      workoutsHistoryComplete, sharedWorkouts, effectiveSharedWorkouts, resolvedMaxHR, resolvedRestingHR]);
+  const [ctlResult, setCtlResult] = useState<{ basis: typeof ctlBasis; impact: CtlImpact | null } | null>(null);
+  const ctlImpact = ctlBasis && ctlResult?.basis === ctlBasis ? ctlResult.impact : null;
+
+  // A committed input change retires pending work before it can publish. The
+  // cache is optional: a covered shared snapshot can also feed the same EWMA.
+  useLayoutEffect(() => {
+    if (!ctlBasis) return;
+    const { uid, now, seedStart, effective, overrides, workoutId, maxHr, restingHr } = ctlBasis;
+    const viewed = effective.find((entry) => entry.workoutId === workoutId);
+    if (overrides[workoutId]?.isExcluded || (ctlBasis.sharedCoversSeed && !viewed)) return;
     let cancelled = false;
     const isCurrent = () => !cancelled && isCurrentPage();
-    const viewedRun = applyOverride(workout, override);
 
     void (async () => {
-      const [statsSnap, latestWorkoutId] = await Promise.all([
-        getDoc(doc(db, `users/${uid}/insights/aggregatedStats`)),
-        fetchLatestWorkoutId(uid),
-      ]);
-      if (!isCurrent()) return;
-
-      const cached = statsSnap.exists()
-        ? reviveAggregatedStatsDates(statsSnap.data() as AggregatedStatsDoc)
-        : null;
-
-      // Fresh cache → linear cache subtraction (no full workout read).
-      if (cached && !isAggregatedStatsStale(cached, latestWorkoutId)) {
-        const fromCache = computeCtlImpactFromCache(
-          viewedRun,
-          cached.trainingLoad.series,
-          resolvedMaxHR,
-          resolvedRestingHR
-        );
-        if (isCurrent()) setCtlImpact(fromCache);
-        return;
+      let impact: CtlImpact | null;
+      if (ctlBasis.sharedCoversSeed && viewed) {
+        const snapshot = await getDoc(doc(db, `users/${uid}/insights/aggregatedStats`)).catch(() => null);
+        if (!isCurrent()) return;
+        const cached = snapshot?.exists() ? reviveStoredAggregatedStats(snapshot.data()) : null;
+        const revision = aggregateWorkoutInputRevision(effective, overrides);
+        impact = isCtlAggregateCurrent(cached, { revision, maxHr, restingHr, now })
+          ? computeCtlImpactFromCache(viewed, cached.trainingLoad.series, maxHr, restingHr)
+          : computeCtlImpact(effective, workoutId, maxHr, restingHr, now);
+      } else {
+        const seed = await fetchHealthWorkoutsInRange(uid, seedStart, undefined, { serverOnly: true });
+        if (!isCurrent()) return;
+        const shaped = selectEffectiveWorkouts(seed, overrides);
+        impact = shaped.some((entry) => entry.workoutId === workoutId)
+          ? computeCtlImpact(shaped, workoutId, maxHr, restingHr, now)
+          : null;
       }
-
-      // Stale/absent → live compute over a dedicated 180-day window (overrides
-      // applied + excluded filtered, matching the insights run shaping). Never
-      // recomputes/writes aggregatedStats.
-      const [seedWorkouts, overrides] = await Promise.all([
-        fetchHealthWorkoutsInRange(uid, ctlSeedWindowStart(new Date())),
-        fetchAllOverrides(uid),
-      ]);
-      if (!isCurrent()) return;
-      const shaped = selectEffectiveWorkouts(seedWorkouts, overrides);
-      const live = computeCtlImpact(
-        shaped,
-        workoutId,
-        resolvedMaxHR,
-        resolvedRestingHR
-      );
-      if (isCurrent()) setCtlImpact(live);
-    })().catch((err) => {
-      if (isCurrent()) console.error("[ctlImpact]", err);
+      if (isCurrent()) setCtlResult({ basis: ctlBasis, impact });
+    })().catch((error) => {
+      if (isCurrent()) console.error("[ctlImpact]", error);
     });
-
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    uid,
-    workoutId,
-    runStartMs,
-    runLoadV2,
-    runAvgHr,
-    override,
-    resolvedMaxHR,
-    resolvedRestingHR,
-    isCurrentPage,
-  ]);
+    return () => { cancelled = true; };
+  }, [ctlBasis, isCurrentPage]);
 
   // Active running plan → priority-1 plan label. Cheap one-shot fetch; the
   // match is computed over the deferred all-workouts set so this run gets the
@@ -1281,17 +1258,15 @@ export default function RunDetailPage() {
 
   // Edit form handlers
   function openEdit() {
-    setFormDistance(
-      override?.distanceMilesOverride != null
-        ? String(override.distanceMilesOverride)
-        : ""
-    );
-    setFormDuration(
-      override?.durationSecondsOverride != null
-        ? formatDuration(override.durationSecondsOverride)
-        : ""
-    );
-    setFormRunType(override?.runTypeOverride ?? displayWorkout.displayType);
+    const distance = override?.distanceMilesOverride?.toString() ?? "";
+    const duration = override?.durationSecondsOverride != null
+      ? formatDuration(override.durationSecondsOverride)
+      : "";
+    const type = override?.runTypeOverride ?? displayWorkout.displayType;
+    editBasis.current = { distance, duration, type };
+    setFormDistance(distance);
+    setFormDuration(duration);
+    setFormRunType(type);
     setSelectedShoeId(assignedShoeId);
     setIsEditing(true);
   }
@@ -1299,27 +1274,20 @@ export default function RunDetailPage() {
   async function handleSave() {
     if (!uid || !workout) return;
     setSaving(true);
-    const overrideObj: WorkoutOverride = {
-      workoutId: workout.workoutId,
-      userId: uid,
-      isExcluded: override?.isExcluded ?? false,
-      excludedAt: override?.excludedAt ?? null,
-      excludedReason: override?.excludedReason ?? null,
-      distanceMilesOverride: formDistance ? Number(formDistance) : null,
-      durationSecondsOverride: formDuration
-        ? parseDuration(formDuration)
-        : null,
-      runTypeOverride:
-        formRunType !== workout.displayType ? formRunType : null,
-      updatedAt: new Date().toISOString(),
-    };
+    const distance = formDistance ? Number(formDistance) : null;
+    const duration = formDuration ? parseDuration(formDuration) : null;
+    const type = formRunType !== workout.displayType ? formRunType : null;
+    const changes: Partial<WorkoutOverrideFields> = {};
+    if (formDistance !== editBasis.current?.distance) changes.distanceMilesOverride = distance;
+    if (formDuration !== editBasis.current?.duration) changes.durationSecondsOverride = duration;
+    if (formRunType !== editBasis.current?.type) changes.runTypeOverride = type;
     try {
-      const persisted = await saveOverride(uid, overrideObj);
-      setOverride(persisted);
-      patchOverrides((prev) => ({
-        ...prev,
-        [workout.workoutId]: persisted,
-      }));
+      if (Object.keys(changes).length > 0) {
+        const persisted = await saveOverrideFields(uid, workout.workoutId, changes);
+        if (!isCurrentPage()) return;
+        setOverride(persisted);
+        patchOverrides((previous) => withPersistedOverride(previous, workout.workoutId, persisted));
+      }
       if (selectedShoeId !== assignedShoeId) {
         await saveManualAssignments(uid, { [workout.workoutId]: selectedShoeId });
       }
@@ -1335,24 +1303,10 @@ export default function RunDetailPage() {
     if (!uid) return;
     setSaving(true);
     try {
-      if (override?.isExcluded) {
-        const persisted = await saveOverride(uid, {
-          ...override,
-          distanceMilesOverride: null,
-          durationSecondsOverride: null,
-          runTypeOverride: null,
-        });
-        setOverride(persisted);
-        patchOverrides((prev) => ({ ...prev, [workoutId]: persisted }));
-      } else {
-        await deleteOverride(uid, workoutId);
-        setOverride(null);
-        patchOverrides((prev) => {
-          const next = { ...prev };
-          delete next[workoutId];
-          return next;
-        });
-      }
+      const persisted = await resetOverrideFields(uid, workoutId);
+      if (!isCurrentPage()) return;
+      setOverride(persisted);
+      patchOverrides((previous) => withPersistedOverride(previous, workoutId, persisted));
       setIsEditing(false);
     } catch (err) {
       console.error("[RunDetail] reset workout override", err);
@@ -1366,6 +1320,7 @@ export default function RunDetailPage() {
     setExcluding(true);
     try {
       const persisted = await excludeWorkout(uid, workoutId);
+      if (!isCurrentPage()) return;
       setOverride(persisted);
       patchOverrides((prev) => ({ ...prev, [workoutId]: persisted }));
       setShowExcludeConfirm(false);
@@ -1381,13 +1336,9 @@ export default function RunDetailPage() {
     setExcluding(true);
     try {
       const persisted = await restoreWorkout(uid, workoutId);
+      if (!isCurrentPage()) return;
       setOverride(persisted);
-      patchOverrides((prev) => {
-        if (persisted) return { ...prev, [workoutId]: persisted };
-        const next = { ...prev };
-        delete next[workoutId];
-        return next;
-      });
+      patchOverrides((previous) => withPersistedOverride(previous, workoutId, persisted));
     } catch (err) {
       console.error("[RunDetail] restore workout", err);
     } finally {

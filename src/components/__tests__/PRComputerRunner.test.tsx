@@ -10,6 +10,8 @@ const h = vi.hoisted(() => ({
   user: { uid: "u1" },
   workouts: [] as HealthWorkout[],
   workoutsLoading: false,
+  overridesReady: true,
+  overrides: {} as Record<string, { isExcluded: boolean }>,
   workoutsHistoryComplete: true,
   trainingActivated: true,
   workoutsMutationVersion: 0,
@@ -27,7 +29,9 @@ vi.mock("@/hooks/useAuth", () => ({
 vi.mock("@/contexts/AppDataContext", () => ({
   useAppData: () => ({
     workouts: h.workouts,
-    workoutsLoading: h.workoutsLoading,
+    workoutsResolution: h.workoutsLoading ? "loading" : "success",
+    overridesResolution: h.overridesReady ? "success" : "error",
+    overrides: h.overrides,
     workoutsHistoryComplete: h.workoutsHistoryComplete,
     trainingActivated: h.trainingActivated,
     workoutsMutationVersion: h.workoutsMutationVersion,
@@ -86,6 +90,8 @@ beforeEach(() => {
   });
   h.workouts = [workout("shared-run")];
   h.workoutsLoading = false;
+  h.overridesReady = true;
+  h.overrides = {};
   h.workoutsHistoryComplete = true;
   h.trainingActivated = true;
   h.workoutsMutationVersion = 0;
@@ -134,7 +140,7 @@ describe("PRComputerRunner", () => {
 
     await runIdleWork();
 
-    expect(h.fetchHealthWorkouts).toHaveBeenCalledWith("u1", {});
+    expect(h.fetchHealthWorkouts).toHaveBeenCalledWith("u1", { serverOnly: true });
     expect(h.computeAllPRs).toHaveBeenCalledWith(allTime);
   });
 
@@ -191,7 +197,7 @@ describe("PRComputerRunner", () => {
 
   it("a completed attempt keeps the persisted 24-hour throttle across runner recreation", async () => {
     await mount(); await runIdleWork();
-    expect(localStorage.setItem).toHaveBeenCalledWith("pr_last_computed", expect.any(String));
+    expect(localStorage.setItem).toHaveBeenCalledWith("pr_last_computed:u1", expect.any(String));
     await act(async () => root.render(null));
     await act(async () => root.render(<PRComputerRunner />));
     expect(requestIdleCallback).toHaveBeenCalledTimes(1);
@@ -199,21 +205,46 @@ describe("PRComputerRunner", () => {
   });
 
   it("the unchanged persisted throttle allows a new attempt after 24 hours", async () => {
-    localStorage.setItem("pr_last_computed", String(Date.now() - 24 * 60 * 60 * 1000 - 1));
+    localStorage.setItem("pr_last_computed:u1", String(Date.now() - 24 * 60 * 60 * 1000 - 1));
     await mount(); await runIdleWork();
     expect(h.computeAllPRs).toHaveBeenCalledTimes(1);
   });
 
   it("reruns inside the daily throttle after a manual activity changes", async () => {
-    localStorage.setItem("pr_last_computed", String(Date.now()));
     await mount();
     await runIdleWork();
-    expect(h.computeAllPRs).not.toHaveBeenCalled();
+    expect(h.computeAllPRs).toHaveBeenCalledOnce();
 
     h.workoutsMutationVersion = 1;
     await act(async () => { root.render(<PRComputerRunner />); });
     await runIdleWork();
 
-    expect(h.computeAllPRs).toHaveBeenCalledOnce();
+    expect(h.computeAllPRs).toHaveBeenCalledTimes(2);
   });
+  it("clears the excluded holder, awards the replacement and restores the former holder", async () => {
+    const prior = { ...workout("prior"), prBadges: ["5K"] };
+    const next = workout("next");
+    h.workouts = [prior, next];
+    h.overrides = { prior: { isExcluded: true } };
+    h.buildPRBadgeMap.mockReturnValueOnce(new Map([["next", ["5K"]]]))
+      .mockReturnValueOnce(new Map([["prior", ["5K"]]]));
+    await mount();
+    await runIdleWork();
+    expect(h.computeAllPRs).toHaveBeenLastCalledWith([next]);
+    expect(h.batchUpdate.mock.calls.map(([, patch]) => patch.prBadges)).toEqual([[], ["5K"]]);
+
+    h.overrides = {};
+    await act(async () => root.render(<PRComputerRunner />));
+    await runIdleWork();
+    expect(h.computeAllPRs).toHaveBeenLastCalledWith([prior, next]);
+    expect(h.batchUpdate.mock.calls.slice(2).map(([, patch]) => patch.prBadges)).toEqual([["5K"], []]);
+  });
+
+  it("waits for authoritative overrides before writing badge changes", async () => {
+    h.overridesReady = false;
+    await mount();
+    expect(requestIdleCallback).not.toHaveBeenCalled();
+    expect(h.batchCommit).not.toHaveBeenCalled();
+  });
+
 });

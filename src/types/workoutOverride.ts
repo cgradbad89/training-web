@@ -25,6 +25,22 @@ export interface WorkoutOverride {
   updatedAt: string;
 }
 
+export type WorkoutOverrideFields = Pick<
+  WorkoutOverride,
+  "distanceMilesOverride" | "durationSecondsOverride" | "runTypeOverride"
+>;
+
+export function withPersistedOverride(
+  overrides: Record<string, WorkoutOverride>,
+  workoutId: string,
+  persisted: WorkoutOverride | null,
+): Record<string, WorkoutOverride> {
+  if (persisted) return { ...overrides, [workoutId]: persisted };
+  const next = { ...overrides };
+  delete next[workoutId];
+  return next;
+}
+
 /**
  * The HealthWorkout fields an override reads or rewrites. `applyOverride` and
  * `selectEffectiveWorkouts` accept any record carrying them (type-level

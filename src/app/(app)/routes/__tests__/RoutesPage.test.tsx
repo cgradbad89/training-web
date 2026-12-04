@@ -84,7 +84,7 @@ describe("Routes canonical metadata and geographic parity", () => {
   it("removes page-owned W500/H reads and keeps created routes and demand GPS", async () => {
     await mount();
     expect(h.workouts).toHaveBeenCalledOnce();
-    expect(h.workouts).toHaveBeenCalledWith("u1", { limitCount: 1000 });
+    expect(h.workouts).toHaveBeenCalledWith("u1", { limitCount: 1000, serverOnly: true });
     expect(h.settings).toHaveBeenCalledOnce();
     expect(h.created).toHaveBeenCalledOnce();
     expect(h.created).toHaveBeenCalledWith("u1");

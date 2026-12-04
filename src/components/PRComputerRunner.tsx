@@ -1,15 +1,17 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import { writeBatch, doc } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { useAuth } from '@/hooks/useAuth'
 import { useAppData } from '@/contexts/AppDataContext'
 import { fetchHealthWorkouts } from '@/services/healthWorkouts'
 import { computeAllPRs, buildPRBadgeMap } from '@/utils/prComputation'
+import { stableRevision } from '@/utils/aggregatedStats'
+import { selectEffectiveWorkouts } from '@/utils/selectActiveWorkouts'
+import { selectRuns } from '@/utils/runSelection'
 
-const PR_THROTTLE_KEY = 'pr_last_computed'
-const PR_THROTTLE_MS = 24 * 60 * 60 * 1000 // once per day
+const PR_THROTTLE_MS = 24 * 60 * 60 * 1000
 
 function scheduleWhenIdle(callback: () => void): () => void {
   if (typeof window.requestIdleCallback === 'function') {
@@ -20,120 +22,92 @@ function scheduleWhenIdle(callback: () => void): () => void {
   return () => window.clearTimeout(id)
 }
 
-/**
- * Silent background runner that:
- *   1. Reuses AppData workouts when its bounded read contains full history;
- *      falls back to an unbounded read only for users who hit that cap
- *   2. Computes PR holders across distance bands + specific distances
- *   3. Diffs each run's prBadges against the new value and writes only the
- *      changes via a single batched commit
- *   4. Throttles itself to once per 24 hours via localStorage
- *
- * Mirrors the AutoMatchRunner mount pattern: render-null, useRef once-per-
- * session guard, fires from a useEffect on the auth user.
- */
 export default function PRComputerRunner() {
   const { user, sessionEpoch, isSessionCurrent } = useAuth()
-  const { workouts, workoutsLoading, workoutsHistoryComplete, trainingActivated, workoutsMutationVersion } = useAppData()
-  const hasRun = useRef(false)
+  const {
+    workouts, overrides, workoutsResolution, overridesResolution,
+    workoutsHistoryComplete, trainingActivated, workoutsMutationVersion,
+  } = useAppData()
+  const uid = user?.uid
   const lastMutationVersion = useRef(workoutsMutationVersion)
+  const pendingWrite = useRef<Promise<void> | null>(null)
+  const committedBadges = useRef(new Map<string, string[]>())
+  const revision = useMemo(() => stableRevision({
+    workouts: workouts.map(w => [w.workoutId, w.isRunLike, w.distanceMiles, w.durationSeconds]),
+    overrides: Object.fromEntries(Object.entries(overrides ?? {}).map(([id, value]) => [
+      id, [value.isExcluded, value.distanceMilesOverride, value.durationSecondsOverride],
+    ])),
+    workoutsHistoryComplete,
+  }), [workouts, overrides, workoutsHistoryComplete])
 
-  useEffect(() => {
-    // A manual activity create/edit/delete can move a PR, so it bypasses the
-    // once-per-day throttle (and this session's once-only guard).
-    if (lastMutationVersion.current !== workoutsMutationVersion) {
-      lastMutationVersion.current = workoutsMutationVersion
-      hasRun.current = false
-      try {
-        window.localStorage.removeItem(PR_THROTTLE_KEY)
-      } catch {
-        // localStorage unavailable — the throttle read below is already tolerant.
-      }
-    }
-    if (!user || trainingActivated === false || workoutsLoading || hasRun.current) return
+  useLayoutEffect(() => {
+    if (!uid || !trainingActivated || workoutsResolution !== 'success' || overridesResolution !== 'success') return
 
-    // Throttle — skip if we already ran in the last 24 hours.
+    const throttleKey = `pr_last_computed:${uid}`
+    const manualChange = lastMutationVersion.current !== workoutsMutationVersion
+    lastMutationVersion.current = workoutsMutationVersion
     try {
-      const last = window.localStorage.getItem(PR_THROTTLE_KEY)
-      if (last) {
-        const lastMs = parseInt(last, 10)
-        if (
-          !Number.isNaN(lastMs) &&
-          Date.now() - lastMs < PR_THROTTLE_MS
-        ) {
-          return
-        }
+      const last = window.localStorage.getItem(throttleKey)
+      if (last && !manualChange) {
+        const [previousRevision, timestamp] = last.split(':')
+        if (previousRevision === revision && Date.now() - Number(timestamp) < PR_THROTTLE_MS) return
       }
     } catch {
-      // localStorage unavailable — proceed without throttle.
+      // PR badges can still be reconciled without localStorage.
     }
 
-    hasRun.current = true
-    const uid = user.uid
     let cancelled = false
-    let completed = false
-    const isCurrent = () => !cancelled &&
-      (!isSessionCurrent || isSessionCurrent(sessionEpoch))
+    const isCurrent = () => !cancelled && (!isSessionCurrent || isSessionCurrent(sessionEpoch))
 
     async function run() {
       try {
+        if (!uid || !isCurrent()) return
+        const source = workoutsHistoryComplete ? workouts : await fetchHealthWorkouts(uid, { serverOnly: true })
+        if (pendingWrite.current) await pendingWrite.current.catch(() => undefined)
         if (!isCurrent()) return
-        const sourceWorkouts = workoutsHistoryComplete
-          ? workouts
-          : await fetchHealthWorkouts(uid, {})
-        if (!isCurrent()) return
-        const runs = sourceWorkouts.filter((w) => w.isRunLike)
-
-        const prResults = computeAllPRs(runs)
-        const badgeMap = buildPRBadgeMap(prResults)
-
+        const winners = buildPRBadgeMap(computeAllPRs(selectRuns(selectEffectiveWorkouts(source, overrides))))
         const batch = writeBatch(db)
-        let updateCount = 0
+        const changed = new Map<string, string[]>()
 
-        for (const run of runs) {
-          const newBadges = badgeMap.get(run.workoutId) ?? []
-          const oldBadges = run.prBadges ?? []
-
-          // Compare as sorted JSON so order doesn't matter.
-          const a = [...newBadges].sort().join('|')
-          const b = [...oldBadges].sort().join('|')
-          if (a === b) continue
-
-          const ref = doc(db, 'users', uid, 'healthWorkouts', run.workoutId)
-          batch.update(ref, { prBadges: newBadges })
-          updateCount++
+        // Compare every source row so excluded and displaced holders lose old badges.
+        for (const workout of source) {
+          const key = `${uid}/${workout.workoutId}`
+          const stored = workout.prBadges ?? []
+          const committed = committedBadges.current.get(key)
+          if (committed && [...stored].sort().join('|') === [...committed].sort().join('|')) {
+            committedBadges.current.delete(key)
+          }
+          const before = committed ?? stored
+          const after = winners.get(workout.workoutId) ?? []
+          if ([...before].sort().join('|') === [...after].sort().join('|')) continue
+          batch.update(doc(db, 'users', uid, 'healthWorkouts', workout.workoutId), { prBadges: after })
+          changed.set(key, after)
+        }
+        if (changed.size) {
+          const write = batch.commit().then(() => {
+            for (const [key, badges] of changed) committedBadges.current.set(key, badges)
+          })
+          pendingWrite.current = write
+          try {
+            await write
+          } finally {
+            if (pendingWrite.current === write) pendingWrite.current = null
+          }
         }
 
-        if (updateCount > 0) {
-          await batch.commit()
-          console.log(`[PRComputerRunner] updated ${updateCount} runs`)
-        } else {
-          console.log('[PRComputerRunner] no PR changes')
-        }
-
-        if (!isCurrent()) return
-        completed = true
-        try {
-          window.localStorage.setItem(PR_THROTTLE_KEY, String(Date.now()))
-        } catch {
-          // localStorage write failed — don't crash the runner.
-        }
+        if (isCurrent()) window.localStorage.setItem(throttleKey, `${revision}:${Date.now()}`)
       } catch (err) {
         console.error('[PRComputerRunner] error:', err)
       }
     }
 
-    const cancelIdle = scheduleWhenIdle(() => {
-      void run()
-    })
+    const cancelIdle = scheduleWhenIdle(() => void run())
     return () => {
       cancelled = true
       cancelIdle()
-      // Cancelled idle/data work never completed this session's PR attempt.
-      // Strict replay and a refreshed snapshot must be able to reschedule it.
-      if (!completed) hasRun.current = false
     }
-  }, [user, workouts, workoutsHistoryComplete, workoutsLoading, trainingActivated, workoutsMutationVersion, sessionEpoch, isSessionCurrent])
+  }, [uid, revision, workouts, overrides, workoutsHistoryComplete, workoutsResolution,
+      overridesResolution, trainingActivated, workoutsMutationVersion, sessionEpoch, isSessionCurrent])
 
   return null
 }

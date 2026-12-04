@@ -30,6 +30,8 @@ vi.mock("firebase/firestore", async (importOriginal) => {
     getDocFromCache: vi.fn(),
     getDocFromServer: vi.fn(),
     setDoc: vi.fn(),
+    runTransaction: vi.fn(),
+    getDocsFromServer: vi.fn(),
     collection: vi.fn(),
     query: vi.fn(),
     limit: vi.fn(),
@@ -40,7 +42,7 @@ vi.mock("firebase/firestore", async (importOriginal) => {
 });
 
 vi.mock("@/utils/mileSplitsCache", () => ({
-  getMileSplits: vi.fn().mockResolvedValue([]),
+  getAuthoritativeMileSplits: vi.fn().mockResolvedValue([]),
 }));
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
@@ -144,6 +146,20 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.mocked(firestore.getDocs).mockResolvedValue({ docs: [] } as any);
+    vi.mocked(firestore.getDocFromServer).mockImplementation((ref) => firestore.getDoc(ref));
+    vi.mocked(firestore.getDocsFromServer).mockImplementation((ref) => firestore.getDocs(ref));
+    vi.mocked(firestore.runTransaction).mockImplementation(async (_db, action) => {
+      const writes: Promise<unknown>[] = [];
+      const result = await action({
+        get: (ref: Parameters<typeof firestore.getDoc>[0]) => firestore.getDocFromServer(ref),
+        set: (ref: Parameters<typeof firestore.setDoc>[0], value: object) => {
+          writes.push(firestore.setDoc(ref, value));
+        },
+      } as unknown as firestore.Transaction);
+      await Promise.all(writes);
+      return result;
+    });
+
   });
 
   function mockMissingCache(): void {
@@ -243,7 +259,7 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
     act(() => root.unmount());
   });
 
-  it("renders a cached aggregate before larger dependencies finish loading", async () => {
+  it("withholds the cached aggregate until its dependencies can validate it", async () => {
     const cachedDoc = cachedStats();
     vi.mocked(firestore.getDocFromCache).mockResolvedValue({
       exists: () => true,
@@ -277,7 +293,7 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
       root.render(React.createElement(Harness));
     });
     await vi.waitFor(() =>
-      expect(container.textContent).toBe(`false:${cachedDoc.computedAt}`)
+      expect(container.textContent).toBe("true:none")
     );
 
     expect(firestore.getDocFromCache).toHaveBeenCalledTimes(1);
@@ -287,7 +303,7 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
     act(() => root.unmount());
   });
 
-  it("replaces stale local presentation data with the server document", async () => {
+  it("withholds local and server documents while dependencies are unresolved", async () => {
     const localDoc = cachedStats({ computedAt: "2026-08-19T12:00:00.000Z" });
     const serverDoc = cachedStats({ computedAt: "2026-08-21T12:00:00.000Z" });
     let resolveServer!: (value: unknown) => void;
@@ -318,10 +334,10 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
     await act(async () => {
       root.render(React.createElement(Harness));
     });
-    await vi.waitFor(() => expect(container.textContent).toBe(localDoc.computedAt));
+    await vi.waitFor(() => expect(container.textContent).toBe("none"));
 
     resolveServer({ exists: () => true, data: () => serverDoc });
-    await vi.waitFor(() => expect(container.textContent).toBe(serverDoc.computedAt));
+    await vi.waitFor(() => expect(container.textContent).toBe("none"));
 
     expect(firestore.getDocFromServer).toHaveBeenCalledTimes(1);
     expect(firestore.getDoc).not.toHaveBeenCalled();
@@ -424,7 +440,7 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
   });
 
   it.each(["workouts", "settings", "races", "overrides"] as const)(
-    "retains a compatible hydrated cache and never writes when %s later fails",
+    "withholds unvalidated cache and never writes when %s later fails",
     async (source) => {
       const cachedDoc = cachedStats();
       vi.mocked(firestore.getDocFromCache).mockResolvedValue({
@@ -467,7 +483,7 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
         );
       });
       await vi.waitFor(() =>
-        expect(container.textContent).toBe(`false:${cachedDoc.computedAt}`)
+        expect(container.textContent).toBe("true:none")
       );
 
       await act(async () => {
@@ -481,7 +497,7 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
         );
       });
 
-      expect(container.textContent).toBe(`false:${cachedDoc.computedAt}`);
+      expect(container.textContent).toBe("false:none");
       expect(firestore.getDocs).not.toHaveBeenCalled();
       expect(firestore.setDoc).not.toHaveBeenCalled();
       act(() => root.unmount());
@@ -538,7 +554,7 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
       );
     });
     await vi.waitFor(() =>
-      expect(container.textContent).toBe(`${staleDoc.computedAt}:${maxHr - 1}`)
+      expect(container.textContent).toBe("none:none")
     );
 
     await act(async () => {
@@ -880,7 +896,7 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
       latestVo2SampleDate: "2026-08-20",
     });
     expect(result.trainingLoad).toEqual(cachedDoc.trainingLoad);
-    expect(mileSplitsCache.getMileSplits).not.toHaveBeenCalled();
+    expect(mileSplitsCache.getAuthoritativeMileSplits).not.toHaveBeenCalled();
     expect(firestore.setDoc).toHaveBeenCalledTimes(1);
   });
 
@@ -912,7 +928,7 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
 
     expect(result.vo2History).toEqual([{ date: sampleDate, value: 50 }]);
     expect(result.trainingLoad).toEqual(cachedDoc.trainingLoad);
-    expect(mileSplitsCache.getMileSplits).not.toHaveBeenCalled();
+    expect(mileSplitsCache.getAuthoritativeMileSplits).not.toHaveBeenCalled();
     expect(firestore.setDoc).toHaveBeenCalledTimes(1);
   });
 
@@ -1075,7 +1091,7 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
     await Promise.resolve();
 
     expect(settled).toBe(false);
-    expect(firestore.getDoc).toHaveBeenCalledTimes(1);
+    expect(firestore.getDocFromServer).toHaveBeenCalledTimes(2);
     expect(console.log).toHaveBeenCalledWith(
       "[aggregated-stats]",
       expect.objectContaining({ event: "skip-in-flight" })
@@ -1101,30 +1117,52 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
     );
 
     expect(second).toBe(first);
-    expect(firestore.getDoc).toHaveBeenCalledTimes(1);
+    expect(firestore.getDocFromServer).toHaveBeenCalledTimes(1);
     await Promise.all([first, second]);
     expect(firestore.setDoc).toHaveBeenCalledTimes(1);
   });
 
-  it("does not deduplicate computations for different latest-workout keys", async () => {
+  it("rejects an older calculation before a different same-session revision persists", async () => {
     mockMissingCache();
+    const original = fetchAndComputeAggregatedStats(
+      mockUid, mockWorkouts, maxHr, restingHr, races, currentFingerprint()
+    );
+    const replacement = fetchAndComputeAggregatedStats(
+      mockUid, mockWorkouts.slice(0, 1), maxHr, restingHr, races,
+      { ...currentFingerprint(), overridesRevision: "synthetic-corrected" },
+    );
+    await expect(original).rejects.toThrow("Aggregate inputs changed");
+    await expect(replacement).resolves.toMatchObject({
+      freshnessFingerprint: { overridesRevision: "synthetic-corrected" },
+    });
+    expect(firestore.setDoc).toHaveBeenCalledTimes(1);
+  });
 
-    await Promise.all([
-      fetchAndComputeAggregatedStats(
-        mockUid, mockWorkouts, maxHr, restingHr, races, currentFingerprint()
-      ),
-      fetchAndComputeAggregatedStats(
-        mockUid,
-        mockWorkouts,
-        maxHr,
-        restingHr,
-        races,
-        { ...currentFingerprint(), latestWorkoutId: "workout2" }
-      ),
-    ]);
+  it("preserves a cache written by another client after the baseline read", async () => {
+    mockMissingCache();
+    const newer = cachedStats({ computedAt: "2026-08-21T12:00:00.000Z" });
+    vi.mocked(firestore.getDocFromServer)
+      .mockResolvedValueOnce({ exists: () => false } as Awaited<ReturnType<typeof firestore.getDocFromServer>>)
+      .mockResolvedValueOnce({ exists: () => true, data: () => newer } as Awaited<ReturnType<typeof firestore.getDocFromServer>>);
+    await fetchAndComputeAggregatedStats(mockUid, mockWorkouts, maxHr, restingHr, races, currentFingerprint());
+    expect(firestore.runTransaction).toHaveBeenCalledOnce();
+    expect(firestore.setDoc).not.toHaveBeenCalled();
+  });
 
-    expect(firestore.getDoc).toHaveBeenCalledTimes(2);
-    expect(firestore.setDoc).toHaveBeenCalledTimes(2);
+  it("retires a calculation when the owner's session changes during a transaction", async () => {
+    mockMissingCache();
+    let resolveSnapshot!: (value: unknown) => void;
+    const snapshot = new Promise((resolve) => { resolveSnapshot = resolve; });
+    vi.mocked(firestore.getDocFromServer).mockReturnValueOnce(Promise.resolve({ exists: () => false } as Awaited<ReturnType<typeof firestore.getDocFromServer>>))
+      .mockReturnValueOnce(snapshot as ReturnType<typeof firestore.getDocFromServer>);
+    let sessionCurrent = true;
+    const work = fetchAndComputeAggregatedStats(mockUid, mockWorkouts, maxHr, restingHr, races,
+      currentFingerprint(), undefined, () => sessionCurrent);
+    await vi.waitFor(() => expect(firestore.runTransaction).toHaveBeenCalledOnce());
+    sessionCurrent = false;
+    resolveSnapshot({ exists: () => false });
+    await expect(work).rejects.toThrow("Aggregate inputs changed");
+    expect(firestore.setDoc).not.toHaveBeenCalled();
   });
 
   it("releases the lock after a successful computation", async () => {
@@ -1137,7 +1175,7 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
       mockUid, mockWorkouts, maxHr, restingHr, races, currentFingerprint()
     );
 
-    expect(firestore.getDoc).toHaveBeenCalledTimes(2);
+    expect(firestore.getDocFromServer).toHaveBeenCalledTimes(4);
     expect(firestore.setDoc).toHaveBeenCalledTimes(2);
   });
 
@@ -1169,7 +1207,7 @@ describe("useAggregatedStats / fetchAndComputeAggregatedStats", () => {
         mockUid, mockWorkouts, maxHr, restingHr, races, currentFingerprint()
       )
     ).resolves.toEqual(expect.objectContaining({ latestWorkoutId }));
-    expect(firestore.getDoc).toHaveBeenCalledTimes(2);
+    expect(firestore.getDocFromServer).toHaveBeenCalledTimes(4);
     expect(firestore.setDoc).toHaveBeenCalledTimes(2);
   });
 });

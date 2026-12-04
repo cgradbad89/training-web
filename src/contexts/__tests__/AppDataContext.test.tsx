@@ -294,6 +294,7 @@ describe("AppDataProvider", () => {
 
     expect(h.fetchHealthWorkouts).toHaveBeenCalledWith("u1", {
       limitCount: 1000,
+      serverOnly: true,
     });
     expect(latest?.workouts).toEqual([]);
     expect(latest?.workoutsLoading).toBe(false);
@@ -333,6 +334,7 @@ describe("AppDataProvider", () => {
     await mount();
     expect(h.fetchHealthWorkouts).toHaveBeenCalledWith("u1", {
       limitCount: 1000,
+      serverOnly: true,
     });
     expect(latest?.workoutsHistoryComplete).toBe(true);
   });
@@ -439,7 +441,8 @@ describe("AppDataProvider", () => {
     expect(h.fetchHealthWorkouts).toHaveBeenCalledTimes(1);
     expect(h.fetchHealthWorkoutsInRange).toHaveBeenCalledWith(
       "u1",
-      workoutDeltaStartDate(newest)
+      workoutDeltaStartDate(newest),
+      undefined, { serverOnly: true }
     );
     expect(latest?.workouts.map((workout) => workout.workoutId)).toEqual([
       "w2",
@@ -917,6 +920,7 @@ describe("AppDataProvider", () => {
     await mount();
     expect(h.fetchHealthWorkouts).toHaveBeenCalledWith("u1", {
       limitCount: 1000,
+      serverOnly: true,
     });
 
     await renderUid("u2");
@@ -927,6 +931,7 @@ describe("AppDataProvider", () => {
 
     expect(h.fetchHealthWorkouts).toHaveBeenCalledWith("u2", {
       limitCount: 1000,
+      serverOnly: true,
     });
     expect(h.fetchPlans).toHaveBeenCalledWith("u2");
     expect(h.fetchRaces).toHaveBeenCalledWith("u2");
@@ -1008,6 +1013,7 @@ describe("AppDataProvider", () => {
     expect(h.fetchHealthWorkouts).toHaveBeenCalledTimes(2);
     expect(h.fetchHealthWorkouts).toHaveBeenLastCalledWith("u2", {
       limitCount: 1000,
+      serverOnly: true,
     });
 
     userADelta.resolve([]);

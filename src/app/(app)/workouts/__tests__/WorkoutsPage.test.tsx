@@ -199,8 +199,8 @@ beforeEach(() => {
   h.refreshWorkouts.mockClear();
   h.patchTrainingLoad.mockClear();
   h.enrichTrainingLoads.mockReset().mockResolvedValue([]);
-  h.excludeWorkout.mockReset().mockResolvedValue(undefined);
-  h.restoreWorkout.mockReset().mockResolvedValue(undefined);
+  h.excludeWorkout.mockReset().mockImplementation(async (_uid, id, reason) => ({ ...buildOverride(id, true), excludedReason: reason ?? null }));
+  h.restoreWorkout.mockReset().mockImplementation(async (_uid, id) => buildOverride(id, false));
   h.fetchUserSettings.mockReset().mockResolvedValue(null);
   h.fetchDismissedDuplicates.mockReset().mockResolvedValue(new Set<string>());
   h.dismissDuplicate.mockReset().mockResolvedValue(undefined);
@@ -365,7 +365,7 @@ describe("WorkoutsPage — shared overrides wiring", () => {
     clickButtonByText("Exclude HIIT");
     await flush();
 
-    expect(h.excludeWorkout).toHaveBeenCalledWith("u1", "otf1");
+    expect(h.excludeWorkout).toHaveBeenCalledWith("u1", "otf1", "auto-suggested duplicate");
     expect(h.patchOverrides).toHaveBeenCalledTimes(1);
 
     const updater = h.patchOverrides.mock.calls[0][0] as (

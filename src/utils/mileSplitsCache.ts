@@ -3,6 +3,7 @@ import {
   query,
   orderBy,
   getDocs,
+  getDocsFromServer,
   doc,
   writeBatch,
 } from "firebase/firestore";
@@ -16,6 +17,14 @@ export interface MileSplitDoc {
 
 const cache = new Map<string, MileSplitDoc[]>();
 const inFlight = new Map<string, Promise<MileSplitDoc[]>>();
+
+export async function getAuthoritativeMileSplits(uid: string, workoutId: string): Promise<MileSplitDoc[]> {
+  const snapshot = await getDocsFromServer(query(
+    collection(db, `users/${uid}/healthWorkouts/${workoutId}/mileSplits`),
+    orderBy("mile", "asc"),
+  ));
+  return snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }));
+}
 
 /**
  * Get mile splits from cache or fetch them.

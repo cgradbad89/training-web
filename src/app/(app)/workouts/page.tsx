@@ -21,6 +21,7 @@ import { WorkoutsSkeleton } from "./WorkoutsSkeleton";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { useEnrichTrainingLoads } from "@/hooks/useEnrichTrainingLoads";
+import { withPersistedOverride } from "@/types/workoutOverride";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { applyOverride } from "@/types/workoutOverride";
 import { excludeWorkout } from "@/services/workoutOverrides";
@@ -883,25 +884,8 @@ export default function WorkoutsPage() {
                 pair={pair}
                 onExclude={async () => {
                   if (!uid) return;
-                  await excludeWorkout(uid, pair.otfWorkoutId);
-                  // allWorkouts is derived from the shared overrides map, so
-                  // patching it alone moves the workout to excluded — and
-                  // propagates to every other consumer (Dashboard, Runs).
-                  patchOverrides((prev) => ({
-                    ...prev,
-                    [pair.otfWorkoutId]: {
-                      ...prev[pair.otfWorkoutId],
-                      workoutId: pair.otfWorkoutId,
-                      userId: uid,
-                      isExcluded: true,
-                      excludedAt: new Date().toISOString(),
-                      excludedReason: "auto-suggested duplicate",
-                      distanceMilesOverride: null,
-                      durationSecondsOverride: null,
-                      runTypeOverride: null,
-                      updatedAt: new Date().toISOString(),
-                    },
-                  }));
+                  const persisted = await excludeWorkout(uid, pair.otfWorkoutId, "auto-suggested duplicate");
+                  patchOverrides((previous) => withPersistedOverride(previous, pair.otfWorkoutId, persisted));
                 }}
                 onDismiss={() => {
                   const key = dismissedPairKey(
@@ -967,28 +951,8 @@ export default function WorkoutsPage() {
           maxHr={maxHr}
           restingHr={restingHr}
           onClose={() => setSelectedWorkout(null)}
-          onExcludeChange={(workoutId, excluded) => {
-            patchOverrides((prev) => ({
-              ...prev,
-              [workoutId]: {
-                ...prev[workoutId],
-                workoutId,
-                userId: uid,
-                isExcluded: excluded,
-                excludedAt: excluded ? new Date().toISOString() : null,
-                excludedReason: null,
-                distanceMilesOverride: null,
-                durationSecondsOverride: null,
-                runTypeOverride: null,
-                updatedAt: new Date().toISOString(),
-              },
-            }));
-            // allWorkouts/excludedWorkouts are derived from the shared
-            // overrides map, so the patchOverrides call alone moves the
-            // workout between the active and excluded lists here — and,
-            // unlike the old page-local state, is also visible to every
-            // other AppDataContext consumer (Dashboard, Runs).
-            setSelectedWorkout(null);
+          onExcludeChange={(workoutId, persisted) => {
+            patchOverrides((previous) => withPersistedOverride(previous, workoutId, persisted));
           }}
         />
       )}

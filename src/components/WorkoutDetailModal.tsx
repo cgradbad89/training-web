@@ -43,7 +43,7 @@ interface WorkoutDetailModalProps {
   maxHr: number;
   restingHr: number;
   onClose: () => void;
-  onExcludeChange: (workoutId: string, excluded: boolean) => void;
+  onExcludeChange: (workoutId: string, persisted: WorkoutOverride | null) => void;
 }
 
 export function WorkoutDetailModal({
@@ -102,8 +102,8 @@ export function WorkoutDetailModal({
   async function handleExclude() {
     setSaving(true);
     try {
-      await excludeWorkout(userId, workout.workoutId);
-      onExcludeChange(workout.workoutId, true);
+      const persisted = await excludeWorkout(userId, workout.workoutId);
+      onExcludeChange(workout.workoutId, persisted);
       onClose();
     } catch (e) {
       console.error("Failed to exclude workout", e);
@@ -116,8 +116,8 @@ export function WorkoutDetailModal({
   async function handleRestore() {
     setSaving(true);
     try {
-      await restoreWorkout(userId, workout.workoutId);
-      onExcludeChange(workout.workoutId, false);
+      const persisted = await restoreWorkout(userId, workout.workoutId);
+      onExcludeChange(workout.workoutId, persisted);
       onClose();
     } catch (e) {
       console.error("Failed to restore workout", e);

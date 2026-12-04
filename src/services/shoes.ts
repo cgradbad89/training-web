@@ -249,7 +249,7 @@ export async function changeShoeRule(uid: string, key: ShoeRuleKey, action: Shoe
   if (action === "retroactive" || action === "apply") {
     const [workouts, overrides, shoes] = await Promise.all([
       fetchHealthWorkouts(uid, { serverOnly: true }),
-      fetchAllOverrides(uid, { serverOnly: true }),
+      fetchAllOverrides(uid),
       getDocsFromServer(collection(db, `users/${uid}/shoes`)),
     ]);
     input = { workouts, overrides };
