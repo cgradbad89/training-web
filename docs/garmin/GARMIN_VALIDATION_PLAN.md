@@ -80,6 +80,17 @@ P06b implements the following synthetic portions. T01 exercises already normaliz
 
 **Existing regression anchors** include Web effectiveWorkoutConsumers.test.ts, aggregatedStats.test.ts, mileSplits.test.ts, bestEfforts.test.ts, racePrediction.test.ts and authorized emulator suites. Native HealthMetricsSyncWindowTests, WorkoutRecoveryExecutionTests, WorkoutDetailRecoveryTests and HRStreamChunkingTests exercise pieces of the current behavior. Add Garmin fixtures through normal readers/selectors and real writer boundaries. Existing tests alone cannot establish the new contracts.
 
+## P08a synthetic verification
+
+The P08a checks use invented identities, tokens, activity data, clocks, lease transitions and store mutations. The protected-main baseline recorded 4,670 passed and 62 skipped tests. P08a adds 104 passing cases across two files for 4,774 passed and 62 skipped. Application builds used synthetic Firebase configuration. Test workers also inherited macOS outbound-network denial. Local verification used Node 22 and US Eastern time and included the production build, suite, typecheck, repository lint and Git/documentation checks.
+
+| Acceptance | Fixture evidence |
+| --- | --- |
+| T10 transport and R01 binding | Plain-text JWT, token format and expiry, concurrent renewal, one coordinated 401 replay, terminal blocks, binding rotation, cross-scope rejection, endpoint and TLS options, redirects, and redacted errors. |
+| T10 execution and retry | Debit before dispatch, response and cumulative byte limits, deadlines, cancellation, lease/fence and policy lost before requests, numeric/HTTP-date Retry-After, overlapping transient responses and persistent cooldown. |
+| T10 discovery and receipts | Empty, short, multi-page and terminal reads, exact int64 identity, duplicate and shifting pages, malformed/truncated content, page cap, idempotent rereads and replay around every receipt boundary, stale advancement and later epochs. |
+| R06 and release scope | Disabled server-only foundation and synthetic state adapters. No live Garmin request, credential-file access or production data operation in validation. G01 stays closed for planning review. G15, hosted dispatch/lease verification, applicable lifecycle permissions and publication gates remain open. |
+
 ## Phase 2B-2 fixture candidates
 
 The following is supplemental evidence for owner review, not implemented application tests or observed live correction behavior. The authoritative gate statuses above remain as previously accepted. [Sanitized evidence](../../audits/garmin/GARMIN_DAILY_HEALTH_VALIDATION_2026-12-03.md)
