@@ -16,3 +16,12 @@ export const fitLimits = Object.freeze({
   youngGenerationMb: 16,
   stackMb: 4,
 });
+
+// P08b decoder identity shared with private staging admission.
+export const fitDecoder = Object.freeze({
+  parserVersion: "@garmin/fitsdk@21.222.0",
+  profileVersion: "21.222.0",
+  commit: "76389067bafab17e2b75b98332a75c20d7699ff5",
+});
+export const fitProfileVersions = Object.freeze([21184, 21222]);
+export const fitProtocolVersions = Object.freeze([0x10, 0x20]);

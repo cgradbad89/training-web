@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 
-const version = "21.222.0";
-const decoderCommit = "76389067bafab17e2b75b98332a75c20d7699ff5";
+import { fitDecoder } from "./fitLimits.mjs";
+
+const version = fitDecoder.profileVersion;
 const sdkRoot = new URL("../../../tools/garmin-fit-local/node_modules/@garmin/fitsdk/", import.meta.url);
 const rejected = code => ({ status: "rejected", code });
 const heldActivity = () => ({ status: "held", code: "activity" });
@@ -108,9 +109,9 @@ export async function decodeFit(fit, intake, ordinals, source) {
       evidence: {
         ...result.evidence,
         ...intake,
-        parserVersion: `@garmin/fitsdk@${version}`,
+        parserVersion: fitDecoder.parserVersion,
         decoderProfileVersion: version,
-        decoderCommit,
+        decoderCommit: fitDecoder.commit,
       },
     };
   } catch {

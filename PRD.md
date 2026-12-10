@@ -222,6 +222,10 @@ The October 21, 2026 **manual Update Performance** implementation uses three pat
 
 The earlier October 21 automatic source-head/change-journal, writer-fencing and global synchronization design is superseded by the owner's manual-only decision. Those resources and automatic synchronization infrastructure are not part of this approved architecture.
 
+### Garmin private workout staging
+
+P08c implements the disabled staging contract for candidate manifests under the private `garminPrivate/{uid}/stagedGenerations/{gen}` path and bounded gzip parts in a dedicated private GCS design. Synthetic adapters verify scope, normalized integrity and exact object generations. P09a owns claims, canonical workout IDs and active publication pointers. Physical storage and access remain gated. [Staging contract](docs/garmin/GARMIN_DATA_CONTRACTS.md#p08c-private-staging-contract)
+
 ### Firestore Security Operations
 
 Production Firestore rules are manually maintained in Firebase Console by the product owner. The application's verified-owner authorization and any deployed Firestore rules are separate defense-in-depth layers; neither replaces the other. Deployed UID-owner rule coverage requires current owner-supplied Console evidence.
@@ -726,7 +730,8 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 |---|---|---|---|
 | Garmin Personal API acquisition and discovery — P08a | High | Implemented and disabled | Private scoped client and fenced, resumable discovery. Synthetic tests cover authentication, budgets and durable receipt recovery. P08b FIT processing, P08c staging, P09a publication and P12 manual dispatch remain separate. [Garmin roadmap](docs/garmin/GARMIN_IMPLEMENTATION_PLAN.md#protected-main-work-packages) |
 | Garmin bounded FIT intake and normalization — P08b | High | Implemented and disabled | Isolated ZIP/FIT preflight and deterministic FIT-to-v1 decoding. The pinned SDK is approved for local synthetic use through a standalone package. [P08b contract](docs/garmin/GARMIN_DATA_CONTRACTS.md#p08b-bounded-intake-and-fixture-normalization) |
-| Garmin private staging and canonical reconciliation — P08c/P09a | High | Proposed after disabled foundations | Validate private staging before independently reviewed publication. Proceed in isolation while the reliability pilot is open. |
+| Garmin private staging — P08c | High | Implemented and disabled | Verified compressed parts, private manifest and read-only orphan planning with synthetic storage. Dedicated infrastructure, IAM, retention and hosted acceptance remain gated. [Contract](docs/garmin/GARMIN_DATA_CONTRACTS.md#p08c-private-staging-contract) |
+| Garmin canonical reconciliation — P09a | High | Planned | Use the verified P08c contract for independently reviewed claims, publication and rollback. Proceed in isolation while the reliability pilot is open. |
 | Garmin-only wearable ingestion and MEA retirement — P13/P14 | High | Approved direction, activation gated | Require Garmin reliability and production acceptance, a verified native writer fence, unchanged historical reads and rollback without iOS provisioning. [Retirement roadmap](docs/garmin/GARMIN_IMPLEMENTATION_PLAN.md#p14--controlled-source-cutover-and-rollback) |
 | Shared performance evidence contract — Phase A | High | Done — PR #47 | Pure versioned projections preserve existing values/eligibility, identity, coverage and validation boundaries. Delivered separately at d95b6f5. The original phase introduced no runtime consumer or IO change. See `docs/shared-performance-evidence-phase-a.md`. |
 | Shared performance evidence and automatic freshness — Phase B | High | Done | UID/epoch-scoped lazy saved result, one cold lookup / zero warm, metadata-only detection and shared inline prompts. Manual review/processing remain explicit; no numerical, extraction, publication schema or aggregate changes. See §4 #16, §6 #69 and `docs/shared-performance-evidence-phase-b.md`. |

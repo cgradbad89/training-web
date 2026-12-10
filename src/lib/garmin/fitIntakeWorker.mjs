@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { parentPort, workerData } from "node:worker_threads";
 import { crc32, inflateRawSync } from "node:zlib";
-import { fitLimits } from "./fitLimits.mjs";
+import { fitLimits, fitProfileVersions, fitProtocolVersions } from "./fitLimits.mjs";
 
 const endSignature = 0x06054b50;
 const directorySignature = 0x02014b50;
@@ -126,9 +126,9 @@ function scanFit(fit, ordinals) {
   const valid = (condition, code = "invalid-fit") => ensure(condition, code);
   valid(fit.length >= 14 && fit.toString("latin1", 8, 12) === ".FIT");
   valid(header === 12 || header === 14, "unsupported-fit");
-  valid(protocolVersion === 0x10 || protocolVersion === 0x20, "unsupported-fit");
+  valid(fitProtocolVersions.includes(protocolVersion), "unsupported-fit");
   const fitProfileVersion = fit.readUInt16LE(2);
-  valid(fitProfileVersion === 21184 || fitProfileVersion === 21222, "unsupported-fit");
+  valid(fitProfileVersions.includes(fitProfileVersion), "unsupported-fit");
   valid(end > header && header + fit.readUInt32LE(4) === end);
   if (header === 14) {
     const crc = fit.readUInt16LE(12);
