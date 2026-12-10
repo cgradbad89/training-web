@@ -1,3 +1,4 @@
+import { workoutPublicationBasis } from "@/utils/workoutAnalysisRevision";
 /**
  * Training week for the Hub tile (pure — no Firebase, no React, no I/O).
  *
@@ -43,8 +44,10 @@ export type HubWorkout = OverridableWorkout & WorkoutSourceFields &
 
 /** Raw `healthWorkouts` document → HubWorkout (no Firebase client import). */
 export const toHubWorkout = withProviderWorkoutSummary<HubWorkout>((id, data) => {
+  const workout = workoutModelSummary(id, data);
   return {
-    ...workoutModelSummary(id, data),
+    ...workout,
+    ...(workoutPublicationBasis(workout) === undefined ? {} : { routeClusterId: undefined, weather: undefined }),
     customTitle: manualWorkoutFields(data).customTitle,
   };
 });

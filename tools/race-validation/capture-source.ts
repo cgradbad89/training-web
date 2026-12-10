@@ -1,6 +1,7 @@
 import type { Firestore, QueryDocumentSnapshot, QuerySnapshot, Timestamp } from "firebase-admin/firestore";
 import { raceEvaluationCutoff } from "@/utils/racePerformanceEvaluation";
 import { shiftPerformanceDate } from "@/utils/performanceEvidence";
+import { workoutPublicationBasis } from "@/utils/workoutAnalysisRevision";
 import { workoutModelSummary } from "@/utils/workoutModelSummary";
 import { normalizeRaceDocument } from "@/utils/raceDocument";
 import { CURRENT_HALF_POLICY } from "@/utils/experimentalCurrentPerformance";
@@ -14,6 +15,7 @@ export const WORKOUT_FIELDS = [
   "workoutId", "startDate", "endDate", "entrySource", "updatedAt", "syncedAt", "activityType", "displayType",
   "durationSeconds", "distanceMiles", "distanceMeters", "sourceName", "isRunLike", "hasRoute", "hasHRStream",
   "avgHeartRate", "avgPaceSecPerMile", "elevationGainM", "weather", "routeClusterId",
+  "sourceProvider", "activeGeneration", "publicationRevision", "publicationStatus",
 ];
 export const RACE_FIELDS = [
   "name", "raceDate", "raceDistance", "customDistanceMiles", "createdAt", "actualRunId", "actualRunDate",
@@ -23,6 +25,10 @@ export const OVERRIDE_FIELDS = [
   "workoutId", "userId", "isExcluded", "excludedAt", "excludedReason", "updatedAt",
   "distanceMilesOverride", "durationSecondsOverride", "runTypeOverride",
 ];
+
+export function assertLegacyCaptureWorkout(data: Record<string, unknown>): void {
+  if (workoutPublicationBasis(data) !== undefined) throw new Error("Workout publication is outside capture scope");
+}
 
 export const CAPTURE_LIMITS = { workouts: 1000, races: 100, overrides: 1000 } as const;
 
@@ -95,7 +101,9 @@ export function createFirestoreCaptureReader(db: Firestore, enrolledUid: string,
         workoutsFrom: from, limitations },
       inputs: {
         workouts: rows(workouts, CAPTURE_LIMITS.workouts, row => {
-          const model = workoutModelSummary(row.id, row.data());
+          const data = row.data();
+          assertLegacyCaptureWorkout(data);
+          const model = workoutModelSummary(row.id, data);
           return {
             ...Object.fromEntries(Object.entries(model).filter(([, value]) => value !== undefined)),
             startDate: model.startDate.toISOString(), endDate: model.endDate.toISOString(),

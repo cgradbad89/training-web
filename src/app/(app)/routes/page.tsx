@@ -1,5 +1,6 @@
 "use client";
 
+import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
 import React, { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
@@ -260,12 +261,14 @@ function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate }: RouteDetai
 
   useEffect(() => {
     let cancelled = false;
-    getRoutePoints(uid, run.workoutId)
-      .then((pts) => { if (!cancelled) setRoutePoints(pts); })
+    const acquisition = requiresPublishedDetail(run)
+      ? getRoutePoints(uid, run.workoutId, { workout: run })
+      : getRoutePoints(uid, run.workoutId);
+    acquisition.then((pts) => { if (!cancelled) setRoutePoints(pts); })
       .catch(() => { if (!cancelled) setRouteError(true); })
       .finally(() => { if (!cancelled) setRouteLoading(false); });
     return () => { cancelled = true; };
-  }, [uid, run.workoutId]);
+  }, [uid, run]);
 
   const dateDisplay = new Date(run.startDate).toLocaleDateString("en-US", {
     weekday: "short",

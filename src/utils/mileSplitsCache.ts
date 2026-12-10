@@ -8,6 +8,10 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import type { WorkoutSourceFields } from "@/types/healthWorkout";
+import type { WorkoutDetailReader } from "@/types/workoutDetail";
+import { getRouteCacheEpoch } from "./routeCache";
+import { readPublishedWorkoutDetail, requiresPublishedDetail } from "./workoutAnalysisRevision";
 import { type MileSplitCacheWrite } from "@/utils/mileSplitDocs";
 
 export interface MileSplitDoc {
@@ -32,8 +36,17 @@ export async function getAuthoritativeMileSplits(uid: string, workoutId: string)
  */
 export async function getMileSplits(
   uid: string,
-  workoutId: string
+  workoutId: string,
+  options: { workout?: WorkoutSourceFields; publishedReader?: WorkoutDetailReader } = {},
 ): Promise<MileSplitDoc[]> {
+  if (options.workout && requiresPublishedDetail(options.workout)) {
+    const epoch = getRouteCacheEpoch();
+    const detail = await readPublishedWorkoutDetail({ ...options.workout, workoutId }, options.publishedReader);
+    const miles = detail?.projection.mileHR;
+    return epoch === getRouteCacheEpoch() && miles?.status === "available"
+      ? miles.values.map(mile => ({ id: String(mile.mile), ...mile }))
+      : [];
+  }
   const cacheKey = `${uid}/${workoutId}`;
 
   if (cache.has(cacheKey)) {

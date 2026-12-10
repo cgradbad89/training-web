@@ -1,3 +1,4 @@
+import { currentWorkoutCalculation, type RevisionedCalculation, type WorkoutCalculationInputs } from "./workoutCalculationCache";
 /**
  * Mile-split cache codec — converts between the `mileSplits` subcollection
  * docs and the in-memory MileSplit shape.
@@ -210,6 +211,14 @@ export function cachedGapPerMile(
   }
   if (rowsStaleForRoute([...byMile.values()], freshness)) return null;
   return gaps;
+}
+
+/** A whole revisioned split set replaces its predecessor. A shorter stream
+ * can never leave older rows behind under the current generation. */
+export function currentRevisionedMileSplits(
+  cache: RevisionedCalculation<MileSplit[]> | undefined, inputs: WorkoutCalculationInputs,
+) {
+  return currentWorkoutCalculation(cache, inputs)?.value ?? null;
 }
 
 export interface MileSplitCacheWrite {

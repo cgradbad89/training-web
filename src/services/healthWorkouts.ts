@@ -30,7 +30,8 @@
  *   efficiencyScore?  number
  */
 
-import { withProviderWorkoutSummary } from "@/utils/providerWorkoutSummary";
+import { withProviderWorkoutSummary, workoutSourceFields } from "@/utils/providerWorkoutSummary";
+import { requiresPublishedDetail, withoutUnverifiedWorkoutCaches, workoutPublicationBasis } from "@/utils/workoutAnalysisRevision";
 import {
   collection,
   doc,
@@ -130,7 +131,7 @@ function positiveSafeInt(v: unknown): number | undefined {
 }
 
 export const docToHealthWorkout = withProviderWorkoutSummary<HealthWorkout>((id, data) => {
-  return {
+  return withoutUnverifiedWorkoutCaches({
     ...workoutModelSummary(id, data),
     ...manualWorkoutFields(data),
     // Display-hint marker only (see HealthWorkout.routeComplete). Preserve the
@@ -192,8 +193,15 @@ export const docToHealthWorkout = withProviderWorkoutSummary<HealthWorkout>((id,
         : undefined,
     zoneBreakdown: parseZoneBreakdown(data.zoneBreakdown),
     simplifiedPath: parseSimplifiedPath(data.simplifiedPath),
-  };
+  });
 });
+
+function visibleWorkoutDocuments(documents: readonly { id: string; data(): Record<string, unknown> }[]): HealthWorkout[] {
+  return documents.flatMap(document => {
+    const data = document.data();
+    return data.publicationStatus === "withdrawn" ? [] : [docToHealthWorkout(document.id, data)];
+  });
+}
 
 export async function fetchHealthWorkouts(
   uid: string,
@@ -207,9 +215,7 @@ export async function fetchHealthWorkouts(
     ...constraints
   );
   const snap = await (opts.serverOnly ? getDocsFromServer(q) : getDocs(q));
-  return snap.docs.map((d) =>
-    docToHealthWorkout(d.id, d.data() as Record<string, unknown>)
-  );
+  return visibleWorkoutDocuments(snap.docs);
 }
 
 /**
@@ -237,9 +243,7 @@ export async function fetchHealthWorkoutsInRange(
     ...constraints
   );
   const snap = await (options.serverOnly ? getDocsFromServer(q) : getDocs(q));
-  return snap.docs.map((d) =>
-    docToHealthWorkout(d.id, d.data() as Record<string, unknown>)
-  );
+  return visibleWorkoutDocuments(snap.docs);
 }
 
 
@@ -252,7 +256,8 @@ export async function fetchHealthWorkout(
     doc(db, "users", uid, "healthWorkouts", workoutId)
   );
   if (!snap.exists()) return null;
-  return docToHealthWorkout(snap.id, snap.data() as Record<string, unknown>);
+  const data = snap.data() as Record<string, unknown>;
+  return data.publicationStatus === "withdrawn" ? null : docToHealthWorkout(snap.id, data);
 }
 
 /** AutoMatch's live page size. This bounds each read, not the total candidate set. */
@@ -263,6 +268,7 @@ export type HealthWorkoutQueryCursor = QueryDocumentSnapshot<DocumentData>;
 export interface AutoMatchCandidatePageOptions {
   /** Already-mapped first live-listener page, in descending startDate order. */
   initialCandidates?: HealthWorkout[];
+  initialDocumentCount?: number;
   /** Last Firestore document from initialCandidates, used by startAfter(). */
   initialCursor?: HealthWorkoutQueryCursor;
 }
@@ -333,7 +339,7 @@ export async function fetchAutoMatchCandidatesThroughDate(
     if (
       autoMatchPageCoversDueBoundary(
         options.initialCandidates,
-        options.initialCandidates.length,
+        options.initialDocumentCount ?? options.initialCandidates.length,
         earliestDueDayStart
       )
     ) {
@@ -347,12 +353,7 @@ export async function fetchAutoMatchCandidatesThroughDate(
     const snap = await getDocs(
       autoMatchCandidateQuery(uid, earliestDueDayStart, cursor)
     );
-    const page = snap.docs.map((document) =>
-      docToHealthWorkout(
-        document.id,
-        document.data() as Record<string, unknown>
-      )
-    );
+    const page = visibleWorkoutDocuments(snap.docs);
     appendPage(page);
 
     if (
@@ -379,7 +380,8 @@ export function onHealthWorkoutsSnapshot(
   opts: { limitCount?: number; isRunLike?: boolean; startDate?: Date },
   onData: (
     workouts: HealthWorkout[],
-    lastDocument?: HealthWorkoutQueryCursor
+    lastDocument?: HealthWorkoutQueryCursor,
+    documentCount?: number,
   ) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
@@ -401,10 +403,8 @@ export function onHealthWorkoutsSnapshot(
   return onSnapshot(
     q,
     (snap) => {
-      const workouts = snap.docs.map((d) =>
-        docToHealthWorkout(d.id, d.data() as Record<string, unknown>)
-      );
-      onData(workouts, snap.docs[snap.docs.length - 1]);
+      const workouts = visibleWorkoutDocuments(snap.docs);
+      onData(workouts, snap.docs[snap.docs.length - 1], snap.docs.length);
     },
     (err) => {
       console.error("[onHealthWorkoutsSnapshot] listener error:", err);
@@ -479,7 +479,9 @@ export async function computeAndStoreBestEfforts(
     // The callback may run more than once, so it is free of side effects.
     const result = await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
-      const existing = snap.exists() ? parseBestEfforts((snap.data() as Record<string, unknown>).bestEfforts) : undefined;
+      const data = snap.exists() ? snap.data() : undefined;
+      if (data && requiresPublishedDetail(workoutSourceFields(data))) return { value: EMPTY_BEST_EFFORTS, wrote: false };
+      const existing = parseBestEfforts(data?.bestEfforts);
       // The attempt counter advances only while the result still looks implausible; a route observed to have GROWN starts a fresh budget.
       const attempts = nextVerificationAttempts(options.routeGrew ? undefined : existing, base, options.facts);
       const fresh = withBestEffortsFreshness(computed, routeComplete, points.length, { routeDistanceMeters: distance, verificationAttempts: attempts });
@@ -579,6 +581,8 @@ export async function computeAndStoreTrainingLoad(
   if (!isCurrent() || !snap.exists()) return null;
 
   const data = snap.data() as Record<string, unknown>;
+  const metadata = workoutSourceFields(data);
+  if (requiresPublishedDetail(metadata)) return null;
   const maxHr = resolveMaxHr(settings);
   const restingHr = resolveRestingHr(settings);
   const durationSeconds = (data.durationSeconds as number) ?? 0;
@@ -873,9 +877,7 @@ export async function fetchWorkoutsByRouteCluster(
     where("routeClusterId", "==", routeClusterId)
   );
   const snap = await getDocs(q);
-  return snap.docs.map((d) =>
-    docToHealthWorkout(d.id, d.data() as Record<string, unknown>)
-  );
+  return visibleWorkoutDocuments(snap.docs);
 }
 
 /** Merge-write the deterministic cluster ID (same pattern as best efforts). */
@@ -929,11 +931,16 @@ export async function saveRunDetailCaches(
   uid: string,
   workoutId: string,
   writes: RunDetailCacheWrites
-): Promise<void> {
+): Promise<boolean> {
   const payload = stripUndefined(writes);
-  if (Object.keys(payload).length === 0) return;
+  if (Object.keys(payload).length === 0) return false;
   const ref = doc(db, "users", uid, "healthWorkouts", workoutId);
-  await setDoc(ref, payload, { merge: true });
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists() || workoutPublicationBasis(workoutSourceFields(snap.data())) !== undefined) return false;
+    tx.set(ref, payload, { merge: true });
+    return true;
+  });
 }
 
 /**
@@ -968,6 +975,7 @@ export async function backfillRouteClusterIds(
     const batch = missing.slice(i, i + 10);
     await Promise.all(
       batch.map(async (w) => {
+        if (requiresPublishedDetail(w)) return null;
         const start = await getRouteStartPoint(uid, w.workoutId);
         // A null start is indistinguishable from a transient read failure —
         // never persist a distance-only ID for a routed run; retry next view.

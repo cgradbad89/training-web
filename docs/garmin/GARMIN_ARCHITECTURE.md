@@ -138,6 +138,12 @@ Paths in the matrix are relative to `src/` in verified Training Web main unless 
 
 Use an opaque revision exposed to clients in place of private source keys. For each computed output store a versioned digest of applicable dependencies. Commit only if digest still matches. Keep legacy freshness logic and existing historical caches for unversioned Apple/manual rows. Never require a global cache wipe or historical recompute to enable a single new generation.
 
+### P10a synthetic revisioned readers
+
+Exact P06b reads can be wrapped in one owner-scoped cache keyed by authorization epoch, canonical ID, publication revision, detail generation and read budget. The wrapper rechecks current authority and identity when the read completes. It caches only complete responses. Consumers distinguish geometry-only input from altitude-dependent input. The injected calculation store compares algorithm, source, settings, owner, membership and coverage revisions at commit. Entire split sets replace earlier versions.
+
+The shared workout selectors remove withdrawn and reviewed suppressed rows before applying overrides. Revisioned reads withhold stale legacy route, split, load and best-effort data. Hub reads check the same publication fields and keep their response schema. Existing capture and validation readers deny revisioned input until that data use is authorized. For a moved workout, both affected civil dates feed downstream invalidation. The synthetic load path can retain an unchanged CTL/ATL/TSB prefix and use the existing recurrence over the affected tail. Shared Garmin detail and persistent revisioned calculation adapters remain gated.
+
 ## Validation gate register
 
 The [validation plan](GARMIN_VALIDATION_PLAN.md#validation-gate-register) owns gate status, scope, evidence and exits. It maps the [six required safeguards](GARMIN_VALIDATION_PLAN.md#safeguard-acceptance-requirements) to their governing contracts, roadmap packages and future tests. The [work packages](GARMIN_IMPLEMENTATION_PLAN.md#protected-main-work-packages) distinguish fixture implementation from device, runtime, pilot and release authorization.

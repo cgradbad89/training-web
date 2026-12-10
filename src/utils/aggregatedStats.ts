@@ -1,3 +1,4 @@
+import { workoutPublicationBasis } from "@/utils/workoutAnalysisRevision";
 import { type MileSplitDoc } from "@/utils/mileSplitsCache";
 import { type HealthWorkout } from "@/types/healthWorkout";
 import { buildVo2History } from "./vo2History";
@@ -77,23 +78,28 @@ export function computeWorkoutAggregationRevision(
   workouts: HealthWorkout[]
 ): string {
   return stableRevision(
-    workouts.map((workout) => ({
-      workoutId: workout.workoutId,
-      startDate: workout.startDate,
-      endDate: workout.endDate,
-      syncedAt: workout.syncedAt,
-      durationSeconds: workout.durationSeconds,
-      distanceMiles: workout.distanceMiles,
-      avgPaceSecPerMile: workout.avgPaceSecPerMile,
-      cadenceSPM: workout.cadenceSPM,
-      activityType: workout.activityType,
-      sourceName: workout.sourceName,
-      isRunLike: workout.isRunLike,
-      hasRoute: workout.hasRoute,
-      avgHeartRate: workout.avgHeartRate,
-      bestEfforts: workout.bestEfforts,
-      trainingLoadV2: workout.trainingLoadV2,
-    }))
+    workouts.map((workout) => {
+      const publicationBasis = workoutPublicationBasis(workout);
+      return {
+        ...(publicationBasis === undefined ? {} : { publicationBasis, routeComplete: workout.routeComplete,
+          routePointCount: workout.routePointCount, hasHRStream: workout.hasHRStream }),
+        workoutId: workout.workoutId,
+        startDate: workout.startDate,
+        endDate: workout.endDate,
+        syncedAt: workout.syncedAt,
+        durationSeconds: workout.durationSeconds,
+        distanceMiles: workout.distanceMiles,
+        avgPaceSecPerMile: workout.avgPaceSecPerMile,
+        cadenceSPM: workout.cadenceSPM,
+        activityType: workout.activityType,
+        sourceName: workout.sourceName,
+        isRunLike: workout.isRunLike,
+        hasRoute: workout.hasRoute,
+        avgHeartRate: workout.avgHeartRate,
+        bestEfforts: workout.bestEfforts,
+        trainingLoadV2: workout.trainingLoadV2,
+      };
+    })
   );
 }
 

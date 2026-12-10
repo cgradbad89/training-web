@@ -34,6 +34,7 @@
  */
 
 import { type HealthWorkout } from "@/types/healthWorkout";
+import { requiresPublishedDetail } from "./workoutAnalysisRevision";
 import { zoneBreakdownMatchesHrModel } from "@/utils/zoneBreakdown";
 import {
   basisBelowExpected,
@@ -74,11 +75,15 @@ export function routeCachesComplete(
     Partial<
       Pick<
         HealthWorkout,
-        "routePointCount" | "routeCacheBasisPointCount" | "durationSeconds"
+        "routePointCount" | "routeCacheBasisPointCount" | "durationSeconds" |
+        "sourceProvider" | "publicationRevision" | "activeGeneration" | "publicationStatus"
       >
     >,
   opts: RouteCacheGateOptions
 ): boolean {
+  // These fields belong to the legacy route cache. A normalized publication
+  // must source them from its own verified detail and dependency basis.
+  if (requiresPublishedDetail(w)) return false;
   const expectedPoints = expectedRoutePointCount(w);
   const overlay = w.overlayChartCache;
   const overlayOk =

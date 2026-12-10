@@ -1,5 +1,6 @@
 'use client'
 
+import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision"
 import { useEffect, useRef } from 'react'
 import { useAuth } from '@/hooks/useAuth'
 import { useAppData } from '@/contexts/AppDataContext'
@@ -91,7 +92,7 @@ export default function WeatherBackfillRunner() {
         const remaining = WEATHER_SESSION_LIMIT - attempted.current
         const { ledger, summary } = await runWeatherBackfillPass(
           {
-            workouts: latest.current.workouts,
+            workouts: latest.current.workouts.filter(workout => !requiresPublishedDetail(workout)),
             overrides: latest.current.overrides,
             ledger: readLedger(uid),
             settled: settled.current,

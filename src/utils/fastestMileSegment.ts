@@ -1,4 +1,4 @@
-import { type RoutePoint } from "@/services/routes";
+import type { GeometryPoint } from "@/types/workoutDetail";
 
 const EARTH_RADIUS_MI = 3958.8;
 
@@ -38,7 +38,7 @@ function haversineMi(lat1: number, lng1: number, lat2: number, lng2: number): nu
 }
 
 /** Sliding window: find the fastest 1-mile segment in a route. Returns seconds or null. */
-export function fastestMileSegment(points: RoutePoint[]): number | null {
+export function fastestMileSegment(points: GeometryPoint[]): number | null {
   if (points.length < 2) return null;
 
   // Build arrays of cumulative distance (miles) and timestamps (ms)

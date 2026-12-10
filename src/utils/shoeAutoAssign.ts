@@ -1,3 +1,4 @@
+import { workoutPublicationBasis } from "@/utils/workoutAnalysisRevision";
 import type { HealthWorkout } from "@/types/healthWorkout";
 import type { RunningShoe, RuleShoeAssignments, ShoeAutoAssignRule } from "@/types/shoe";
 import type { WorkoutOverride } from "@/types/workoutOverride";
@@ -139,7 +140,7 @@ export function planShoeAssignments(
       continue;
     }
     const processedAt = Math.max(
-      run.syncedAt?.getTime() || 0,
+      (workoutPublicationBasis(run) === undefined ? run.syncedAt : run.startDate)?.getTime() || 0,
       Date.parse(options.overrides?.[id]?.updatedAt ?? "") || 0,
     );
     if (!target && processedAt <= Date.parse(options.removedAt?.[id] ?? "")) continue;

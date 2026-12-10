@@ -10,7 +10,7 @@
  * A workout is "active" unless its override doc exists AND has isExcluded===true.
  * A missing override, or an override with isExcluded false/undefined, keeps it.
  */
-import { type HealthWorkout } from "@/types/healthWorkout";
+import { type HealthWorkout, type WorkoutSourceFields } from "@/types/healthWorkout";
 import {
   applyOverride,
   type OverridableWorkout,
@@ -21,7 +21,7 @@ export function selectActiveWorkouts(
   workouts: HealthWorkout[],
   overrides: Record<string, WorkoutOverride>
 ): HealthWorkout[] {
-  return workouts.filter((w) => !overrides[w.workoutId]?.isExcluded);
+  return workouts.filter((w) => w.publicationStatus !== "withdrawn" && !overrides[w.workoutId]?.isExcluded);
 }
 
 /**
@@ -30,13 +30,15 @@ export function selectActiveWorkouts(
  * then supported field overrides are layered onto each retained workout via the
  * single existing applyOverride implementation.
  */
-export function selectEffectiveWorkouts<W extends OverridableWorkout = HealthWorkout>(
+export function selectEffectiveWorkouts<W extends OverridableWorkout & WorkoutSourceFields = HealthWorkout>(
   workouts: W[],
-  overrides: Record<string, WorkoutOverride> | null | undefined
+  overrides: Record<string, WorkoutOverride> | null | undefined,
+  suppressed?: ReadonlySet<string>
 ): W[] {
   const overrideMap = overrides ?? {};
   return workouts.flatMap((workout) => {
     const override = overrideMap[workout.workoutId] ?? null;
-    return override?.isExcluded ? [] : [applyOverride(workout, override)];
+    if (workout.publicationStatus === "withdrawn" || override?.isExcluded || suppressed?.has(workout.workoutId)) return [];
+    return [applyOverride(workout, override)];
   });
 }

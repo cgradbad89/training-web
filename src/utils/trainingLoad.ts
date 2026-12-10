@@ -1,3 +1,7 @@
+import type { WorkoutSourceFields } from "@/types/healthWorkout";
+import type { DetailProjection } from "@/types/workoutDetail";
+import { workoutCalculationBasis } from "./workoutCalculationCache";
+import { requiresPublishedDetail, workoutPublicationBasis } from "./workoutAnalysisRevision";
 import { type UserSettings } from "@/types/userSettings";
 
 /**
@@ -445,17 +449,48 @@ export function computeTrainingLoadV2(
  *    from the stored field. This is intentional.
  *  - null when there's no stored value AND no usable avg HR → caller renders "—".
  */
+type LoadInput = WorkoutSourceFields & {
+  workoutId?: string;
+  trainingLoadV2?: number | null;
+  trainingLoadPublicationBasis?: string;
+  avgHeartRate?: number | null;
+  durationSeconds: number;
+  activityType?: string;
+};
+
+export function trainingLoadPublicationBasis(workout: LoadInput, maxHr: number, restingHr: number) {
+  if (workout.workoutId === undefined) return;
+  return workoutCalculationBasis({
+    workout: { ...workout, workoutId: workout.workoutId },
+    algorithm: "training-load-v2",
+    overrides: JSON.stringify([workout.durationSeconds, workout.avgHeartRate, workout.activityType]),
+    settings: JSON.stringify([maxHr, restingHr]),
+  });
+}
+
+export function calculatePublishedTrainingLoad(
+  workout: LoadInput, detail: DetailProjection, maxHr: number, restingHr: number,
+) {
+  if (workout.publicationStatus !== "published") return;
+  const stream = detail.hrStream;
+  const samples = stream.status === "available" ? stream.values : [];
+  const result = computeStreamedTrainingLoad(samples, workout.durationSeconds,
+    workout.avgHeartRate, maxHr, restingHr, workout.activityType, workout.workoutId);
+  const basis = trainingLoadPublicationBasis(workout, maxHr, restingHr);
+  if (basis === undefined) return;
+  return { ...result, basis };
+}
+
 export function resolveDisplayLoad(
-  workout: {
-    trainingLoadV2?: number | null;
-    avgHeartRate?: number | null;
-    durationSeconds: number;
-    activityType?: string;
-  },
+  workout: LoadInput,
   maxHr: number,
   restingHr: number
 ): number | null {
+  if (workout.publicationStatus === "withdrawn") return null;
+  const publication = workoutPublicationBasis(workout);
+  const calculated = trainingLoadPublicationBasis(workout, maxHr, restingHr);
   if (
+    (publication === undefined || (calculated !== undefined && workout.trainingLoadPublicationBasis === calculated)) &&
     typeof workout.trainingLoadV2 === "number" &&
     Number.isFinite(workout.trainingLoadV2)
   ) {
@@ -483,7 +518,7 @@ export function resolveDisplayLoad(
 // can't loop when the page's snapshot listener re-fires on its own writes.
 
 /** The minimal HealthWorkout shape `shouldEnrichLoad` reads. */
-export interface EnrichableWorkout {
+export interface EnrichableWorkout extends WorkoutSourceFields {
   trainingLoadV2?: number | null;
   trainingLoadMethod?: "streamed" | "avg-hr-fallback" | "none";
   hasRoute?: boolean;
@@ -535,6 +570,7 @@ export function shouldEnrichLoad(
   maxHr: number = DEFAULT_MAX_HR,
   restingHr: number = DEFAULT_RESTING_HR
 ): boolean {
+  if (requiresPublishedDetail(workout)) return false;
   const hasStoredLoad =
     typeof workout.trainingLoadV2 === "number" &&
     Number.isFinite(workout.trainingLoadV2);

@@ -25,6 +25,8 @@ import {
   HRR_GATE_THRESHOLD,
 } from "@/utils/bestEffortExtraction";
 import { type HealthWorkout } from "@/types/healthWorkout";
+import type { WorkoutDetailReader } from "@/types/workoutDetail";
+import { readPublishedWorkoutDetail, requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
 
 /** Per-mile HR row from the iOS-synced `mileSplits` subcollection. */
 interface MileSplitHR {
@@ -39,9 +41,12 @@ interface MileSplitHR {
  */
 async function fetchMileSplitHR(
   uid: string,
-  workoutId: string
+  workout: HealthWorkout,
+  publishedReader?: WorkoutDetailReader,
 ): Promise<MileSplitHR[]> {
-  const splits = await getMileSplits(uid, workoutId);
+  const splits = requiresPublishedDetail(workout)
+    ? await getMileSplits(uid, workout.workoutId, { workout, publishedReader })
+    : await getMileSplits(uid, workout.workoutId);
   const out: MileSplitHR[] = [];
   splits.forEach((data) => {
     if (data.avgBpm && (data.sampleCount as number) >= 2) {
@@ -82,7 +87,7 @@ export interface HydrateFastFinishResult {
 export async function hydrateFastFinishSplits(
   uid: string,
   runs: HealthWorkout[],
-  opts: { maxHr: number; restingHr: number; asOf?: Date; isCurrent?: () => boolean }
+  opts: { maxHr: number; restingHr: number; asOf?: Date; isCurrent?: () => boolean; publishedReader?: WorkoutDetailReader }
 ): Promise<HydrateFastFinishResult> {
   const { maxHr, restingHr, asOf = new Date() } = opts;
   const epoch = getRouteCacheEpoch();
@@ -111,7 +116,7 @@ export async function hydrateFastFinishSplits(
       }
 
       try {
-        const hrRows = await fetchMileSplitHR(uid, w.workoutId);
+        const hrRows = await fetchMileSplitHR(uid, w, opts.publishedReader);
         if (!isCurrent()) return w;
         if (hrRows.length === 0) return w;
 
@@ -119,9 +124,12 @@ export async function hydrateFastFinishSplits(
         const hasHardMile = hrRows.some((r) => r.avgBpm >= prefilterBpm);
         if (!hasHardMile) return w;
 
-        const points = await getRoutePoints(uid, w.workoutId, {
-          expectedPointCount: expectedRoutePointCount(w),
-        });
+        const geometry = requiresPublishedDetail(w)
+          ? (await readPublishedWorkoutDetail(w, opts.publishedReader))?.projection.geometry
+          : undefined;
+        const points = requiresPublishedDetail(w)
+          ? (geometry?.status === "available" ? geometry.values : [])
+          : await getRoutePoints(uid, w.workoutId, { expectedPointCount: expectedRoutePointCount(w) });
         routeFetches++;
         if (!isCurrent()) return w;
         if (points.length < 2) return w;
