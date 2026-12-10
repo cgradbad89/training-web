@@ -1,5 +1,6 @@
 import { streamText } from 'ai'
 import { COACH_GENERATION_SETTINGS, COACH_MODEL } from './coachConfig'
+import { isCoachOwner, trustedCoachPrompt, type CoachOwner } from './trustedCoachContext'
 
 export interface CoachStreamResult {
   stream: ReadableStream<string>
@@ -112,13 +113,16 @@ async function nextTextDelta(
 }
 
 export async function getCoachResponseStream(params: {
-  systemPrompt: string
+  owner: CoachOwner
   question: string
   abortSignal?: AbortSignal
 }): Promise<CoachStreamResult> {
-  const { systemPrompt, question, abortSignal } = params
+  const { owner, question, abortSignal } = params
+  if (!isCoachOwner(owner)) throw new CoachServiceError(403, 'Forbidden')
 
   try {
+    const systemPrompt = await trustedCoachPrompt(owner, abortSignal)
+    abortSignal?.throwIfAborted()
     const result = streamText({
       model: COACH_MODEL,
       system: systemPrompt,

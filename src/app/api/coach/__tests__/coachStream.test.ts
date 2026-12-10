@@ -8,6 +8,10 @@ vi.mock('ai', () => ({
   streamText: mockStreamText,
 }))
 
+vi.mock('@/lib/firebaseAdmin', () => ({
+  getFirestore: () => { throw new Error('No fixture store') },
+}))
+
 import { COACH_GENERATION_SETTINGS, COACH_MODEL } from '../coachConfig'
 import {
   CoachServiceError,
@@ -48,7 +52,7 @@ async function readAll(stream: ReadableStream<string>): Promise<string> {
 }
 
 const ASK = {
-  systemPrompt: 'You are a coach.',
+  owner: { uid: 'fixture-owner', email: 'folstromjohn@gmail.com', email_verified: true },
   question: 'How am I tracking?',
 }
 
@@ -75,7 +79,7 @@ describe('getCoachResponseStream', () => {
     expect(mockStreamText).toHaveBeenCalledWith(
       expect.objectContaining({
         model: COACH_MODEL,
-        system: ASK.systemPrompt,
+        system: expect.stringContaining('You are a running coach.'),
         prompt: ASK.question,
         maxOutputTokens: COACH_GENERATION_SETTINGS.maxOutputTokens,
         reasoning: COACH_GENERATION_SETTINGS.reasoning,
