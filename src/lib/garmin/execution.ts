@@ -87,6 +87,23 @@ export function sameBinding(left: GarminBinding, right: GarminBinding): boolean 
     left.claimKeyVersion === right.claimKeyVersion;
 }
 
+/** The private publication adapter also checks its current transactional snapshot. */
+export function assertGarminAdmission(
+  scope: GarminAuthority, snapshot: GarminAdmissionSnapshot, now: number, expectedBinding?: GarminBinding,
+): GarminBinding {
+  if (snapshot.owner.uid !== scope.uid ||
+      !isAuthorizedTrainingUser(snapshot.owner.email, snapshot.owner.emailVerified)) throw new GarminFailure("owner");
+  const { binding, continuity } = snapshot;
+  if (!sameScope(scope, binding)) throw new GarminFailure("account");
+  if (!opaque(binding.credentialVersion) || !opaque(binding.claimKeyVersion) ||
+      !continuity || !sameBinding(binding, continuity) ||
+      (expectedBinding && !sameBinding(expectedBinding, binding))) throw new GarminFailure("continuity");
+  if (!snapshot.enabled || snapshot.policyVersion !== scope.policyVersion) throw new GarminFailure("policy");
+  if (snapshot.workerKey !== scope.workerKey || snapshot.fence !== scope.fence ||
+      !Number.isSafeInteger(snapshot.leaseUntil) || snapshot.leaseUntil <= now) throw new GarminFailure("lease");
+  return binding;
+}
+
 export class GarminExecution {
   readonly authority: GarminAuthority;
   readonly limits: GarminLimits;
@@ -163,18 +180,7 @@ export class GarminExecution {
   async check(): Promise<GarminBinding> {
     const scope = this.authority;
     const snapshot = await this.state(() => this.admission.inspect(scope));
-    if (snapshot.owner.uid !== scope.uid ||
-        !isAuthorizedTrainingUser(snapshot.owner.email, snapshot.owner.emailVerified)) throw new GarminFailure("owner");
-    const { binding, continuity } = snapshot;
-    if (!sameScope(scope, binding)) throw new GarminFailure("account");
-    if (!opaque(binding.credentialVersion) || !opaque(binding.claimKeyVersion) ||
-        !continuity || !sameBinding(binding, continuity) ||
-        (this.#binding && !sameBinding(this.#binding, binding))) throw new GarminFailure("continuity");
-    if (!snapshot.enabled || snapshot.policyVersion !== scope.policyVersion) throw new GarminFailure("policy");
-    if (snapshot.workerKey !== scope.workerKey || snapshot.fence !== scope.fence ||
-        !Number.isSafeInteger(snapshot.leaseUntil) || snapshot.leaseUntil <= this.clock.now()) {
-      throw new GarminFailure("lease");
-    }
+    const binding = assertGarminAdmission(scope, snapshot, this.clock.now(), this.#binding);
     this.#binding ??= Object.freeze({
       uid: scope.uid, accountKey: scope.accountKey, namespace: scope.namespace, category: scope.category,
       credentialVersion: binding.credentialVersion, claimKeyVersion: binding.claimKeyVersion,

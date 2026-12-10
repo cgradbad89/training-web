@@ -51,6 +51,12 @@ Derive claimKey with a server-held, versioned HMAC over a length-delimited tuple
 
 Preserve explicit-null shoe assignments, automatic-rule provenance/start date/zone, removed assignments and retired-shoe history. Keep owner exclusions, distance/duration/type overrides, plan completions/race confirmations, existing dismissals and notes keyed to their original workout. Reconciliation is a separate layer over selectEffectiveWorkouts. Compare full association and summary ownership snapshots before link, after link and after undo, including explicit nulls, absent fields, original provider and native detail dispatch. Undo restores the prior field selection and visibility with a fresh revision.
 
+### P09a synthetic reconciliation
+
+A bounded assessment includes candidate IDs and a snapshot digest of the compared summaries and owner state. Existing Garmin mirror groups expand the review set. A current owner decision must match that snapshot before linking or suppressing a duplicate. A missing or incomplete comparison holds the job. An already published direct workout can stay the survivor of an explicitly reviewed duplicate without rewriting the native ID or its owner state.
+
+An accepted transaction journals the actor, prior content and membership, resulting revision and the operation receipt. A retry of the same authorized job retrieves its receipt. Withdrawal removes the synthetic Garmin detail pointer and its confirmed suppressions. A linked Apple workout returns to its native detail. Ordinary reimport leaves a withdrawn publication in that state. Restoration or undo compares the current revision with the journal and verifies any returning exact generation before recording a new parent revision. A missing candidate or unreadable generation leaves prior state intact.
+
 ## Native checkpoint and controls
 
 This section records the approved coexistence design. Under the December 10 retirement proposal, keep the existing native writer during private Garmin staging and use the proposed fence and drain at cutover. See [delivery and retained native work](GARMIN_IMPLEMENTATION_PLAN.md#p07--mea-checkpoint-and-synchronization-controls).

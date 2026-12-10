@@ -119,6 +119,16 @@ G02 remains bounded to the prior A1 acceptance. G03 requires representative cloc
 
 Local Node 22.23.2 results on December 10, 2026 were 280 focused passes and 7 skips, including 59 new P08c cases. The full suite passed 4,906 tests with 69 skips across 333 files. Typecheck, tracked-file lint, direct lint of the five new files and the default Turbopack production build passed. The application tests used US Eastern timezone, synthetic Firebase settings and inherited OS outbound-network denial, verified in child processes. P08c consumes synthetic inputs at the normalized-result seam and requires no Garmin SDK installation. G12, G13, G14 and G17 remain open for target-host resource tests, effective rules and indexes, dedicated IAM, and approved retention, erasure and restoration respectively. [Private staging contract](GARMIN_DATA_CONTRACTS.md#p08c-private-staging-contract)
 
+### P09a synthetic verification
+
+| Acceptance | Local fixture evidence |
+| --- | --- |
+| T03 identity and reconciliation | Race discovery claims, publication and alias rotation on lossless IDs. Hold conflicting aliases and unverified account continuity. Exercise four and eight native mirror IDs, explicit field selection, retained dismissals, owner-state conflicts, and reviewed suppression of a later mirror. Compare native and manual records, children and associations before linking and after undo. |
+| T04 publication and recovery | Compare exact manifest bindings and object generations. Simulate a transaction interruption, lost acknowledgement, expired fence, repeat ZIP, unchanged record-count correction and shorter replacement stream. Check normalization digest versioning against a hypothetical compatible normalization profile. |
+| T12 reversal | Preserve the previous publication on missing staged data. Restore the selected immutable generation at a new revision, reread it using P06b, and verify the ordinary direct-Garmin reader guard. |
+
+Local Node 22.23.2 validation passed the default production build, typecheck and lint (96 existing warnings). The focused suite passed 253 tests with 7 skips, including 11 new P09a cases. The post-build full suite passed 4,917 tests with 69 skips across 334 files. The environment used US Eastern timezone and synthetic Firebase settings. Application test workers inherited OS-level outbound-network denial. Hosted transaction behavior, IAM and deployed rules, version-rollover and lifecycle policy, real linkage, native and installed-client visibility, revision-aware Web consumers and Coach egress remain separately gated. [Synthetic publication cases](../../src/lib/garmin/__tests__/publication.test.ts)
+
 ## Phase 2B-2 fixture candidates
 
 The following is supplemental evidence for owner review, not implemented application tests or observed live correction behavior. The authoritative gate statuses above remain as previously accepted. [Sanitized evidence](../../audits/garmin/GARMIN_DAILY_HEALTH_VALIDATION_2026-12-03.md)
