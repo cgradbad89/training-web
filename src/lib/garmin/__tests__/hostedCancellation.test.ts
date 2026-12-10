@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { garminExecutionHeader } from "../manualWorkoutStatus";
 import { manualRequest, manualWorld, ownerOrigin } from "./manualWorkoutFixtures";
 import { decoded } from "./publicationFixtures";
@@ -95,6 +95,65 @@ it("keeps the publication journal, candidate and effect together when publicatio
   expect(world.transport).toHaveBeenCalledTimes(attempts);
   expect(count(world, "publicationJournal")).toBe(1);
   expect(count(world, "workouts")).toBe(1);
+});
+
+it.each([false, true])("fences authorization at expiry when Firestore retries a write: %s", async retry => {
+  const world = worldForWorker();
+  world.db.beforeCommit(world.root + "/publicationJournal/", () => {
+    world.fixture.now += 30_000;
+    if (retry) return "retry";
+  });
+  expect(await (await world.request("sync", 10, { dispatch: 11 })).json())
+    .toMatchObject({ state: "partial", issue: "interrupted" });
+  expect(count(world, "publicationJournal")).toBe(retry ? 0 : 1);
+  expect(count(world, "workouts")).toBe(retry ? 0 : 1);
+  // Expiry is read as interrupted. It grants no new status mutation.
+  expect(world.db.rows.get(world.root + "/manualStatus/workouts")).toMatchObject({ state: "running" });
+
+  expect(await (await cancel(world, 11)).json())
+    .toEqual({ cancellation: retry ? "cancelled" : "published-before-cancellation" });
+  const attempts = world.transport.mock.calls.length;
+  expect(await (await world.request("resume", 12, { dispatch: 13 })).json()).toMatchObject({ state: "completed" });
+  if (!retry) expect(world.transport).toHaveBeenCalledTimes(attempts);
+  expect(count(world, "workouts")).toBe(1);
+  expect(count(world, "publicationJournal")).toBe(1);
+});
+
+it("records an authoritative Pause without losing a prior publication", async () => {
+  const world = worldForWorker();
+  world.db.beforeCommit(world.root + "/publicationJournal/", () => { world.fixture.now += 30_000; });
+  await world.request("sync", 10, { dispatch: 11 });
+  expect(await (await world.request("pause", 12)).json()).toMatchObject({ state: "paused" });
+  expect(await (await cancel(world, 11)).json()).toEqual({ cancellation: "published-before-cancellation" });
+  expect(lease(world)).toMatchObject({ enabled: false, fence: 2 });
+  expect(count(world, "workouts")).toBe(1);
+});
+
+it("does not write a completion receipt for a superseded account binding", async () => {
+  const world = worldForWorker();
+  const admitted = await world.control.begin(world.fixture.owner.uid, "sync", manualRequest(10), new AbortController().signal, manualRequest(11));
+  expect(admitted.run).toBeDefined();
+  world.bind(false);
+  await world.control.finish(admitted.run!, { state: "completed" });
+  expect(await world.operations.status()).toMatchObject({ state: "running" });
+  expect(lease(world)).toMatchObject({ enabled: true, fence: 1 });
+});
+
+it("does not acquire under a replacement binding after admission", async () => {
+  const world = worldForWorker();
+  const begin = world.control.begin;
+  vi.spyOn(world.control, "begin").mockImplementationOnce(async (...args) => {
+    const admitted = await begin(...args);
+    const replacement = { ...world.fixture.binding, credentialVersion: "replacement-credential" };
+    world.db.rows.set(world.bindingRef, {
+      owner: world.fixture.owner, binding: replacement, continuity: replacement,
+      claimKeyVersions: [replacement.claimKeyVersion],
+    });
+    return admitted;
+  });
+  await world.request("sync", 10, { dispatch: 11 });
+  expect(world.transport).not.toHaveBeenCalled();
+  expect(count(world, "workouts")).toBe(0);
 });
 
 it("reports unknown when the persisted binding cannot confirm cancellation", async () => {

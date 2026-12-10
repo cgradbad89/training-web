@@ -16,6 +16,7 @@ export type PrivateWorkoutProjection = { claimKey: string; head: GarminPublicati
 type TransactionRead = <T>(ref: DocumentReference) => T | undefined;
 type Config = GarminFirestoreConfig & {
   authorize(context: GarminStagingContext): Promise<boolean>;
+  publicationAcknowledged?(times: { authorizedAt: number; acknowledgedAt: number }): void;
   /** The scanner must read bounded history and every owner-state dependency in the same transaction. */
   history(read: TransactionRead, id: GarminActivityId): HistoricalAssessment;
   nativeWorkout(read: TransactionRead, id: string): HealthWorkout | undefined;
@@ -37,7 +38,7 @@ class PendingRead {
   constructor(readonly ref: DocumentReference) {}
 }
 
-type Mutation = (tx: Transaction) => void;
+type Mutation = (tx: Transaction, authorizedAt: number) => void;
 const maxReads = 96;
 
 /** Executes the existing synchronous canonical transaction contract. A cold
@@ -78,7 +79,7 @@ export function createGarminFirestorePublication(config: Config): GarminCanonica
     },
     async transact(context, work) {
       await authorize(context);
-      return access.mutate(context, async (tx, { snapshot, claimKeyVersions, lease }) => {
+      const attempt = await access.mutate(context, async (tx, { snapshot, claimKeyVersions, lease }, authorizeAttempt) => {
         const reads = new Map<string, unknown>();
         const read: TransactionRead = ref => {
           if (!reads.has(ref.path)) throw new PendingRead(ref);
@@ -91,9 +92,9 @@ export function createGarminFirestorePublication(config: Config): GarminCanonica
         };
 
         for (;;) {
-          if (context.signal.aborted) throw new GarminFailure("cancelled");
-          if (!(config.now() < context.deadline)) throw new GarminFailure("deadline");
+          authorizeAttempt();
           const writes: Mutation[] = [];
+          let wroteJournal = false;
           const canonical: GarminCanonicalTransaction = {
             admission: () => snapshot,
             claimKeyVersions: () => claimKeyVersions ?? [],
@@ -147,6 +148,7 @@ export function createGarminFirestorePublication(config: Config): GarminCanonica
                 recomputeRevision: after.revision }), { mergeFields: ["claimKey", "head", "recomputeRevision"] }));
             },
             createJournal: (key, value) => {
+              wroteJournal = true;
               if (lease.trackedDispatch && value.job.action === "publish") {
                 const execution = access.executionReceipt(lease.executionId);
                 const receipt = read<{ state: string; fence: number }>(execution);
@@ -158,19 +160,24 @@ export function createGarminFirestorePublication(config: Config): GarminCanonica
                 writes.push(inner => inner.update(execution, { published: true }));
                 writes.push(inner => inner.update(candidate, { state: "published" }));
               }
-              writes.push(inner => inner.create(journal(key), garminFirestoreData(value)));
+              writes.push((inner, authorizedAt) => inner.create(journal(key), garminFirestoreData({ ...value, authorizedAt })));
             },
           };
           try {
             const result = work(canonical);
-            writes.forEach(apply => apply(tx));
-            return result;
+            const authorizedAt = authorizeAttempt();
+            writes.forEach(apply => apply(tx, authorizedAt));
+            return { result, journalAuthorizedAt: wroteJournal ? authorizedAt : undefined };
           } catch (error) {
             if (!(error instanceof PendingRead) || reads.size >= maxReads) throw error;
             reads.set(error.ref.path, reviveGarminDates((await tx.get(error.ref)).data()));
           }
         }
       });
+      if (attempt.journalAuthorizedAt !== undefined) {
+        config.publicationAcknowledged?.({ authorizedAt: attempt.journalAuthorizedAt, acknowledgedAt: config.now() });
+      }
+      return attempt.result;
     },
   };
 }

@@ -108,27 +108,35 @@ export function createGarminFirestoreAccess(config: GarminFirestoreConfig, role:
     return { snapshot, claimKeyVersions: binding.claimKeyVersions, lease };
   }
 
-  function check(writer: Writer, state: Awaited<ReturnType<typeof admission>>) {
-    scoped(writer.binding);
+  function checkDeadline(writer: Writer, durableDeadline = writer.deadline) {
     if (writer.signal?.aborted) throw new GarminFailure("cancelled");
     const time = now();
-    if (!Number.isSafeInteger(time) || !Number.isSafeInteger(state.lease.deadline) ||
-        !Number.isSafeInteger(writer.deadline) || time >= Math.min(writer.deadline, state.lease.deadline)) {
+    if (!Number.isSafeInteger(time) || !Number.isSafeInteger(durableDeadline) ||
+        !Number.isSafeInteger(writer.deadline) || time >= Math.min(writer.deadline, durableDeadline)) {
       throw new GarminFailure("deadline");
     }
-    assertGarminAdmission(writer.authority, state.snapshot, time, writer.binding);
+    return time;
   }
 
-  function mutate<T>(writer: Writer, work: (tx: Transaction, state: Awaited<ReturnType<typeof admission>>) => Promise<T>) {
+  async function mutate<T>(writer: Writer, work: (tx: Transaction, state: Awaited<ReturnType<typeof admission>>,
+    authorize: () => number) => Promise<T>, options?: { maxAttempts: number }) {
+    scoped(writer.binding);
+    checkDeadline(writer);
     return firestore.runTransaction(async tx => {
+      checkDeadline(writer);
       const state = await admission(tx, writer.authority);
-      check(writer, state);
-      const result = await work(tx, state);
-      // This checks authorization before handing writes to the SDK. Firestore serializes
-      // the lease with the writes, but Admin commits have no wall-clock precondition.
-      check(writer, state);
+      const authorize = () => {
+        const time = checkDeadline(writer, state.lease.deadline);
+        assertGarminAdmission(writer.authority, state.snapshot, time, writer.binding);
+        return time;
+      };
+      authorize();
+      const result = await work(tx, state, authorize);
+      // Every callback attempt must authorize before handing the writes to Firestore.
+      // Firestore serializes those writes with the current binding and lease.
+      authorize();
       return result;
-    });
+    }, options);
   }
 
   return { scope, doc, leaseRef, bindingRef, retryRef, executionReceipt, job, candidate, page, scoped, admission, mutate };
@@ -138,6 +146,8 @@ export function createGarminFirestoreAcquisition(config: GarminFirestoreConfig) 
   const { firestore, now } = config;
   const access = createGarminFirestoreAccess(config, "acquisition");
   const { leaseRef, retryRef, job, page, candidate, mutate } = access;
+  // Retrying a counter mutation after an ambiguous commit could apply it twice.
+  const counterAttempt = { maxAttempts: 1 };
 
   const admission: GarminAdmission = {
     async inspect(authority) {
@@ -165,7 +175,7 @@ export function createGarminFirestoreAcquisition(config: GarminFirestoreConfig) 
         ensureGarminState(Number.isSafeInteger(next.bytes));
         tx.set(usageRef, next);
         return next.bytes <= limits.transferredBytes ? next : null;
-      });
+      }, counterAttempt);
     },
   };
 
@@ -194,7 +204,7 @@ export function createGarminFirestoreAcquisition(config: GarminFirestoreConfig) 
         }
         tx.set(retryRef, next);
         return next;
-      });
+      }, counterAttempt);
     },
   };
 

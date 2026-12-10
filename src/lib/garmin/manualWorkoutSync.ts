@@ -2,7 +2,8 @@ import type { GarminClient, GarminOriginal } from "./client";
 import { resolveGarminClaim } from "./canonicalClaims";
 import type { GarminCanonicalState, GarminClaimKeys, GarminPublicationJob } from "./canonicalState";
 import { discoverGarminActivities, type GarminCandidateReceipts, type GarminDiscoveryRequest, type GarminDiscoveryState } from "./discovery";
-import { GarminExecution, GarminFailure, type GarminAdmission, type GarminAuthority, type GarminClock, type GarminLimits } from "./execution";
+import { GarminExecution, GarminFailure, sameBinding,
+  type GarminAdmission, type GarminAuthority, type GarminBinding, type GarminClock, type GarminLimits } from "./execution";
 import type { FitDecodeResult } from "./fitIntake";
 import { garminDigest } from "./firestoreState";
 import type { GarminCancellationOutcome, GarminManualAction, GarminManualIssue, GarminWorkoutStatus } from "./manualWorkoutStatus";
@@ -17,6 +18,7 @@ export type GarminManualRun = Readonly<{
   key: string;
   request: GarminDiscoveryRequest;
   authority: GarminAuthority;
+  binding: GarminBinding;
   deadline: number;
   limits: GarminLimits;
 }>;
@@ -145,7 +147,7 @@ export function createGarminManualWorkoutSync(deps: Dependencies): GarminOwnerOp
     let madeProgress = false;
     try {
       const execution = new GarminExecution(work.authority, deps.admission, deps.clock, work.limits, signal, work.deadline);
-      await execution.check();
+      if (!sameBinding(await execution.check(), work.binding)) throw new GarminFailure("continuity");
       const discovered = await discoverGarminActivities(deps.client, execution, work.request, deps.discovery, deps.candidates);
       if (discovered.coverage !== "complete") {
         const failure = new GarminFailure(discovered.reason ?? "state");

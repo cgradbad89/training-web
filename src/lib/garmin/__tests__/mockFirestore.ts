@@ -10,6 +10,7 @@ export function mockFirestore() {
   const rows = new Map<string, unknown>();
   let tail: Promise<unknown> = Promise.resolve();
   let loseNextCommit: string | undefined;
+  let nextCommit: { pathPrefix: string; beforeCommit(): "retry" | void } | undefined;
   const db = {
     doc: (path: string): Ref => ({ path, get: async () => snapshot(rows.get(path)) }),
     collection: (path: string) => ({
@@ -22,8 +23,8 @@ export function mockFirestore() {
         } }),
       }),
     }),
-    runTransaction<T>(work: (transaction: Transaction) => Promise<T>) {
-      const next = tail.then(async () => {
+    runTransaction<T>(work: (transaction: Transaction) => Promise<T>, options?: { maxAttempts?: number }) {
+      async function attempt(mayRetry: boolean): Promise<T> {
         const writes: ((draft: Map<string, unknown>) => void)[] = [];
         const read = (ref: Ref) => {
           if (writes.length) throw new Error("Firestore reads precede writes");
@@ -47,9 +48,17 @@ export function mockFirestore() {
         const result = await work(transaction as unknown as Transaction);
         const draft = new Map(rows);
         writes.forEach(commit => commit(draft));
-        const lostPrefix = loseNextCommit;
-        const losesAcknowledgement = writes.length && lostPrefix !== undefined &&
-          [...draft].some(([key, value]) => key.startsWith(lostPrefix) && rows.get(key) !== value);
+        const changed = (prefix: string) => writes.length &&
+          [...draft].some(([key, value]) => key.startsWith(prefix) && rows.get(key) !== value);
+        if (nextCommit && changed(nextCommit.pathPrefix)) {
+          const { beforeCommit } = nextCommit;
+          nextCommit = undefined;
+          if (beforeCommit() === "retry") {
+            if (mayRetry) return attempt(false);
+            throw new Error("Transaction aborted");
+          }
+        }
+        const losesAcknowledgement = loseNextCommit !== undefined && changed(loseNextCommit);
         rows.clear();
         for (const [key, value] of draft) rows.set(key, value);
         if (losesAcknowledgement) {
@@ -57,10 +66,15 @@ export function mockFirestore() {
           throw new Error("Lost acknowledgement");
         }
         return result;
-      });
+      }
+      const next = tail.then(() => attempt(options?.maxAttempts !== 1));
       tail = next.catch(() => undefined);
       return next;
     },
   };
-  return { firestore: db as unknown as (GarminFirestoreConfig["firestore"] & Pick<Firestore, "collection">), rows, loseAck: (pathPrefix = "") => { loseNextCommit = pathPrefix; } };
+  return {
+    firestore: db as unknown as (GarminFirestoreConfig["firestore"] & Pick<Firestore, "collection">), rows,
+    loseAck: (pathPrefix = "") => { loseNextCommit = pathPrefix; },
+    beforeCommit: (pathPrefix: string, beforeCommit: () => "retry" | void) => { nextCommit = { pathPrefix, beforeCommit }; },
+  };
 }
