@@ -3,7 +3,7 @@ import type {
   DetailChannel, DetailProjection, DetailRecord, DeviceLap, DetailSession, GeometryPoint,
   MileHR, NormalizedDetail, Observations,
 } from "@/types/workoutDetail";
-import { isRoutePresent } from "./routeAvailability";
+import { isRoutePresent } from "./routeAvailability.ts";
 
 const channels = {
   gps: "latDeg", distance: "distanceM", speed: "speedMps", altitude: "altitudeM",
