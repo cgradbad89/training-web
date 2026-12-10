@@ -80,6 +80,10 @@ P06b implements the following synthetic portions. T01 exercises already normaliz
 
 **Existing regression anchors** include Web effectiveWorkoutConsumers.test.ts, aggregatedStats.test.ts, mileSplits.test.ts, bestEfforts.test.ts, racePrediction.test.ts and authorized emulator suites. Native HealthMetricsSyncWindowTests, WorkoutRecoveryExecutionTests, WorkoutDetailRecoveryTests and HRStreamChunkingTests exercise pieces of the current behavior. Add Garmin fixtures through normal readers/selectors and real writer boundaries. Existing tests alone cannot establish the new contracts.
 
+## GAR-OPS-01 P13 operational rehearsal
+
+P13 exercises the authenticated route and durable workout flow with mock Garmin, Firestore and GCS, and verifies consumption against the current publication revision. The rehearsal combines these cases with the existing owner-state, compatibility and Coach-egress regressions. The hosted and live acceptance gates in this register remain open. [Coverage and owner checklist](GARMIN_OPERATIONAL_REHEARSAL.md)
+
 ## P08a synthetic verification
 
 The P08a checks use invented identities, tokens, activity data, clocks, lease transitions and store mutations. The protected-main baseline recorded 4,670 passed and 62 skipped tests. P08a adds 104 passing cases across two files for 4,774 passed and 62 skipped. Application builds used synthetic Firebase configuration. Test workers also inherited macOS outbound-network denial. Local verification used Node 22 and US Eastern time and included the production build, suite, typecheck, repository lint and Git/documentation checks.
