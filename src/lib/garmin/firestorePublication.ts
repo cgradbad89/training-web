@@ -146,7 +146,20 @@ export function createGarminFirestorePublication(config: Config): GarminCanonica
               writes.push(inner => inner.set(ref, garminFirestoreData({ claimKey: current.canonicalKey, head: after,
                 recomputeRevision: after.revision }), { mergeFields: ["claimKey", "head", "recomputeRevision"] }));
             },
-            createJournal: (key, value) => { writes.push(inner => inner.create(journal(key), garminFirestoreData(value))); },
+            createJournal: (key, value) => {
+              if (lease.trackedDispatch && value.job.action === "publish") {
+                const execution = access.executionReceipt(lease.executionId);
+                const receipt = read<{ state: string; fence: number }>(execution);
+                ensureGarminState(receipt?.state === "running" && receipt.fence === lease.fence && lease.discoveryJobKey);
+                const candidate = access.candidate(lease.discoveryJobKey, value.job.activityId);
+                ensureGarminState(read<{ state: string }>(candidate)?.state === "queued");
+                // Resume can identify a committed publication even if the worker
+                // never got its acknowledgement or never updated overall status.
+                writes.push(inner => inner.update(execution, { published: true }));
+                writes.push(inner => inner.update(candidate, { state: "published" }));
+              }
+              writes.push(inner => inner.create(journal(key), garminFirestoreData(value)));
+            },
           };
           try {
             const result = work(canonical);

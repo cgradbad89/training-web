@@ -87,6 +87,7 @@ export function GarminWorkoutControls({ user }: { user: User }) {
       <div aria-live="polite" className="space-y-2 text-sm text-textSecondary">
         {!state && !error ? <span className="inline-flex items-center gap-2"><LoadingSpinner size="sm" /> Loading sync status…</span> : null}
         {state ? <p>{labels[state]}</p> : null}
+        {state === "running" ? <p>Use Pause and wait for confirmation before leaving. Closing this page may leave the sync running.</p> : null}
         {status?.lastSuccessAt !== undefined ? <p>Last successful sync {dateFormat.format(status.lastSuccessAt)} ET</p> : null}
         {!action && status?.issue ? <p>{issueLabels[status.issue]}</p> : null}
         {!action && nextAttemptAt !== undefined ? <p>Next attempt after {dateFormat.format(nextAttemptAt)} ET</p> : null}

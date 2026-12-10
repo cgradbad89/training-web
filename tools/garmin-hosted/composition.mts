@@ -74,11 +74,11 @@ export function composeGarminHostedWorker(config: {
   });
   return {
     ...sync,
-    command: ((action, requestId, signal) => {
+    command: ((action, requestId, signal, dispatchId) => {
       if (config.singleSyncId && (action === "resume" || (action === "sync" && requestId !== config.singleSyncId))) {
         throw new GarminFailure("policy");
       }
-      return sync.command(action, requestId, signal);
+      return sync.command(action, requestId, signal, dispatchId);
     }) satisfies typeof sync.command,
   };
 }

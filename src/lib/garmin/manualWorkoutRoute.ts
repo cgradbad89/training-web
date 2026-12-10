@@ -1,6 +1,6 @@
 import type { HubOwnerAuthResult } from "@/lib/hubOwnerAuth";
 import { GarminFailure } from "./execution";
-import { garminManualActions, garminWorkoutStates, isGarminManualRequestId, type GarminManualAction, type GarminWorkoutStatus } from "./manualWorkoutStatus";
+import { garminCancellationOutcomes, garminExecutionHeader, garminManualActions, garminWorkoutStates, isGarminManualRequestId, type GarminManualAction, type GarminWorkoutStatus } from "./manualWorkoutStatus";
 import type { GarminOwnerOperations } from "./manualWorkoutSync";
 
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
@@ -58,14 +58,18 @@ export function createGarminManualWorkoutRoute(config: {
   verifyOwner(request: Request): Promise<HubOwnerAuthResult>;
   operations(uid: string): GarminOwnerOperations | undefined;
   origin?: string;
+  hostedWorker?: boolean;
 }) {
-  const handle = async (request: Request, mutate: boolean) => {
+  const handle = async (request: Request, method: "GET" | "POST" | "DELETE") => {
+    const mutate = method !== "GET";
     try {
       const owner = await config.verifyOwner(request);
       if (!owner.ok) return failure(owner.status);
       if (new URL(request.url).search) return failure(400);
+      if (method === "DELETE" && !config.hostedWorker) return failure(403);
       const operations = config.operations(owner.uid);
       if (!operations) {
+        if (method === "DELETE") return Response.json({ cancellation: "unknown" }, { headers });
         if (mutate && !(await commandBody(request))) return failure(400);
         return statusResponse({ state: "disabled" });
       }
@@ -74,14 +78,28 @@ export function createGarminManualWorkoutRoute(config: {
       if (!config.origin || (mutate && origin !== config.origin) || (origin !== null && origin !== config.origin) ||
           request.headers.get("Sec-Fetch-Site") === "cross-site") return failure(403);
       if (!mutate) return statusResponse(await operations.status());
+      const dispatchId = config.hostedWorker ? request.headers.get(garminExecutionHeader) : null;
+      if (method === "DELETE") {
+        if (!isGarminManualRequestId(dispatchId) || request.body) return failure(400);
+        const outcome = await operations.cancel?.(dispatchId);
+        return Response.json({ cancellation: outcome && garminCancellationOutcomes.includes(outcome) ? outcome : "unknown" }, { headers });
+      }
       const command = await commandBody(request);
-      if (!command) return failure(400);
-      return statusResponse(await operations.command(command.action, command.requestId, request.signal));
+      if (!command || (config.hostedWorker &&
+          (command.action === "pause" ? dispatchId !== null : !isGarminManualRequestId(dispatchId)))) return failure(400);
+      const status = dispatchId === null
+        ? await operations.command(command.action, command.requestId, request.signal)
+        : await operations.command(command.action, command.requestId, request.signal, dispatchId);
+      return statusResponse(status);
     } catch (error) {
       if (error instanceof GarminFailure && error.code === "owner") return failure(403);
       if (error instanceof GarminFailure && error.code === "input") return failure(400);
       return failure(503);
     }
   };
-  return { GET: (request: Request) => handle(request, false), POST: (request: Request) => handle(request, true) };
+  return {
+    GET: (request: Request) => handle(request, "GET"),
+    POST: (request: Request) => handle(request, "POST"),
+    DELETE: (request: Request) => handle(request, "DELETE"),
+  };
 }

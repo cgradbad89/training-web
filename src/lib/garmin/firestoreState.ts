@@ -21,6 +21,7 @@ export type GarminFirestoreConfig = Readonly<{
 }>;
 
 export type GarminLeaseRow = {
+  trackedDispatch?: true;
   scope: GarminScope;
   policyVersion: string;
   enabled: boolean;
@@ -82,6 +83,7 @@ export function createGarminFirestoreAccess(config: GarminFirestoreConfig, role:
   const leaseRef = doc(`syncState/${scope.category}`);
   const bindingRef = doc(`bindings/${garminDigest([scope.accountKey, scope.namespace, scope.category])}`);
   const retryRef = doc(`retryState/${garminDigest([scope.accountKey, scope.namespace, scope.category])}`);
+  const executionReceipt = (id: string) => doc(`manualCommands/${garminDigest(["execution", scope, id])}`);
   const job = (id: string) => doc(`jobs/${garminHashId(id)}`);
   const candidate = (jobKey: string, id: string) => doc(`jobs/${garminHashId(jobKey)}/candidates/${garminDigest(activityId(id))}`);
   const page = (jobKey: string, key: string) => doc(`jobs/${garminHashId(jobKey)}/pages/${garminHashId(key)}`);
@@ -122,12 +124,14 @@ export function createGarminFirestoreAccess(config: GarminFirestoreConfig, role:
       const state = await admission(tx, writer.authority);
       check(writer, state);
       const result = await work(tx, state);
+      // This checks authorization before handing writes to the SDK. Firestore serializes
+      // the lease with the writes, but Admin commits have no wall-clock precondition.
       check(writer, state);
       return result;
     });
   }
 
-  return { scope, doc, leaseRef, bindingRef, retryRef, job, candidate, page, scoped, admission, mutate };
+  return { scope, doc, leaseRef, bindingRef, retryRef, executionReceipt, job, candidate, page, scoped, admission, mutate };
 }
 
 export function createGarminFirestoreAcquisition(config: GarminFirestoreConfig) {

@@ -229,7 +229,7 @@ P08c implements the disabled staging contract for candidate manifests under the 
 
 The GAR-OPS-01 storage package provides dormant, explicitly injected Firestore and dedicated private GCS adapters. It stores account and execution evidence, discovery receipts, immutable stage references and parts, and canonical heads and rollback journals behind the server boundary. Exact revision reads and private calculation writes compare the current claim and head. The shared workout paths and the direct-Garmin guard retain their existing roles. [Storage layout and deployment requirements](docs/garmin/GARMIN_PHYSICAL_STORAGE.md)
 
-P12 adds private `manualStatus/workouts`, `manualJobs/{key}`, `manualCommands/{key}` and `stagingReceipts/{key}` for the owner control snapshot, frozen request, replay receipt and verified staging handoff. A request holds one category fence. An expired lease can resume from the same discovery receipts and candidate queue. [Paths and recovery](docs/garmin/GARMIN_MANUAL_WORKOUT_SYNC.md)
+P12 adds private `manualStatus/workouts`, `manualJobs/{key}`, `manualCommands/{key}` and `stagingReceipts/{key}` for the owner control snapshot, frozen request, replay receipt and verified staging handoff. A request holds one category fence. The hosted pilot also uses `manualCommands/{key}` for dispatch cancellation and completion receipts. An expired or cancelled lease can resume from the same discovery receipts and candidate queue. A committed hosted publication records its candidate outcome with the journal so Resume can skip it. [Paths and recovery](docs/garmin/GARMIN_MANUAL_WORKOUT_SYNC.md)
 
 ### Garmin analytical compatibility
 
