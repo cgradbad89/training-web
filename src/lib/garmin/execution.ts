@@ -118,6 +118,7 @@ export class GarminExecution {
     readonly clock: GarminClock,
     limits: GarminLimits = GARMIN_FIXTURE_LIMITS,
     signal?: AbortSignal,
+    admittedDeadline?: number,
   ) {
     if (authority.category !== "workouts" || !Number.isSafeInteger(authority.fence) || authority.fence < 1 ||
         ![authority.uid, authority.accountKey, authority.namespace, authority.policyVersion,
@@ -129,10 +130,12 @@ export class GarminExecution {
     }
     this.authority = Object.freeze({ ...authority });
     this.limits = Object.freeze({ ...limits });
-    this.deadline = clock.now() + limits.durationMs;
+    const startedAt = clock.now();
+    this.deadline = Math.min(startedAt + limits.durationMs, admittedDeadline ?? Infinity);
     if (!Number.isSafeInteger(this.deadline)) throw new GarminFailure("input");
+    if (this.deadline <= startedAt) throw new GarminFailure("deadline");
     this.#callerSignal = signal;
-    const expiry = AbortSignal.timeout(limits.durationMs);
+    const expiry = AbortSignal.timeout(this.deadline - startedAt);
     this.signal = signal ? AbortSignal.any([expiry, signal]) : expiry;
   }
 

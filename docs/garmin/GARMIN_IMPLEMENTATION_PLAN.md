@@ -147,6 +147,8 @@ The Firestore and GCS adapters implement the current acquisition, discovery, sta
 
 ## P12 — Manual synchronization, status and approved scheduling
 
+GAR-OPS-01 implements the disabled workout-only P12 slice. A verified owner can drive an injected bounded worker manually through durable admission, stage-only processing and private canonical publication. The application route has no hosted runtime composition and the Settings panel is a local development opt-in. [P12 status and recovery](GARMIN_MANUAL_WORKOUT_SYNC.md)
+
 - **Objective and dependencies.** Provide controlled owner-triggered refresh and status, with automation optional. Depends on P08 and the authorized P09/P11 targets. G11–G13/G15–G17 apply by path.
 - **Entry and scope.** Approve runtime/security, bounded live-use budget and owner endpoint/status policy. Implement authenticated manual requests, private resumable jobs, leases, redacted status/diagnostics and stop controls. No automatic schedule activation before G15 and separate D15 approval. Existing capture schedules and buckets stay outside scope.
 - **Components and paths.** Owner sync action/read API, private checkpoints/leases/jobs and sanitized status, approved server runtime and optional separately authorized scheduler.
