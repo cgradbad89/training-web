@@ -90,7 +90,12 @@ export function createGarminManualWorkoutSync(deps: Dependencies): GarminOwnerOp
     const associated = await deps.client.associatedWorkouts(execution, ref);
     if (associated.length) return "held";
     const original = await deps.client.originalActivity(execution, ref);
-    const decoded = await execution.wait(() => deps.decode({ original, detail, associated, signal: execution.signal }));
+    let decoded: Awaited<ReturnType<Dependencies["decode"]>>;
+    try {
+      decoded = await execution.wait(() => deps.decode({ original, detail, associated, signal: execution.signal }));
+    } finally {
+      original.bytes.fill(0);
+    }
     if (decoded.result.status === "rejected" && ["cancelled", "timeout", "worker", "busy", "decoder-unavailable"].includes(decoded.result.code)) {
       throw new GarminFailure(decoded.result.code === "cancelled" ? "cancelled" : decoded.result.code === "timeout" ? "deadline" : "state");
     }
