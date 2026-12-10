@@ -141,6 +141,10 @@ The disabled P08c package adds independent stage and read grants, immutable comp
 - **Security, risk and rollback.** Enforce owner scope/provenance and no Garmin-derived Coach output. Mixed last writers and partially observed days could silently rescore history. Restore prior policy/active projection through a versioned rollback, stop overlapping writers and retain history. Use the approved native or membership-independent recovery path.
 - **Documentation and owner decisions.** Document metric lineage, comparison evidence, goal settings, historical/prospective semantics and policy rollback. Owner approves source dates, allowed categories, missingness scoring, definition wording, four-ring activation and future intensity goal.
 
+## GAR-OPS-01 Phase 1 — Disabled physical persistence
+
+The Firestore and GCS adapters implement the current acquisition, discovery, staging and private canonical publication interfaces with explicit role- and scope-bound dependencies. The phase also supplies private exact-revision reads and fenced calculation storage within an admitted execution. Runtime composition and owner controls belong to P12. The deployment configuration, IAM and retention gates are documented separately. [Storage package](GARMIN_PHYSICAL_STORAGE.md)
+
 ## P12 — Manual synchronization, status and approved scheduling
 
 - **Objective and dependencies.** Provide controlled owner-triggered refresh and status, with automation optional. Depends on P08 and the authorized P09/P11 targets. G11–G13/G15–G17 apply by path.

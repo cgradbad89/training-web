@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { opaque, sameScope } from "./execution";
 import type { GarminScope } from "./execution";
 import type { GarminClaim, GarminClaimKeys, GarminCanonicalTransaction } from "./canonicalState";
@@ -46,9 +46,9 @@ export function resolveGarminClaim(
 
 export function allocateGarminClaim(
   tx: GarminCanonicalTransaction, scope: GarminScope, activityId: GarminActivityId,
-  canonicalKey: string, now: number, nativeId?: string,
+  canonicalKey: string, now: number, directId: string, nativeId?: string,
 ): GarminClaim | null {
-  const workoutId = nativeId ?? randomUUID();
+  const workoutId = nativeId ?? directId;
   if (tx.workoutClaim(workoutId) || tx.suppressedBy(workoutId) ||
       (!nativeId && tx.getHistoricalWorkout(workoutId))) return null;
   return { scope, activityId, canonicalKey, workoutId, importedAt: now, kind: nativeId ? "linked-native" : "direct" };

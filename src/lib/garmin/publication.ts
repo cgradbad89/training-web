@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { GarminActivityId } from "./providerResponses";
 import { activityId } from "./providerResponses";
@@ -173,6 +174,7 @@ export async function applyGarminPublication(
       stage = result;
     }
 
+    const newWorkoutId = randomUUID();
     return await execution.wait(() => deps.state.transact(context, tx => {
       const now = execution.clock.now();
       const job = currentJob(tx, jobKey, context, now);
@@ -195,7 +197,7 @@ export async function applyGarminPublication(
         if (nativeId && (!native || native.workoutId !== nativeId || native.entrySource === "manual" ||
             (native.sourceProvider !== undefined && native.sourceProvider !== "apple"))) return historicalReview;
         if (claim && ((claim.kind === "linked-native" ? claim.workoutId : undefined) !== nativeId)) return historicalReview;
-        claim ??= allocateGarminClaim(tx, context.scope, job.activityId, resolved.currentAlias, now, nativeId) ?? undefined;
+        claim ??= allocateGarminClaim(tx, context.scope, job.activityId, resolved.currentAlias, now, newWorkoutId, nativeId) ?? undefined;
         if (!claim) return identityConflict;
         if (job.action === "claim") {
           const { discoveryReceipt } = job;

@@ -12,8 +12,8 @@ import type {
 import type { GarminCandidateReceipt } from "../discovery";
 import { assertGarminAdmission, GarminExecution } from "../execution";
 import type { GarminAuthority, GarminScope } from "../execution";
-import { fitDecoder } from "../fitLimits.mjs";
 import { normalizeFitProjection } from "../fitNormalization";
+import type { GarminNormalizedResult } from "../stagingCodec";
 import { assessGarminHistory, selectGarminEffectiveHistory } from "../historicalReview";
 import { activityId } from "../providerResponses";
 import type { GarminActivityDetail } from "../providerResponses";
@@ -22,38 +22,8 @@ import { garminManifestDigest, garminNormalizationRevision, projectLinkedNativeW
 import { readGarminStagedDetail, stageGarminDetail } from "../staging";
 import type { GarminStagingManifest, GarminStagingReader } from "../staging";
 import { sha256 } from "../stagingCodec";
-import type { GarminNormalizedResult } from "../stagingCodec";
+import { decoded, fitStart, id, sourceDate, sourceTimeZone, startMs, startTimeGMT, summaryDTO } from "./publicationFixtures";
 import { syntheticStagingStorage } from "./syntheticStagingStorage";
-
-const id = activityId("9223372036854775806");
-const sourceDate = "2024-11-08";
-const sourceTimeZone = "America/New_York";
-const startTimeGMT = sourceDate + "T15:00:00";
-const startMs = Date.parse(startTimeGMT + "Z");
-const fitStart = (startMs - Date.UTC(1989, 11, 31)) / 1_000;
-const summaryDTO = { distance: 1609.344, duration: 600, elapsedDuration: 600 };
-
-function decoded(hr = 130, count = 3, content = "first"): GarminNormalizedResult {
-  const result = normalizeFitProjection({
-    environment: "outdoor", manual: false,
-    sessions: [{ sport: 1, startTime: fitStart, elapsedSeconds: 600, timerSeconds: 600, distanceM: summaryDTO.distance }],
-    events: [], laps: [],
-    records: Array.from({ length: count }, (_, ordinal) => ({
-      ordinal, timestamp: fitStart + ordinal, heartRate: hr, positionLat: ordinal, positionLong: -ordinal,
-    })),
-  });
-  if (result.status !== "normalized") throw new Error("fixture normalization failed");
-  return {
-    ...result,
-    evidence: {
-      ...result.evidence,
-      fitSha256: sha256(content), fitProfileVersion: 21184, protocolVersion: 16,
-      counts: { definitions: 4, messages: count + 2, fieldValues: count * 4 + 4, records: count, events: 0, laps: 0, sessions: 1 },
-      archiveSha256: sha256("fixture ZIP"), archiveBytes: 512, compressedBytes: 256, uncompressedBytes: 256,
-      parserVersion: fitDecoder.parserVersion, decoderProfileVersion: fitDecoder.profileVersion, decoderCommit: fitDecoder.commit,
-    },
-  };
-}
 
 function historical(workoutId: string, manual = false): HealthWorkout {
   return {
