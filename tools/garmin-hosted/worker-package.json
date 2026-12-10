@@ -1,0 +1,13 @@
+{
+  "name": "training-web-garmin-synthetic-worker",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "dependencies": {
+    "@google-cloud/firestore": "7.11.6",
+    "firebase-admin": "13.7.0",
+    "google-auth-library": "10.6.2"
+  }
+}
