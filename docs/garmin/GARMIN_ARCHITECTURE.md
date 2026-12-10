@@ -125,6 +125,14 @@ Paths in the matrix are relative to `src/` in verified Training Web main unless 
 
 **HR drift.** Native gates on duration ≥1,200 s **or** distance ≥2 mi. Midpoint is start plus workout.duration/2; the second window extends to actual workout end. It uses strict-start sample predicates and HKStatisticsQuery.discreteAverage per half, positive counts in both halves, finite means and a positive first mean. Result = 100 × (second − first) / first. Propose testing a sample-mean, two-window Garmin equivalent on observed timestamps, first window half-open and terminal instant included; specifically compare boundary ownership and HK aggregation against native reference before labeling hrDriftPct compatible. Do not silently time-weight HR, remove pauses, change the midpoint to elapsed/2, or infer a missing half. Unequal sampling may bias sample means and HK equivalence has not been measured. Keep method/coverage version, withhold affected cases until G03/G08/G20.
 
+### P10b disabled candidates
+
+The provider-neutral candidates take normalized route and independent HR observations, a workout clock, recorded distance and optional publication revision and detail generation. Per-mile HR uses a spherical Haversine kernel with a 6,371,000 m Earth radius and no altitude. It interpolates crossing timestamps, retains the native whole-segment distance accounting, and withholds a route that reaches neither the last 5% of the elapsed interval nor 95% of recorded distance. The P06b projection retains the existing two-sample Web gate. No device laps or pace-split values enter the HR algorithm.
+
+A synthetic 900-second segment at 40° latitude measured 1,707.877 m with macOS Core Location and 1,703.605 m with the spherical kernel. Mile crossings were 848.076 s and 850.203 s, respectively. An HR sample near that boundary can change buckets. A separate Swift comparison with exact synthetic crossing timestamps reproduced the selected sample means. MEA source was inspected read-only at `d25c4bb96c38fc5276402ce82813acfc1d732471`.
+
+The drift candidate includes observed positive samples from start through the last instant, with exact midpoint equality assigned to the second window. It uses half the workout duration for the midpoint and the actual end for the second window. Arithmetic means retain equal weight per sample. Real HealthKit aggregation and interval-boundary behavior have not been measured. The two candidates have no production callers. G03, G08 and G20 remain open. [Candidate calculations](../../src/utils/observedWorkoutHeartRate.ts)
+
 ### Revision inputs and cache retirement
 
 | Existing basis / location | Additional inputs on versioned workouts · action on mismatch |
