@@ -21,7 +21,11 @@ Prediction capture demonstrates scoped server auth, a Node route and a GCS/WIF i
 
 R05 requires the trusted server to check provenance immediately before every outbound AI transport call. Preserve independently validated Garmin-free Coach functionality by constructing allowlisted context from verified Garmin-free server sources. Block raw Garmin measurements, Garmin-derived context, mixed-source aggregates and unknown-lineage data, including cached or enriched values and payloads from legacy clients. Reject arbitrary client-supplied training context. Omit unverified automatic training context while continuing independently proven Garmin-free behavior. Client filtering can supplement this boundary. The server owns enforcement.
 
-Pass G16 before shared workout or daily publication, with the outbound transport mocked for negative and positive cases. D20 remains deferred.
+P09b implements the outbound boundary in the Coach transport. It rechecks the verified owner and reads only that UID's approved planning fields before calling the AI SDK. The allowlist covers the active running plan's scheduled weekly mileage and the upcoming active race's date, distance and owner pace target. Reads have field masks, document limits and a 1.5-second shared wait budget. Provider-tagged and revisioned sources are withheld. Failures omit the affected context and leave ordinary questions available.
+
+The server discards legacy posted context regardless of provenance labels, feature gates or client model hints. There are no automatic reads of workouts, health rows, measured race results, aggregates, cached predictions or enriched data. The client sends question text only and lets the owner review and submit a question prefilled by an Insights link.
+
+Synthetic R05/T09 tests inspect the exact mocked outbound request. Hosted G16 verification remains required before shared workout or daily publication. D20 remains deferred. [Outbound payload tests](../../src/app/api/coach/__tests__/coachEgress.test.ts)
 
 ## Credentials, jobs and status
 

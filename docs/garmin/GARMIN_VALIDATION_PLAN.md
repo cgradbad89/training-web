@@ -129,6 +129,12 @@ Local Node 22.23.2 results on December 10, 2026 were 280 focused passes and 7 sk
 
 Local Node 22.23.2 validation passed the default production build, typecheck and lint (96 existing warnings). The focused suite passed 253 tests with 7 skips, including 11 new P09a cases. The post-build full suite passed 4,917 tests with 69 skips across 334 files. The environment used US Eastern timezone and synthetic Firebase settings. Application test workers inherited OS-level outbound-network denial. Hosted transaction behavior, IAM and deployed rules, version-rollover and lifecycle policy, real linkage, native and installed-client visibility, revision-aware Web consumers and Coach egress remain separately gated. [Synthetic publication cases](../../src/lib/garmin/__tests__/publication.test.ts)
 
+### P09b mocked egress verification
+
+R05/T09 tests assert the exact AI SDK request for question-only and legacy clients. They exercise raw Garmin and mixed payloads, forged provenance and owner scope, unknown measurement lineage, cached predictions, tagged server records, read failure, and positive Garmin-free planning context. Race display flags cannot restore posted forecasts. Current clients send question text only, wait for an explicit submit on a prefilled question, and retire the response on owner-session or route changes.
+
+Local Node 22 verification passed 52 focused tests, including 5 mocked outbound cases and 4 client cases. The full suite passed 4,904 tests with 69 skips across 335 files after the default production build. Typecheck and lint passed with 96 existing repository warnings. Tests used synthetic Admin data and inherited OS-level network denial. Hosted G16 verification and separate authorization for future Garmin-derived Coach processing remain open. [Egress contract](GARMIN_SECURITY_AND_OPERATIONS.md#coach-egress-isolation)
+
 ## Phase 2B-2 fixture candidates
 
 The following is supplemental evidence for owner review, not implemented application tests or observed live correction behavior. The authoritative gate statuses above remain as previously accepted. [Sanitized evidence](../../audits/garmin/GARMIN_DAILY_HEALTH_VALIDATION_2026-12-03.md)

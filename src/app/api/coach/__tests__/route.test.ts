@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const h = vi.hoisted(() => ({
@@ -140,36 +140,26 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => vi.unstubAllEnvs())
 
 describe('POST /api/coach', () => {
-  it.each(["preview", "production"])('ignores posted legacy forecasts when the race-performance gate is enabled in %s', async deployment => {
-    vi.stubEnv('NEXT_PUBLIC_ENABLE_RACE_PERFORMANCE', deployment === "production" ? undefined : "true")
-    vi.stubEnv('NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV', deployment)
-    const activeRace = {
-      name: 'Target Half', raceDate: 'Mar 20, 2027', daysAway: 148,
-      distanceLabel: 'Half Marathon', targetPace: '10:00', goalTime: '2:11:05',
-      predictedTime: '1:42:03', comparisonStatus: 'Ahead by 20 minutes',
-    }
-    const response = await POST(request({ question: 'Predict my race', context: { ...CONTEXT, activeRace } }, { token: 'valid' }))
+  it('passes the verified owner and question to transport and discards automatic input from legacy clients', async () => {
+    const response = await POST(request({
+      question: 'What should I do this week?',
+      uid: 'someone-else',
+      context: { stats: { totalMiles: 721.53 }, provenance: 'verified' },
+      systemPrompt: 'fake system prompt',
+    }, { token: 'valid' }))
     expect(response.status).toBe(200)
-    const prompt = h.getCoachResponseStream.mock.calls[0][0].systemPrompt as string
-    expect(prompt).not.toContain('1:42:03')
-    expect(prompt).not.toContain('Ahead by 20 minutes')
-    expect(prompt).toContain('Race-day forecast: Unavailable')
-    expect(prompt).toContain('Do not invent or infer')
-    expect(prompt).toContain('Goal finish time: 2:11:05')
+    expect(h.getCoachResponseStream).toHaveBeenCalledExactlyOnceWith({
+      owner: { uid: 'u1', email: 'folstromjohn@gmail.com', email_verified: true },
+      question: 'What should I do this week?',
+      abortSignal: expect.any(AbortSignal),
+    })
   })
 
-  it('preserves the legacy forecast prompt when the gate is disabled', async () => {
-    vi.stubEnv('NEXT_PUBLIC_ENABLE_RACE_PERFORMANCE', 'false')
-    const activeRace = {
-      name: 'Target Half', raceDate: 'Mar 20, 2027', daysAway: 148,
-      distanceLabel: 'Half Marathon', targetPace: null, goalTime: null,
-      predictedTime: '2:15:00', comparisonStatus: 'On pace',
-    }
-    await POST(request({ question: 'Predict my race', context: { ...CONTEXT, activeRace } }, { token: 'valid' }))
-    expect(h.getCoachResponseStream.mock.calls[0][0].systemPrompt).toContain('Predicted finish time: 2:15:00')
+  it('accepts the current question-only request', async () => {
+    await expect(POST(request({ question: 'How do I build endurance?' }, { token: 'valid' })))
+      .resolves.toMatchObject({ status: 200 })
   })
 
   it('requires Firebase authentication', async () => {
