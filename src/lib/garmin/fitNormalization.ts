@@ -67,12 +67,12 @@ export type FitActivityProjection = Readonly<{
 
 export type FitSourceEvidence = Pick<FitActivityProjection, "environment" | "manual"> & { structured: boolean };
 
-const policy = {
+export const fitNormalizationPolicy = Object.freeze({
   normalizerVersion: "garmin-fit-detail-v1",
   classificationVersion: "garmin-outdoor-run-v1",
   clockPolicyVersion: "garmin-session-elapsed-v1",
-} as const;
-type FitNormalizationEvidence = typeof policy & {
+});
+type FitNormalizationEvidence = typeof fitNormalizationPolicy & {
   normalizedSha256: string;
   normalizedBytes: number;
 };
@@ -310,6 +310,6 @@ export function normalizeFitProjection(input: FitActivityProjection): FitNormali
   return {
     status: "normalized",
     detail,
-    evidence: { ...policy, normalizedBytes, normalizedSha256: createHash("sha256").update(json).digest("hex") },
+    evidence: { ...fitNormalizationPolicy, normalizedBytes, normalizedSha256: createHash("sha256").update(json).digest("hex") },
   };
 }

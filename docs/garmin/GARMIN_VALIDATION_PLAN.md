@@ -109,6 +109,16 @@ The P08a checks use invented identities, tokens, activity data, clocks, lease tr
 
 G02 remains bounded to the prior A1 acceptance. G03 requires representative clock and pause evidence. G07/G08 require separate class and real Smart Recording evidence. G11/G12 require the exact approved decoder and hosted worker package, memory headroom and timeout/concurrency evidence. G17 still requires an approved transient and normalized-data lifecycle and failure, recovery and erasure evidence. This synthetic slice changes no gate status.
 
+### P08c synthetic verification
+
+| Acceptance | Local fixture evidence |
+| --- | --- |
+| T02 bounds and representation | P08b normalizer results and generated FIT/ZIP framing evidence reproduce canonical v1 bytes. Multi-part gzip round trips preserve the logical SHA-256 and feed the P06b reader. Verify candidate, part and manifest ceilings, compressed/decoded sizes, digests, coverage and counts. |
+| T04 immutable writes and recovery | Verify exact object generations, incomplete and inconsistent manifests, missing/corrupt/reordered/unexpected parts, same-count measurement changes, verified profile changes and equivalent FIT in different ZIP wrappers. Interrupt uploads before and between parts, lose upload/manifest acknowledgements, interleave staging calls and cancel or expire an execution. Verify that retries preserve exact prior objects, stale fences fail, and orphan reconciliation retains manifest, job, active and rollback references. |
+| T09 private access | Verify independent staging, read and cleanup denial, cross-scope and unverified-owner denial, guessed receipts and generation keys, arbitrary paths and fixed diagnostic codes. Synthetic cleanup verifies approved retention, authoritative reference checks and an exact-generation deletion precondition. |
+
+Local Node 22.23.2 results on December 10, 2026 were 280 focused passes and 7 skips, including 59 new P08c cases. The full suite passed 4,906 tests with 69 skips across 333 files. Typecheck, tracked-file lint, direct lint of the five new files and the default Turbopack production build passed. The application tests used US Eastern timezone, synthetic Firebase settings and inherited OS outbound-network denial, verified in child processes. P08c consumes synthetic inputs at the normalized-result seam and requires no Garmin SDK installation. G12, G13, G14 and G17 remain open for target-host resource tests, effective rules and indexes, dedicated IAM, and approved retention, erasure and restoration respectively. [Private staging contract](GARMIN_DATA_CONTRACTS.md#p08c-private-staging-contract)
+
 ## Phase 2B-2 fixture candidates
 
 The following is supplemental evidence for owner review, not implemented application tests or observed live correction behavior. The authoritative gate statuses above remain as previously accepted. [Sanitized evidence](../../audits/garmin/GARMIN_DAILY_HEALTH_VALIDATION_2026-12-03.md)
