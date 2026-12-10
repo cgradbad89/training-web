@@ -158,6 +158,8 @@ GAR-OPS-01 implements the disabled workout-only P12 slice. A verified owner can 
 
 ## P13 — Parallel operation and production acceptance
 
+The GAR-OPS-01 workout rehearsal is implemented with mocked services and generated normalized fixtures. The first private comparison and the independent production and retirement approvals use the [owner checklist](GARMIN_OPERATIONAL_REHEARSAL.md).
+
 **Accelerate or reorder.** Add the 30-day local observation after independent harness authorization and safeguard verification. Proceed with isolated engineering in parallel. Then verify the exact hosted runtime and approved storage/job boundary and conduct a separately authorized private production comparison. P13 depends on scoped P08–P12 deliverables, legacy mirror review, R01–R06 and applicable G01–G22 exits. Use T03–T12 to rehearse canonical reconciliation, consumer parity, snapshot/restore, Coach denial and writer fencing. Require an independent Garmin Connect reference, approved thresholds, release scope, disclosure controls and a signed discrepancy ledger. Shared production use needs its own authorization and the applicable writer exit. [P13 acceptance measures](GARMIN_VALIDATION_PLAN.md#december-10-gar-rel-01-and-reliability-release-criteria)
 
 ## P14 — Controlled source cutover and rollback

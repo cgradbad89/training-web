@@ -9,7 +9,7 @@ function snapshot(value: unknown) {
 export function mockFirestore() {
   const rows = new Map<string, unknown>();
   let tail: Promise<unknown> = Promise.resolve();
-  let loseNextCommit = false;
+  let loseNextCommit: string | undefined;
   const db = {
     doc: (path: string): Ref => ({ path, get: async () => snapshot(rows.get(path)) }),
     collection: (path: string) => ({
@@ -47,10 +47,13 @@ export function mockFirestore() {
         const result = await work(transaction as unknown as Transaction);
         const draft = new Map(rows);
         writes.forEach(commit => commit(draft));
+        const lostPrefix = loseNextCommit;
+        const losesAcknowledgement = writes.length && lostPrefix !== undefined &&
+          [...draft].some(([key, value]) => key.startsWith(lostPrefix) && rows.get(key) !== value);
         rows.clear();
         for (const [key, value] of draft) rows.set(key, value);
-        if (writes.length && loseNextCommit) {
-          loseNextCommit = false;
+        if (losesAcknowledgement) {
+          loseNextCommit = undefined;
           throw new Error("Lost acknowledgement");
         }
         return result;
@@ -59,5 +62,5 @@ export function mockFirestore() {
       return next;
     },
   };
-  return { firestore: db as unknown as (GarminFirestoreConfig["firestore"] & Pick<Firestore, "collection">), rows, loseAck: () => { loseNextCommit = true; } };
+  return { firestore: db as unknown as (GarminFirestoreConfig["firestore"] & Pick<Firestore, "collection">), rows, loseAck: (pathPrefix = "") => { loseNextCommit = pathPrefix; } };
 }

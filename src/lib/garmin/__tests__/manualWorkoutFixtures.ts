@@ -9,7 +9,7 @@ import { createGarminGcsParts } from "../gcsParts";
 import { createGarminManualWorkoutRoute } from "../manualWorkoutRoute";
 import { createGarminManualWorkoutSync } from "../manualWorkoutSync";
 import type { FitDecodeResult } from "../fitIntake";
-import { GARMIN_FIXTURE_LIMITS } from "../execution";
+import { GARMIN_FIXTURE_LIMITS, type GarminLimits } from "../execution";
 import { activity, fixtureKey, Fixture, jwt, pageResponse, response, scope, tokenResponse } from "./fixtures";
 import { mockFirestore } from "./mockFirestore";
 import { decoded, id, sourceDate, sourceTimeZone, startMs, startTimeGMT, summaryDTO } from "./publicationFixtures";
@@ -17,7 +17,7 @@ import { decoded, id, sourceDate, sourceTimeZone, startMs, startTimeGMT, summary
 export const ownerOrigin = "https://training-fixture.invalid";
 export const manualRequest = (number: number) => `12345678-1234-4123-8123-${String(number).padStart(12, "0")}`;
 
-export function manualWorld(options: { limits?: Partial<typeof GARMIN_FIXTURE_LIMITS>; maxInvocations?: number } = {}) {
+export function manualWorld(options: { limits?: Partial<GarminLimits>; maxInvocations?: number; additionalActivity?: string } = {}) {
   const fixture = new Fixture();
   fixture.now = startMs + 3_600_000;
   const db = mockFirestore();
@@ -62,19 +62,21 @@ export function manualWorld(options: { limits?: Partial<typeof GARMIN_FIXTURE_LI
   const stagedDetail = { authorize, storage: createGarminFirestoreStagingReader(readerConfig, createGarminGcsParts(gcs)) };
   const staging = createGarminFirestoreStaging({ ...base, role: "staging", principal: "staging-fixture", authorize },
     stagedDetail.storage, createGarminGcsParts({ ...gcs, writer }));
+  const activities = options.additionalActivity ? [id, options.additionalActivity] : [id];
   const baseTransport: GarminTransport = async request => {
     const url = new URL(request.url);
     if (request.method === "POST") return tokenResponse(jwt(fixture.now + 3_600_000));
     if (url.searchParams.has("start")) return url.searchParams.get("start") === "0" ?
-      pageResponse(activity(id, `${sourceDate} 10:00:00`, `${sourceDate} 15:00:00`)) : pageResponse();
+      pageResponse(...activities.map(activityId => activity(activityId, `${sourceDate} 10:00:00`, `${sourceDate} 15:00:00`))) : pageResponse();
     if (url.pathname.endsWith("/workouts")) return response("[]");
     if (url.pathname.startsWith("/download-service/")) return response("synthetic archive", 200, "application/x-zip-compressed");
-    if (url.pathname.endsWith(id)) {
+    const detailId = activities.find(activityId => url.pathname.endsWith(`/${activityId}`));
+    if (detailId) {
       const values = JSON.stringify({ activityTypeDTO: { typeKey: "running" }, timeZoneUnitDTO: { timeZone: sourceTimeZone },
         metadataDTO: { isOriginal: true, manualActivity: false },
         summaryDTO: { ...summaryDTO, startTimeLocal: `${sourceDate}T10:00:00.000`, startTimeGMT: `${startTimeGMT}.000` },
       });
-      return response(`{"activityId":${id},${values.slice(1)}`);
+      return response(`{"activityId":${detailId},${values.slice(1)}`);
     }
     throw new Error("Unexpected synthetic provider request");
   };
