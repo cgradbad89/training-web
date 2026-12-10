@@ -10,7 +10,7 @@ import {
 import { activityId } from "./providerResponses";
 import { isDigest, sha256 } from "./stagingCodec";
 
-export type GarminFirestoreRole = "acquisition" | "staging" | "publication" | "reader" | "calculation";
+export type GarminFirestoreRole = "control" | "acquisition" | "staging" | "publication" | "reader" | "calculation";
 export type GarminFirestoreConfig = Readonly<{
   firestore: Pick<Firestore, "doc" | "runTransaction">;
   scope: GarminScope;

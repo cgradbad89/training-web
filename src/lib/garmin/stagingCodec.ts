@@ -92,6 +92,10 @@ function takeFields<T extends object, K extends keyof T>(value: T, keys: readonl
   return Object.fromEntries(keys.map(key => [key, value[key]])) as Pick<T, K>;
 }
 
+export function verifiedGarminEvidence(evidence: GarminNormalizedResult["evidence"]): GarminVerifiedEvidence {
+  return takeFields(evidence, evidenceKeys);
+}
+
 function validateEvidence(evidence: GarminVerifiedEvidence, detail: NormalizedDetail) {
   requireStaging(isDigest(evidence.fitSha256) && isDigest(evidence.normalizedSha256));
   requireStaging(fitProfileVersions.includes(evidence.fitProfileVersion) &&
@@ -214,7 +218,7 @@ export function prepareStaging(
   try {
     validateDetail(detail);
     validateArchive(evidence);
-    const bound = takeFields(evidence, evidenceKeys);
+    const bound = verifiedGarminEvidence(evidence);
     validateEvidence(bound, detail);
     requireStaging(isDeepStrictEqual(bound, verified), "denied");
     const canonical = Buffer.from(serializeNormalizedFitDetail(detail));

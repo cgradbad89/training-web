@@ -1,11 +1,10 @@
 // @vitest-environment node
 
 import { createHash } from "node:crypto";
-import type { Transaction } from "@google-cloud/firestore";
 import { describe, expect, it, vi } from "vitest";
 import { discoverGarminActivities } from "../discovery";
 import { GarminExecution, GARMIN_FIXTURE_LIMITS } from "../execution";
-import { createGarminFirestoreAcquisition, garminDigest, type GarminFirestoreConfig, type GarminLeaseRow } from "../firestoreState";
+import { createGarminFirestoreAcquisition, garminDigest, type GarminLeaseRow } from "../firestoreState";
 import { createGarminGcsParts } from "../gcsParts";
 import { stageGarminDetail, stagingContext } from "../staging";
 import { applyGarminPublication } from "../publication";
@@ -14,61 +13,11 @@ import { createGarminFirestorePublication } from "../firestorePublication";
 import { createGarminFirestoreStaging, createGarminFirestoreStagingReader } from "../firestoreStaging";
 import { createGarminFirestoreCalculationStore, createGarminRevisionDetailReader } from "../firestoreConsumption";
 import { workoutCalculationBasis } from "@/utils/workoutCalculationCache";
+import { mockFirestore } from "./mockFirestore";
 import { decoded, id, sourceDate, sourceTimeZone, startTimeGMT, summaryDTO } from "./publicationFixtures";
 import { partObjectKey, sha256 } from "../stagingCodec";
 import { GarminClient } from "../client";
 import { activity, discoveryRequest, fixtureKey, Fixture, scope } from "./fixtures";
-
-type Ref = { path: string; get(): Promise<ReturnType<typeof snapshot>> };
-function snapshot(value: unknown) {
-  return { exists: value !== undefined, data: () => structuredClone(value) };
-}
-
-function mockFirestore() {
-  const rows = new Map<string, unknown>();
-  let tail: Promise<unknown> = Promise.resolve();
-  let loseNextCommit = false;
-  const db = {
-    doc: (path: string): Ref => ({ path, get: async () => snapshot(rows.get(path)) }),
-    runTransaction<T>(work: (transaction: Transaction) => Promise<T>) {
-      const next = tail.then(async () => {
-        const writes: ((draft: Map<string, unknown>) => void)[] = [];
-        const read = (ref: Ref) => {
-          if (writes.length) throw new Error("Firestore reads precede writes");
-          return ref.get();
-        };
-        const transaction = {
-          get: read,
-          getAll: (...refs: Ref[]) => Promise.all(refs.map(read)),
-          set: (ref: Ref, value: unknown) => { writes.push(draft => draft.set(ref.path, structuredClone(value))); },
-          create: (ref: Ref, value: unknown) => {
-            writes.push(draft => {
-              if (draft.has(ref.path)) throw new Error("Already exists");
-              draft.set(ref.path, structuredClone(value));
-            });
-          },
-          delete: (ref: Ref) => { writes.push(draft => { draft.delete(ref.path); }); },
-          update: (ref: Ref, value: object) => {
-            writes.push(draft => draft.set(ref.path, { ...draft.get(ref.path) as object, ...structuredClone(value) }));
-          },
-        };
-        const result = await work(transaction as unknown as Transaction);
-        const draft = new Map(rows);
-        writes.forEach(commit => commit(draft));
-        rows.clear();
-        for (const [key, value] of draft) rows.set(key, value);
-        if (writes.length && loseNextCommit) {
-          loseNextCommit = false;
-          throw new Error("Lost acknowledgement");
-        }
-        return result;
-      });
-      tail = next.catch(() => undefined);
-      return next;
-    },
-  };
-  return { firestore: db as unknown as GarminFirestoreConfig["firestore"], rows, loseAck: () => { loseNextCommit = true; } };
-}
 
 function storage() {
   const fixture = new Fixture();

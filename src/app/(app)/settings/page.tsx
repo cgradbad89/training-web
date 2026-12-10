@@ -1,5 +1,6 @@
 "use client";
 
+import { GarminWorkoutControls } from "./GarminWorkoutControls";
 import { isRacePerformanceDisplayEnabled } from "@/lib/racePerformanceGate";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -389,6 +390,13 @@ export default function SettingsPage() {
           Athlete profile values used to personalize zones and workout guidance.
         </p>
       </div>
+
+      {process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_GARMIN_SETTINGS_PREVIEW === "true" && user ? (
+        <Card>
+          <SectionTitle icon={Activity} title="Garmin" subtitle="Workout synchronization" />
+          <GarminWorkoutControls key={user.uid} user={user} />
+        </Card>
+      ) : null}
 
       <Card>
         <SectionTitle
