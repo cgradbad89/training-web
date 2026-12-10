@@ -141,6 +141,12 @@ T04 covers exact generation and read-budget identity, warm/cache behavior, equal
 
 Local Node 22.23.2 validation passed 547 focused tests with 4 skips, including 6 new compatibility cases. The post-build application suite passed 4,910 tests with 69 skips across 336 files. The default production build, typecheck and lint passed with 96 existing repository warnings. Tests used synthetic Firebase settings, US Eastern timezone and OS-level outbound networking denial. Shared publication adapters, installed-client behavior, Smart Recording and GPS coverage, and hosted cache/reconciliation acceptance remain open. [Compatibility tests](../../src/utils/__tests__/workoutPublicationCompatibility.test.ts)
 
+### P10b synthetic native comparison
+
+T05 cases cover exact crossing and midpoint ownership, multiple crossings in one segment, sparse and paused workouts, partial miles, uneven sample density, empty and one-sample buckets, invalid geometry and coverage, missing HR and the duration-or-distance threshold. The independent Swift/macOS comparison reproduces the specified bucket means and measures the distance-kernel and crossing-time differences. It uses invented coordinates and samples.
+
+Local Node 22.23.2 verification passed 110 focused tests, including 10 new goldens. The default production build, typecheck and lint passed with 96 existing repository warnings. The post-build full suite passed 4,920 tests with 69 skips across 337 files, in US Eastern timezone with synthetic Firebase settings and OS-level outbound-network denial. These candidates are disabled. Required iOS/HealthKit interval and statistic comparison, real device and Smart Recording coverage, and downstream acceptance under G03, G08 and G20 remain open. [Synthetic goldens](../../src/utils/__tests__/observedWorkoutHeartRate.test.ts)
+
 ## Phase 2B-2 fixture candidates
 
 The following is supplemental evidence for owner review, not implemented application tests or observed live correction behavior. The authoritative gate statuses above remain as previously accepted. [Sanitized evidence](../../audits/garmin/GARMIN_DAILY_HEALTH_VALIDATION_2026-12-03.md)
