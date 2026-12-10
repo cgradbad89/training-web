@@ -21,12 +21,13 @@ function start() {
   const projectId = garminPilotSetting("GARMIN_PILOT_FIREBASE_PROJECT_ID", /^training-web-gar-pilot-[a-z0-9]{6}$/);
   const uid = garminPilotSetting("GARMIN_PILOT_OWNER_UID", /^[A-Za-z0-9_-]{1,128}$/);
   const origin = pilotOrigin();
-  const verifyOwner = createGarminPilotOwnerVerifier(projectId, uid);
+  const fixturesEnabled = process.env.GARMIN_PILOT_FIXTURES_ENABLED === "1";
+  const verifyOwner = createGarminPilotOwnerVerifier(projectId, uid, fixturesEnabled);
   const shutdown = new AbortController();
   let operations: GarminOwnerOperations | undefined;
   let firestore: Firestore | undefined;
   const routes = createGarminManualWorkoutRoute({ verifyOwner, origin, operations: () => operations });
-  if (process.env.GARMIN_PILOT_FIXTURES_ENABLED === "1") {
+  if (fixturesEnabled) {
     const accountKey = garminPilotSetting("GARMIN_PILOT_SYNTHETIC_ACCOUNT", /^synthetic-[a-z0-9-]{1,40}$/);
     const bucket = garminPilotSetting("GARMIN_PILOT_BUCKET", /^training-web-gar-live-01-[0-9]{6,20}$/);
     const stall = process.env.GARMIN_PILOT_FIXTURE_DELAY_MS ?? "0";

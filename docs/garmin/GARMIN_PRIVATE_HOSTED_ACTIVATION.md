@@ -78,7 +78,7 @@ Set only pilot-scoped server configuration after the composition has been review
 | --- | --- |
 | `GARMIN_PILOT_ENABLED` | `false` through synthetic qualification. Enable only the one owner-approved private invocation, then reset and revoke the active fence. |
 | `GARMIN_PILOT_FIXTURES_ENABLED` | Set to 1 on the SDK-free worker and gateway only during hosted synthetic qualification. Clear at shutdown. |
-| `GARMIN_PILOT_ORIGIN`, `GARMIN_PILOT_FIREBASE_PROJECT_ID`, `GARMIN_PILOT_OWNER_UID` | Set on both services. These are the exact protected HTTPS origin, isolated pilot project, and verified Firebase owner UID. Use the isolated project for obtaining a Firebase ID token. |
+| `GARMIN_PILOT_ORIGIN`, `GARMIN_PILOT_FIREBASE_PROJECT_ID`, `GARMIN_PILOT_OWNER_UID` | Set on both services. These are the exact protected HTTPS origin, isolated pilot project, and verified Firebase owner UID. Use the isolated project for obtaining a Firebase ID token. During SDK-free qualification, enroll the reserved test address `garmin-pilot-owner@example.test` with a verified-email claim and a distinct pilot UID. The stored application binding still records the Training Web owner who authorized the fixture. |
 | `GARMIN_PILOT_BUCKET`, `GARMIN_PILOT_SYNTHETIC_ACCOUNT`, `GARMIN_PILOT_FIXTURE_DELAY_MS` | Worker only. Set the dedicated bucket, a unique value such as synthetic-baseline, and leave delay at zero unless testing interruption in a separately enrolled synthetic scenario. |
 | `GARMIN_PILOT_BROKER_URL`, `GARMIN_PILOT_GCP_PROJECT_NUMBER`, `GARMIN_PILOT_WIF_POOL`, `GARMIN_PILOT_WIF_PROVIDER` | Vercel only. The gateway derives gar-live-invoke@<pilot-project>.iam.gserviceaccount.com from the isolated project ID. Treat audiences and federation provider details as server configuration. |
 | Live-only broker settings | Isolated database ID `(default)`, dedicated bucket, pinned policy and limits from section 2, exact binding scope, target A1 ID and clock basis, role audiences, and reference to the one approved secret version. Use a worker-side disable switch in addition to the Vercel admission switch. Keep A1 identity and permission evidence private. |
@@ -124,7 +124,7 @@ gcloud run deploy gar-live-worker --project "$project" --region "$region" \
 vercel deploy --cwd "$gateway_dir" --prod
 ```
 
-Use owner ADC only for the enrollment and inspection commands. Set the three documented environment values in the private shell and use the same synthetic account value as the worker. Obtain a short-lived Firebase ID token for the verified pilot owner using Firebase Auth in the isolated project. Save it to a mode-0600 temporary file without sending it to chat, echoing it or passing it as a CLI argument. Use an authorized, project-linked Vercel CLI session for the protected endpoint. Delete the token file when done.
+Use owner ADC only for the enrollment and inspection commands. Set the three documented environment values in the private shell and use the same synthetic account value as the worker. Obtain a short-lived Firebase ID token for the verified fixture identity using Firebase Auth in the isolated project. Save it to a mode-0600 temporary file without sending it to chat, echoing it or passing it as a CLI argument. Use an authorized, project-linked Vercel CLI session for the protected endpoint. Delete the token file when done.
 
 ```sh
 # Run Node 24 with the application dependencies already installed.
