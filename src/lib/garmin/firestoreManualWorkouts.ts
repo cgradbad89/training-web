@@ -10,7 +10,7 @@ import { createGarminFirestoreAccess, ensureGarminState, garminDigest, garminFir
   type GarminBindingRow, type GarminFirestoreConfig, type GarminLeaseRow } from "./firestoreState";
 import { isGarminManualRequestId, type GarminWorkoutStatus } from "./manualWorkoutStatus";
 import type { GarminCandidateOutcome, GarminManualControl, GarminManualQueue, GarminManualRun } from "./manualWorkoutSync";
-import type { GarminActivityCandidate } from "./providerResponses";
+import { day, type GarminActivityCandidate } from "./providerResponses";
 import type { GarminStagingReceipt } from "./staging";
 
 type ManualJob = { key: string; request: GarminDiscoveryRequest; invocations: number; authority: GarminAuthority };
@@ -19,16 +19,19 @@ type Config = GarminFirestoreConfig & {
   policyVersion: string;
   limits: GarminLimits;
   windowDays: number;
+  /** Optional server-pinned US Eastern end date for a bounded private pilot. */
+  fixedEndDate?: string;
   maxInvocations: number;
 };
 
 
 /** Durable single-owner control port. No scheduler or default datastore. */
 export function createGarminFirestoreManualControl(config: Config): GarminManualControl {
-  const { scope, firestore, now, policyVersion, windowDays, maxInvocations } = config;
+  const { scope, firestore, now, policyVersion, windowDays, maxInvocations, fixedEndDate } = config;
   const limits = Object.freeze({ ...config.limits });
   const { doc, bindingRef, leaseRef, retryRef } = createGarminFirestoreAccess(config, "control");
-  if (!opaque(policyVersion) || !Number.isSafeInteger(maxInvocations) || maxInvocations < 1 || maxInvocations > 8 ||
+  if ((fixedEndDate !== undefined && !day(fixedEndDate)) ||
+      !opaque(policyVersion) || !Number.isSafeInteger(maxInvocations) || maxInvocations < 1 || maxInvocations > 8 ||
       !Number.isSafeInteger(windowDays) || windowDays < 1 || windowDays > limits.windowDays ||
       !(Object.keys(GARMIN_FIXTURE_LIMITS) as (keyof GarminLimits)[]).every(key =>
         Number.isSafeInteger(limits[key]) && limits[key] > 0 && limits[key] <= GARMIN_FIXTURE_LIMITS[key])) {
@@ -132,7 +135,9 @@ export function createGarminFirestoreManualControl(config: Config): GarminManual
         if (signal.aborted) throw new GarminFailure("cancelled");
         const resume = action === "resume" && !!resumable;
         const key = resume ? active.key : garminDigest(["manual-workout", scope, requestId]);
-        const endDate = zonedDateKey(new Date(time));
+        const today = zonedDateKey(new Date(time));
+        const endDate = fixedEndDate ?? today;
+        if (!resume && endDate > today) throw new GarminFailure("policy");
         const startDate = addDaysToKey(endDate, 1 - windowDays);
         const requestBasis: GarminDiscoveryRequest = resume ? active.request : {
           requestEpoch: key, window: { startDate, endDate, overlapStart: startDate }, initialCursor: 0,

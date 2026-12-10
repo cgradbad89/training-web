@@ -3,7 +3,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { GET as disabledGet, POST as disabledPost } from "@/app/api/garmin/workouts/route";
 import { manualRequest, manualWorld, ownerOrigin } from "./manualWorkoutFixtures";
-import { response } from "./fixtures";
+import { hasSingleGarminReplayClaim } from "../replayEvidence";
+import { response, scope } from "./fixtures";
 import { decoded } from "./publicationFixtures";
 
 vi.mock("@/lib/hubOwnerAuth", () => ({ verifyHubOwner: async () => ({ ok: true, uid: "fixture-owner" }) }));
@@ -60,6 +61,53 @@ describe("P12 durable synchronization", () => {
     expect(world.stored.size).toBe(1);
     expect([...world.db.rows.keys()].filter(key => key.startsWith(`${world.root}/workouts/`))).toHaveLength(1);
     expect([...world.db.rows.keys()].some(key => key.startsWith("users/"))).toBe(false);
+  });
+
+  it("accepts one stable mapping and its reserved alias after same-command replay", async () => {
+    const world = manualWorld();
+    const rows = (collection: string) => [...world.db.rows.keys()].filter(path => path.startsWith(`${world.root}/${collection}/`));
+    const evidence = () => ({
+      activityMappingKeys: rows("activityMappings").map(path => path.split("/").at(-1)!),
+      claims: rows("workoutClaims").length,
+      journalEntries: rows("publicationJournal").length,
+      stagedGenerations: rows("stagedGenerations").length,
+    });
+    expect(await status(await world.request("sync", 1))).toMatchObject({ state: "completed" });
+    const before = evidence();
+    expect(await status(await world.request("sync", 1))).toMatchObject({ state: "completed" });
+    expect(evidence()).toEqual(before);
+    expect(hasSingleGarminReplayClaim(before)).toBe(true);
+    expect(hasSingleGarminReplayClaim({ ...before, activityMappingKeys: ["first", "second"] })).toBe(false);
+    expect(hasSingleGarminReplayClaim({ ...before, activityMappingKeys: [...before.activityMappingKeys, "duplicate"] })).toBe(false);
+    expect(hasSingleGarminReplayClaim({ ...before, claims: 2 })).toBe(false);
+    expect(world.transport).toHaveBeenCalledTimes(6);
+    expect(world.stored.size).toBe(1);
+  });
+
+  it("uses US Eastern today by default and keeps a server-pinned window on resume", async () => {
+    const signal = new AbortController().signal;
+    const rolling = manualWorld();
+    rolling.fixture.now = Date.parse("2024-11-09T02:00:00Z");
+    const first = await rolling.control.begin(scope.uid, "sync", manualRequest(1), signal);
+    expect(first.run?.request.window).toEqual({ startDate: "2024-11-07", endDate: "2024-11-08", overlapStart: "2024-11-07" });
+
+    const pinned = manualWorld({ fixedEndDate: "2024-10-31" });
+    const admitted = await pinned.control.begin(scope.uid, "sync", manualRequest(1), signal);
+    expect(admitted.run?.request.window).toEqual({ startDate: "2024-10-30", endDate: "2024-10-31", overlapStart: "2024-10-30" });
+    await pinned.control.begin(scope.uid, "pause", manualRequest(2), signal);
+    pinned.fixture.now += 86_400_000;
+    const resumed = await pinned.control.begin(scope.uid, "resume", manualRequest(3), signal);
+    expect(resumed.run?.request).toEqual(admitted.run?.request);
+    expect(resumed.run?.authority.fence).not.toEqual(admitted.run?.authority.fence);
+  });
+
+  it("rejects impossible and future pinned dates without provider dispatch", async () => {
+    expect(() => manualWorld({ fixedEndDate: "2024-02-30" })).toThrow();
+    const future = manualWorld({ fixedEndDate: "2024-11-09" });
+    await expect(future.control.begin(scope.uid, "sync", manualRequest(1), new AbortController().signal))
+      .rejects.toMatchObject({ code: "policy" });
+    expect(future.transport).not.toHaveBeenCalled();
+    expect([...future.db.rows.keys()]).toEqual([future.bindingRef]);
   });
 
   it("fences an in-flight candidate on pause and resumes its durable queue without duplicate dispatch", async () => {

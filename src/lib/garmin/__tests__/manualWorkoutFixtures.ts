@@ -17,7 +17,7 @@ import { decoded, id, sourceDate, sourceTimeZone, startMs, startTimeGMT, summary
 export const ownerOrigin = "https://training-fixture.invalid";
 export const manualRequest = (number: number) => `12345678-1234-4123-8123-${String(number).padStart(12, "0")}`;
 
-export function manualWorld(options: { limits?: Partial<GarminLimits>; maxInvocations?: number; additionalActivity?: string } = {}) {
+export function manualWorld(options: { limits?: Partial<GarminLimits>; maxInvocations?: number; additionalActivity?: string; fixedEndDate?: string } = {}) {
   const fixture = new Fixture();
   fixture.now = startMs + 3_600_000;
   const db = mockFirestore();
@@ -27,7 +27,7 @@ export function manualWorld(options: { limits?: Partial<GarminLimits>; maxInvoca
   const base = { firestore: db.firestore, scope, now: clock.now, approved: true } as const;
   const config = { ...base, role: "acquisition" as const, principal: "acquisition-fixture" };
   const control = createGarminFirestoreManualControl({ ...base, role: "control", principal: "control-fixture", policyVersion: fixture.policyVersion,
-    limits: { ...GARMIN_FIXTURE_LIMITS, ...options.limits }, windowDays: 2, maxInvocations: options.maxInvocations ?? 4 });
+    limits: { ...GARMIN_FIXTURE_LIMITS, ...options.limits }, windowDays: 2, fixedEndDate: options.fixedEndDate, maxInvocations: options.maxInvocations ?? 4 });
   const { admission, candidates, discovery, retry } = createGarminFirestoreAcquisition(config);
   const queue = createGarminFirestoreManualQueue(config);
   const authorize = async () => true;
