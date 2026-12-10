@@ -1,0 +1,8 @@
+{
+  "name": "training-web-garmin-fit-local",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "@garmin/fitsdk": "21.222.0"
+  }
+}
