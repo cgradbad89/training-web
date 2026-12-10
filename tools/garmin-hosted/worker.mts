@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import { createGarminPilotOwnerVerifier } from "../../src/lib/garmin/hostedAuth";
 import { garminPilotSetting, pilotOrigin } from "../../src/lib/garmin/hostedGateway";
 import { createGarminManualWorkoutRoute } from "../../src/lib/garmin/manualWorkoutRoute";
+import { garminExecutionHeader } from "../../src/lib/garmin/manualWorkoutStatus";
 import type { GarminOwnerOperations } from "../../src/lib/garmin/manualWorkoutSync";
 import { GarminFailure } from "../../src/lib/garmin/execution";
 import { composeGarminHostedWorker } from "./composition.mts";
@@ -26,7 +27,7 @@ function start() {
   const shutdown = new AbortController();
   let operations: GarminOwnerOperations | undefined;
   let firestore: Firestore | undefined;
-  const routes = createGarminManualWorkoutRoute({ verifyOwner, origin, operations: () => operations });
+  const routes = createGarminManualWorkoutRoute({ verifyOwner, origin, operations: () => operations, hostedWorker: true });
   if (fixturesEnabled) {
     const accountKey = garminPilotSetting("GARMIN_PILOT_SYNTHETIC_ACCOUNT", /^synthetic-[a-z0-9-]{1,40}$/);
     const bucket = garminPilotSetting("GARMIN_PILOT_BUCKET", /^training-web-gar-live-01-[0-9]{6,20}$/);
@@ -84,7 +85,7 @@ function start() {
   const server = createServer({ requestTimeout: 5_000, headersTimeout: 4_000, maxHeaderSize: 24_576 }, async (incoming, outgoing) => {
     const method = incoming.method;
     outgoing.setHeader("Cache-Control", "private, no-store");
-    if (incoming.url !== path || (method !== "GET" && method !== "POST")) {
+    if (incoming.url !== path || (method !== "GET" && method !== "POST" && method !== "DELETE")) {
       outgoing.writeHead(404).end();
       return;
     }
@@ -98,7 +99,7 @@ function start() {
     signal.addEventListener("abort", onAbort, { once: true });
     try {
       const headers = new Headers();
-      for (const field of ["authorization", "content-length", "content-type", "origin"] as const) {
+      for (const field of ["authorization", "content-length", "content-type", "origin", garminExecutionHeader] as const) {
         const value = incoming.headers[field];
         if (typeof value === "string") headers.set(field, value);
       }

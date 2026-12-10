@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { createGarminPilotOwnerVerifier } from "./hostedAuth";
 import { createGarminManualWorkoutRoute } from "./manualWorkoutRoute";
-import { garminWorkoutStates, type GarminManualAction, type GarminWorkoutStatus } from "./manualWorkoutStatus";
+import { garminCancellationOutcomes, garminExecutionHeader, garminWorkoutStates,
+  type GarminCancellationOutcome, type GarminManualAction, type GarminWorkoutStatus } from "./manualWorkoutStatus";
 
 export function garminPilotSetting(name: string, pattern: RegExp): string {
   const value = process.env[name];
@@ -25,7 +27,7 @@ async function cloudJson(url: string, body: Record<string, string | boolean>, si
   return reply.json();
 }
 
-export function createGarminHostedGateway() {
+export function createGarminHostedGateway(keepAlive: (work: () => Promise<void>) => void) {
   const origin = pilotOrigin();
   const uid = garminPilotSetting("GARMIN_PILOT_OWNER_UID", /^[A-Za-z0-9_-]{1,128}$/);
   const project = garminPilotSetting("GARMIN_PILOT_FIREBASE_PROJECT_ID", /^training-web-gar-pilot-[a-z0-9]{6}$/);
@@ -53,28 +55,77 @@ export function createGarminHostedGateway() {
         { audience: broker, includeEmail: true }, authSignal, federation.access_token);
       if (typeof identity.token !== "string" || !jwt.test(identity.token)) throw new Error("Garmin pilot identity unavailable");
 
-      const reply = await fetch(broker + "/api/garmin/workouts", {
-        method, redirect: "error", cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(48_000)]),
-        headers: {
-          Authorization: request.headers.get("Authorization") ?? "",
-          "X-Serverless-Authorization": "Bearer " + identity.token,
-          ...(action && { Origin: origin, "Content-Type": "application/json" }),
-        },
-        body: action ? JSON.stringify({ action, requestId }) : undefined,
-      });
-      if (!reply.ok) {
-        void reply.body?.cancel().catch(() => undefined);
-        throw new Error("Garmin pilot worker unavailable");
+      const dispatchId = action && action !== "pause" ? randomUUID() : undefined;
+      const authorization = {
+        Authorization: request.headers.get("Authorization") ?? "",
+        "X-Serverless-Authorization": "Bearer " + identity.token,
+      };
+      const cancel = async (id: string) => {
+        let outcome: GarminCancellationOutcome = "unknown";
+        try {
+          const reply = await fetch(broker + "/api/garmin/workouts", {
+            method: "DELETE", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8_000),
+            headers: { ...authorization, Origin: origin, [garminExecutionHeader]: id },
+          });
+          if (reply.ok) {
+            const result = await reply.json();
+            if (garminCancellationOutcomes.includes(result?.cancellation)) outcome = result.cancellation;
+          } else {
+            await reply.body?.cancel();
+          }
+        } catch {
+          // Loss of the cancellation response says nothing about durable revocation.
+        }
+        console.info("Garmin pilot browser cancellation", outcome);
+      };
+
+      let complete = () => {};
+      let onAbort = () => {};
+      if (dispatchId) {
+        signal.throwIfAborted();
+        const disconnected = new Promise<boolean>(resolve => {
+          onAbort = () => resolve(true);
+          complete = () => resolve(false);
+          signal.addEventListener("abort", onAbort, { once: true });
+        });
+        keepAlive(async () => { if (await disconnected) await cancel(dispatchId); });
       }
-      const status = await reply.json();
-      if (!garminWorkoutStates.includes(status?.state)) throw new Error("Garmin pilot worker unavailable");
-      return status;
+
+      try {
+        const reply = await fetch(broker + "/api/garmin/workouts", {
+          method, redirect: "error", cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(42_000)]),
+          headers: {
+            ...authorization,
+            ...(action && { Origin: origin, "Content-Type": "application/json" }),
+            ...(dispatchId && { [garminExecutionHeader]: dispatchId }),
+          },
+          body: action ? JSON.stringify({ action, requestId }) : undefined,
+        });
+        if (!reply.ok) {
+          void reply.body?.cancel().catch(() => undefined);
+          throw new Error("Garmin pilot worker unavailable");
+        }
+        const status = await reply.json();
+        if (!garminWorkoutStates.includes(status?.state)) throw new Error("Garmin pilot worker unavailable");
+        return status;
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+        complete();
+      }
     };
 
     const route = createGarminManualWorkoutRoute({
       verifyOwner, origin,
       operations: () => fixturesEnabled ?
-        { ownerUid: uid, status: () => invoke(), command: invoke } : undefined,
+        {
+          ownerUid: uid, status: () => invoke(),
+          command(action, requestId, signal) {
+            if (action !== "pause") return invoke(action, requestId, signal);
+            const pause = invoke(action, requestId, AbortSignal.timeout(55_000));
+            keepAlive(async () => { await pause.catch(() => undefined); });
+            return pause;
+          },
+        } : undefined,
     });
     return route[method](request);
   };

@@ -7,6 +7,7 @@ import { createGarminFirestoreStaging, createGarminFirestoreStagingReader } from
 import { createGarminFirestoreAcquisition, garminDigest } from "../firestoreState";
 import { createGarminGcsParts } from "../gcsParts";
 import { createGarminManualWorkoutRoute } from "../manualWorkoutRoute";
+import { garminExecutionHeader } from "../manualWorkoutStatus";
 import { createGarminManualWorkoutSync } from "../manualWorkoutSync";
 import type { FitDecodeResult } from "../fitIntake";
 import { GARMIN_FIXTURE_LIMITS, type GarminLimits } from "../execution";
@@ -17,7 +18,7 @@ import { decoded, id, sourceDate, sourceTimeZone, startMs, startTimeGMT, summary
 export const ownerOrigin = "https://training-fixture.invalid";
 export const manualRequest = (number: number) => `12345678-1234-4123-8123-${String(number).padStart(12, "0")}`;
 
-export function manualWorld(options: { limits?: Partial<GarminLimits>; maxInvocations?: number; additionalActivity?: string; fixedEndDate?: string } = {}) {
+export function manualWorld(options: { limits?: Partial<GarminLimits>; maxInvocations?: number; additionalActivity?: string; fixedEndDate?: string; hostedWorker?: boolean } = {}) {
   const fixture = new Fixture();
   fixture.now = startMs + 3_600_000;
   const db = mockFirestore();
@@ -85,16 +86,17 @@ export function manualWorld(options: { limits?: Partial<GarminLimits>; maxInvoca
   const client = new GarminClient(scope, { read: async (_scope, version) => ({ version, apiKey: fixtureKey }) }, transport, retry);
   const operations = createGarminManualWorkoutSync({ ownerUid: scope.uid, control, queue, admission, clock, client, discovery, candidates,
     decode, staging, stagedDetail, publication: state, keys, authorizeStage: authorize });
-  const routes = createGarminManualWorkoutRoute({ origin: ownerOrigin, operations: () => operations, verifyOwner: async req => {
+  const routes = createGarminManualWorkoutRoute({ origin: ownerOrigin, hostedWorker: options.hostedWorker, operations: () => operations, verifyOwner: async req => {
     const token = req.headers.get("Authorization");
     if (token === "Bearer owner") return { ok: true, uid: scope.uid };
     if (token === "Bearer other") return { ok: true, uid: "different-uid" };
     return { ok: false, status: 401, error: "fixture unauthorized" };
   } });
-  const request = (action: string, number: number, init: { token?: string; origin?: string; fields?: object; signal?: AbortSignal } = {}) =>
+  const request = (action: string, number: number, init: { token?: string; origin?: string; fields?: object; signal?: AbortSignal; dispatch?: number } = {}) =>
     routes.POST(new Request(`${ownerOrigin}/api/garmin/workouts`, {
       method: "POST", signal: init.signal, headers: { Authorization: `Bearer ${init.token ?? "owner"}`,
-        Origin: init.origin ?? ownerOrigin, "Content-Type": "application/json" },
+        Origin: init.origin ?? ownerOrigin, "Content-Type": "application/json",
+        ...(init.dispatch && { [garminExecutionHeader]: manualRequest(init.dispatch) }) },
       body: JSON.stringify({ action, requestId: manualRequest(number), ...init.fields }),
     }));
   return { db, root, bindingRef, bind, fixture, routes, operations, request, transport, baseTransport, decode, state, keys, control,

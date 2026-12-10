@@ -1,6 +1,12 @@
 export const garminManualActions = ["sync", "pause", "resume"] as const;
 export type GarminManualAction = typeof garminManualActions[number];
 
+export const garminCancellationOutcomes = [
+  "cancelled", "completed-before-cancellation", "published-before-cancellation", "unknown",
+] as const;
+export type GarminCancellationOutcome = typeof garminCancellationOutcomes[number];
+export const garminExecutionHeader = "x-garmin-pilot-execution";
+
 export const garminWorkoutStates = ["disabled", "disconnected", "idle", "running", "paused", "completed", "partial", "failed"] as const;
 export type GarminWorkoutState = typeof garminWorkoutStates[number];
 export type GarminManualIssue = "interrupted" | "cooldown" | "budget" | "review" | "connection" | "storage";

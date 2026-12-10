@@ -8,13 +8,25 @@ import type { GarminDiscoveryJob, GarminDiscoveryRequest } from "./discovery";
 import { GarminFailure, GARMIN_FIXTURE_LIMITS, opaque, sameBinding, sameScope, type GarminAuthority, type GarminLimits } from "./execution";
 import { createGarminFirestoreAccess, ensureGarminState, garminDigest, garminFirestoreData, garminHashId,
   type GarminBindingRow, type GarminFirestoreConfig, type GarminLeaseRow } from "./firestoreState";
-import { isGarminManualRequestId, type GarminWorkoutStatus } from "./manualWorkoutStatus";
+import { isGarminManualRequestId, type GarminCancellationOutcome, type GarminWorkoutStatus } from "./manualWorkoutStatus";
 import type { GarminCandidateOutcome, GarminManualControl, GarminManualQueue, GarminManualRun } from "./manualWorkoutSync";
 import { day, type GarminActivityCandidate } from "./providerResponses";
 import type { GarminStagingReceipt } from "./staging";
 
 type ManualJob = { key: string; request: GarminDiscoveryRequest; invocations: number; authority: GarminAuthority };
 type Status = GarminWorkoutStatus & { active?: string; paused?: boolean };
+type ExecutionReceipt = {
+  state: "running" | "ended" | "completed" | "cancelled";
+  key?: string;
+  fence?: number;
+  published?: true;
+};
+
+function cancellationOutcome(receipt?: ExecutionReceipt): GarminCancellationOutcome {
+  if (receipt?.state === "completed") return "completed-before-cancellation";
+  if (receipt?.state !== "cancelled") return "unknown";
+  return receipt.published ? "published-before-cancellation" : "cancelled";
+}
 type Config = GarminFirestoreConfig & {
   policyVersion: string;
   limits: GarminLimits;
@@ -29,7 +41,7 @@ type Config = GarminFirestoreConfig & {
 export function createGarminFirestoreManualControl(config: Config): GarminManualControl {
   const { scope, firestore, now, policyVersion, windowDays, maxInvocations, fixedEndDate } = config;
   const limits = Object.freeze({ ...config.limits });
-  const { doc, bindingRef, leaseRef, retryRef } = createGarminFirestoreAccess(config, "control");
+  const { doc, bindingRef, leaseRef, retryRef, executionReceipt } = createGarminFirestoreAccess(config, "control");
   if ((fixedEndDate !== undefined && !day(fixedEndDate)) ||
       !opaque(policyVersion) || !Number.isSafeInteger(maxInvocations) || maxInvocations < 1 || maxInvocations > 8 ||
       !Number.isSafeInteger(windowDays) || windowDays < 1 || windowDays > limits.windowDays ||
@@ -67,10 +79,12 @@ export function createGarminFirestoreManualControl(config: Config): GarminManual
           retry.data() as GarminRetrySnapshot | undefined);
       }, { readOnly: true });
     },
-    async begin(uid, action, requestId, signal) {
+    async begin(uid, action, requestId, signal, dispatchId) {
       assertOwner(uid);
       if (!isGarminManualRequestId(requestId)) throw new GarminFailure("input");
-      const executionId = randomUUID();
+      if (dispatchId !== undefined && (action === "pause" || !isGarminManualRequestId(dispatchId))) throw new GarminFailure("input");
+      const executionId = dispatchId ?? randomUUID();
+      const execution = dispatchId ? executionReceipt(dispatchId) : undefined;
       const workerKey = randomUUID();
       return firestore.runTransaction(async tx => {
         if (signal.aborted) throw new GarminFailure("cancelled");
@@ -85,6 +99,7 @@ export function createGarminFirestoreManualControl(config: Config): GarminManual
         const time = now();
         ensureGarminState(Number.isSafeInteger(time) && (!lease || sameScope(lease.scope, scope)));
         const current = statusOf(status, lease, retry);
+        if (execution && (await tx.get(execution)).exists) return { status: current };
         if (replay.exists) {
           if (replay.data()?.action !== action) throw new GarminFailure("input");
           return { status: current };
@@ -147,6 +162,7 @@ export function createGarminFirestoreManualControl(config: Config): GarminManual
         const run: GarminManualRun = { key, request: requestBasis, authority, deadline, limits };
         const durableJob: ManualJob = { key, request: requestBasis, invocations: resume ? active.invocations + 1 : 1, authority };
         const durableLease: GarminLeaseRow = { ...authority, scope, limits, enabled: true, deadline, leaseUntil: deadline,
+          trackedDispatch: execution ? true : undefined,
           discoveryJobKey: resume ? lease?.discoveryJobKey : undefined };
         const running: Status = { state: "running", active: key, paused: false, lastAttemptAt: time, lastSuccessAt: status?.lastSuccessAt };
         if (resume) tx.set(jobRef(key), garminFirestoreData(durableJob));
@@ -154,6 +170,7 @@ export function createGarminFirestoreManualControl(config: Config): GarminManual
         tx.set(leaseRef, garminFirestoreData(durableLease));
         tx.set(statusRef, garminFirestoreData(running));
         tx.create(request, { action, key, acceptedAt: time });
+        if (execution) tx.create(execution, { key, fence, state: "running" });
         return { status: statusOf(running, durableLease), run };
       });
     },
@@ -165,14 +182,61 @@ export function createGarminFirestoreManualControl(config: Config): GarminManual
         const status = statusDoc.data() as Status | undefined;
         if (lease?.executionId !== run.authority.executionId || lease?.fence !== run.authority.fence ||
             status?.active !== run.key || status.paused || status.state !== "running") return;
+        const execution = lease.trackedDispatch ? executionReceipt(lease.executionId) : undefined;
+        const receipt = execution ? (await tx.get(execution)).data() as ExecutionReceipt | undefined : undefined;
+        ensureGarminState(!execution || (receipt?.state === "running" && receipt.key === run.key && receipt.fence === lease.fence));
         const time = now();
         const expired = time >= run.deadline;
-        const revised: Status = { ...status, state: expired ? "partial" : outcome.state,
+        const state = expired || (receipt?.published && outcome.state === "failed") ? "partial" : outcome.state;
+        const revised: Status = { ...status, state,
           issue: expired ? "interrupted" : outcome.issue,
-          lastSuccessAt: outcome.state === "completed" && !expired ? time : status.lastSuccessAt };
+          lastSuccessAt: state === "completed" ? time : status.lastSuccessAt };
+        if (execution) tx.update(execution, { state: state === "completed" ? "completed" : "ended" });
         tx.set(statusRef, garminFirestoreData(revised));
         tx.update(leaseRef, { enabled: false, leaseUntil: 0 });
       });
+    },
+    async cancel(uid, dispatchId) {
+      assertOwner(uid);
+      if (!isGarminManualRequestId(dispatchId)) throw new GarminFailure("input");
+      const execution = executionReceipt(dispatchId);
+      try {
+        return await firestore.runTransaction(async tx => {
+          const [bindingDoc, leaseDoc, statusDoc, receiptDoc] = await tx.getAll(bindingRef, leaseRef, statusRef, execution);
+          const binding = bindingDoc.data() as GarminBindingRow | undefined;
+          if (!binding) return "unknown";
+          assertOwner(uid, binding);
+          const receipt = receiptDoc.data() as ExecutionReceipt | undefined;
+          const outcome = cancellationOutcome(receipt);
+          if (outcome !== "unknown") return outcome;
+          const lease = leaseDoc.data() as GarminLeaseRow | undefined;
+          const status = statusDoc.data() as Status | undefined;
+          if (lease?.executionId === dispatchId && lease.enabled) {
+            ensureGarminState(sameScope(lease.scope, scope) && lease.trackedDispatch &&
+              receipt?.state === "running" && receipt.fence === lease.fence &&
+              status?.active === receipt.key && status?.state === "running" &&
+              Number.isSafeInteger(lease.fence + 1));
+            tx.update(leaseRef, { enabled: false, fence: lease.fence + 1, leaseUntil: 0 });
+            tx.set(statusRef, garminFirestoreData({ ...status, state: "partial", issue: "interrupted" }));
+          }
+          // This also covers cancellation arriving before admission. Only this dispatch
+          // is tombstoned, so another request or a later explicit Resume can still run.
+          if (receipt) tx.update(execution, { state: "cancelled" });
+          else tx.create(execution, { state: "cancelled" });
+          return cancellationOutcome({ ...receipt, state: "cancelled" });
+        }, { maxAttempts: 3 });
+      } catch (error) {
+        if (error instanceof GarminFailure) throw error;
+        // The commit acknowledgement may have been lost. Only a durable, scoped
+        // receipt can distinguish that case from an unresolved cancellation.
+        return firestore.runTransaction(async tx => {
+          const [bindingDoc, receiptDoc] = await tx.getAll(bindingRef, execution);
+          const binding = bindingDoc.data() as GarminBindingRow | undefined;
+          if (!binding) return "unknown";
+          assertOwner(uid, binding);
+          return cancellationOutcome(receiptDoc.data() as ExecutionReceipt | undefined);
+        }, { readOnly: true });
+      }
     },
   };
 }

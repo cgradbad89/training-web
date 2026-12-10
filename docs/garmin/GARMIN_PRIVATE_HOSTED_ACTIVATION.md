@@ -88,6 +88,9 @@ Pair the pilot UID with the independently verified Garmin account, stable accoun
 
 ## 5. Approve retention and run synthetic hosted qualification
 
+GAR-HOST-02 keeps the absolute commit deadline as a live gate. A generated-fixture run can test cancellation, contention and recovery. Firestore Admin's wall-clock commit limitation must be resolved before enabling live admission. Treat browser disconnect as a best-effort request for durable cancellation and use explicit Pause for a user-confirmed stop. [Deadline decision](GARMIN_PHYSICAL_STORAGE.md#gar-host-02-absolute-commit-deadline) · [Cancellation protocol](GARMIN_MANUAL_WORKOUT_SYNC.md#hosted-browser-disconnect-and-pause)
+
+
 Proposed policy for owner decision. Release originals immediately on every path. Set a seven-day upper bound for normalized parts, manifests, jobs and rollback journals. Retain referenced exact object generations during the pilot, with a 72-hour rollback window and a 24-hour orphan grace. Disable scheduled Firestore backups, PITR, exports, bucket replication and automated deletes for the first bounded test. Agree on an owner-supervised erasure by day seven. Validate reachability of current jobs, heads, manifests and rollback journals first and delete only explicitly approved, unreferenced exact generations. Define how to disable the pilot, revoke access and document deletion on provider revocation or pilot closure, including supported backup exceptions. If the required erasure and restore guarantees cannot be reconciled, hold the live test. [Staging lifecycle](GARMIN_PHYSICAL_STORAGE.md#gcs-identities-and-lifecycle)
 
 These commands are for the owner after resource and synthetic processing approval. They have no real provider data or SDK inputs. Run from the exact reviewed worktree. Begin with both fixture switches off, then activate them for the qualification window.

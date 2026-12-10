@@ -5,7 +5,7 @@ import { discoverGarminActivities, type GarminCandidateReceipts, type GarminDisc
 import { GarminExecution, GarminFailure, type GarminAdmission, type GarminAuthority, type GarminClock, type GarminLimits } from "./execution";
 import type { FitDecodeResult } from "./fitIntake";
 import { garminDigest } from "./firestoreState";
-import type { GarminManualAction, GarminManualIssue, GarminWorkoutStatus } from "./manualWorkoutStatus";
+import type { GarminCancellationOutcome, GarminManualAction, GarminManualIssue, GarminWorkoutStatus } from "./manualWorkoutStatus";
 import type { GarminActivityCandidate, GarminActivityDetail, GarminAssociatedWorkout } from "./providerResponses";
 import { applyGarminPublication } from "./publication";
 import { garminManifestDigest } from "./publicationSummary";
@@ -25,11 +25,12 @@ export type GarminManualOutcome = { state: "completed" | "partial" | "failed"; i
 
 export interface GarminManualControl {
   status(uid: string): Promise<GarminWorkoutStatus>;
-  begin(uid: string, action: GarminManualAction, requestId: string, signal: AbortSignal): Promise<{
+  begin(uid: string, action: GarminManualAction, requestId: string, signal: AbortSignal, dispatchId?: string): Promise<{
     status: GarminWorkoutStatus;
     run?: GarminManualRun;
   }>;
   finish(run: GarminManualRun, outcome: GarminManualOutcome): Promise<void>;
+  cancel(uid: string, dispatchId: string): Promise<GarminCancellationOutcome>;
 }
 
 export interface GarminManualQueue {
@@ -64,7 +65,8 @@ type Dependencies = Readonly<{
 export interface GarminOwnerOperations {
   readonly ownerUid: string;
   status(): Promise<GarminWorkoutStatus>;
-  command(action: GarminManualAction, requestId: string, signal: AbortSignal): Promise<GarminWorkoutStatus>;
+  command(action: GarminManualAction, requestId: string, signal: AbortSignal, dispatchId?: string): Promise<GarminWorkoutStatus>;
+  cancel?(dispatchId: string): Promise<GarminCancellationOutcome>;
 }
 
 function issue(error: unknown): GarminManualIssue {
@@ -177,8 +179,9 @@ export function createGarminManualWorkoutSync(deps: Dependencies): GarminOwnerOp
   return {
     ownerUid,
     status: () => deps.control.status(ownerUid),
-    async command(action, requestId, signal) {
-      const accepted = await deps.control.begin(ownerUid, action, requestId, signal);
+    cancel: dispatchId => deps.control.cancel(ownerUid, dispatchId),
+    async command(action, requestId, signal, dispatchId) {
+      const accepted = await deps.control.begin(ownerUid, action, requestId, signal, dispatchId);
       if (!accepted.run) return accepted.status;
       const outcome = await run(accepted.run, signal);
       await deps.control.finish(accepted.run, outcome);
