@@ -7,7 +7,7 @@
  * moving-time stop filtering here.
  */
 
-import { type RoutePoint } from "@/services/routes";
+import type { GeometryPoint } from "@/types/workoutDetail";
 import { haversineMeters } from "@/utils/mileSplits";
 import {
   BEST_EFFORTS_COMPUTATION_VERSION,
@@ -99,7 +99,7 @@ function interpolateTimeAtDistance(
   return prevTime + fraction * (currTime - prevTime);
 }
 
-function buildCumulativeArrays(points: RoutePoint[]): {
+function buildCumulativeArrays(points: GeometryPoint[]): {
   cumulativeDistanceMeters: number[];
   cumulativeTimeSeconds: number[];
 } {
@@ -183,7 +183,7 @@ function computeForDistance(
   return Number.isFinite(bestSeconds) ? bestSeconds : null;
 }
 
-export function computeBestEfforts(points: RoutePoint[]): BestEffortsMap {
+export function computeBestEfforts(points: GeometryPoint[]): BestEffortsMap {
   if (points.length < 2) return { ...EMPTY_BEST_EFFORTS };
 
   const { cumulativeDistanceMeters, cumulativeTimeSeconds } =
@@ -237,7 +237,7 @@ export function parseStoredBestEfforts(value: unknown): BestEffortsMap | undefin
 }
 
 /** Total GPS distance of the usable segments (same segment screening as computeBestEfforts). */
-export function routeDistanceMeters(points: RoutePoint[]): number {
+export function routeDistanceMeters(points: GeometryPoint[]): number {
   if (points.length < 2) return 0;
   const { cumulativeDistanceMeters } = buildCumulativeArrays(points);
   return cumulativeDistanceMeters[cumulativeDistanceMeters.length - 1] ?? 0;

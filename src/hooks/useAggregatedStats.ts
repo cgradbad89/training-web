@@ -1,3 +1,4 @@
+import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
 import { useState, useLayoutEffect, useMemo, useRef } from "react";
 import {
   doc,
@@ -225,6 +226,7 @@ async function computeAggregatedStats(
     .filter(
       (r) =>
         r.isRunLike &&
+        !requiresPublishedDetail(r) &&
         r.hasRoute &&
         r.startDate >= eightWeeksAgo &&
         r.distanceMiles > 0

@@ -8,6 +8,14 @@
 import { type RoutePoint, fetchRoutePoints } from "@/services/routes";
 import { collection, query, orderBy, limit, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import type { WorkoutSourceFields } from "@/types/healthWorkout";
+import type { WorkoutDetailReader } from "@/types/workoutDetail";
+import { readPublishedWorkoutDetail, requiresPublishedDetail } from "./workoutAnalysisRevision";
+
+interface PublishedRouteOptions {
+  workout?: WorkoutSourceFields;
+  publishedReader?: WorkoutDetailReader;
+}
 
 const cache = new Map<string, RoutePoint[]>();
 const inFlight = new Map<string, Promise<RoutePoint[]>>();
@@ -68,10 +76,15 @@ export function setRouteCacheSession(uid: string | null): void {
 export async function getRoutePoints(
   uid: string,
   workoutId: string,
-  options: { expectedPointCount?: number | null } = {}
+  options: PublishedRouteOptions & { expectedPointCount?: number | null } = {}
 ): Promise<RoutePoint[]> {
-  const key = routeKey(uid, workoutId);
   const epoch = sessionEpoch;
+  if (options.workout && requiresPublishedDetail(options.workout)) {
+    const detail = await readPublishedWorkoutDetail({ ...options.workout, workoutId }, options.publishedReader);
+    const route = detail?.projection.altitudeRoute;
+    return epoch === sessionEpoch && route?.status === "available" ? route.values : [];
+  }
+  const key = routeKey(uid, workoutId);
   const expected = options.expectedPointCount;
   if (cache.has(key)) {
     const cached = cache.get(key)!;
@@ -145,8 +158,16 @@ export function isRouteCached(uid: string, workoutId: string): boolean {
  */
 export async function getRouteStartPoint(
   uid: string,
-  workoutId: string
+  workoutId: string,
+  options: PublishedRouteOptions = {},
 ): Promise<{ lat: number; lng: number } | null> {
+  if (options.workout && requiresPublishedDetail(options.workout)) {
+    const epoch = sessionEpoch;
+    const detail = await readPublishedWorkoutDetail({ ...options.workout, workoutId }, options.publishedReader);
+    const geometry = detail?.projection.geometry;
+    const point = geometry?.status === "available" ? geometry.values[0] : undefined;
+    return epoch === sessionEpoch && point ? { lat: point.lat, lng: point.lng } : null;
+  }
   // If full route is cached, use its first point
   const key = routeKey(uid, workoutId);
   if (cache.has(key)) {

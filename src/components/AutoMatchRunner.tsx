@@ -24,6 +24,7 @@ interface AutoMatchRequest {
   generation: number
   earliestDueDate: Date
   firstPage: HealthWorkout[]
+  firstPageCount?: number
   firstPageCursor?: HealthWorkoutQueryCursor
   contentKey: string
 }
@@ -125,6 +126,7 @@ export default function AutoMatchRunner() {
         {
           initialCandidates: request.firstPage,
           initialCursor: request.firstPageCursor,
+          ...(request.firstPageCount === undefined ? {} : { initialDocumentCount: request.firstPageCount }),
         }
       )
       if (!isCurrentGeneration(request.generation)) return
@@ -182,19 +184,21 @@ export default function AutoMatchRunner() {
         startDate: new Date(matchWindowStartMs),
         limitCount: AUTO_MATCH_WORKOUT_LISTENER_LIMIT,
       },
-      (workouts, firstPageCursor) => {
+      (workouts, firstPageCursor, firstPageCount) => {
         // Workout plans can only match against non-running activities. If the
         // current snapshot has none, skip — saves a fetchPlans + log spam.
         // A genuinely empty pool (truly no workouts yet) and a not-yet-synced
         // pool are indistinguishable here; both are correctly treated as
         // "nothing to match", and the listener will fire again when iOS syncs.
         const nonRunWorkouts = workouts.filter((w) => !w.isRunLike)
-        if (nonRunWorkouts.length === 0) return
+        if (nonRunWorkouts.length === 0 && firstPageCount !== AUTO_MATCH_WORKOUT_LISTENER_LIMIT) return
 
         // Content-derived key — catches new syncs and edits to older workouts
         // within the bounded listener window without re-running for identical
         // Firestore snapshots.
-        const key = autoMatchWorkoutPoolKey(nonRunWorkouts)
+        const content = autoMatchWorkoutPoolKey(nonRunWorkouts)
+        const key = firstPageCount === AUTO_MATCH_WORKOUT_LISTENER_LIMIT
+          ? `${content}|${firstPageCursor?.id ?? ''}` : content
         if (key === lastKey.current) return
 
         void processRequestRef.current({
@@ -202,6 +206,7 @@ export default function AutoMatchRunner() {
           generation,
           earliestDueDate: new Date(matchWindowStartMs),
           firstPage: nonRunWorkouts,
+          firstPageCount,
           firstPageCursor,
           contentKey: key,
         })

@@ -37,5 +37,5 @@ export function selectGarminEffectiveHistory(
   overrides: Record<string, WorkoutOverride>,
   suppressedIds: ReadonlySet<string>,
 ): HealthWorkout[] {
-  return selectEffectiveWorkouts(workouts.filter(workout => !suppressedIds.has(workout.workoutId)), overrides);
+  return selectEffectiveWorkouts(workouts, overrides, suppressedIds);
 }

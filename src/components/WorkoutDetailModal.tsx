@@ -1,5 +1,6 @@
 "use client";
 
+import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
 import React, { useEffect, useState } from "react";
 import {
   X,
@@ -76,8 +77,9 @@ export function WorkoutDetailModal({
   const [hrSamples, setHrSamples] = useState<HRStreamSample[]>([]);
   const [, setHrLoading] = useState(false);
 
+  const publishedDetail = requiresPublishedDetail(workout);
   useEffect(() => {
-    if (workout.hasHRStream !== true) {
+    if (workout.hasHRStream !== true || publishedDetail) {
       setHrSamples([]);
       return;
     }
@@ -97,7 +99,7 @@ export function WorkoutDetailModal({
     return () => {
       alive = false;
     };
-  }, [userId, workout.workoutId, workout.hasHRStream]);
+  }, [userId, workout.workoutId, workout.hasHRStream, publishedDetail]);
 
   async function handleExclude() {
     setSaving(true);

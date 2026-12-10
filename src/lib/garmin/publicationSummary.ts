@@ -1,5 +1,6 @@
 import type { HealthWorkout } from "@/types/healthWorkout";
 import type { DetailSession } from "@/types/workoutDetail";
+import { withoutUnverifiedWorkoutCaches } from "@/utils/workoutAnalysisRevision";
 import { withProviderWorkoutSummary } from "@/utils/providerWorkoutSummary";
 import type { GarminClaim, GarminPublicationHead } from "./canonicalState";
 import type { GarminActivityDetail } from "./providerResponses";
@@ -63,14 +64,14 @@ export function candidateSummary(
  * native row (including provenance and its detail children) remains intact. */
 export function projectLinkedNativeWorkout(native: HealthWorkout, head: GarminPublicationHead): HealthWorkout {
   const { content, revision } = head;
-  if (!content) return { ...native, publicationRevision: revision };
+  if (!content) return withoutUnverifiedWorkoutCaches({ ...native, publicationRevision: revision });
   const { summary, selectedFields, detailCoverage } = content;
   const selected = new Set(selectedFields);
   const durationSeconds = selected.has("timing") ? summary.durationSeconds! : native.durationSeconds;
   const distanceMeters = selected.has("distance") ? summary.distanceMeters! : native.distanceMeters;
   const distanceMiles = selected.has("distance") ? summary.distanceMiles! : native.distanceMiles;
   const clocksChanged = selected.has("timing") || selected.has("distance");
-  return {
+  return withoutUnverifiedWorkoutCaches({
     ...native,
     ...(selected.has("timing") ? { startDate: summary.startDate!, endDate: summary.endDate!, durationSeconds } : {}),
     ...(selected.has("distance") ? { distanceMeters, distanceMiles } : {}),
@@ -84,5 +85,5 @@ export function projectLinkedNativeWorkout(native: HealthWorkout, head: GarminPu
     activeGeneration: summary.activeGeneration, publicationRevision: revision, publicationStatus: "published",
     ...detailCoverage, hasRoute: detailCoverage.routePointCount > 0,
     ...(detailCoverage.routePointCount > 0 ? { routeComplete: true } : { routeComplete: undefined }),
-  };
+  });
 }

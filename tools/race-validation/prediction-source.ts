@@ -13,7 +13,7 @@ import { buildVo2History } from '@/utils/vo2History';
 import { selectResearchRuns } from '@/utils/workoutRaceResearch';
 import { selectStreamCandidates } from '@/utils/performance/hrStreamSelection';
 import { HrStreamEvidenceStore, PHYSIOLOGY_LIMITS } from '@/services/physiologyEvidenceStores';
-import { WORKOUT_FIELDS, RACE_FIELDS, OVERRIDE_FIELDS } from './capture-source';
+import { assertLegacyCaptureWorkout, WORKOUT_FIELDS, RACE_FIELDS, OVERRIDE_FIELDS } from './capture-source';
 import { digest, key } from './evidence';
 import { reportingDate, scheduledRace, VALIDATION_TIME_ZONE, type ScheduledRace } from './prediction-schedule';
 import type { PredictionInput } from './prediction-models';
@@ -76,7 +76,11 @@ export function createValidationEvidenceReader(db: Firestore, uid: string, proje
       };
       const workouts = track('workouts', await tx.get(owner.collection('healthWorkouts').where('startDate', '>=', first)
         .orderBy('startDate', 'desc').select(...WORKOUT_FIELDS, 'routeComplete', 'bestEfforts').limit(VALIDATION_LIMITS.workouts + 1)), VALIDATION_LIMITS.workouts)
-        .map(d => validationWorkout(d.id, d.data()));
+        .map(d => {
+          const data = d.data();
+          assertLegacyCaptureWorkout(data);
+          return validationWorkout(d.id, data);
+        });
       const races = track('races', await tx.get(owner.collection('halfMarathonRaces').select(...RACE_FIELDS, ...META_FIELDS)
         .limit(VALIDATION_LIMITS.races + 1)), VALIDATION_LIMITS.races).map(d => normalizeRaceDocument(d.id, d.data()));
       const overrides = Object.fromEntries(track('overrides', await tx.get(owner.collection('workoutOverrides').select(...OVERRIDE_FIELDS)

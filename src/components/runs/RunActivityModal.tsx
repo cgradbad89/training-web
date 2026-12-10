@@ -1,5 +1,6 @@
 "use client";
 
+import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { X } from "lucide-react";
@@ -173,8 +174,10 @@ export function RunActivityModal({
     setRoutePoints([]);
     setPerMileHR({});
 
+    const published = requiresPublishedDetail(matchedRun);
     getRoutePoints(uid, workoutId, {
       expectedPointCount: matchedRun.routePointCount,
+      ...(published ? { workout: matchedRun } : {}),
     })
       .then((points) => {
         if (cancelled) return;
@@ -183,7 +186,10 @@ export function RunActivityModal({
         // Per-mile HR from the iOS-synced mileSplits subcollection. Same path
         // and guards (avgBpm && sampleCount >= 2) the run detail page uses.
         if (points.length >= 2) {
-          return getMileSplits(uid, workoutId).then((splits) => {
+          const acquisition = published
+            ? getMileSplits(uid, workoutId, { workout: matchedRun })
+            : getMileSplits(uid, workoutId);
+          return acquisition.then((splits) => {
             if (cancelled) return;
             const hrMap: Record<number, number> = {};
             splits.forEach((data) => {

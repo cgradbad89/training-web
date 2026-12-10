@@ -5,7 +5,7 @@
  * segments, then derives pace (from timestamps) for each.
  */
 
-import { type RoutePoint } from "@/services/routes";
+import type { GeometryPoint } from "@/types/workoutDetail";
 import { MIN_MOVING_SPEED_MS, MIN_MOVING_DIST_M } from "@/utils/movingTime";
 
 export interface MileSplit {
@@ -73,7 +73,7 @@ export const MIN_ROUTE_COVERAGE = 0.5;
  * be judged (fewer than 2 points, or no positive authoritative total).
  */
 export function routeDistanceCoverage(
-  points: RoutePoint[],
+  points: GeometryPoint[],
   authoritativeTotalMiles: number | undefined | null
 ): number | null {
   if (
@@ -113,7 +113,7 @@ export function routeDistanceCoverage(
  * share one moving-time definition and one MIN_MOVING_* threshold set.
  */
 function accumulateMovingSeconds(
-  points: RoutePoint[],
+  points: GeometryPoint[],
   timestamps: number[],
   startIdx: number,
   endIdx: number,
@@ -172,7 +172,7 @@ function accumulateMovingSeconds(
  *                                  scaled so its endpoint equals this value.
  */
 export function computeMileSplits(
-  points: RoutePoint[],
+  points: GeometryPoint[],
   avgHeartRate?: number | null,
   authoritativeTotalMiles?: number
 ): MileSplit[] {

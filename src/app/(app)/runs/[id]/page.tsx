@@ -167,6 +167,7 @@ import {
   isUsableStartCoordinate,
   releaseWeatherWork,
 } from "@/utils/weatherBackfill";
+import { requiresPublishedDetail, workoutPublicationBasis } from "@/utils/workoutAnalysisRevision";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { isRacePerformanceDisplayEnabled, isExperimentalHrEnhancedEstimateEnabled } from "@/lib/racePerformanceGate";
 import { useCurrentHalfRunImpact } from "@/hooks/useCurrentHalfRunImpact";
@@ -240,6 +241,8 @@ export default function RunDetailPage() {
     sourceHasLoaded,
     patchOverrides,
   } = useAppData();
+  const sharedParent = sharedWorkouts.find((candidate) => candidate.workoutId === workoutId);
+  const sharedPublicationBasis = sharedParent && workoutPublicationBasis(sharedParent);
   const effectiveSharedWorkouts = useMemo(
     () => selectEffectiveWorkouts(sharedWorkouts, sharedOverrides),
     [sharedWorkouts, sharedOverrides]
@@ -474,6 +477,11 @@ export default function RunDetailPage() {
           fetchUserSettings(uid),
         ]);
         if (!isCurrent()) return;
+        if (sharedPublicationBasis !== undefined && (!w || workoutPublicationBasis(w) !== sharedPublicationBasis)) {
+          setWorkout(null);
+          setRouteLoading(false);
+          return;
+        }
         setWorkout(w);
         setOverride(o);
         setUserSettings(settings);
@@ -499,9 +507,12 @@ export default function RunDetailPage() {
 
       // mileSplits subcollection (per-mile HR + the web app's cached
       // distance/pace/GAP). For routeless workouts this is empty and safe.
+      const usesPublishedDetail = requiresPublishedDetail(w);
       let splits: MileSplitDoc[] | null = null;
       try {
-        splits = await getMileSplits(uid, workoutId);
+        splits = usesPublishedDetail
+          ? await getMileSplits(uid, workoutId, { workout: w })
+          : await getMileSplits(uid, workoutId);
         if (!isCurrent()) return;
         setMileSplitDocs(splits);
         const hrMap: Record<number, number> = {};
@@ -550,7 +561,7 @@ export default function RunDetailPage() {
       // A record that exhausted its retries is re-opened only by INDEPENDENT evidence that its route has since grown (a cheap
       // aggregate count of the route documents); a genuinely sparse or corrupt route has the same count and stays bounded.
       let routeGrew = false;
-      if (!assessment.recompute && assessment.state === "unavailable_confirmed" && !attempted && !basisOverride) {
+      if (!usesPublishedDetail && !assessment.recompute && assessment.state === "unavailable_confirmed" && !attempted && !basisOverride) {
         routeGrew = await checkBestEffortsRouteGrowth(uid, workoutId, w.bestEfforts, { isCurrent });
         if (!isCurrent()) return;
       }
@@ -592,11 +603,12 @@ export default function RunDetailPage() {
       // ── Cache miss: read the route once, render live, and back-fill.
       let points: RoutePoint[] | null = null;
       try {
-        const wasCached = isRouteCached(uid, workoutId);
+        const wasCached = !usesPublishedDetail && isRouteCached(uid, workoutId);
         // A copy cached in memory while iOS was still uploading holds fewer
         // points than the parent reports; the cache drops it and refetches.
         points = await getRoutePoints(uid, workoutId, {
           expectedPointCount: expectedPoints,
+          ...(usesPublishedDetail ? { workout: w } : {}),
         });
         if (!isCurrent()) return;
         // A route cached in memory while it was still uploading would otherwise be reused for the rest of the session: when a
@@ -790,10 +802,11 @@ export default function RunDetailPage() {
 
           if (Object.keys(updates).length > 0) {
             saveRunDetailCaches(uid, workoutId, updates)
-              .then(() => {
-                if (isCurrent()) {
+              .then((written) => {
+                if (written !== false && isCurrent()) {
                   setWorkout((current) =>
-                    current ? { ...current, ...updates } : current
+                    current && workoutPublicationBasis(current) === workoutPublicationBasis(w)
+                      ? { ...current, ...updates } : current
                   );
                 }
               })
@@ -806,7 +819,7 @@ export default function RunDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [uid, workoutId, isCurrentPage]);
+  }, [uid, workoutId, isCurrentPage, sharedPublicationBasis]);
 
   // ── Route Performance + Run Impact data (deferred, non-blocking) ──────────
   // Two narrow, purpose-specific reads replace the old unconditional 500-doc

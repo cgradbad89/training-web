@@ -6,6 +6,7 @@
  * 1-doc Firestore read per uncached run).
  */
 
+import { requiresPublishedDetail } from "./workoutAnalysisRevision";
 import { type HealthWorkout } from "@/types/healthWorkout";
 import { getRouteCacheEpoch, getRouteStartPoint, haversineMeters } from "@/utils/routeCache";
 
@@ -37,7 +38,9 @@ export async function clusterRoutesGeographic(
     const batch = runs.slice(i, i + 10);
     await Promise.all(
       batch.map(async (run) => {
-        const pt = await getRouteStartPoint(uid, run.workoutId);
+        const pt = requiresPublishedDetail(run)
+          ? await getRouteStartPoint(uid, run.workoutId, { workout: run })
+          : await getRouteStartPoint(uid, run.workoutId);
         startPoints.set(run.workoutId, pt);
       })
     );

@@ -44,6 +44,7 @@ const WORKOUT_FIELDS = [
   "sourceName", "isRunLike", "hasRoute", "hasHRStream", "syncedAt", "avgHeartRate",
   "distanceMiles", "distanceMeters", "avgPaceSecPerMile", "elevationGainM", "weather",
   "routeClusterId", "entrySource", "customTitle", "createdAt", "updatedAt",
+  "sourceProvider", "activeGeneration", "publicationRevision", "publicationStatus",
 ] as const;
 
 const PLAN_FIELDS = [
@@ -96,7 +97,10 @@ export async function readHubWeek(
         .limit(HUB_WORKOUT_LIMIT + 1)
         .get();
       if (snap.docs.length > HUB_WORKOUT_LIMIT) throw new HubReadError("upstream");
-      return snap.docs.map((d) => toHubWorkout(d.id, d.data() as Record<string, unknown>));
+      return snap.docs.flatMap((d) => {
+        const data = d.data();
+        return data.publicationStatus === "withdrawn" ? [] : [toHubWorkout(d.id, data)];
+      });
     });
     const plansStage = timed(async () => {
       const snap = await userRef.collection("plans").select(...PLAN_FIELDS).get();

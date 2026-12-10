@@ -175,7 +175,8 @@ export interface LoadEwmaPoint {
 export function buildLoadEwmaSeries(
   dailyMap: Map<string, DailyLoad>,
   startDate: Date,
-  endDate: Date
+  endDate: Date,
+  seed?: Pick<LoadEwmaPoint, "ctl" | "atl">,
 ): LoadEwmaPoint[] {
   const start = startOfLocalDay(startDate);
   const end = startOfLocalDay(endDate);
@@ -185,8 +186,8 @@ export function buildLoadEwmaSeries(
   const alphaAtl = 1 - Math.exp(-1 / ATL_DAYS);
 
   const series: LoadEwmaPoint[] = [];
-  let ctl = 0;
-  let atl = 0;
+  let ctl = seed?.ctl ?? 0;
+  let atl = seed?.atl ?? 0;
 
   const cursor = new Date(start);
   while (cursor <= end) {
@@ -203,6 +204,29 @@ export function buildLoadEwmaSeries(
   }
 
   return series;
+}
+
+/** Rebuild the dependent CTL/ATL/TSB tail after a revisioned workout
+ * changes membership or date. Reuse only a contiguous, unchanged prefix from
+ * the same seed day. A caller supplies the earliest affected local day. */
+export function recomputeLoadEwmaWindow(
+  dailyMap: Map<string, DailyLoad>,
+  previous: LoadEwmaPoint[],
+  seedStart: Date,
+  endDate: Date,
+  affectedFrom: string,
+): LoadEwmaPoint[] {
+  const prefix: LoadEwmaPoint[] = [];
+  const cursor = startOfLocalDay(seedStart);
+  const end = startOfLocalDay(endDate);
+  for (const point of previous) {
+    if (cursor > end) break;
+    const day = toLocalIsoDate(cursor);
+    if (day >= affectedFrom || point.date !== day || point.load !== (dailyMap.get(day)?.totalLoad ?? 0)) break;
+    prefix.push(point);
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return [...prefix, ...buildLoadEwmaSeries(dailyMap, cursor, end, prefix.at(-1))];
 }
 
 function startOfLocalDay(d: Date): Date {
