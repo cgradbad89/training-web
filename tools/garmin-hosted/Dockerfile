@@ -8,7 +8,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY src/lib ./src/lib
 COPY src/utils ./src/utils
 COPY src/types ./src/types
-COPY tools/garmin-hosted/worker.mts tools/garmin-hosted/composition.mts tools/garmin-hosted/synthetic.mts tools/garmin-hosted/bootstrap.mjs ./tools/garmin-hosted/
+COPY tools/garmin-hosted/listener.mts tools/garmin-hosted/identity.mts tools/garmin-hosted/worker.mts tools/garmin-hosted/composition.mts tools/garmin-hosted/synthetic.mts tools/garmin-hosted/bootstrap.mjs ./tools/garmin-hosted/
 
 ENV NODE_ENV=production
 USER node

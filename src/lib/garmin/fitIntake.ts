@@ -56,6 +56,22 @@ export async function decodeGarminOriginal(
 ): Promise<FitDecodeResult> {
   if (process.env.P08B_LOCAL_FIT_SDK !== "1" || process.env.CI || process.env.GITHUB_ACTIONS ||
       process.env.VERCEL || process.env.NODE_ENV === "production") return rejected("decoder-unavailable");
+  return boundedDecode(original, source, options);
+}
+
+/** Entry point for the private, digest-pinned Cloud Run artifact. */
+export async function decodeGarminPilotOriginal(original: GarminOriginal, source: FitSourceEvidence,
+  options: FitWorkerOptions = {}): Promise<FitDecodeResult> {
+  if (process.platform !== "linux" || process.arch !== "x64" || process.versions.node.split(".")[0] !== "24" ||
+      process.env.K_SERVICE !== "gar-live-worker" || process.env.GARMIN_PILOT_ENABLED !== "true" ||
+      process.env.GARMIN_PILOT_FIREBASE_PROJECT_ID !== "training-web-gar-pilot-7q2k6m" ||
+      process.env.GARMIN_PILOT_FIXTURES_ENABLED === "1" || process.env.CI || process.env.VERCEL ||
+      process.env.NODE_ENV !== "production") return rejected("decoder-unavailable");
+  return boundedDecode(original, source, options);
+}
+
+async function boundedDecode(original: GarminOriginal, source: FitSourceEvidence,
+  options: FitWorkerOptions): Promise<FitDecodeResult> {
   const { environment, manual, structured } = source;
   const result = await runFitWorker(original, options, { environment, manual, structured });
   return result.status === "checked" ? rejected("worker") : result;

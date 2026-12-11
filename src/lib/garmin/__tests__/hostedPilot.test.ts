@@ -7,7 +7,7 @@ import { createGarminA1Acquisition } from "../../../../tools/garmin-hosted/liveA
 import { claimKeyVersion, credentialVersion, fixtureCredential, syntheticDecoder, syntheticTransport, target } from
   "../../../../tools/garmin-hosted/synthetic.mts";
 import { garminDigest } from "../firestoreState";
-import { scope } from "./fixtures";
+import { scope, tokenResponse } from "./fixtures";
 import { manualRequest, manualWorld } from "./manualWorkoutFixtures";
 import { TRAINING_WEB_OWNER_EMAIL } from "../../trainingAuthorization";
 
@@ -19,10 +19,20 @@ describe("Hosted Garmin qualification composition", () => {
       binding, continuity: binding, claimKeyVersions: [claimKeyVersion],
       owner: { uid: scope.uid, email: TRAINING_WEB_OWNER_EMAIL, emailVerified: true },
     });
-    const transport = vi.fn(syntheticTransport);
+    const marker = "invented-account";
+    const continuityKey = Buffer.alloc(32, 9);
+    const digest = (value: string) => createHmac("sha256", continuityKey).update(JSON.stringify(value)).digest("hex");
+    const transport = vi.fn<typeof syntheticTransport>(async request => {
+      if (request.method !== "POST") return syntheticTransport(request);
+      const payload = { garmin_guid: marker, exp: Math.trunc(Date.now() / 1000) + 300 };
+      return tokenResponse("eyJhbGciOiJSUzI1NiJ9." + Buffer.from(JSON.stringify(payload)).toString("base64url") + ".c2ln");
+    });
+    const guarded = createGarminA1Acquisition({ scope, credentialVersion, continuityKey, targetId: target.activityId,
+      endDate: target.end, credentialDigest: digest(fixtureCredential), garminAccountDigest: digest(marker) },
+    async () => fixtureCredential, transport);
     const requestId = manualRequest(1);
     const worker = composeGarminHostedWorker({
-      firestore: world.db.firestore, scope, target,
+      firestore: world.db.firestore, scope, target, expectedBinding: binding,
       policyVersion: "fixture-only", maxInvocations: 1, singleSyncId: requestId,
       cloud: {
         bucket: "training-fixture-dedicated",
@@ -30,9 +40,9 @@ describe("Hosted Garmin qualification composition", () => {
         writer: { principal: "writer", accessToken: async () => "writer-token" },
         request: world.objectRequests as unknown as typeof fetch,
       },
-      credentials: { read: async (_, version) => ({ version, apiKey: fixtureCredential }) },
+      ...guarded,
       keys: new Map([[claimKeyVersion, Buffer.alloc(32, 91)]]),
-      decode: syntheticDecoder(0), transport,
+      decode: syntheticDecoder(0),
       history: { history: () => ({ revision: "isolated", candidateIds: [], complete: true, hasOwnerConflicts: false }),
         nativeWorkout: () => undefined },
     });
@@ -40,6 +50,12 @@ describe("Hosted Garmin qualification composition", () => {
     await expect(Promise.resolve().then(() => worker.command("sync", manualRequest(2), signal))).rejects.toMatchObject({ code: "policy" });
     await expect(Promise.resolve().then(() => worker.command("resume", manualRequest(3), signal))).rejects.toMatchObject({ code: "policy" });
     expect(transport).not.toHaveBeenCalled();
+    const row = world.db.rows.get(world.bindingRef)!;
+    world.db.rows.set(world.bindingRef, { ...row, claimKeyVersions: ["retired"] });
+    await expect(worker.command("sync", requestId, signal)).rejects.toMatchObject({ code: "continuity" });
+    expect(world.db.rows.has(world.root + "/manualCommands/" + garminDigest([scope.namespace, scope.accountKey, requestId]))).toBe(false);
+    expect(transport).not.toHaveBeenCalled();
+    world.db.rows.set(world.bindingRef, row);
     const status = await worker.command("sync", requestId, signal);
     expect(status).toMatchObject({ state: "completed" });
     expect(transport).toHaveBeenCalledTimes(6);

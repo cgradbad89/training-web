@@ -32,6 +32,8 @@ export function createGarminHostedGateway(keepAlive: (work: () => Promise<void>)
   const uid = garminPilotSetting("GARMIN_PILOT_OWNER_UID", /^[A-Za-z0-9_-]{1,128}$/);
   const project = garminPilotSetting("GARMIN_PILOT_FIREBASE_PROJECT_ID", /^training-web-gar-pilot-[a-z0-9]{6}$/);
   const fixturesEnabled = process.env.GARMIN_PILOT_FIXTURES_ENABLED === "1";
+  const liveEnabled = process.env.GARMIN_PILOT_ENABLED === "true";
+  if (liveEnabled && (fixturesEnabled || project !== "training-web-gar-pilot-7q2k6m")) throw new Error("Invalid pilot admission");
   const verifyOwner = createGarminPilotOwnerVerifier(project, uid, fixturesEnabled);
   const broker = garminPilotSetting("GARMIN_PILOT_BROKER_URL", /^https:\/\/[a-z0-9-]+\.[a-z0-9.-]*run\.app$/);
   const number = garminPilotSetting("GARMIN_PILOT_GCP_PROJECT_NUMBER", /^[0-9]{6,20}$/);
@@ -116,7 +118,7 @@ export function createGarminHostedGateway(keepAlive: (work: () => Promise<void>)
 
     const route = createGarminManualWorkoutRoute({
       verifyOwner, origin,
-      operations: () => fixturesEnabled ?
+      operations: () => fixturesEnabled || liveEnabled ?
         {
           ownerUid: uid, status: () => invoke(),
           command(action, requestId, signal) {

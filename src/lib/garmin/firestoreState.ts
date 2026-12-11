@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { GarminRetrySnapshot, GarminRetryStore } from "./client";
 import type { GarminCandidateReceipts, GarminDiscoveryJob, GarminDiscoveryState, GarminPageReceipt } from "./discovery";
 import {
-  assertGarminAdmission, GarminFailure, GARMIN_FIXTURE_LIMITS, opaque, sameScope,
+  assertGarminAdmission, GarminFailure, GARMIN_FIXTURE_LIMITS, opaque, sameScope, sameBinding,
   type GarminAdmission, type GarminAdmissionSnapshot, type GarminAuthority, type GarminBinding,
   type GarminLimits, type GarminScope, type GarminUsage,
 } from "./execution";
@@ -14,6 +14,8 @@ export type GarminFirestoreRole = "control" | "acquisition" | "staging" | "publi
 export type GarminFirestoreConfig = Readonly<{
   firestore: Pick<Firestore, "doc" | "runTransaction">;
   scope: GarminScope;
+  expectedBinding?: GarminBinding;
+  expectedClaimVersions?: readonly string[];
   principal: string;
   role: GarminFirestoreRole;
   approved: true;
@@ -92,6 +94,13 @@ export function createGarminFirestoreAccess(config: GarminFirestoreConfig, role:
     if (!sameScope(input, scope)) throw new GarminFailure("account");
   }
 
+  function assertEnrollment(binding: GarminBindingRow) {
+    if (config.expectedBinding && (!binding.continuity || !sameBinding(binding.binding, binding.continuity) ||
+        !sameBinding(config.expectedBinding, binding.binding) ||
+        !Array.isArray(binding.claimKeyVersions) || !isDeepStrictEqual([...binding.claimKeyVersions].sort(),
+          [...(config.expectedClaimVersions ?? [])].sort()))) throw new GarminFailure("continuity");
+  }
+
   async function admission(tx: Transaction, authority: GarminAuthority) {
     scoped(authority);
     const [bindingDoc, leaseDoc] = await tx.getAll(bindingRef, leaseRef);
@@ -99,6 +108,7 @@ export function createGarminFirestoreAccess(config: GarminFirestoreConfig, role:
     const lease = leaseDoc.data() as GarminLeaseRow | undefined;
     if (!binding?.owner || !binding.binding) throw new GarminFailure("account");
     scoped(binding.binding);
+    assertEnrollment(binding);
     if (!lease?.scope || lease.executionId !== authority.executionId) throw new GarminFailure("lease");
     scoped(lease.scope);
     const snapshot: GarminAdmissionSnapshot = {
@@ -139,7 +149,7 @@ export function createGarminFirestoreAccess(config: GarminFirestoreConfig, role:
     }, options);
   }
 
-  return { scope, doc, leaseRef, bindingRef, retryRef, executionReceipt, job, candidate, page, scoped, admission, mutate };
+  return { scope, doc, leaseRef, bindingRef, retryRef, executionReceipt, job, candidate, page, scoped, assertEnrollment, admission, mutate };
 }
 
 export function createGarminFirestoreAcquisition(config: GarminFirestoreConfig) {
