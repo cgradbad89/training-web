@@ -47,12 +47,13 @@ export function createGarminA1Acquisition(
     async transport(request) {
       request.signal.throwIfAborted();
       const url = new URL(request.url);
-      if (url.origin !== "https://personal.connectapi.garmin.com" || url.username || url.password || url.hash) throw new GarminFailure("policy");
+      if (request.redirect !== "error" || request.url !== url.href || url.origin !== "https://personal.connectapi.garmin.com" || url.username || url.password || url.hash) throw new GarminFailure("policy");
       if (request.method === "POST") {
         const key = /^ApiKey (\S+)$/.exec(request.authorization)?.[1];
         if (url.pathname !== "/personalapitoken-service/personal-api/personal-api-key/token" || url.search ||
             !key || !matches(key, credentialDigest)) throw new GarminFailure("continuity");
       } else {
+        if (request.method !== "GET") throw new GarminFailure("policy");
         const token = /^Bearer ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{1,8192})\.([A-Za-z0-9_-]+)$/.exec(request.authorization);
         let account: unknown;
         try {
@@ -63,8 +64,11 @@ export function createGarminA1Acquisition(
         // This assertion applies to tokens obtained through the fixed TLS
         // provider transport after the credential matches the enrolled proof.
         if (typeof account !== "string" || !matches(account, garminAccountDigest)) throw new GarminFailure("continuity");
+        const start = url.searchParams.get("start") ?? "";
         const discovery = url.pathname === "/activitylist-service/activities/search/activities" &&
-          url.searchParams.get("startDate") === startDate && url.searchParams.get("endDate") === endDate;
+          /^(0|[1-9]\d?)$/.test(start) && Number(start) <= 60 && url.search === "?" + new URLSearchParams({
+            startDate, endDate, start, limit: "20", sortBy: "startLocal", sortOrder: "desc", excludeChildren: "true",
+          });
         if (!discovery && (!resourcePaths.has(url.pathname) || url.search)) throw new GarminFailure("policy");
       }
       return send(request);

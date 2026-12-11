@@ -1,6 +1,6 @@
 import type { Firestore } from "@google-cloud/firestore";
 import { GarminClient, type GarminCredentialSource, type GarminTransport } from "../../src/lib/garmin/client";
-import { assertGarminAdmission, GarminFailure, type GarminScope } from "../../src/lib/garmin/execution";
+import { assertGarminAdmission, GarminFailure, type GarminScope, type GarminBinding } from "../../src/lib/garmin/execution";
 import { createGarminFirestoreManualControl, createGarminFirestoreManualQueue } from "../../src/lib/garmin/firestoreManualWorkouts";
 import { createGarminFirestorePublication } from "../../src/lib/garmin/firestorePublication";
 import { createGarminFirestoreStaging, createGarminFirestoreStagingReader } from "../../src/lib/garmin/firestoreStaging";
@@ -31,10 +31,12 @@ export function composeGarminHostedWorker(config: {
   maxInvocations: number;
   /** One server-enrolled ID limits an approved live policy to one durable admission. */
   singleSyncId?: string;
+  expectedBinding?: GarminBinding;
 }) {
   const { scope, firestore, target, policyVersion } = config;
   const now = Date.now;
-  const base = { scope, firestore, now, approved: true } as const;
+  const base = { scope, firestore, now, approved: true, expectedBinding: config.expectedBinding,
+    expectedClaimVersions: config.expectedBinding && [...config.keys.keys()] } as const;
   const acquisition = { ...base, role: "acquisition", principal: "acquisition" } as const;
   const { admission, retry, discovery, candidates } = createGarminFirestoreAcquisition(acquisition);
   const control = createGarminFirestoreManualControl({ ...base, role: "control", principal: "control",
@@ -76,7 +78,9 @@ export function composeGarminHostedWorker(config: {
   return {
     ...sync,
     command: ((action, requestId, signal, dispatchId) => {
-      if (config.singleSyncId && (action === "resume" || (action === "sync" && requestId !== config.singleSyncId))) {
+      if (config.singleSyncId && (action === "resume" ||
+          (action === "sync" && requestId !== config.singleSyncId) ||
+          (action === "pause" && requestId === config.singleSyncId))) {
         throw new GarminFailure("policy");
       }
       return sync.command(action, requestId, signal, dispatchId);

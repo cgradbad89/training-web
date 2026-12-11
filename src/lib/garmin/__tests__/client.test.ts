@@ -2,6 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
+import { GarminFailure } from "../execution";
 import { garminHttpsTransport } from "../client";
 import { activityId } from "../providerResponses";
 import { Fixture, fixtureKey, initialTime, jwt, response, scope, tokenResponse } from "./fixtures";
@@ -418,4 +419,16 @@ describe("Garmin private client budgets and resource contracts", () => {
     await expect(f.client.activityDetail(f.execution(), ref)).rejects.toMatchObject({ code: "response" });
     await expect(f.client.originalActivity(f.execution(), ref)).rejects.toMatchObject({ code: "unavailable" });
   });
+});
+
+
+it.each(["continuity", "policy"] as const)("preserves a local %s refusal without charging a retry", async code => {
+  const f = new Fixture();
+  f.transport = async req => {
+    if (req.method === "POST") return tokenResponse(jwt());
+    throw new GarminFailure(code);
+  };
+  const execution = f.execution();
+  await expect(f.client.activityDetail(execution, ref)).rejects.toMatchObject({ code });
+  expect(f.usage.get(execution.authority.executionId)?.retries).toBe(0);
 });

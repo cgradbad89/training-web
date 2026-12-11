@@ -41,7 +41,7 @@ type Config = GarminFirestoreConfig & {
 export function createGarminFirestoreManualControl(config: Config): GarminManualControl {
   const { scope, firestore, now, policyVersion, windowDays, maxInvocations, fixedEndDate } = config;
   const limits = Object.freeze({ ...config.limits });
-  const { doc, bindingRef, leaseRef, retryRef, executionReceipt } = createGarminFirestoreAccess(config, "control");
+  const { doc, bindingRef, leaseRef, retryRef, executionReceipt, assertEnrollment } = createGarminFirestoreAccess(config, "control");
   if ((fixedEndDate !== undefined && !day(fixedEndDate)) ||
       !opaque(policyVersion) || !Number.isSafeInteger(maxInvocations) || maxInvocations < 1 || maxInvocations > 8 ||
       !Number.isSafeInteger(windowDays) || windowDays < 1 || windowDays > limits.windowDays ||
@@ -127,6 +127,7 @@ export function createGarminFirestoreManualControl(config: Config): GarminManual
           tx.create(request, { action, acceptedAt: time });
           return { status: statusOf(paused, lease, retry) };
         }
+        assertEnrollment(binding);
         if (lease?.enabled && lease.leaseUntil > time) {
           tx.create(request, { action, observedAt: time });
           return { status: { ...current, state: "running" } as const };

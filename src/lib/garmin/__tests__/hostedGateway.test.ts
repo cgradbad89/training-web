@@ -128,3 +128,28 @@ it("keeps explicit Pause able to resolve after the browser disconnects", async (
   await Promise.all(tasks);
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
+
+it("enables the live owner path only for the isolated pilot with fixture admission off", async () => {
+  pilotEnv();
+  vi.stubEnv("GARMIN_PILOT_ENABLED", "true");
+  expect(() => createGarminHostedGateway(() => undefined)).toThrow();
+  vi.stubEnv("GARMIN_PILOT_FIXTURES_ENABLED", "0");
+  expect(() => createGarminHostedGateway(() => undefined)).toThrow();
+  vi.stubEnv("GARMIN_PILOT_FIREBASE_PROJECT_ID", "training-web-gar-pilot-7q2k6m");
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ access_token: "fixture" }))
+    .mockResolvedValueOnce(Response.json({ token: "fixture.jwt.token" })).mockResolvedValueOnce(Response.json({ state: "completed" }));
+  vi.stubGlobal("fetch", fetcher);
+  expect(await (await createGarminHostedGateway(() => undefined)(command("pilot-owner"), "POST")).json()).toEqual({ state: "completed" });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it("serves disabled owner status without federation, acquisition or publication by default", async () => {
+  pilotEnv();
+  vi.stubEnv("GARMIN_PILOT_FIXTURES_ENABLED", undefined);
+  vi.stubEnv("GARMIN_PILOT_ENABLED", undefined);
+  const fetcher = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", fetcher);
+  const result = await createGarminHostedGateway(() => undefined)(command("pilot-owner"), "POST");
+  expect(await result.json()).toEqual({ state: "disabled" });
+  expect(fetcher).not.toHaveBeenCalled();
+});

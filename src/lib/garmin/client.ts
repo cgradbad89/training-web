@@ -341,8 +341,9 @@ export class GarminClient {
           throw error;
         }
       });
-    } catch {
+    } catch (error) {
       execution.guard();
+      if (error instanceof GarminFailure && (error.code === "continuity" || error.code === "policy")) throw error;
       return this.defer(execution, binding, retry, null);
     }
     try {
