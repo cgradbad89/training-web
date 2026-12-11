@@ -5,7 +5,17 @@ import { fitDecoder } from "./fitLimits.mjs";
 const version = fitDecoder.profileVersion;
 const sdkRoot = new URL("../../../tools/garmin-fit-local/node_modules/@garmin/fitsdk/", import.meta.url);
 const rejected = code => ({ status: "rejected", code });
-const heldActivity = () => ({ status: "held", code: "activity" });
+const heldActivity = reason => ({ status: "held", code: "activity", ...(reason && { reason }) });
+
+/** Classify allowlisted SDK fields without loading the FIT SDK. */
+export function fitActivityHold(source, { sport, subSport }, reportedSessions, hasWorkout) {
+  if (reportedSessions !== 1) return heldActivity(reportedSessions > 1 ? "multisession" : undefined);
+  if (sport === 10 && subSport === 20) return heldActivity("strength");
+  if ((sport === 4 || sport === 10) && subSport === 44) return heldActivity("pilates");
+  if (sport === 1 && subSport === 1) return heldActivity("treadmill");
+  if (source.structured !== false || hasWorkout) return heldActivity(sport === 1 ? "structured-running" : undefined);
+  if (source.environment !== "outdoor") return heldActivity();
+}
 
 const recordFields = {
   timestamp: "timestamp", positionLat: "positionLat", positionLong: "positionLong",
@@ -53,8 +63,8 @@ async function pinnedDecoder() {
 
 /** Called once inside the bounded worker after independent ZIP and FIT checks. */
 export async function decodeFit(fit, intake, ordinals, source) {
-  if (source.environment !== "outdoor" || source.manual !== false || source.structured !== false ||
-      intake.counts.sessions !== 1) return heldActivity();
+  if (intake.counts.sessions > 1) return heldActivity("multisession");
+  if (intake.counts.sessions !== 1 || source.manual !== false) return heldActivity();
 
   let sdk;
   try {
@@ -89,15 +99,17 @@ export async function decodeFit(fit, intake, ordinals, source) {
   if (recordMesgs.length !== counts.records || eventMesgs.length !== counts.events ||
       sessionMesgs.length !== counts.sessions || lapMesgs.length !== counts.laps) return rejected("invalid-fit");
 
-  if (fileIdMesgs[0]?.type !== 4 || activityMesgs.length !== 1 ||
-      activityMesgs[0].numSessions !== 1 || workoutMesgs.length || workoutStepMesgs.length) return heldActivity();
+  if (fileIdMesgs[0]?.type !== 4 || activityMesgs.length !== 1) return heldActivity();
+  const reportedSessions = activityMesgs[0].numSessions;
+  const hold = fitActivityHold(source, sessionMesgs[0], reportedSessions, workoutMesgs.length > 0 || workoutStepMesgs.length > 0);
+  if (hold) return hold;
 
   const { normalizeFitProjection } = await import("./fitNormalization.ts");
   try {
     const result = normalizeFitProjection({
       environment: source.environment,
       manual: source.manual,
-      reportedSessions: activityMesgs[0].numSessions,
+      reportedSessions,
       records: recordMesgs.map((row, i) => ({ ...numericFields(row, recordFields), ordinal: ordinals.records[i] })),
       events: eventMesgs.map((row, i) => ({ ...numericFields(row, eventFields), ordinal: ordinals.events[i] })),
       sessions: sessionMesgs.map(row => numericFields(row, sessionFields)),

@@ -5,6 +5,7 @@ import { discoverGarminActivities, type GarminCandidateReceipts, type GarminDisc
 import { GarminExecution, GarminFailure, sameBinding,
   type GarminAdmission, type GarminAuthority, type GarminBinding, type GarminClock, type GarminLimits } from "./execution";
 import type { FitDecodeResult } from "./fitIntake";
+import type { FitActivityHoldReason } from "./fitNormalization";
 import { garminDigest } from "./firestoreState";
 import type { GarminCancellationOutcome, GarminManualAction, GarminManualIssue, GarminWorkoutStatus } from "./manualWorkoutStatus";
 import type { GarminActivityCandidate, GarminActivityDetail, GarminAssociatedWorkout } from "./providerResponses";
@@ -22,7 +23,11 @@ export type GarminManualRun = Readonly<{
   deadline: number;
   limits: GarminLimits;
 }>;
-export type GarminCandidateOutcome = "published" | "held";
+type HoldReason = FitActivityHoldReason | "activity" | "source-mismatch" | "resource-limit" |
+  "fit-evidence" | "provider-unavailable" | "publication-review";
+export type GarminCandidateOutcome = { state: "published" } | { state: "held"; holdReason: HoldReason };
+
+const held = (holdReason: HoldReason): GarminCandidateOutcome => ({ state: "held", holdReason });
 export type GarminManualOutcome = { state: "completed" | "partial" | "failed"; issue?: GarminManualIssue };
 
 export interface GarminManualControl {
@@ -83,16 +88,22 @@ function issue(error: unknown): GarminManualIssue {
 /** An awaited, bounded invocation. Durable admission and recovery belong to the control and queue ports. */
 export function createGarminManualWorkoutSync(deps: Dependencies): GarminOwnerOperations {
   async function process(execution: GarminExecution, jobKey: string, item: GarminActivityCandidate): Promise<GarminCandidateOutcome> {
-    if (item.typeKey !== "running") return "held";
+    switch (item.typeKey) {
+      case "running": break;
+      case "strength_training": return held("strength");
+      case "pilates": return held("pilates");
+      case "treadmill_running": return held("treadmill");
+      default: return held("activity");
+    }
     const { uid, accountKey, namespace, category } = execution.authority;
     const scope = { uid, accountKey, namespace, category };
     const ref = { ...scope, activityId: item.activityId };
     const detail = await deps.client.activityDetail(execution, ref);
     if (detail.typeKey !== item.typeKey || detail.startTimeLocal.slice(0, 19) !== item.startTimeLocal.replace(" ", "T") ||
         detail.startTimeGMT.slice(0, 19) !== item.startTimeGMT.replace(" ", "T") ||
-        detail.manualActivity !== false || !detail.timeZone || detail.isOriginal === false) return "held";
+        detail.manualActivity !== false || !detail.timeZone || detail.isOriginal === false) return held("source-mismatch");
     const associated = await deps.client.associatedWorkouts(execution, ref);
-    if (associated.length) return "held";
+    if (associated.length) return held("structured-running");
     const original = await deps.client.originalActivity(execution, ref);
     let decoded: Awaited<ReturnType<Dependencies["decode"]>>;
     try {
@@ -103,7 +114,12 @@ export function createGarminManualWorkoutSync(deps: Dependencies): GarminOwnerOp
     if (decoded.result.status === "rejected" && ["cancelled", "timeout", "worker", "busy", "decoder-unavailable"].includes(decoded.result.code)) {
       throw new GarminFailure(decoded.result.code === "cancelled" ? "cancelled" : decoded.result.code === "timeout" ? "deadline" : "state");
     }
-    if (!decoded.verifiedOutdoor || decoded.result.status !== "normalized") return "held";
+    if (decoded.result.status !== "normalized") {
+      if (decoded.result.code === "limit") return held("resource-limit");
+      if (decoded.result.status === "held" && decoded.result.code === "activity") return held(decoded.result.reason ?? "activity");
+      return held("fit-evidence");
+    }
+    if (!decoded.verifiedOutdoor) return held("activity");
 
     const context = await stagingContext(execution);
     const activityKey = garminDigest(["garmin-private-stage", uid, accountKey, namespace, item.activityId]);
@@ -119,6 +135,7 @@ export function createGarminManualWorkoutSync(deps: Dependencies): GarminOwnerOp
     }, execution, { receiptKey, activityId: item.activityId, result: decoded.result });
     if (candidate.status !== "staged") {
       if (["cancelled", "deadline"].includes(candidate.code)) execution.guard();
+      if (candidate.code === "limit") return held("resource-limit");
       throw new GarminFailure("state");
     }
 
@@ -127,7 +144,7 @@ export function createGarminManualWorkoutSync(deps: Dependencies): GarminOwnerOp
       if (!claim) return;
       return claim.existing ? (tx.getHead(claim.existing.canonicalKey)?.revision ?? 0) : 0;
     }));
-    if (expectedRevision === undefined) return "held";
+    if (expectedRevision === undefined) return held("publication-review");
     const manifest = candidate.manifest;
     const manifestDigest = garminManifestDigest(manifest);
     const { workerKey, fence, policyVersion, executionId } = execution.authority;
@@ -138,9 +155,9 @@ export function createGarminManualWorkoutSync(deps: Dependencies): GarminOwnerOp
     }));
     if (!ready) throw new GarminFailure("state");
     const result = await applyGarminPublication({ keys: deps.keys, state: deps.publication, stagedDetail: deps.stagedDetail }, execution, key);
-    if (result.status === "held") return "held";
+    if (result.status === "held") return held("publication-review");
     if (result.status === "failed") throw new GarminFailure(result.reason === "stale" ? "lease" : "state");
-    return "published";
+    return { state: "published" };
   }
 
   async function run(work: GarminManualRun, signal: AbortSignal): Promise<GarminManualOutcome> {
@@ -155,7 +172,7 @@ export function createGarminManualWorkoutSync(deps: Dependencies): GarminOwnerOp
       }
       const context = await stagingContext(execution);
       const pending = await execution.state(() => deps.queue.pending(context, work.limits.pageSize));
-      let held = pending.held;
+      let heldCount = pending.held;
       madeProgress = pending.published;
       for (const item of pending.items) {
         execution.guard();
@@ -164,14 +181,14 @@ export function createGarminManualWorkoutSync(deps: Dependencies): GarminOwnerOp
           result = await process(execution, pending.jobKey, item);
         } catch (error) {
           if (!(error instanceof GarminFailure) || error.code !== "unavailable") throw error;
-          result = "held";
+          result = held("provider-unavailable");
         }
-        if (result === "held") held++;
+        if (result.state === "held") heldCount++;
         else madeProgress = true;
         await execution.state(() => deps.queue.record(context, pending.jobKey, item, result));
       }
       if (pending.more) return { state: "partial", issue: "budget" };
-      return held ? { state: "partial", issue: "review" } : { state: "completed" };
+      return heldCount ? { state: "partial", issue: "review" } : { state: "completed" };
     } catch (error) {
       return { state: madeProgress ? "partial" : "failed", issue: issue(error) };
     }

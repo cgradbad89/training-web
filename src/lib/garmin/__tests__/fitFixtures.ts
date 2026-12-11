@@ -136,31 +136,33 @@ type FixtureOptions = {
   distance?: number; sport?: number; subtype?: number; reportedSessions?: number;
   secondSession?: boolean; reverseRecords?: boolean; ambiguousPause?: boolean;
   pauseTimes?: readonly [stop: number, resume: number, terminal?: number];
-  repeatRecords?: number; structured?: boolean; fileType?: number; profile?: number;
+  repeatRecords?: number; structured?: boolean; routeLess?: boolean; fileType?: number; profile?: number;
 };
 
 export function syntheticFit({
   distance = 2221, sport = 1, subtype = 0, reportedSessions = 1, secondSession = false,
-  reverseRecords = false, ambiguousPause = false, repeatRecords, structured = false, fileType = 4,
+  reverseRecords = false, ambiguousPause = false, repeatRecords, structured = false, routeLess = false, fileType = 4,
   profile = 21222, pauseTimes = [3, 5],
 }: FixtureOptions = {}) {
   const summary = (index: number) => data(0, sessionFields,
-    [index, start, start, sport, subtype, 10250, 8250, distance, 1, 1]);
+    [index, start, start, sport, subtype, 10250, 8250, routeLess ? absent : distance, 1, 1]);
   const timer = (time: number, type: number, group = 0) => data(2, eventFields, [start + time, 0, type, group]);
   const denseRecord = data(3, recordFields,
     [start, 0, -(2 ** 30), 0, 0, 2480, 2475, 4200, 0, 82, 64, 0, 11350, 2330, 860, 740]);
   const sparseRecord = (time: number, meters: number, hr: number) => data(3, recordFields,
     [start + time, noCoordinate, noCoordinate, meters, hr, 2480, absent, 3210, absent, 255, 255,
       65535, 65535, 65535, 65535, 65535]);
-  const records = [denseRecord, sparseRecord(0, 420, 140), sparseRecord(2, absent, 141),
-    sparseRecord(4, 210, 142), sparseRecord(10, distance, 143)];
+  const hrOnly = (time: number, hr: number) => data(3, recordFields, [start + time, noCoordinate, noCoordinate, absent,
+    hr, 65535, absent, 65535, absent, 255, 255, 65535, 65535, 65535, 65535, 65535]);
+  const records = routeLess ? [hrOnly(0, 140), hrOnly(2, 141), hrOnly(10, 143)] :
+    [denseRecord, sparseRecord(0, 420, 140), sparseRecord(2, absent, 141), sparseRecord(4, 210, 142), sparseRecord(10, distance, 143)];
   const unknown = [[0, 1, 2]];
   const sessionRows = secondSession ? [summary(7), summary(8)] : [summary(7)];
   const id = Buffer.from(fileId);
   id[id.length - 1] = fileType;
   return fitFrame(Buffer.concat([
     id, definition(0, 18, sessionFields), ...sessionRows,
-    definition(1, 19, lapFields), data(1, lapFields, [1, start, start, 10250, 8250, distance]),
+    definition(1, 19, lapFields), data(1, lapFields, [1, start, start, 10250, 8250, routeLess ? absent : distance]),
     definition(2, 21, eventFields), timer(0, 0),
     definition(4, 999, unknown), data(4, unknown, [1]),
     definition(3, 20, recordFields),
@@ -170,4 +172,35 @@ export function syntheticFit({
     ...(structured ? [definition(5, 26, [[6, 2, 0x84]]), data(5, [[6, 2, 0x84]], [0])] : []),
     definition(6, 34, activityFields), data(6, activityFields, [start, reportedSessions]),
   ]), profile);
+}
+
+/** Valid FIT with every normalized Record channel and an independently specified timer. */
+export function recordingFit({ start, elapsed, samples, pause }: {
+  start: number;
+  elapsed: number;
+  samples: readonly number[];
+  pause?: readonly [stop: number, resume: number];
+}) {
+  const timer = elapsed - (pause ? pause[1] - pause[0] : 0);
+  const activeSecond = (second: number) => pause && second >= pause[1] ? second - (pause[1] - pause[0]) : second;
+  const distance = activeSecond(samples.at(-1)!) * 351;
+  const event = (second: number, type: number) => data(2, eventFields, [start + second, 0, type, 0]);
+  return { timer, distanceM: distance / 100, fit: fitFrame(Buffer.concat([
+    fileId, definition(0, 18, sessionFields),
+    data(0, sessionFields, [0, start, start, 1, 0, elapsed * 1_000, timer * 1_000, distance, 0, 1]),
+    definition(1, 19, lapFields),
+    data(1, lapFields, [0, start, start, elapsed * 1_000, timer * 1_000, distance]),
+    definition(2, 21, eventFields), event(0, 0),
+    definition(3, 20, recordFields),
+    ...samples.map((second, i) => {
+      const active = activeSecond(second);
+      return data(3, recordFields, [
+        start + second, 431_212_345 + active * 221, -916_543_211 + active * 301, active * 351,
+        132 + i % 34, 3100, 3000 + i % 311, 3510, 3510 + i % 79,
+        81 + i % 9, i % 128, 180 + i % 70, 11000 + i % 201, 2300 + i % 101, 800 + i % 97, 700 + i % 51,
+      ]);
+    }),
+    ...(pause ? [event(pause[0], 1), event(pause[1], 0)] : []),
+    event(Math.floor(elapsed), 4), definition(6, 34, activityFields), data(6, activityFields, [start, 1]),
+  ]), 21222) };
 }

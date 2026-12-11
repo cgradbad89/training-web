@@ -108,12 +108,12 @@ async function verifyStored(
   generation: string, manifest: GarminStagingManifest,
 ) {
   verifyDirectory(manifest, context.scope, generation);
-  const spans = [];
+  const canonical = Buffer.alloc(manifest.uncompressedBytes);
   for (const part of manifest.parts) {
     await execution.check();
-    spans.push(await readSpan(storage, context, execution, part));
+    canonical.set(await readSpan(storage, context, execution, part), part.byteOffset);
   }
-  return verifyEnvelope(manifest, spans);
+  return verifyEnvelope(manifest, canonical);
 }
 
 function verifyExpected(manifest: GarminStagingManifest, expected: ReturnType<typeof prepareStaging>) {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { vi } from "vitest";
-import { GarminClient, type GarminTransport } from "../client";
+import { GarminClient, type GarminOriginal, type GarminTransport } from "../client";
 import { createGarminFirestoreManualControl, createGarminFirestoreManualQueue } from "../firestoreManualWorkouts";
 import { createGarminFirestorePublication } from "../firestorePublication";
 import { createGarminFirestoreStaging, createGarminFirestoreStagingReader } from "../firestoreStaging";
@@ -18,7 +18,10 @@ import { decoded, id, sourceDate, sourceTimeZone, startMs, startTimeGMT, summary
 export const ownerOrigin = "https://training-fixture.invalid";
 export const manualRequest = (number: number) => `12345678-1234-4123-8123-${String(number).padStart(12, "0")}`;
 
-export function manualWorld(options: { limits?: Partial<GarminLimits>; maxInvocations?: number; additionalActivity?: string; fixedEndDate?: string; hostedWorker?: boolean } = {}) {
+export function manualWorld(options: {
+  limits?: Partial<GarminLimits>; maxInvocations?: number; additionalActivity?: string; fixedEndDate?: string;
+  hostedWorker?: boolean; ownerToken?: string; origin?: string; archive?: Uint8Array; summary?: typeof summaryDTO; typeKey?: string;
+} = {}) {
   const fixture = new Fixture();
   fixture.now = startMs + 3_600_000;
   const db = mockFirestore();
@@ -27,10 +30,6 @@ export function manualWorld(options: { limits?: Partial<GarminLimits>; maxInvoca
   const clock = { now: () => fixture.now, random: () => 0 };
   const base = { firestore: db.firestore, scope, now: clock.now, approved: true } as const;
   const config = { ...base, role: "acquisition" as const, principal: "acquisition-fixture" };
-  const control = createGarminFirestoreManualControl({ ...base, role: "control", principal: "control-fixture", policyVersion: fixture.policyVersion,
-    limits: { ...GARMIN_FIXTURE_LIMITS, ...options.limits }, windowDays: 2, fixedEndDate: options.fixedEndDate, maxInvocations: options.maxInvocations ?? 4 });
-  const { admission, candidates, discovery, retry } = createGarminFirestoreAcquisition(config);
-  const queue = createGarminFirestoreManualQueue(config);
   const authorize = async () => true;
   const bind = (continuous = true) => db.rows.set(bindingRef, {
     binding: fixture.binding, continuity: continuous ? fixture.binding : null, owner: fixture.owner,
@@ -68,27 +67,39 @@ export function manualWorld(options: { limits?: Partial<GarminLimits>; maxInvoca
     const url = new URL(request.url);
     if (request.method === "POST") return tokenResponse(jwt(fixture.now + 3_600_000));
     if (url.searchParams.has("start")) return url.searchParams.get("start") === "0" ?
-      pageResponse(...activities.map(activityId => activity(activityId, `${sourceDate} 10:00:00`, `${sourceDate} 15:00:00`))) : pageResponse();
+      pageResponse(...activities.map(activityId => activity(activityId, `${sourceDate} 10:00:00`, `${sourceDate} 15:00:00`,
+        options.typeKey))) : pageResponse();
     if (url.pathname.endsWith("/workouts")) return response("[]");
-    if (url.pathname.startsWith("/download-service/")) return response("synthetic archive", 200, "application/x-zip-compressed");
+    if (url.pathname.startsWith("/download-service/")) return response(
+      options.archive ? Buffer.from(options.archive) : "synthetic archive", 200, "application/x-zip-compressed");
     const detailId = activities.find(activityId => url.pathname.endsWith(`/${activityId}`));
     if (detailId) {
       const values = JSON.stringify({ activityTypeDTO: { typeKey: "running" }, timeZoneUnitDTO: { timeZone: sourceTimeZone },
         metadataDTO: { isOriginal: true, manualActivity: false },
-        summaryDTO: { ...summaryDTO, startTimeLocal: `${sourceDate}T10:00:00.000`, startTimeGMT: `${startTimeGMT}.000` },
+        summaryDTO: { ...(options.summary ?? summaryDTO), startTimeLocal: `${sourceDate}T10:00:00.000`, startTimeGMT: `${startTimeGMT}.000` },
       });
       return response(`{"activityId":${detailId},${values.slice(1)}`);
     }
     throw new Error("Unexpected synthetic provider request");
   };
   const transport = vi.fn(baseTransport);
-  const decode = vi.fn(async (): Promise<{ verifiedOutdoor: boolean; result: FitDecodeResult }> => ({ verifiedOutdoor: true, result: decoded() }));
-  const client = new GarminClient(scope, { read: async (_scope, version) => ({ version, apiKey: fixtureKey }) }, transport, retry);
-  const operations = createGarminManualWorkoutSync({ ownerUid: scope.uid, control, queue, admission, clock, client, discovery, candidates,
-    decode, staging, stagedDetail, publication: state, keys, authorizeStage: authorize });
-  const routes = createGarminManualWorkoutRoute({ origin: ownerOrigin, hostedWorker: options.hostedWorker, operations: () => operations, verifyOwner: async req => {
+  const decode = vi.fn<(input: { original: GarminOriginal; signal: AbortSignal }) =>
+    Promise<{ verifiedOutdoor: boolean; result: FitDecodeResult }>>(async () => ({ verifiedOutdoor: true, result: decoded() }));
+  const createWorker = () => {
+    const control = createGarminFirestoreManualControl({ ...base, role: "control", principal: "control-fixture", policyVersion: fixture.policyVersion,
+      limits: { ...GARMIN_FIXTURE_LIMITS, ...options.limits }, windowDays: 2, fixedEndDate: options.fixedEndDate, maxInvocations: options.maxInvocations ?? 4 });
+    const { admission, candidates, discovery, retry } = createGarminFirestoreAcquisition(config);
+    const queue = createGarminFirestoreManualQueue(config);
+    const client = new GarminClient(scope, { read: async (_scope, version) => ({ version, apiKey: fixtureKey }) }, transport, retry);
+    const operations = createGarminManualWorkoutSync({ ownerUid: scope.uid, control, queue, admission, clock, client,
+      discovery, candidates, decode, staging, stagedDetail, publication: state, keys, authorizeStage: authorize });
+    return { control, admission, operations };
+  };
+  let worker = createWorker();
+  const restart = () => { worker = createWorker(); };
+  const routes = createGarminManualWorkoutRoute({ origin: options.origin ?? ownerOrigin, hostedWorker: options.hostedWorker, operations: () => worker.operations, verifyOwner: async req => {
     const token = req.headers.get("Authorization");
-    if (token === "Bearer owner") return { ok: true, uid: scope.uid };
+    if (token === `Bearer ${options.ownerToken ?? "owner"}`) return { ok: true, uid: scope.uid };
     if (token === "Bearer other") return { ok: true, uid: "different-uid" };
     return { ok: false, status: 401, error: "fixture unauthorized" };
   } });
@@ -99,6 +110,7 @@ export function manualWorld(options: { limits?: Partial<GarminLimits>; maxInvoca
         ...(init.dispatch && { [garminExecutionHeader]: manualRequest(init.dispatch) }) },
       body: JSON.stringify({ action, requestId: manualRequest(number), ...init.fields }),
     }));
-  return { db, root, bindingRef, bind, fixture, routes, operations, request, transport, baseTransport, decode, state, keys, control,
-    stored, objectRequests, readerConfig, stagedDetail, admission, clock };
+  return { db, root, bindingRef, bind, fixture, routes, restart, request, transport, baseTransport, decode, state, keys,
+    stored, objectRequests, readerConfig, stagedDetail, clock,
+    get operations() { return worker.operations; }, get control() { return worker.control; }, get admission() { return worker.admission; } };
 }

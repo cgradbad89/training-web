@@ -79,7 +79,9 @@ type FitNormalizationEvidence = typeof fitNormalizationPolicy & {
   normalizedBytes: number;
 };
 
-type Failure = { status: "held"; code: "activity" | "clock" | "measurements" | "limit" };
+export type FitActivityHoldReason = "strength" | "pilates" | "structured-running" | "treadmill" | "multisession";
+type Failure = { status: "held"; code: "activity"; reason?: FitActivityHoldReason } |
+  { status: "held"; code: "clock" | "measurements" | "limit" };
 export type FitNormalizationResult =
   | { status: "normalized"; detail: NormalizedDetail; evidence: FitNormalizationEvidence }
   | Failure;
@@ -227,6 +229,7 @@ export function normalizeFitProjection(input: FitActivityProjection): FitNormali
       ![undefined, 0, 2].includes(source.subSport) || !input.records.length) return held("activity");
   const summary = mapSummary(source);
   if (!summary || summary.elapsedSeconds === 0) return held("clock");
+  if (summary.elapsedSeconds > fitLimits.elapsedSeconds) return held("limit");
   const session: DetailSession = withoutMissing({
     ...summary,
     sessionIndex: source.index ?? 0,
