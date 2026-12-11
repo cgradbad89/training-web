@@ -277,3 +277,16 @@ Explicit Pause is the authoritative owner stop. An observable browser disconnect
 ## GAR-A1-01A private preparation decision — December 10, 2026
 
 The owner confirmed that the accepted Garmin Personal API terms and applicable FIT license permit this private own-data pilot. The exact accepted agreement was not independently inspected. A1-D01 authorizes processing in the isolated Google/Vercel boundary. D02 permits private server-side SDK 21.222.0 with unchanged notices. D03 permits transient originals only. D04 limits normalized data to seven days subject to verified erasure. D05 sets 72 hours for rollback. D06 sets 24 hours for orphans. D07 permits a dedicated-bucket soft-delete change after impact verification, with no scheduled backup or replication of real pilot data. D08 permits preparation for reuse of the existing API key with pinned secret versions. D09 restricts this phase to existing pilot resources and cost envelope. Only preparation and independent review are authorized. The owner must decide how to resolve the missing acquisition/claim identities and disabled Secret Manager API before enrollment or activation. [Activation and erasure procedure](GARMIN_PRIVATE_HOSTED_ACTIVATION.md#gar-a1-01b-owner-procedure)
+
+## GAR-A1-01A-R1 owner decisions — December 10, 2026
+
+| Decision | Authorized scope and disposition |
+| --- | --- |
+| R1-D01 | Deliver the unchanged reviewed A1 implementation through protected main. PR #128 merged after the required GitHub and Vercel checks passed. |
+| R1-D02 | Enable pilot Secret Manager, create acquisition and claim identities, create the three empty containers and grant the minimum named-resource access. Applied. |
+| R1-D03 | Disable soft delete on the dedicated pilot bucket. Applied after recording the inventory. All 25 generations were preserved. |
+| R1-D04 | Inspect production authorization metadata for pilot access. Independent review passed for all ten listed pilot service accounts. Production application data remained outside scope. |
+| R1-D05 | Publish the reviewed private Linux image by platform digest and deploy the closed pilot worker and compatible protected gateway. Applied with both admissions off. |
+| R1-D06 | The product owner operates cleanup. Target day five and verify before day seven from the earliest in-scope real pilot copy. Erasure needs separate approval of the actual itemized inventory. |
+
+The private processing and SDK terms confirmation from A1-D01/D02 remains effective. Real enrollment, activation, any live request, Resume and erasure require later authority. G11, G12, G17, G20 and G22 remain open. [R1 evidence](GARMIN_VALIDATION_PLAN.md#gar-a1-01a-r1-operational-evidence) · [Owner checkpoint](GARMIN_PRIVATE_HOSTED_ACTIVATION.md#gar-a1-01b-private-owner-checkpoint)
