@@ -98,6 +98,23 @@ describe.runIf(optedIn)("P08b local SDK end-to-end", () => {
     });
   });
 
+  it.each([
+    ["zero length", [3, 3], "normalized"],
+    ["negative length", [5, 3], "held"],
+    ["outside the session", [9, 11, 11], "normalized"],
+    ["contradictory clock", [3, 7], "normalized"],
+  ] as const)("does not emit a %s timer pair", async (_, pauseTimes, status) => {
+    const result = await decodeGarminOriginal(acquisition({ pauseTimes }), source);
+    if (status === "held") {
+      expect(result).toEqual({ status: "held", code: "measurements" });
+    } else {
+      expect(result).toMatchObject({
+        status: "normalized",
+        detail: { pauseIntervals: [], coverage: { pauseState: "unresolved" } },
+      });
+    }
+  });
+
   it("holds indoor, manual, structured, unsupported sport and unresolved multisession evidence", async () => {
     for (const context of [{ ...source, environment: "indoor" as const }, { ...source, manual: true },
       { ...source, structured: true }, { ...source, environment: "unknown" as const }]) {

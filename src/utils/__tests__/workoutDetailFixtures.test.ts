@@ -162,6 +162,64 @@ describe("T01/T05 normalized records and independent projections", () => {
     if (result.status === "complete") expect(result.detail.records).toEqual(records);
   });
 
+  it.each([
+    ["zero duration", 1_000, 1_000],
+    ["before session start", -1, 4_749],
+    ["after session end", 71_000, 75_750],
+  ] as const)("rejects a pause interval outside the contract (%s) in both layouts", async (_, from, to) => {
+    const fixture = object();
+    const { events, pauseIntervals } = fixture.envelope;
+    pauseIntervals[0].fromMs = events[0].tMs = t + from;
+    pauseIntervals[0].toMs = events[1].tMs = t + to;
+    expect(await read(fixture)).toMatchObject({ status: "invalid", reason: "pause interval" });
+    expect(await read(chunks(fixture))).toMatchObject({ status: "invalid", reason: "pause interval" });
+  });
+
+  it.each([
+    ["negative duration", "pause interval"],
+    ["unknown reference", "pause interval"],
+    ["mismatched timestamp", "pause interval"],
+    ["overlapping claim", "pause interval"],
+    ["intervening timer event", "ambiguous pause interval"],
+    ["duration with no clock gap", "pause clock"],
+    ["duration over clock tolerance", "pause clock"],
+    ["resolved without the reported pause", "pause clock"],
+  ])("rejects %s in both layouts", async (kind, reason) => {
+    const fixture = object();
+    const { events, pauseIntervals, sessions, coverage } = fixture.envelope;
+    const [stop, resume] = events;
+    const [pause] = pauseIntervals;
+    switch (kind) {
+      case "negative duration":
+        Object.assign(pause, { fromMs: resume.tMs, toMs: stop.tMs, fromEventOrdinal: 2, toEventOrdinal: 1 });
+        break;
+      case "unknown reference": pause.toEventOrdinal = 99; break;
+      case "mismatched timestamp": pause.toMs++; break;
+      case "overlapping claim": pauseIntervals.push({ ...pause }); break;
+      case "intervening timer event":
+        pause.toEventOrdinal = resume.ordinal = 3;
+        events.splice(1, 0, { ...stop, ordinal: 2, tMs: t + 2_000 });
+        break;
+      case "duration with no clock gap": sessions[0].timerSeconds = 75; break;
+      case "duration over clock tolerance": sessions[0].timerSeconds = 71.251; break;
+      case "resolved without the reported pause":
+        events.length = pauseIntervals.length = 0;
+        coverage.pauseState = "resolved";
+        break;
+    }
+    expect(await read(fixture)).toMatchObject({ status: "invalid", reason });
+    expect(await read(chunks(fixture))).toMatchObject({ status: "invalid", reason });
+  });
+
+  it("preserves an otherwise valid resolved pause at the existing clock tolerance in both layouts", async () => {
+    const fixture = object();
+    fixture.envelope.coverage.pauseState = "resolved";
+    fixture.envelope.sessions[0].timerSeconds = 71.25;
+    for (const layout of [fixture, chunks(fixture)]) {
+      expect(await read(layout)).toMatchObject({ status: "complete", detail: { pauseIntervals: fixture.envelope.pauseIntervals } });
+    }
+  });
+
   it.each(["schema", "class", "multiple sessions"])("withholds unsupported %s", async kind => {
     const f = object();
     if (kind === "schema") Object.assign(f.envelope, { schemaVersion: 2 });
