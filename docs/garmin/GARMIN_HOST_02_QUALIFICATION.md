@@ -1,6 +1,6 @@
 # GAR-HOST-02 qualification evidence
 
-The owner retained the absolute commit deadline. The existing Firestore Admin writer therefore remains ineligible for live A1. The cancellation correction can be built and verified independently with generated fixtures.
+At the GAR-HOST-02 checkpoint, the owner retained the absolute commit deadline and held live A1. GAR-HOST-03 later approved the [authorization cutoff](GARMIN_PHYSICAL_STORAGE.md#gar-host-03-authorization-cutoff). The results below preserve the original qualification scope.
 
 ## Hosted Firestore transaction results
 
@@ -33,6 +33,6 @@ The active Firestore release was `f88a92e7-d3d8-470b-8c0e-8eef7975c046`. The dow
 
 The project had no parent organization or folder in the reported ancestry. The service IAM policy had no direct invoker bindings, and the project policy had no broader Cloud Run invoker grant. Eight project service accounts had zero user-managed keys. The runtime Firestore role was conditional and held database metadata get plus entity get, list, create and update. Object reader and writer were separate roles scoped to `p08c/`; the builder had separate private registry and build-context access. Vercel federation was bound to the exact pilot project and production environment, with the workload-identity grant limited to that subject. The fixture authentication service account had no direct signer binding, and a permission check on the current caller returned neither sign-JWT nor mint-ID-token access there. IAM inspection required no grant changes.
 
-## Live authorization checkpoint
+## Historical live authorization checkpoint
 
-Keep `GARMIN_PILOT_ENABLED` and `GARMIN_PILOT_FIXTURES_ENABLED` off and keep temporary invoker grants revoked. The owner must first approve a design capable of enforcing the retained absolute deadline at commit and provide an authorized synthetic Firebase fixture sign-in for the hosted lifecycle cases. After successful synthetic qualification, use the separate private A1 authorization procedure. The proposed alternative acceptance contract and its approval status are in the [physical storage contract](GARMIN_PHYSICAL_STORAGE.md#gar-host-02-absolute-commit-deadline).
+At the GAR-HOST-02 checkpoint the instruction was to keep `GARMIN_PILOT_ENABLED` and `GARMIN_PILOT_FIXTURES_ENABLED` off and keep temporary invoker grants revoked. At that checkpoint the owner required enforceable commit deadlines and an authorized synthetic fixture sign-in before proceeding. The current approval and remaining hosted gates are in the [physical storage contract](GARMIN_PHYSICAL_STORAGE.md#gar-host-03-authorization-cutoff) and [validation plan](GARMIN_VALIDATION_PLAN.md#gar-host-03-targeted-hosted-qualification).

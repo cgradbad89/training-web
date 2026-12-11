@@ -155,3 +155,7 @@ The shared workout selectors remove withdrawn and reviewed suppressed rows befor
 ## Validation gate register
 
 The [validation plan](GARMIN_VALIDATION_PLAN.md#validation-gate-register) owns gate status, scope, evidence and exits. It maps the [six required safeguards](GARMIN_VALIDATION_PLAN.md#safeguard-acceptance-requirements) to their governing contracts, roadmap packages and future tests. The [work packages](GARMIN_IMPLEMENTATION_PLAN.md#protected-main-work-packages) distinguish fixture implementation from device, runtime, pilot and release authorization.
+
+## GAR-HOST-03 hosted execution boundary
+
+The protected Vercel gateway authenticates the owner and forwards a bounded dispatch to the existing Cloud Run worker. Every transaction attempt authorizes against the current Firestore binding and execution fence strictly before the cutoff. Firestore's serial order determines whether a pre-authorized effect can commit after expiry or whether durable revocation wins. The canonical private projection, journal and tracked candidate outcome commit together. GCS exact-generation reads continue to verify the generation referenced by the private projection. The production application route remains disabled. [Storage contract](GARMIN_PHYSICAL_STORAGE.md#gar-host-03-authorization-cutoff) · [Hosted activation](GARMIN_PRIVATE_HOSTED_ACTIVATION.md)

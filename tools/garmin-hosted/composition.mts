@@ -56,7 +56,8 @@ export function composeGarminHostedWorker(config: {
     createGarminGcsParts({ ...cloud, writer: undefined }));
   const staging = createGarminFirestoreStaging({ ...base, role: "staging", principal: config.cloud.writer.principal, authorize },
     reader, createGarminGcsParts(cloud));
-  const publication = createGarminFirestorePublication({ ...base, ...config.history, role: "publication", principal: "publication", authorize });
+  const publication = createGarminFirestorePublication({ ...base, ...config.history, role: "publication", principal: "publication", authorize,
+    publicationAcknowledged: times => console.info("Garmin pilot publication acknowledgement", times) });
   const sync = createGarminManualWorkoutSync({
     ownerUid: scope.uid, keys: config.keys, control, clock: { now, random: Math.random }, admission, discovery, candidates,
     client: new GarminClient(scope, config.credentials, config.transport, retry), decode: config.decode, staging,
