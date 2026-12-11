@@ -135,13 +135,14 @@ function data(local: number, fields: number[][], values: number[]) {
 type FixtureOptions = {
   distance?: number; sport?: number; subtype?: number; reportedSessions?: number;
   secondSession?: boolean; reverseRecords?: boolean; ambiguousPause?: boolean;
+  pauseTimes?: readonly [stop: number, resume: number, terminal?: number];
   repeatRecords?: number; structured?: boolean; fileType?: number; profile?: number;
 };
 
 export function syntheticFit({
   distance = 2221, sport = 1, subtype = 0, reportedSessions = 1, secondSession = false,
   reverseRecords = false, ambiguousPause = false, repeatRecords, structured = false, fileType = 4,
-  profile = 21222,
+  profile = 21222, pauseTimes = [3, 5],
 }: FixtureOptions = {}) {
   const summary = (index: number) => data(0, sessionFields,
     [index, start, start, sport, subtype, 10250, 8250, distance, 1, 1]);
@@ -165,7 +166,7 @@ export function syntheticFit({
     definition(3, 20, recordFields),
     ...(repeatRecords === undefined ? reverseRecords ? records.reverse() : records :
       Array.from({ length: repeatRecords }, () => denseRecord)),
-    timer(3, 1), timer(5, 0, ambiguousPause ? 7 : 0), timer(10, 4),
+    timer(pauseTimes[0], 1), timer(pauseTimes[1], 0, ambiguousPause ? 7 : 0), timer(pauseTimes[2] ?? 10, 4),
     ...(structured ? [definition(5, 26, [[6, 2, 0x84]]), data(5, [[6, 2, 0x84]], [0])] : []),
     definition(6, 34, activityFields), data(6, activityFields, [start, reportedSessions]),
   ]), profile);

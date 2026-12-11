@@ -239,6 +239,137 @@ Verification used synthetic Firebase settings and OS-level outbound denial, with
 | Real provider edit, late daily correction, repeated unavailability; timezone and midnight crossing | G18/G19/G20, detection, generation swap, source date/offset, safe review. No destructive deletion experiment is required. |
 | Verified weight with external unit/source reference and contemporaneous overlap for ring measures | G06/G19/G21. Keep Apple primary for gated categories until approved. A post-fence source or historical-only disposition requires separate approval. |
 
+## GAR-WORKOUT-02 representative qualification
+
+**Partial, December 11, 2026.** The offline package adds a pause-validation correction and generated compatibility evidence. It processed zero new owner workouts. The existing A1 acceptance remains scoped to its single ordinary outdoor run. No new workout class or analytical capability was approved for release.
+
+### Corpus and permission
+
+The GAR-REL-01 run-1 report records seven unique workout identities and three integrity-checked downloads. The corresponding run plan specified `retain_fit=false`, with in-memory verification and discard. The designated run and original directories had no surviving ZIP or FIT files. Run 2 increased the cumulative identity count to eight and recorded zero new downloads. Its comparison and the run-1 comparison used the same previously identified A1 reference. The prior request allowance is closed. The reports prove retrieval at the time of the runs. They cannot supply FIT streams or establish representative activity coverage.
+
+The November A1 reports identify an owner-held original/export and earlier comparison material. Local file metadata was consistent with those locations. The task relied on the accepted evidence and left the archive and private reference contents unopened. No separately authorized, independently referenced non-A1 recording was identified in the designated sources. [November FIT comparison](../../audits/garmin/GARMIN_FIT_AND_TERMS_VALIDATION_2026-11-30.md) · [GAR-LIVE-01](GARMIN_LIVE_LOCAL_VALIDATION.md)
+
+### Activity-by-capability acceptance
+
+**Q** Qualified within the recorded evidence. **L** Qualified with limitations. **U** Unsupported by current admission, projection or sensor prerequisites. **A** Awaiting representative evidence. **F** An observed comparison failed. An A1 result applies only to the accepted A1 evidence. Generated fixture results do not move an activity or metric to Q or L.
+
+| Activity or recording condition | Identity, class, recorded distance | Workout clocks and pause | Laps and intervals | GPS, HR, pace, cadence, elevation, power and dynamics | Web mile pace, zones, GAP | Native per-mile HR and drift | Load V2, CTL/ATL/TSB | Efforts, PRs, race inputs | Plans, adherence, shoes | Energy |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A1 ordinary outdoor run | Q | L | L aggregates / F exact timing | L | L first-mile pace / A zones and GAP | A | A | A | A | U in normalized projection |
+| Long outdoor run | A | A | A | A | A | A | A | A | A | U in normalized projection |
+| Paused outdoor run | A | A | A | A | A | A | A | A | A | U in normalized projection |
+| Outdoor Smart Recording / irregular sampling | A | A | A | A | A | A | A | A | A | U in normalized projection |
+| Unstructured outdoor tempo | A | A | A | A | A | A | A | A | A | U in normalized projection |
+| Device-structured run with workout or step evidence | U | U | U | U | U | U | U | U | U | U |
+| Treadmill run | U | U | U | U | U | U | U | U | U | U |
+| Strength / Pilates | U | U | U | U | U | U | U | U | U | U |
+| Otherwise supported outdoor run with sensor gaps | A | A | A | A surviving channels / U missing measurements | A covered channel / U without required inputs | A if covered / U without required inputs | A with qualifying HR / U without an eligible HR basis | A if qualified / U for missing required evidence | A | U in normalized projection |
+
+An independently proven supported class is required before publishing any summary. An unsupported class can still be inspected under separately approved evidence processing. A sensor limitation affects only calculations that depend on that input. GPS is required for Web mile pace, pace zones, GAP, route-based efforts and per-mile HR. GAP also requires measured altitude throughout eligible geometry. Zones and drift require their own observed HR basis. Plans and shoes primarily depend on eligible effective summaries and owner assignments. Strength and Pilates remain outside Garmin admission. Existing non-run load behavior for already supported sources remains applicable to those sources.
+
+### Measurements and analytical comparisons
+
+| Capability | Result and consequence |
+| --- | --- |
+| Identity, distance and clocks | The accepted A1 source identity/class, recorded distance and declared timer and elapsed reconcile. End is calculated from start and elapsed. FIT summary timestamps repeated the workout start, so they cannot serve as end clocks. Garmin API moving time differed from the declared timer and FIT moving time was unpopulated. The elapsed-minus-timer difference gives a duration but supplies no pause placement. Paired, same-session timer transitions support only their observed intervals. |
+| GPS, HR, pace, cadence and elevation | The A1 comparisons support their observed dense GPS and HR coverage and several cross-source summary measurements. Recorded distance and geometry are distinct. Summary pace uses the qualified timer and recorded distance. Web mile pace uses route crossing and the existing effective-distance basis. Garmin moving pace remains separately attributed. Sparse sampling and sensor dropout require independent coverage tests. |
+| Laps and intervals | A1 device lap count and several displayed aggregates matched. One device lap failed the later timer comparison at display tolerance. Earlier boundary reconciliation also flagged internal and terminal seams. Withhold exact interval boundaries and sample membership. Device laps, workouts/steps, Web miles and plan intervals retain separate meanings. |
+| Energy, power and dynamics | A1 Garmin activity calories reconciled within Garmin. The normalized and published workout projection leaves energy unavailable. Apple active-energy equivalence awaits evidence. Some A1 running power and dynamics matched within Garmin after unit conversion. Ground-contact balance was absent and W/kg remains unqualified. Preserve field-specific provenance and missingness. |
+| Mile HR and drift | A1's archived offline reconstitution withheld mile HR and produced a disabled drift candidate. The local MEA source at `d25c4bb96c38fc5276402ce82813acfc1d732471` confirms the reference method. A generated irregular vector reproduced that native Core Location and P10b spherical distances can place a near-crossing sample in different miles. Swift and the P10b drift candidate agreed on arithmetic means and the drift formula with the same invented observations and window membership. Actual HealthKit predicate membership, discrete aggregation and representative native parity remain unverified. Withhold both Garmin HR outputs independently. |
+| Web mile pace, zones and GAP | Existing generated checks exercise GPS mile crossings, the provisional first-mile A1 check is historical, and the focused method suites cover zone settings, gap handling and altitude eligibility. Garmin zone bins do not feed Training Web zones. Geometry may be usable when HR or altitude is unavailable. |
+| Load, efforts and prediction | Generated compatible streams exercise the existing Training Load V2 rules, including qualified average-HR fallback, and dated load/CTL/ATL/TSB recomputation. Garmin activity load and Training Effect have separate meanings. Best-effort, PR and race-prediction tests cover input eligibility and unchanged gates. Passing those fixtures does not qualify a Smart Recording stream, supply race-confirmation evidence or recalibrate a model. |
+| Plans and shoes | Existing plan matching/adherence and effective membership/shoe fixtures passed. Qualification still requires representative Garmin local dates, corrected effective distance and owner associations through the complete consumer path. |
+
+### Bounded correction and gate disposition
+
+Three generated regressions exposed the shared normalized reader accepting a zero-length pause and pairs before the session start or after elapsed end. The normalized contract now requires a positive interval inside the session span using the same check as FIT pause resolution. Both object and chunk readers reject the invalid pair. Existing unresolved timer observations and valid paired pauses retain their behavior.
+
+On macOS arm64, the Node 22 focused suite passed 760 tests in 38 files with the pinned SDK enabled. Node 24 passed all 12 local decoder checks. The default Turbopack build passed with the bundled font fixture served over loopback. The post-build SDK-disabled suite passed 5,080 tests with 69 skips and zero failures in 350 files. Typecheck, tracked-file lint and `git diff --check` passed. Application test workers inherited the Seatbelt `(deny network*)` profile with synthetic Firebase and Eastern time. Child-process probes returned EPERM for IPv4 and IPv6 loopback and for a documentation-only IPv4 address.
+
+| Gate | Disposition for this work |
+| --- | --- |
+| G03 | A1 clock evidence carries forward provisionally. Generated pause regressions pass. Independent paused, interval and multisession references are pending. |
+| G07 | Existing ordinary outdoor A1 slice only. Current decoder holds indoor, non-running, multisession and device-structured input. Long, paused, unstructured tempo and sensor-gap outdoor cases await representative files. |
+| G08 | Generated irregular vectors and density gates only. Real Smart Recording, gap distribution and per-consumer eligibility are pending. |
+| G11 | Pinned FIT SDK 21.222.0 and worker verified on local Node 24 using generated archives. Earlier hosted A1 evidence retains its existing scope. Wider target-runtime acceptance remains open. |
+| G12 | Generated cases cover count and encoded output rejection, archive limits, deadlines, cancellation and worker reuse. Caps remain 8 MiB archive, 16 MiB expanded, 100× expansion, 25,000 records, 2 MiB normalized output and a 5 s call ceiling with the existing worker memory limits. Real long-workout headroom and target concurrency remain open. |
+| G19 | A1 Garmin energy and cadence observations retain their provisional definitions. Active-energy equivalence and additional classes remain open. Daily-health evidence retains its current disposition. |
+| G20 | Synthetic revisioned detail, metric eligibility, withdrawal and dependent recalculation passed in the focused scope. Representative class-by-consumer and native comparisons remain open. |
+
+The offline checkpoint recommended ordinary outdoor running as the first qualified slice. The continuation uses that slice as a baseline for the broader Garmin-only target.
+
+### December 11 continuation and acquisition ledger
+
+**Partial.** The owner's follow-up confirmed that eligible in-window activities from the enrolled account could be selected during discovery. The local account, credential fingerprint, token account marker and discovery profile were checked against the existing enrollment. Each accepted detail matched discovery identity, type and both start clocks. The prior owner attestation covers private own-data processing under the Personal API and pinned SDK terms. This pass used local transient processing within that scope and verified the installed SDK version and pinned license digest. The exact accepted Personal API agreement remains owner-attested. [Agreement and A1 decisions](GARMIN_DECISION_LOG.md#gar-a1-01a-private-preparation-decision--december-10-2026)
+
+The allocation was one exchange, up to four 20-record discovery pages, up to seven detail/original pairs and up to five associations for structured-workout or identity evidence, all within 24 attempts and with zero retry dispatches. Detail and original capacity was reserved before considering an association. Selection prioritized the longest eligible run, an observable pause or irregular-sampling indicator, tempo, strength, Pilates, structured and treadmill cases, sensor gaps and then distinct outdoor recordings. Walking and cardio were secondary. Discovery completed in one page with seven eligible non-A1 activities, six outdoor runs and one strength workout. Five were selected. Two additional outdoor runs had no distinct pre-selection coverage indication. There was no qualifying structured-run or tempo marker at selection, no independently verified recording-mode setting, and no Pilates, treadmill, walking or common cardio discovery candidate. This is a statement about the returned window and selection evidence.
+
+| Request group | Attempts / HTTP 200 | Response body bytes |
+| --- | --- | --- |
+| Authentication | 1 / 1 | 1,187 |
+| Discovery | 1 / 1 | 34,022 |
+| Selected detail | 5 / 5 | 24,049 |
+| Selected originals | 5 / 5 | 488,129 |
+| Association and retries | 0 / 0 | 0 |
+| Total | **12 / 12** | **547,387** |
+
+All responses were below the applicable 8 KiB auth, 512 KiB JSON and 4 MiB original caps. Elapsed time was 4.211 s of 30 s and actual streamed response bytes were 547,387 of 8 MiB. The pass completed the selected sample set without throttle, deadline, security or resource stops. No association read was needed for the selected identities. FIT workout and step messages were inspected directly. No raw API body, token, original or decoded personal detail was written to a task artifact. Explicit byte buffers were cleared and the isolated workers and acquisition process exited. No credential or payload content was sent to an external AI. No independent non-A1 Garmin Connect or matching native reference was available for this pass.
+
+| Sanitized sample | Detail bytes | Original bytes | Expanded FIT bytes | Records / events / sessions / laps | Normalized bytes | Local processing |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Longest selected outdoor run | 5,715 | 187,700 | 438,815 | 5,717 / 3 / 1 / 10 | 1,701,316 | 266 ms |
+| Paused outdoor run with irregular intervals | 5,044 | 103,014 | 237,506 | 3,018 / 5 / 1 / 6 | 901,305 | 147 ms |
+| Strength with device workout and step messages | 2,650 | 14,124 | 56,695 | 1,269 / 2 / 1 / 0 | Held by class | 93 ms |
+| Outdoor run with partial GPS | 4,949 | 115,624 | 269,096 | 3,467 / 3 / 1 / 7 | 1,029,224 | 197 ms |
+| Additional outdoor run | 5,691 | 67,667 | 159,052 | 2,003 / 3 / 1 / 4 | 595,075 | 147 ms |
+
+Post-worker process RSS fell in rounded-up buckets of 224–240 MiB. The observation includes the runner and its loaded modules. It does not measure peak RSS, independent worker heap or target-runtime concurrency. The largest normalized sample used about 81% of the current 2 MiB output ceiling. The existing FIT SDK, archive, count, time and memory ceilings remain in force. No comparative benchmark was performed.
+
+### Continuation activity-by-capability matrix
+
+Q denotes actual evidence for the specified local comparison. L denotes a limited observation or mixed probe, U denotes current unsupported behavior or a missing prerequisite, A denotes evidence pending, and F denotes the specified failed comparison. The earlier A1 disposition above is historical. The table assigns local scope and reuses existing production decisions.
+
+| Capability | Long / additional outdoor | Paused / irregular outdoor | GPS-gap outdoor | Strength | Tempo / verified Smart Recording | Structured run / treadmill | Pilates | Walking / cardio |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Account, discovery/detail and FIT identity, class, distance, timer, elapsed, derived end | Q | Q | Q | Q internal / U admission | A | A evidence / U admission | A evidence / U admission | A evidence / U admission |
+| Moving clock | L API observed / FIT missing | L | L | L | A | A | A | A |
+| Timer pause spans | L resolved or no reported gap | Q resolved internally / A independent timing | L resolved | L timer observations | A | A | A | A |
+| Device lap / structured step boundaries | L lap counts / A exact time and membership | L lap counts / A exact time and membership | L lap counts / A exact time and membership | L workout and step messages / A exact membership | A | A / U structured publication | A | A |
+| GPS, HR, speed, cadence, elevation and optional dynamics | L GPS/HR complete, selected summaries agree | L GPS/HR complete, mixed interval lengths, mode A | L HR complete and GPS partial | L HR complete / U route metrics and missing channels | A | A | A | A |
+| Average pace | Q timer and recorded distance | Q | Q independently of partial GPS | U running pace | A | A / U current admission | U running pace | U running pace |
+| Web mile splits | L geometry and splitter probe | L splitter probe, independent timing A | U probe held on incomplete GPS | U | A | A outdoor structured / U route-less treadmill | U | U running consumer |
+| HR zones and pace zones | L mixed probes | L mixed probes, irregular basis | A independent HR basis / U route probes | A HR / U running pace zones | A | A | A HR / U running pace zones | A HR / U running pace zones |
+| GAP | A clock-compatible probe and comparison | A clock-compatible probe and comparison | U incomplete geometry in probe | U | A | A outdoor / U route-less treadmill | U | U running consumer |
+| P10b per-mile HR and drift | F synthetic distance-boundary comparison / A native membership and drift | F synthetic distance-boundary comparison / A native membership and drift | U mile HR in probe / A drift | U running candidates | A | A outdoor / U route-less mile HR | U | U |
+| Training Load V2 | L mixed streamed and average-HR probes | L mixed streamed and average-HR probes | L mixed load probes independent of GPS | L mixed strength-factor average-HR probe / U current admission | A | A | A Garmin / synthetic factor covered | A |
+| CTL, ATL, TSB | A live consumer / synthetic sequence covered | A | A | A | A | A | A | A |
+| PRs, best efforts and race prediction | A representative consumer / synthetic eligibility covered | A | A eligible summary efforts / U route probe | U running-only inputs | A | A outdoor / U route-only treadmill inputs | U running-only inputs | U running-only inputs |
+| Plan matching and adherence | A live consumer / synthetic rules covered | A | A | A live / synthetic class and date match | A | A | A live / synthetic class and date match | A |
+| Shoe mileage | A live consumer / synthetic effective distance and assignment covered | A | A | U | A | A where recorded running distance qualifies | U | U |
+| HR targets | L whole-run and eligible stream probes with synthetic targets | L eligible cap probe uses existing gap rule | L HR survives partial GPS | U running targets | A | A | U | U |
+| Workout energy | L within-provider total / U compatibility projection | L / U | L / U | L / U | A / U | A / U | A / U | A / U |
+
+All five files passed strict ZIP/FIT verification and pinned SDK decode. Four passed current outdoor normalization. Strength requires a disabled class-specific normalization and summary contract before admission. Its usable duration and HR do not depend on GPS. The current running summary and effective distance boundary cannot be reused by setting a non-run to run-like. Existing synthetic consumers use strength ×0.25 and Pilates ×0.20 and exclude distance-bearing non-runs from running mileage, shoes, PRs and prediction. Structured runs need evidence that separates device steps, device laps, Web miles and plan intervals. Treadmill scope needs a recorded-distance, clock and non-route compatibility contract. Existing restrictions apply while those paths await evidence. Multisport and advanced dynamics remain deferred.
+
+The four outdoor records broadly reconciled speed, HR, cadence, elevation and several dynamics after their tested conversions. The live stride-length probe compared unlike units, so its discrepancies are inconclusive and do not supersede A1. Use the established API centimetres and FIT millimetres conversion for the next independently justified comparison. The local GAP smoke invocation used timer seconds for a moving-time argument, so it does not qualify GAP. Its method regression coverage remains synthetic. Garmin moving duration and the elapsed endpoint remain separately attributed. No exact lap, step or native HR membership and no Apple energy equivalence were established.
+
+Four invented macOS Core Location tracks with east–west, north–south, dateline and diagonal segments each produced different near-boundary membership under P10b's spherical kernel. The sign of the distance delta varied. P10b already permits a private test distance-kernel injection, so independent iOS crossing and membership goldens can test a candidate without changing Web pace geometry. There is insufficient evidence to select or certify a production kernel. The Swift/P10b drift probe agreed with identical sample membership, the candidate's midpoint assigned to the second half and its terminal instant included. HealthKit's strict-start predicate membership and discrete averaging remain unverified. Irregular sampling can change the arithmetic mean as sample density changes. Both candidates remain disabled.
+
+The shared pause validator requires positive session-contained spans with same-session, adjacent, unambiguous stop/resume references. Resolved intervals must corroborate elapsed minus timer within the existing one-second tolerance. Partial unresolved interval claims cannot contradict the reported total. Raw timer markers can survive with unresolved pause coverage. Both normalized layouts and the SDK route have synthetic regressions. No analytical formula or admission policy changed.
+
+The final Node 22 focused suite passed 632 tests with one skipped and zero failures. Node 24 passed all 16 pinned SDK checks. The default Turbopack production build passed with the bundled font fixture on loopback. The full post-build suite passed 5,091 tests with 73 skipped and zero failures across 350 files. Typecheck, tracked-file lint with 96 existing warnings, and diff validation passed. Application test workers inherited OS-level outbound-network denial with synthetic Firebase settings and Eastern time. Child-process probes confirmed IPv4 and IPv6 loopback and an external documentation range were denied.
+
+| Gate | Continuation disposition |
+| --- | --- |
+| G03 | Internal clocks and one corroborated paused example passed locally. Separate moving clocks, exact intervals and independent native memberships remain open. |
+| G07 | Long, paused, irregular and GPS-gap outdoor evidence extends the local baseline. Strength has provider-side evidence and an admission hold. Tempo, verified Smart Recording mode, Pilates, structured running and treadmill remain pending. |
+| G08 | Observed irregular intervals and partial GPS now have actual evidence. Configuration verification, representative gap-policy comparisons and per-consumer eligibility remain open. |
+| G11 / G12 | Pinned Node 24 local verification and bounded sample resources provide local evidence. Exact hosted runtime, larger outputs and target concurrency remain open. |
+| G19 | Within-provider workout total energy and selected cadence checks carry local evidence. Active-energy equivalence and workout calorie projection remain gated. |
+| G20 | Mixed local probes cover several eligible run consumers and strength average-HR load. Representative downstream histories, associations, native comparison, publication and withdrawal acceptance remain open. |
+
+First practical Garmin-only release coverage includes running for half-marathon and marathon training, strength and Pilates, and safe missing-channel behavior. Structured and treadmill running are high-priority extensions. Ordinary outdoor running remains the established baseline. No continuation decision closes a global validation gate or authorizes hosted acquisition, production activation or MEA retirement.
+
 ## December 10 GAR-REL-01 and reliability release criteria
 
 The bounded manual evidence below supplements the existing gates. It provides feasibility and repeated retrieval evidence. Production acceptance, continuous availability, longitudinal completeness and automation permission remain open.

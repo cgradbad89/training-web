@@ -11,6 +11,7 @@ const channels = {
   groundContact: "groundContactMs", verticalOscillation: "verticalOscillationCm", verticalRatio: "verticalRatioPct",
 } as const satisfies Record<DetailChannel, keyof DetailRecord>;
 const channelNames = Object.keys(channels) as DetailChannel[];
+export const DETAIL_CLOCK_TOLERANCE_MS = 1_000;
 
 function onlyFields(row: object, allowed: readonly string[]) {
   return Object.keys(row).every(key => allowed.includes(key));
@@ -68,12 +69,25 @@ function validSummary(row: DeviceLap | DetailSession) {
     (row.avgPowerW === undefined || row.maxPowerW === undefined || row.avgPowerW <= row.maxPowerW);
 }
 
+export function isWithinSessionPause(session: DetailSession, fromMs: number, toMs: number) {
+  return fromMs >= session.startMs && toMs > fromMs && (toMs - session.startMs) / 1_000 <= session.elapsedSeconds;
+}
+
+export function pauseDurationAgrees(session: DetailSession, pairedMs: number, resolved: boolean) {
+  const reportedMs = Math.round(session.elapsedSeconds * 1_000) - Math.round(session.timerSeconds * 1_000);
+  if (reportedMs === 0) return pairedMs === 0;
+  return resolved
+    ? pairedMs > 0 && Math.abs(pairedMs - reportedMs) <= DETAIL_CLOCK_TOLERANCE_MS
+    : pairedMs <= reportedMs + DETAIL_CLOCK_TOLERANCE_MS;
+}
+
 /** Validate references and reported boundaries without assigning any record to a lap or pause. */
 export function structureIssue(detail: Omit<NormalizedDetail, "records">): string | undefined {
   const { sessions, laps, events, pauseIntervals, coverage } = detail;
   if (!onlyFields(coverage, ["pauseState", ...channelNames])) return "unexpected coverage field";
   if (coverage.pauseState !== "resolved" && coverage.pauseState !== "unresolved") return "pause state";
-  const knownSession = (index?: number) => index === undefined || index === sessions[0]?.sessionIndex;
+  const sessionForPauses = sessions[0];
+  const knownSession = (index?: number) => index === undefined || index === sessionForPauses?.sessionIndex;
   for (const session of sessions) {
     if (!onlyFields(session, [...summaryFields, "sessionIndex", "sport", "subtype", "recordedDistanceM", "zones"]) ||
         (session.subtype !== undefined && !label(session.subtype))) return "session fields";
@@ -100,18 +114,21 @@ export function structureIssue(detail: Omit<NormalizedDetail, "records">): strin
   const timerPositions = new Map(timers.map((event, i) => [event.ordinal, i]));
   const paired = new Set<number>();
   let lastEnd = -Infinity;
+  let pairedMs = 0;
   for (const pause of pauseIntervals) {
     const from = byOrdinal.get(pause.fromEventOrdinal);
     const to = byOrdinal.get(pause.toEventOrdinal);
     if (!onlyFields(pause, ["fromMs", "toMs", "fromEventOrdinal", "toEventOrdinal"])) return "pause fields";
-    if (!from || !to || from.sessionIndex === undefined || from.sessionIndex !== to.sessionIndex ||
+    if (!sessionForPauses || !from || !to || from.sessionIndex === undefined || from.sessionIndex !== to.sessionIndex ||
       from.type !== "timer" || to.type !== "timer" || !["stop", "stopAll"].includes(from.eventType) || to.eventType !== "start" ||
-      from.ordinal >= to.ordinal || from.tMs !== pause.fromMs || to.tMs !== pause.toMs || pause.fromMs < lastEnd) return "pause interval";
+      from.ordinal >= to.ordinal || from.tMs !== pause.fromMs || to.tMs !== pause.toMs || pause.fromMs < lastEnd ||
+      !isWithinSessionPause(sessionForPauses, pause.fromMs, pause.toMs)) return "pause interval";
     if (timerPositions.get(to.ordinal) !== timerPositions.get(from.ordinal)! + 1 ||
         paired.has(from.ordinal) || paired.has(to.ordinal)) return "ambiguous pause interval";
     paired.add(from.ordinal);
     paired.add(to.ordinal);
     lastEnd = pause.toMs;
+    pairedMs += pause.toMs - pause.fromMs;
   }
   if (coverage.pauseState === "resolved") {
     // A claimed resolution may retain the recording's opening start and terminal stop.
@@ -123,6 +140,9 @@ export function structureIssue(detail: Omit<NormalizedDetail, "records">): strin
       return i !== timers.length - 1 || !["stop", "stopAll"].includes(event.eventType);
     });
     if (ambiguous) return "unresolved timer events";
+  }
+  if (sessionForPauses && !pauseDurationAgrees(sessionForPauses, pairedMs, coverage.pauseState === "resolved")) {
+    return "pause clock";
   }
 }
 

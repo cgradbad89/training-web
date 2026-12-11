@@ -10,7 +10,12 @@ import { buildPersonalRecordsByYear } from "@/utils/personalRecords";
 import { buildPaceTrendsByDistanceBucket } from "@/utils/paceTrends";
 import { computeGoalProgress } from "@/utils/goalProgress";
 import { selectRuns } from "@/utils/runSelection";
+import { totalShoeMileage } from "@/utils/shoeMileage";
+import { computeTrainingLoadV2 } from "@/utils/trainingLoad";
+import { matchWorkoutPlanSessions } from "@/utils/workoutPlanMatching";
 import { type RunningGoal } from "@/types/goal";
+import { type WorkoutPlan } from "@/types/plan";
+import { type RunningShoe } from "@/types/shoe";
 
 const NOW = new Date(2026, 10, 12, 12, 0, 0);
 
@@ -111,6 +116,30 @@ describe("non-run workouts never reach run-only metrics", () => {
     vi.setSystemTime(NOW);
   });
   afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["traditionalStrengthTraining", "strength", 0.25],
+    ["pilates", "pilates", 0.20],
+  ] as const)("keeps distance-bearing %s eligible for load and plans without run metrics", (activityType, category, factor) => {
+    const session = workout("invented-non-run", new Date(2026, 10, 9, 6), 12, 1800, { activityType, isRunLike: false });
+    const workouts = [...realRuns, session];
+    expect(selectRuns(workouts)).toEqual(realRuns);
+    expect(buildPersonalRecordsByYear(workouts, 2026)).toEqual(buildPersonalRecordsByYear(realRuns, 2026));
+    expect(aggregate(workouts).racePredictions).toEqual(aggregate(realRuns).racePredictions);
+    const shoe = { id: "invented-shoe", startMileageOffset: 10 } as RunningShoe;
+    expect(totalShoeMileage(shoe, workouts, { [session.workoutId]: shoe.id })).toBe(10);
+
+    const runLoad = computeTrainingLoadV2(session.durationSeconds, session.avgHeartRate, 185, 50, "running")!;
+    const sessionLoad = computeTrainingLoadV2(session.durationSeconds, session.avgHeartRate, 185, 50, activityType)!;
+    expect(session.hasRoute).toBe(false);
+    expect(sessionLoad).toBeGreaterThan(0);
+    expect(Math.abs(sessionLoad - runLoad * factor)).toBeLessThanOrEqual(1);
+
+    const plan: WorkoutPlan = { id: "invented-plan", name: "Workout plan", planType: "workout", status: "active",
+      isActive: true, startDate: "2026-11-09", createdAt: "", updatedAt: "",
+      weeks: [{ weekNumber: 1, entries: [{ id: "planned-session", weekIndex: 0, weekday: 1, dayOfWeek: 0, type: "workout", category }] }] };
+    expect(matchWorkoutPlanSessions([plan], workouts, NOW)).toEqual([{ planId: plan.id, entryId: "planned-session", workout: session }]);
+  });
 
   it("is on aggregate version 5 or later (run-only metrics gate)", () => {
     expect(AGGREGATED_STATS_VERSION).toBeGreaterThanOrEqual(5);

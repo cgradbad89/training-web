@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import type { DetailChannel, DetailEvent, DetailRecord, DetailSession, DeviceLap, NormalizedDetail } from "@/types/workoutDetail";
-import { coverageIssue, recordIssue, structureIssue } from "../../utils/normalizedWorkoutDetail.ts";
+import {
+  coverageIssue, DETAIL_CLOCK_TOLERANCE_MS, isWithinSessionPause, pauseDurationAgrees, recordIssue, structureIssue,
+} from "../../utils/normalizedWorkoutDetail.ts";
 import { fitLimits } from "./fitLimits.mjs";
 
 type FitClock = {
@@ -85,7 +87,6 @@ export type FitNormalizationResult =
 const held = (code: Failure["code"]): Failure => ({ status: "held", code });
 const fitEpochMs = Date.UTC(1989, 11, 31);
 const semicircleDegrees = 180 / 2 ** 31;
-const clockToleranceMs = 1_000;
 
 function utcMs(seconds?: number, fraction = 0): number | undefined {
   // Smaller FIT values represent relative device times, not absolute UTC.
@@ -178,8 +179,8 @@ function resolvePauses(session: DetailSession, endMs: number, timers: DetailEven
   const end = timers.at(-1);
   if (timers.length < 2 || !end || start.eventType !== "start" || !stopEvent(end) ||
       timers.some(event => event.sessionIndex === undefined) ||
-      Math.abs(start.tMs - session.startMs) > clockToleranceMs ||
-      Math.abs(end.tMs - endMs) > clockToleranceMs) return;
+      Math.abs(start.tMs - session.startMs) > DETAIL_CLOCK_TOLERANCE_MS ||
+      Math.abs(end.tMs - endMs) > DETAIL_CLOCK_TOLERANCE_MS) return;
 
   const pairs: NormalizedDetail["pauseIntervals"] = [];
   let pausedMs = 0;
@@ -187,12 +188,11 @@ function resolvePauses(session: DetailSession, endMs: number, timers: DetailEven
     const stop = timers[i];
     const resume = timers[i + 1];
     if (i + 1 >= timers.length - 1 || !stopEvent(stop) || resume.eventType !== "start" ||
-        stop.tMs < session.startMs || resume.tMs > endMs || resume.tMs <= stop.tMs) return;
+        !isWithinSessionPause(session, stop.tMs, resume.tMs)) return;
     pairs.push({ fromMs: stop.tMs, toMs: resume.tMs, fromEventOrdinal: stop.ordinal, toEventOrdinal: resume.ordinal });
     pausedMs += resume.tMs - stop.tMs;
   }
-  const reportedPauseMs = durationMs(session.elapsedSeconds)! - durationMs(session.timerSeconds)!;
-  if ((pairs.length > 0) !== (reportedPauseMs > 0) || Math.abs(pausedMs - reportedPauseMs) > clockToleranceMs) return;
+  if (!pauseDurationAgrees(session, pausedMs, true)) return;
   return pairs;
 }
 
@@ -235,7 +235,7 @@ export function normalizeFitProjection(input: FitActivityProjection): FitNormali
     recordedDistanceM: source.distanceM,
   });
   const endMs = session.startMs + durationMs(session.elapsedSeconds)!;
-  const inSession = (tMs: number) => tMs >= session.startMs - clockToleranceMs && tMs <= endMs + clockToleranceMs;
+  const inSession = (tMs: number) => tMs >= session.startMs - DETAIL_CLOCK_TOLERANCE_MS && tMs <= endMs + DETAIL_CLOCK_TOLERANCE_MS;
 
   const laps: DeviceLap[] = [];
   const hasLapRange = source.firstLapIndex !== undefined && source.numLaps !== undefined;
