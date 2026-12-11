@@ -9,6 +9,8 @@ import {
   type GarminActivityId,
 } from "./providerResponses";
 
+import { garminDailyPath, readGarminDailyResponse, type GarminDailyQuery } from "./dailyHealthEndpoints";
+
 const origin = "https://personal.connectapi.garmin.com";
 const paths = {
   token: "/personalapitoken-service/personal-api/personal-api-key/token",
@@ -184,6 +186,17 @@ export class GarminClient {
     this.#scope = Object.freeze({ uid, accountKey, namespace, category });
   }
 
+  /** The existing live transport deliberately has no daily-health allowlist. */
+  async dailyHealth(execution: GarminExecution, query: GarminDailyQuery) {
+    if (this.#scope.category !== "dailyHealth" || this.transport === garminHttpsTransport) {
+      throw new GarminFailure("policy");
+    }
+    const pinned = Object.freeze({ ...query });
+    const path = garminDailyPath(pinned, execution.limits.windowDays);
+    const result = await this.requestResource(execution, path, json, pinned.endpoint === "hrvDay");
+    return readGarminDailyResponse(pinned, result.status === 204 ? null : result.bytes);
+  }
+
   async activityPage(execution: GarminExecution, query: GarminPageQuery) {
     const frozen = { ...query };
     if (frozen.limit > execution.limits.pageSize || Date.parse(frozen.endDate) - Date.parse(frozen.startDate) >=
@@ -272,20 +285,25 @@ export class GarminClient {
   }
 
   private async resource(execution: GarminExecution, path: string, accept: string): Promise<Uint8Array> {
+    if (this.#scope.category !== "workouts") throw new GarminFailure("policy");
+    return (await this.requestResource(execution, path, accept)).bytes;
+  }
+
+  private async requestResource(execution: GarminExecution, path: string, accept: string, allowNoContent = false) {
     const binding = await this.verifyExecution(execution);
     let token = await this.getToken(execution, binding);
-    let result = await this.dispatch(execution, binding, path, "GET", `Bearer ${token.text}`, accept, token.expiresAt);
+    let result = await this.dispatch(execution, binding, path, "GET", `Bearer ${token.text}`, accept, token.expiresAt, allowNoContent);
     if (result.status === 401) {
       if (this.#token === token) this.#token = undefined;
       await execution.debit(binding, { retries: 1 });
       token = await this.getToken(execution, binding);
-      result = await this.dispatch(execution, binding, path, "GET", `Bearer ${token.text}`, accept, token.expiresAt);
+      result = await this.dispatch(execution, binding, path, "GET", `Bearer ${token.text}`, accept, token.expiresAt, allowNoContent);
       if (result.status === 401) return this.block(execution, binding, "unauthorized");
     }
     if (result.retry.failures > 0) {
       await this.writeRetry(execution, binding, { kind: "success", expectedRevision: result.retry.revision });
     }
-    return result.bytes;
+    return result;
   }
 
   private async getToken(execution: GarminExecution, binding: GarminBinding): Promise<Token> {
@@ -319,7 +337,7 @@ export class GarminClient {
 
   private async dispatch(
     execution: GarminExecution, binding: GarminBinding, path: string, method: "GET" | "POST",
-    authorization: string, accept: string, expiresAt = Infinity,
+    authorization: string, accept: string, expiresAt = Infinity, allowNoContent = false,
   ): Promise<Result> {
     const retry = await this.retry(execution, binding);
     if (!sameBinding(await this.verifyExecution(execution), binding)) throw new GarminFailure("continuity");
@@ -352,6 +370,10 @@ export class GarminClient {
       if (response.status === 401) return { status: 401, bytes: new Uint8Array(), retry };
       if (response.status >= 300 && response.status < 400) throw new GarminFailure("redirect");
       if (response.status === 404) throw new GarminFailure("unavailable");
+      if (response.status === 204 && allowNoContent) {
+        await this.verifyExecution(execution);
+        return { status: 204, bytes: new Uint8Array(), retry };
+      }
       if (response.status !== 200) throw new GarminFailure("http");
       const bytes = await this.readResponse(execution, binding, response, accept, retry);
       await this.verifyExecution(execution);

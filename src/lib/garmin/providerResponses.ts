@@ -29,8 +29,8 @@ export function readToken(bytes: Uint8Array, now: number): { text: string; expir
       if (bytes.toString("base64url") !== part) throw new Error();
       return bytes;
     });
-    const header = object(parseJson(utf8(decoded[0])));
-    const claims = object(parseJson(utf8(decoded[1])));
+    const header = providerObject(parseProviderJson(utf8(decoded[0])));
+    const claims = providerObject(parseProviderJson(utf8(decoded[1])));
     const expiresAt = typeof claims.exp === "number" ? claims.exp * 1000 : NaN;
     if (typeof header.alg !== "string" || !/^[A-Za-z0-9_-]{2,32}$/.test(header.alg) ||
         header.alg.toLowerCase() === "none" || !Number.isSafeInteger(expiresAt) || expiresAt <= now) throw new Error();
@@ -43,7 +43,7 @@ export function readToken(bytes: Uint8Array, now: number): { text: string; expir
 // JSON.parse by itself rounds int64 IDs and silently accepts duplicate keys.
 // This parser decodes JSON tokens with native primitives and keeps the exact
 // numeric lexeme for activityId. All containers are depth- and byte-bounded.
-function parseJson(text: string): unknown {
+export function parseProviderJson(text: string): unknown {
   const token = /[ \t\r\n]*("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|[\[\]{},:])/y;
   let position = 0;
   let current = "";
@@ -116,15 +116,15 @@ function parseJson(text: string): unknown {
   return result;
 }
 
-function object(value: unknown): Record<string, unknown> {
+export function providerObject(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new GarminFailure("response");
   return value as Record<string, unknown>;
 }
 
 function rows(bytes: Uint8Array): Record<string, unknown>[] {
-  const json = parseJson(utf8(bytes));
+  const json = parseProviderJson(utf8(bytes));
   if (!Array.isArray(json)) throw new GarminFailure("response");
-  return json.map(object);
+  return json.map(providerObject);
 }
 
 export function day(value: unknown): value is string {
@@ -163,7 +163,7 @@ export function readActivityPage(bytes: Uint8Array, startDate: string, endDate: 
       activityId: activityId(row.activityId),
       startTimeLocal,
       startTimeGMT: timestamp(row.startTimeGMT, " "),
-      typeKey: typeKey(object(row.activityType).typeKey),
+      typeKey: typeKey(providerObject(row.activityType).typeKey),
     };
   });
 }
@@ -205,16 +205,16 @@ export type GarminActivityDetail = Readonly<{
 }>;
 
 export function readActivityDetail(bytes: Uint8Array, expected: GarminActivityId): GarminActivityDetail {
-  const row = object(parseJson(utf8(bytes)));
+  const row = providerObject(parseProviderJson(utf8(bytes)));
   if (row.activityId !== expected) throw new GarminFailure("response");
-  const summary = object(row.summaryDTO);
-  const metadata = row.metadataDTO == null ? undefined : object(row.metadataDTO);
-  const zone = row.timeZoneUnitDTO == null ? undefined : object(row.timeZoneUnitDTO).timeZone;
+  const summary = providerObject(row.summaryDTO);
+  const metadata = row.metadataDTO == null ? undefined : providerObject(row.metadataDTO);
+  const zone = row.timeZoneUnitDTO == null ? undefined : providerObject(row.timeZoneUnitDTO).timeZone;
   return {
     activityId: expected,
     startTimeLocal: timestamp(summary.startTimeLocal, "T"),
     startTimeGMT: timestamp(summary.startTimeGMT, "T"),
-    typeKey: typeKey(object(row.activityTypeDTO).typeKey),
+    typeKey: typeKey(providerObject(row.activityTypeDTO).typeKey),
     timeZone: typeof zone === "string" ? zone : undefined,
     lastUpdateDate: metadata?.lastUpdateDate == null ? undefined : timestamp(metadata.lastUpdateDate, "T"),
     isOriginal: typeof metadata?.isOriginal === "boolean" ? metadata.isOriginal : undefined,
@@ -249,7 +249,7 @@ export function readAssociatedWorkouts(bytes: Uint8Array): GarminAssociatedWorko
       index: index(row.index),
       sport: row.sport == null ? undefined : typeKey(row.sport),
       steps: row.steps.map(value => {
-        const step = object(value);
+        const step = providerObject(value);
         const result: GarminWorkoutStep = { stepIndex: index(step.stepIndex), ...documentedNumbers(step, stepNumbers) };
         return Object.assign(result, Object.fromEntries(
           stepKinds.filter(key => step[key] != null).map(key => [key, typeKey(step[key])]),
