@@ -160,6 +160,72 @@ The following is supplemental evidence for owner review, not implemented applica
 | T06 | Sleep HTTP 200 placeholder with prospective sleep need and a positive daily wellness sleepingSeconds counter. Neither establishes a measured main night. Distinguish explicit zero nap duration on a confirmed main night from missing nap duration in the placeholder. Include invented stage-null and separate positive-nap cases. Real positive-nap date and membership remain unverified. HRV 204, populated nightly HRV with null weekly/baseline and NONE status. Separate Body Battery charge/drain versus sampled extrema and daily boundaries; unresolved weight units with independent Apple weight/BMI retained. Same-source range and daily deduplication. Separate attempt and head, stale as-of retention, explicit revisioned withdrawal, out-of-order late success and no implicit Apple fallback. These correction/failure cases are synthetic requirements, not live provider evidence. Include partial all-day HR GMT/local end disagreement, timestamped nulls and SpO₂ environmental-only rows. | Positive nap/date, awake interval reconciliation, a longitudinal Garmin HRV baseline and classified cases, a dated independent weight reference with explicit unit/source, a real correction or late arrival and populated optional fields before use. |
 | T07 | Clock forms and Eastern overnight source date. Closed civil days vs a partial date with a completed night and separately valid current-day zero. Monday weekly contribution with both intensity components, incomplete coverage and no default target. Preserve historical five-ring values, cutoff behavior, goals and denominators. | Authorized same-night Apple interval comparison and overlapping active energy/steps. Real DST and travel dates, complete and split-week evidence, signed prospective target/denominator/scoring/date policy and scoped owner activation acceptance. |
 
+### GAR-HEALTH-01 synthetic verification
+
+| Group | Exercised by the disabled foundation | Release evidence still required |
+| --- | --- | --- |
+| T06 | Empty, zero, pending, failed, stale and unsupported; V1/V2 and single/range deduplication; partial wellness with a complete night; qualified clocks, sleep/HRV/VO₂; out-of-order rejection; observation and projection races; correction, withdrawal and restore; loss of a persistence acknowledgement; no implicit Apple fallback. | Real provider correction and revision semantics, complete sensor coverage, independently observed DST/travel and overlapping eligible Apple/Garmin definitions as applicable. |
+| T07 | Measured subtotals, dated goal versions and coverage; historical five-ring parity; zeros and partials; Monday targets, split weeks, month, rolling and YTD; midnight and rollover; explicit comparability. | Owner-approved date, timezone, targets, denominators and scoring. Empirical and downstream boundary evidence under G04/G18/G19/G21. |
+| T09 | Verified-owner and cross-owner denials, disabled reader and transport, sanitized fixture results, mock Coach egress preservation and legacy cache isolation. | Effective rules, IAM and real environment checks under G13/G14, hosted Coach egress G16 and lifecycle G17. |
+| T10 | Reuses acquisition deadline, current policy/binding and attempt budgets with an injected transport. Tests exercise strict malformed response handling, cooldown and the HRV 204. | Live budgets and provider behavior G15 and bounded hosted verification for any authorized daily-health runtime. |
+
+Node 22.23.2 verification on December 11, 2026 passed 182 focused tests, including 25 new tests. The default Turbopack production build, typecheck and lint passed with 96 existing repository lint warnings. The post-build suite passed 5,010 tests with 69 skips across 348 files. Application tests used synthetic Firebase settings, the US Eastern test timezone and inherited macOS outbound-network denial.
+
+Evidence uses invented payloads and an injected Firestore transaction double. No daily-health caller or live transport was enabled. These checks leave the gate register unchanged.
+
+#### GAR-HEALTH-01-R2 remediation
+
+The independent suite reproduced all eleven adverse failures against the prerepair sources. Its additional probe confirmed that the Vitest worker's child inherited macOS outbound-network denial. The durable cases preserve the adverse assertions and use the qualified evidence and authenticated reader fixtures needed to exercise each boundary.
+
+| Finding | Durable check |
+| --- | --- |
+| F01 | Reject forged zero sleep, units, values, clocks, revision stamps, unsupported endpoints and cross-account receipts. |
+| F02 | Withhold explicitly disputed sleep. Distinguish negative, absent and positive confirmation across endpoint variants. |
+| F03 | Retain the corrected 130 over older, tied and unordered 100. Corroborate without a new revision. |
+| F04 | Count the duplicated seven-hour fixture once. Move exact UTC sleep across a travel, month and year boundary, fence both projections and linked cells, and exercise concurrency, rollback and competing intervals. |
+| F05 | Retain stale measured zero through partial and unknown coverage. Clear it after complete corroboration. |
+| F06 | Replay reordered validated inputs after a lost acknowledgement. Reject a materially different write using the same sequence. |
+| F07 | Withhold scoring when rules or goals are missing, malformed or ambiguous. Return scoring-policy and goal versions. |
+| F08 | Exclude unknown coverage from partial subtotals. Count zero, complete, partial, unknown, stale and unavailable inputs. |
+| F09 | Exercise missing, malformed, invalid and expired credentials, wrong and unverified owner sessions, valid access and reader UID mismatch. |
+| F10 | Strip private fields from day, metric, clock, Apple and sync data. Reject invalid known fields. |
+| F11 | Preserve measured zero and historical Apple energy. Withhold ineligible managed-day energy without fallback. |
+
+Node 22.23.2 validation passed 467 selected tests with 7 skips, including all 11 adapted adverse cases and 24 new tests across the remediation. The final default production build, typecheck and lint passed. Tracked-file lint reported 96 existing warnings and direct lint of the daily-health files reported zero. The post-build suite passed 5,034 tests with 69 skips across 349 files. Tests used synthetic Firebase configuration, US Eastern time and inherited macOS outbound-network denial.
+
+The injected transaction double validates application behavior under its serial transaction model. Provider revision semantics, real Firestore contention, effective rules and IAM, hosted Coach egress, scoring approval, downstream compatibility and cutover retain their existing gates.
+
+
+#### GAR-HEALTH-01-R4 cross-service re-review
+
+From the R2 working-files SHA-256 `26ed61377bc03c93e803b071ec00ba7247adb29baf4be1b1faa168cf4fe5bea1`, a separate local copy reproduced all nine R3 failures. All eleven original adverse assertions and the child-process outbound-denial probe passed before and after R4. The final independent rerun passed all 21 tests. The R1 through R3 evidence directories were preserved.
+
+| R3 interaction | Durable cross-service assertion |
+| --- | --- |
+| F02 withdrawal authority | Absent receipt, wrong owner/account/namespace, metric, date, revision or source order cannot alter the corrected head. Equivalent correction, withdrawal and restoration retries survive lost acknowledgements. |
+| F03 dateless negative | A single-day negative for device or sleep confirmation withholds every sleep field despite a positive range row. Invalid attribution fails closed. |
+| F04 cross-period duplicate | Mixed snapshots and insufficient wake-label coverage withhold sleep for day, week, month, rolling and YTD queries on either side of the year boundary. Coherent snapshots count the active interval once. |
+| F04 dependent-only ownership | Each of the seven dependent fields carries the qualified parent membership through projection and owner reads. Conflicting assignments return pending. |
+| F04 vacant-date reuse | An independent, nonoverlapping night can occupy a date after an ordered move or verified withdrawal. Replays, competing moves and superseded restorations cannot reclaim it. |
+| F05 partial coverage | A one-hour retry and an overlapping retry retain a stale twelve-hour verified head and its watermark. Containing and equivalent windows exercise replacement and corroboration. |
+| F06 dependent replay | A materially different main duration conflicts on the same score sequence even when score and clocks agree. The derived-intensity receipt also binds its component pair. |
+| F10 owner qualification | All eighteen metrics exercise source boundaries through acquisition, persistence, projection and owner reads. Garmin steps above 200,000 fail. Apple remains source-specific. |
+| F11 reporting and MEA | Both consumers accept complete active energy at 50,000 kcal and withhold 50,001 kcal. Zero, unknown coverage, stale evidence and invalid scoring policies retain distinct results. |
+
+The focused selection covers all Garmin tests, historical ring arithmetic, health cache and store, VO₂ freshness, Hub authentication and summaries, and Coach context and egress. The application and independent validation used Node 22.23.2, synthetic Firebase settings, US Eastern time and macOS outbound denial inherited by test workers and children. The default Turbopack build permitted local compiler IPC and denied external connections. [Metric boundary cases](../../src/lib/garmin/__tests__/dailyHealthQualification.test.ts) · [Interaction regressions](../../src/lib/garmin/__tests__/dailyHealthRemediation.test.ts)
+
+R4 added 34 durable tests. The five daily-health files passed 83 tests. The focused application selection passed 540 with seven skips across 31 files. The default production build generated 21 pages. Project typecheck and tracked-file lint passed with 96 existing lint warnings. Direct daily-health lint had zero warnings. The post-build full suite passed 5,068 tests with 69 skipped and zero failed across 350 files. Independent re-review, real provider corrections, hosted security and transaction behavior, downstream compatibility, scoring approval and cutover remain open.
+
+#### GAR-HEALTH-01-R6 targeted remediation
+
+Both unchanged R5 cases failed against the incoming R4 change set. Seven days with zero moderate and vigorous minutes received 70 weighted minutes and weekly achievement. A delayed failed main-sleep attempt made day reprojection throw and hid an unrelated verified 100 kcal.
+
+The same cases pass after R6. The contradictory week contributes zero eligible minutes and earns no achievement. Reprojection after the delayed attempt preserves the 100 kcal and withholds the dependent sleep value until the parent evidence qualifies. Nine new durable regressions cover component arithmetic, measured zero, coverage and revision compatibility, preservation of unrelated measurements, and failure, retry and recovery for all seven dependent sleep fields. See the R6 section of `GARMIN_DATA_CONTRACTS.md` for the projection evidence requirements.
+
+The unchanged independent suites passed 23 checks, comprising the 11 R1 assertions, nine R3 assertions, both R5 assertions and the worker-child outbound-denial probe. The five daily-health test files passed 92 tests. The focused application run passed 549 tests with seven skips across 31 files. Project typecheck, tracked-file lint (96 existing warnings), direct daily-health lint (zero warnings) and diff checks passed. The default Turbopack build generated 21 static pages. The post-build application suite passed 5,077 tests with 69 skipped and zero failed across 350 files.
+
+Verification used synthetic Firebase settings and OS-level outbound denial, with local worker IPC available for the default build. UI callers and disabled execution settings are unchanged. Targeted independent confirmation, empirical provider qualification, hosted security and Firestore contention checks, production compatibility, scoring approval and cutover remain open.
+
 ## Outstanding observations
 
 | Representative evidence | What it can unlock |

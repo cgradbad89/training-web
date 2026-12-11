@@ -4,7 +4,7 @@ export type GarminScope = Readonly<{
   uid: string;
   accountKey: string;
   namespace: string;
-  category: "workouts";
+  category: "workouts" | "dailyHealth";
 }>;
 
 export type GarminAuthority = Readonly<GarminScope & {
@@ -120,7 +120,7 @@ export class GarminExecution {
     signal?: AbortSignal,
     admittedDeadline?: number,
   ) {
-    if (authority.category !== "workouts" || !Number.isSafeInteger(authority.fence) || authority.fence < 1 ||
+    if ((authority.category !== "workouts" && authority.category !== "dailyHealth") || !Number.isSafeInteger(authority.fence) || authority.fence < 1 ||
         ![authority.uid, authority.accountKey, authority.namespace, authority.policyVersion,
           authority.workerKey, authority.executionId].every(opaque)) throw new GarminFailure("input");
     for (const key of Object.keys(GARMIN_FIXTURE_LIMITS) as (keyof GarminLimits)[]) {
