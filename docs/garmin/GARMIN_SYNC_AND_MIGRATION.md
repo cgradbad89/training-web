@@ -119,6 +119,12 @@ An ordered wake-date correction changes the qualified interval's membership acro
 
 R4 reporting selects the newest supplied projection per date, checks qualified interval membership across those dates, then selects the requested period. Equal-revision disagreements or missing possible wake-date projections withhold ambiguous sleep. Callers can supply adjacent membership-bearing projections for a single-day or cross-year report. Ordered date corrections and vacated-date reuse preserve the original date revisions. Authoritative provider withdrawal remains a release gate.
 
+### GAR-HEALTH-02 shared consumer qualification
+
+The report and MEA candidate share snapshot selection and Garmin metric eligibility. Source ownership and its effective-dated policy version come from the resolved-day contract. Snapshot revision determines precedence before validating values. A malformed newest snapshot or a conflicting same-revision snapshot withholds the affected date. Newer stale, missing or withdrawn evidence withholds any older measurement. Coverage and source metadata accompany a measured zero, which remains distinct from absence.
+
+The prospective report exposes four ring summaries. Active calories, steps and sleep use versioned weekday targets. The weighted-intensity ring exposes the selected period's contribution and coverage, with targets and achievement assessed only in the Monday-start weekly rows. Policy must explicitly supply the effective date, reporting zone, targets and the handling of partial coverage, missingness and split weeks before scoring. A period's civil label comes from the reporting zone while recorded source dates and offsets retain their provider meaning. The MEA candidate accepts one or multiple snapshots and continues to expose only complete qualified active kcal after the supplied effective date.
+
 ## Parallel operation, cutover and rollback
 
 GAR-ARCH-02 adopts private Garmin staging as the approved transition design. Current MEA operation continues until a separately authorized cutover. Shared Garmin publication requires verified native writer fencing and drain. Requirements for any separately approved coexistence release remain applicable.

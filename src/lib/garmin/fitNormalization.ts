@@ -69,6 +69,24 @@ export type FitActivityProjection = Readonly<{
 
 export type FitSourceEvidence = Pick<FitActivityProjection, "environment" | "manual"> & { structured: boolean };
 
+export type FitWorkoutClass = "outdoor-running" | "structured-running" | "treadmill" | "strength" | "pilates";
+export type DeviceWorkoutStep = Readonly<{
+  stepIndex: number;
+  prescribedDuration?: Readonly<{ unit: "s" | "m"; value: number }>;
+}>;
+type FitWorkoutCandidateInput = FitActivityProjection & Readonly<{
+  structured: boolean;
+  workoutSteps?: readonly DeviceWorkoutStep[];
+}>;
+export type NormalizedFitWorkoutCandidate = Readonly<{
+  status: "candidate";
+  activityClass: FitWorkoutClass;
+  environment: FitActivityProjection["environment"];
+  sourceProvider: "garmin";
+  detail: NormalizedDetail;
+  workoutSteps: readonly DeviceWorkoutStep[];
+}>;
+
 export const fitNormalizationPolicy = Object.freeze({
   normalizerVersion: "garmin-fit-detail-v1",
   classificationVersion: "garmin-outdoor-run-v1",
@@ -123,7 +141,7 @@ function cadence(rpm?: number, fraction = 0) {
   return (rpm + fraction) * 2;
 }
 
-function mapRecord(row: FitRecord, tMs: number): DetailRecord {
+function mapRecord(row: FitRecord, tMs: number, running: boolean): DetailRecord {
   const pair = row.positionLat !== undefined && row.positionLong !== undefined;
   return withoutMissing({
     ordinal: row.ordinal,
@@ -134,16 +152,16 @@ function mapRecord(row: FitRecord, tMs: number): DetailRecord {
     speedMps: row.enhancedSpeedMps ?? row.speedMps,
     altitudeM: row.enhancedAltitudeM ?? row.altitudeM,
     hrBpm: row.heartRate === 0 ? undefined : row.heartRate,
-    cadenceSpm: cadence(row.cadenceRpm, row.fractionalCadenceRpm),
+    cadenceSpm: running ? cadence(row.cadenceRpm, row.fractionalCadenceRpm) : undefined,
     powerW: row.powerW,
-    stepLengthM: scale(row.stepLengthMm, 1_000),
-    groundContactMs: row.stanceTimeMs,
-    verticalOscillationCm: scale(row.verticalOscillationMm, 10),
-    verticalRatioPct: row.verticalRatioPct,
+    stepLengthM: running ? scale(row.stepLengthMm, 1_000) : undefined,
+    groundContactMs: running ? row.stanceTimeMs : undefined,
+    verticalOscillationCm: running ? scale(row.verticalOscillationMm, 10) : undefined,
+    verticalRatioPct: running ? row.verticalRatioPct : undefined,
   });
 }
 
-function mapSummary(row: FitSummary) {
+function mapSummary(row: FitSummary, running: boolean) {
   const startMs = utcMs(row.startTime);
   const summaryTimestampMs = utcMs(row.timestamp, row.timestampMs);
   const timer = durationMs(row.timerSeconds);
@@ -157,16 +175,16 @@ function mapSummary(row: FitSummary) {
     elapsedSeconds: elapsed / 1_000,
     avgHeartRate: row.avgHeartRate === 0 ? undefined : row.avgHeartRate,
     maxHeartRate: row.maxHeartRate === 0 ? undefined : row.maxHeartRate,
-    cadenceSPM: cadence(row.avgCadenceRpm, row.avgFractionalCadenceRpm),
+    cadenceSPM: running ? cadence(row.avgCadenceRpm, row.avgFractionalCadenceRpm) : undefined,
     reportedSpeedMps: row.enhancedAvgSpeedMps ?? row.avgSpeedMps,
     elevationGainM: row.totalAscentM,
     elevationLossM: row.totalDescentM,
     avgPowerW: row.avgPowerW,
     maxPowerW: row.maxPowerW,
-    stepLengthM: scale(row.avgStepLengthMm, 1_000),
-    groundContactMs: row.avgStanceTimeMs,
-    verticalOscillationCm: scale(row.avgVerticalOscillationMm, 10),
-    verticalRatioPct: row.avgVerticalRatioPct,
+    stepLengthM: running ? scale(row.avgStepLengthMm, 1_000) : undefined,
+    groundContactMs: running ? row.avgStanceTimeMs : undefined,
+    verticalOscillationCm: running ? scale(row.avgVerticalOscillationMm, 10) : undefined,
+    verticalRatioPct: running ? row.avgVerticalRatioPct : undefined,
   });
 }
 
@@ -217,24 +235,45 @@ export function serializeNormalizedFitDetail(detail: NormalizedDetail): string {
       : value);
 }
 
+function exceedsSectionLimits(input: FitActivityProjection) {
+  return (["records", "sessions", "laps", "events"] as const).some(section => input[section].length > fitLimits[section]);
+}
+
 /** Maps a bounded SDK projection or an independently constructed test fixture. */
 export function normalizeFitProjection(input: FitActivityProjection): FitNormalizationResult {
-  for (const section of ["records", "sessions", "laps", "events"] as const) {
-    if (input[section].length > fitLimits[section]) return held("limit");
-  }
-
+  if (exceedsSectionLimits(input)) return held("limit");
   const source = input.sessions[0];
   if (input.manual || input.environment !== "outdoor" || input.sessions.length !== 1 ||
       (input.reportedSessions !== undefined && input.reportedSessions !== 1) || source.sport !== 1 ||
       ![undefined, 0, 2].includes(source.subSport) || !input.records.length) return held("activity");
-  const summary = mapSummary(source);
+  const result = normalizeSingleSession(input, "running", outdoorSubtype(source.subSport));
+  if (result.status === "held") return result;
+  const { detail } = result;
+  const json = serializeNormalizedFitDetail(detail);
+  return {
+    status: "normalized",
+    detail,
+    evidence: { ...fitNormalizationPolicy, normalizedBytes: Buffer.byteLength(json),
+      normalizedSha256: createHash("sha256").update(json).digest("hex") },
+  };
+}
+
+function outdoorSubtype(subSport: number | undefined) {
+  return subSport === 2 ? "street" : subSport === 0 ? "generic" : undefined;
+}
+
+function normalizeSingleSession(input: FitActivityProjection, sport: "running" | "strength" | "pilates", subtype?: string):
+  { status: "mapped"; detail: NormalizedDetail } | Failure {
+  const source = input.sessions[0];
+  const running = sport === "running";
+  const summary = mapSummary(source, running);
   if (!summary || summary.elapsedSeconds === 0) return held("clock");
   if (summary.elapsedSeconds > fitLimits.elapsedSeconds) return held("limit");
   const session: DetailSession = withoutMissing({
     ...summary,
     sessionIndex: source.index ?? 0,
-    sport: "running",
-    subtype: source.subSport === 2 ? "street" : source.subSport === 0 ? "generic" : undefined,
+    sport,
+    subtype,
     recordedDistanceM: source.distanceM,
   });
   const endMs = session.startMs + durationMs(session.elapsedSeconds)!;
@@ -245,7 +284,7 @@ export function normalizeFitProjection(input: FitActivityProjection): FitNormali
   if (hasLapRange && (source.numLaps !== input.laps.length ||
       input.laps.some((lap, i) => lap.index !== source.firstLapIndex! + i))) return held("measurements");
   for (const lap of input.laps) {
-    const fields = mapSummary(lap);
+    const fields = mapSummary(lap, running);
     if (!fields) return held("clock");
     // A missing index cannot establish membership, even in a single session.
     if (lap.index === undefined) return held("measurements");
@@ -284,7 +323,7 @@ export function normalizeFitProjection(input: FitActivityProjection): FitNormali
     if (ordinals.has(row.ordinal) ||
         (row.positionLat !== undefined && !Number.isInteger(row.positionLat)) ||
         (row.positionLong !== undefined && !Number.isInteger(row.positionLong))) return held("measurements");
-    const record = mapRecord(row, tMs);
+    const record = mapRecord(row, tMs, running);
     // Account for each serialized row before assembling the full envelope.
     recordBytes += Buffer.byteLength(JSON.stringify(record)) + 1;
     if (recordBytes > fitLimits.normalizedBytes) return held("limit");
@@ -307,12 +346,49 @@ export function normalizeFitProjection(input: FitActivityProjection): FitNormali
     return held("measurements");
   }
   const sectionBytes = Buffer.byteLength(JSON.stringify({ ...detail, records: [] }));
-  if (sectionBytes + recordBytes - 1 > fitLimits.normalizedBytes) return held("limit");
-  const json = serializeNormalizedFitDetail(detail);
-  const normalizedBytes = Buffer.byteLength(json);
-  return {
-    status: "normalized",
-    detail,
-    evidence: { ...fitNormalizationPolicy, normalizedBytes, normalizedSha256: createHash("sha256").update(json).digest("hex") },
-  };
+  if (sectionBytes + Math.max(0, recordBytes - 1) > fitLimits.normalizedBytes) return held("limit");
+  return { status: "mapped", detail };
+}
+
+function candidateActivityClass(input: FitWorkoutCandidateInput): FitWorkoutClass | undefined {
+  const { sport, subSport } = input.sessions[0];
+  if (sport === 10 && subSport === 20) return "strength";
+  if ((sport === 4 || sport === 10) && subSport === 44) return "pilates";
+  if (sport !== 1) return;
+  if (subSport === 1 && input.environment === "indoor") return "treadmill";
+  if (input.environment === "outdoor" && [undefined, 0, 2].includes(subSport)) {
+    return input.structured || input.workoutSteps?.length ? "structured-running" : "outdoor-running";
+  }
+}
+
+const maxWorkoutSteps = 1_024;
+
+/** Fixture-only measurement path. It has no staging evidence or publication caller. */
+export function normalizeFitWorkoutCandidate(input: FitWorkoutCandidateInput): NormalizedFitWorkoutCandidate | Failure {
+  const steps = input.workoutSteps ?? [];
+  if (exceedsSectionLimits(input) || steps.length > maxWorkoutSteps) return held("limit");
+  if (input.manual !== false || input.sessions.length !== 1 || input.reportedSessions !== 1 ||
+      typeof input.structured !== "boolean" || !["outdoor", "indoor", "unknown"].includes(input.environment)) return held("activity");
+  const activityClass = candidateActivityClass(input);
+  if (!activityClass) return held("activity");
+  const workoutSteps: DeviceWorkoutStep[] = [];
+  for (const step of steps) {
+    const { stepIndex, prescribedDuration } = step;
+    if (!Number.isSafeInteger(stepIndex) || stepIndex < 0 || stepIndex >= 0xffff ||
+        (workoutSteps.length && stepIndex <= workoutSteps[workoutSteps.length - 1].stepIndex)) return held("measurements");
+    if (prescribedDuration) {
+      const { unit, value } = prescribedDuration;
+      if (!["s", "m"].includes(unit) || !Number.isFinite(value) || value <= 0) return held("measurements");
+      workoutSteps.push({ stepIndex, prescribedDuration: { unit, value } });
+    } else {
+      workoutSteps.push({ stepIndex });
+    }
+  }
+  const sport = activityClass === "strength" || activityClass === "pilates" ? activityClass : "running";
+  const subtype = activityClass === "treadmill" ? "treadmill" :
+    sport === "running" ? outdoorSubtype(input.sessions[0].subSport) : undefined;
+  const result = normalizeSingleSession(input, sport, subtype);
+  if (result.status === "held") return result;
+  return { status: "candidate", activityClass, environment: input.environment, sourceProvider: "garmin",
+    detail: result.detail, workoutSteps };
 }

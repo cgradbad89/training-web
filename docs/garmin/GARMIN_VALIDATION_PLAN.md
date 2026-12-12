@@ -239,6 +239,18 @@ Verification used synthetic Firebase settings and OS-level outbound denial, with
 | Real provider edit, late daily correction, repeated unavailability; timezone and midnight crossing | G18/G19/G20, detection, generation swap, source date/offset, safe review. No destructive deletion experiment is required. |
 | Verified weight with external unit/source reference and contemporaneous overlap for ring measures | G06/G19/G21. Keep Apple primary for gated categories until approved. A post-fence source or historical-only disposition requires separate approval. |
 
+## GAR-HEALTH-02 and GAR-WORKOUT-03 synthetic verification
+
+The December 11 packages are disabled foundations. The health regressions verify a fixture-store correction to measured zero, an incomplete refresh that leaves the complete value stale, scoped withdrawal, equal-revision ambiguity and a malformed newest snapshot through both the ring report and MEA candidate. Calendar fixtures cover Eastern and Tokyo date boundaries, versioned historical five-ring goals, a split Monday week, the four prospective ring definitions and an unresolved intensity target. Active-calorie continuity still requires MEA Web adoption and per-metric empirical acceptance.
+
+Workout fixtures cover ordinary outdoor byte parity, structured steps against distinct device laps, existing tempo and strength/Pilates plan matching, a distance override, indoor distance with missing GPS/HR, stream-only distance, missing and irregular HR, dense independent HR and V2 activity factors. The P08b/P09a suites exercise existing admission and detailed reader compatibility. Shoe, ranking and race eligibility remain on the existing effective-workout paths. Strength has limited prior Garmin-internal evidence. Independent references for strength, Pilates, structured/tempo and treadmill, along with further sensor and clock comparisons, remain release gates. Synthetic coverage does not expand the admitted activity classes.
+
+**Prior first-review revision (`ce6e7146`).** On macOS arm64, the Node 22 focused run passed 647 tests with 21 skips, and the Node 24 pinned SDK run passed 155 tests. The supplemental offline Webpack build passed, followed by 5,130 passing tests with 83 skips in the SDK-disabled full suite. Typecheck and lint passed.
+
+**R2 code revision (`fd3773e3`).** The Node 22 focused run passed 146 tests across eight files with zero skips or failures. Project typecheck, scoped lint and exact patch reproduction passed. The treadmill test pins attribution for existing workouts. Adoption of the disabled Garmin treadmill candidate still requires consumer attribution checks. [Workout contract](GARMIN_DATA_CONTRACTS.md#gar-workout-03-disabled-measurement-contract)
+
+Both test runs used US Eastern time, synthetic Firebase settings and inherited OS network denial. The standard Turbopack build remains open for the delivery revision. The GitHub Quality Gate must run the standard build on the reviewed revision. Substituting that check for the local precommit build requires explicit owner approval. Hosted compatibility, live acquisition and product cutover are separate acceptance scopes.
+
 ## GAR-WORKOUT-02 representative qualification
 
 **Partial, December 11, 2026.** The offline package adds a pause-validation correction and generated compatibility evidence. It processed zero new owner workouts. The existing A1 acceptance remains scoped to its single ordinary outdoor run. No new workout class or analytical capability was approved for release.

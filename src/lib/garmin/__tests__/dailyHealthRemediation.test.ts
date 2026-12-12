@@ -458,6 +458,81 @@ it("projects only qualified managed active calories and preserves explicit zero 
   }
 });
 
+it("withholds malformed MEA snapshots while accepting a plain singleton or matching array entry", () => {
+  const base = { date, effectiveFrom: date };
+  const full = resolvedActive(10);
+  const malformed = [
+    null, undefined, 10, date, [], {},
+    { ...full, date: undefined }, { ...full, date: "2040-02-30" }, { ...full, date: nextDate },
+    Object.create(full), Object.assign(new Date(clock), full), Object.assign([], full),
+    { ...full, get date() { throw new Error("unexpected accessor"); } },
+  ] as unknown as Parameters<typeof projectMeaActiveCalories>[0]["resolved"][];
+  for (const resolved of malformed) {
+    expect(projectMeaActiveCalories({ ...base, resolved })).toMatchObject({ move_calories: undefined, state: "pending" });
+  }
+  expect(projectMeaActiveCalories({ ...base, resolved: full })).toMatchObject({ move_calories: 10, state: "measured" });
+  const mixed = [null, {}, { ...full, date: nextDate }, full] as unknown as ResolvedHealthDay[];
+  expect(projectMeaActiveCalories({ ...base, resolved: mixed })).toMatchObject({ move_calories: 10, state: "measured" });
+});
+
+it("reads only same-date Apple history for MEA before the effective date", () => {
+  const input = { date, effectiveFrom: nextDate, resolved: [resolvedActive(10)] };
+  expect(projectMeaActiveCalories({ ...input, historical: { date, move_calories: 0 } }))
+    .toMatchObject({ sourceProvider: "apple", state: "measuredZero", move_calories: 0 });
+  expect(projectMeaActiveCalories({ ...input, historical: { date: nextDate, move_calories: 70 } }))
+    .toMatchObject({ sourceProvider: "apple", state: "missing", move_calories: undefined });
+});
+
+it("uses the same newest revision for ring energy and MEA across corrections, partial refresh and withdrawal", async () => {
+  const { store, active, evidence } = await storeFixture();
+  await store.recordObservation({ sequence: 1, expectedRevision: 0, ...active(90, clock, clock - 20) });
+  const original = await store.projectDay(date, 0);
+  await store.recordObservation({ sequence: 2, expectedRevision: 1, correction: "correct",
+    ...active(0, clock + 1, clock - 10) });
+  const corrected = await store.projectDay(date, 1);
+  const read = (daily: readonly ResolvedHealthDay[]) => {
+    const report = buildDailyHealthReport({ asOf: clock + 1000, policy, daily, historical,
+      period: { kind: "rolling", days: 3 } });
+    return {
+      ring: report.daily.find(row => row.date === date)?.metrics.activeKcal,
+      mea: projectMeaActiveCalories({ date, effectiveFrom: date, resolved: daily,
+        historical: { date, move_calories: 999 } }),
+    };
+  };
+  expect(read([corrected, original])).toMatchObject({
+    ring: { state: "measuredZero", value: 0, target: 7 },
+    mea: { state: "measuredZero", move_calories: 0, projectionRevision: 2, policyVersion: "review-policy" },
+  });
+  await store.recordObservation({ sequence: 3, expectedRevision: 2, measurement: {
+    sourceDate: date, metric: "activeKcal", endpoints: ["wellnessV2"], civilDay: "closed",
+    state: "failed", observedAt: clock + 2,
+  } });
+  await store.recordObservation({ sequence: 4, expectedRevision: 2, ...active(0, clock + 3, undefined, "partial") });
+  const stale = await store.projectDay(date, 2);
+  expect(read([original, stale, corrected])).toMatchObject({
+    ring: { state: "stale", value: undefined, eligible: false },
+    mea: { state: "stale", move_calories: undefined },
+  });
+  const bound = { date, metric: "activeKcal", expectedRevision: 2, sourceUpdatedAt: clock } as const;
+  await store.recordObservation({ ...bound, correction: "withdraw", sequence: 5, observedAt: clock + 4,
+    evidenceRef: evidence.authorizeWithdrawal(bound) });
+  const withdrawn = await store.projectDay(date, 3);
+  expect(read([original, withdrawn, stale, corrected])).toMatchObject({
+    ring: { state: "missing", value: undefined, eligible: false },
+    mea: { state: "missing", move_calories: undefined, projectionRevision: 4, sourceProvider: "garmin" },
+  });
+  const noEnergy = { ...corrected, projectionRevision: corrected.projectionRevision + 1, metrics: {} };
+  expect(read([noEnergy, corrected, original])).toMatchObject({
+    ring: { state: "pending", value: undefined, eligible: false },
+    mea: { state: "pending", move_calories: undefined, sourceProvider: "garmin" },
+  });
+  for (const bad of [{ ...original, projectionRevision: corrected.projectionRevision }, { ...corrected, projectionRevision: NaN },
+    { ...corrected, projectionRevision: 3, projectedAt: 0 }]) {
+    expect(read([bad, corrected])).toMatchObject({ ring: { state: "pending", value: undefined },
+      mea: { state: "pending", move_calories: undefined } });
+  }
+});
+
 it("retains a dateless negative only within its verified single-day request", () => {
   const end = Date.parse(date) + 8 * 3_600_000;
   const positive = sleepResponse(date, end - 8 * 3_600_000, end, 0, 0);

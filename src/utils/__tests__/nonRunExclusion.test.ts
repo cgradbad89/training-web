@@ -9,6 +9,7 @@ import {
 import { buildPersonalRecordsByYear } from "@/utils/personalRecords";
 import { buildPaceTrendsByDistanceBucket } from "@/utils/paceTrends";
 import { computeGoalProgress } from "@/utils/goalProgress";
+import { buildQualifyingEfforts } from "@/utils/riegelFit";
 import { selectRuns } from "@/utils/runSelection";
 import { totalShoeMileage } from "@/utils/shoeMileage";
 import { computeTrainingLoadV2 } from "@/utils/trainingLoad";
@@ -139,6 +140,25 @@ describe("non-run workouts never reach run-only metrics", () => {
       isActive: true, startDate: "2026-11-09", createdAt: "", updatedAt: "",
       weeks: [{ weekNumber: 1, entries: [{ id: "planned-session", weekIndex: 0, weekday: 1, dayOfWeek: 0, type: "workout", category }] }] };
     expect(matchWorkoutPlanSessions([plan], workouts, NOW)).toEqual([{ planId: plan.id, entryId: "planned-session", workout: session }]);
+  });
+
+  it("preserves run eligibility and treadmill attribution for route-less legacy workouts", () => {
+    const start = new Date(2026, 10, 9, 6);
+    const indoorRun = workout("indoor-run", start, 5, 2_400, {
+      activityType: "treadmill_running", displayType: "Treadmill Run", hasRoute: false, isRunLike: true,
+    });
+    const indoorNonRun = workout("indoor-non-run", start, 6, 2_400, {
+      activityType: "treadmill_running", displayType: "Treadmill Run", hasRoute: false, isRunLike: false,
+    });
+    const workouts = [indoorNonRun, indoorRun];
+    expect(selectRuns(workouts)).toEqual([indoorRun]);
+    const prs = buildPersonalRecordsByYear(workouts, 2026).prs.filter(row => row !== null);
+    expect(prs).toEqual([{ miles: 5, pace: 480, date: start }]);
+    const shoe = { id: "legacy-shoe", startMileageOffset: 10 } as RunningShoe;
+    expect(totalShoeMileage(shoe, workouts, { "indoor-run": shoe.id, "indoor-non-run": shoe.id })).toBe(15);
+    expect(buildQualifyingEfforts(selectRuns(workouts), { asOf: NOW })).toMatchObject([
+      { distanceMiles: 5, timeSeconds: 2_400, isTreadmill: true, tier: "BASELINE" },
+    ]);
   });
 
   it("is on aggregate version 5 or later (run-only metrics gate)", () => {

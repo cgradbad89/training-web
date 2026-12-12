@@ -161,6 +161,12 @@ Evidence references use **Discovery** and **Live** for the two November 30, 2026
 - **Evidence and rationale.** Discovery F and Live K exercised existing load inputs on one normalized run with synthetic settings and inspected prediction dependencies. One activity cannot support recalibration. Garmin Training Effect/activity load use separate provider definitions.
 - **Gates and downstream effect.** G03/G07/G08/G20/G22 apply to eligible inputs and rollout. D12/D13/D22 and P06/P10/P13 retain formulas, qualification gates, evidence limits and existing load bases. Revisit changes only through separate owner-approved P16 research with adequate longitudinal and race evidence.
 
+### December 11 approved product direction
+
+The approved product baseline makes Health analytical, the Weekly Dashboard training-first, Personal Insights race-first and Plan Insights focused on race preparation. Garmin Exercise Load becomes the primary display after a separately approved, effective-dated cutover and qualification across supported workouts. Training Web load history and dependent calculations are retained during the transition. Load scales remain separate. Garmin dated race predictions become primary for their qualified scope only after supported acquisition is verified. Training Web keeps its future race-day forecast and custom plans.
+
+D21 governs historical results and existing calculation methods. Cutover dates, release criteria, retirement of dependent calculations and acquisition or rollout authorization require separate approval. [Metric disposition](GARMIN_ARCHITECTURE.md#product-direction-and-metric-disposition)
+
 ## D22 · CONDITIONALLY APPROVED
 
 **Owner wording** — Versioned corrections, explicit clock policies and safe deletion handling

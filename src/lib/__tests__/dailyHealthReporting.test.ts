@@ -92,6 +92,7 @@ describe("prospective reporting and historical parity", () => {
       steps: measured("2040-01-04", "steps", 0),
     });
     const result = report("2040-01-04T12:00:00Z", { kind: "day" }, defaultPolicy, [daily("2040-01-03", {}), partialDay]);
+    expect(result.prospective?.rings.map(ring => ring.metric)).toEqual(["activeKcal", "steps", "sleepHours", "weightedMinutes"]);
     expect(result.daily[0].metrics.weightedMinutes).toMatchObject({ value: 0, state: "measuredZero", eligible: false });
     expect(result.daily[0].metrics.activeKcal).toMatchObject({ value: undefined, state: "stale", eligible: false });
     expect(result.prospective?.rings.find(ring => ring.metric === "sleepHours")).toMatchObject({ achieved: true });
@@ -130,6 +131,7 @@ describe("prospective reporting and historical parity", () => {
       { startDate: "2040-01-02", endDate: "2040-01-08", target: 70, measuredSubtotal: 50, achieved: undefined },
       { startDate: "2040-01-09", endDate: "2040-01-15", target: 70, goalVersion: "goal-1", achieved: true },
     ]);
+    expect(result.daily.find(row => row.date === "2040-01-12")?.metrics.weightedMinutes.goalVersion).toBeUndefined();
     const noTarget = report("2040-01-15T12:00:00Z", { kind: "week" }, { ...defaultPolicy, goals: [] }, days);
     expect(noTarget.prospective?.intensity[0]).toMatchObject({ target: undefined, achieved: undefined });
   });
@@ -155,6 +157,20 @@ describe("prospective reporting and historical parity", () => {
       { metric: "activeKcal", historical: appleDailyDefinitions.activeKcal, prospective: garminDailyMetrics.activeKcal[1] },
     ] }, days);
     expect(comparable.comparableTotals).toEqual([expect.objectContaining({ metric: "activeKcal", measuredSubtotal: 350 })]);
+  });
+
+  it("keeps historical Apple exercise separate from weighted intensity even if explicitly paired", () => {
+    const date = "2040-01-04";
+    const input = [daily(date, { weightedMinutes: measured(date, "weightedMinutes", 20) })];
+    // The GAR-HEALTH-01 comparability contract accepts active kcal, steps and main sleep only.
+    const comparable = [{ metric: "weightedMinutes", historical: "apple.exercise-time",
+      prospective: garminDailyMetrics.weightedMinutes[1] }] as unknown as DailyHealthReportingPolicy["comparable"];
+    const result = report("2040-01-06T12:00:00Z", { kind: "month" }, { ...defaultPolicy, comparable }, input);
+    expect(result.comparableTotals).toEqual([]);
+    expect(result.prospective?.scoringPolicyVersion).toBeUndefined();
+    expect(result.legacy?.rings.find(ring => ring.metric === "exercise_mins"))
+      .toMatchObject({ measuredSubtotal: 15, target: 3 * DEFAULT_GOALS.exercise_mins });
+    expect(result.prospective?.rings.find(ring => ring.metric === "weightedMinutes")).toMatchObject({ measuredSubtotal: 20 });
   });
 });
 
@@ -202,4 +218,32 @@ it("counts complete, partial, unknown and unavailable coverage independently und
   expect(result.prospective?.rings[0]).toMatchObject({ measuredSubtotal: 5, achieved: undefined, coverage: {
     applicable: 5, measured: 3, eligible: 2, complete: 1, partial: 1, unknown: 1, unavailable: 2,
   } });
+});
+
+it("retains date and source coverage when the report zone crosses into the next local day", () => {
+  const date = "2040-01-04";
+  const input = [daily(date, { activeKcal: measured(date, "activeKcal", 0) })];
+  const asOf = "2040-01-04T04:30:00Z";
+  const eastern = report(asOf, { kind: "day" }, defaultPolicy, input);
+  const tokyo = report(asOf, { kind: "day" }, { ...defaultPolicy, timeZone: "Asia/Tokyo" }, input);
+  expect(eastern.legacy?.rings).toHaveLength(5);
+  expect(eastern.prospective).toBeUndefined();
+  expect(tokyo.daily[0].metrics.activeKcal).toMatchObject({
+    state: "measuredZero", target: 10,
+    cell: { sourceDate: date, sourceProvider: "garmin", completeness: "complete" },
+  });
+});
+
+it("keeps the fourth ring's weekly assessment separate from its range subtotal", () => {
+  const sourceDays = [4, 5, 6, 7, 8].map(day => `2040-01-0${day}`);
+  const input = sourceDays.map(date => daily(date, { weightedMinutes: measured(date, "weightedMinutes", 14) }));
+  const split = { ...defaultPolicy, splitWeek: "use-full-target" as const };
+  const result = report("2040-01-08T12:00:00Z", { kind: "week" }, split, input);
+  expect(result.prospective?.rings.find(ring => ring.metric === "weightedMinutes")).toMatchObject({
+    definition: garminDailyMetrics.weightedMinutes[1], measuredSubtotal: 70, target: undefined, achieved: undefined,
+  });
+  expect(result.prospective?.intensity[0]).toMatchObject({ splitByCutover: true, target: 70, achieved: true });
+  expect(report("2040-01-08T12:00:00Z", { kind: "week" },
+    { ...split, goals: [{ ...firstGoal, weeklyIntensityTarget: null }] }, input).prospective?.intensity[0])
+    .toMatchObject({ target: undefined, achieved: undefined });
 });
