@@ -1,10 +1,11 @@
 "use client";
 
 import { GarminWorkoutControls } from "./GarminWorkoutControls";
+import { Training265Controls } from "./Training265Controls";
 import { isRacePerformanceDisplayEnabled } from "@/lib/racePerformanceGate";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, HeartPulse, Save, Sparkles } from "lucide-react";
+import { Activity, HeartPulse, Save, Sparkles, Watch } from "lucide-react";
 
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
@@ -395,6 +396,15 @@ export default function SettingsPage() {
         <Card>
           <SectionTitle icon={Activity} title="Garmin" subtitle="Workout synchronization" />
           <GarminWorkoutControls key={user.uid} user={user} />
+        </Card>
+      ) : null}
+
+      {user && (process.env.NEXT_PUBLIC_TRAINING_265_SETTINGS === "true" ||
+        (process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_TRAINING_265_SYNTHETIC === "true" &&
+          process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === "demo-training-265")) ? (
+        <Card>
+          <SectionTitle icon={Watch} title="Training 265" subtitle="Pair and manage Training 265 watches" />
+          <Training265Controls key={user.uid} user={user} />
         </Card>
       ) : null}
 

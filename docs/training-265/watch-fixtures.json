@@ -1,0 +1,173 @@
+{
+  "samples": [
+    {
+      "name": "multiple_sessions",
+      "httpStatus": 200,
+      "receivedAt": "2026-12-10T15:00:30.000Z",
+      "watchLocalDate": "2026-12-10",
+      "watchWeekStart": "2026-12-07",
+      "body": {
+        "schemaVersion": 1,
+        "generatedAt": "2026-12-10T15:00:00.000Z",
+        "expiresAt": "2026-12-10T17:00:00.000Z",
+        "timeZone": "America/New_York",
+        "localDate": "2026-12-10",
+        "weekStart": "2026-12-07",
+        "planStatus": "available",
+        "weeklyPlannedMeters": 48280,
+        "today": [
+          {"kind": "run", "type": "easy", "distanceMeters": 8047, "status": "completed_partial"},
+          {"kind": "run", "type": "treadmill", "distanceMeters": 3219, "status": "planned"},
+          {"kind": "cross_training", "type": "yoga", "distanceMeters": null, "status": "planned"}
+        ],
+        "nextRun": {"date": "2026-12-12", "type": "long", "distanceMeters": 16093},
+        "race": {"name": "Example Half", "date": "2027-03-20"}
+      },
+      "expect": "replace_cache"
+    },
+    {
+      "name": "covered_zero",
+      "httpStatus": 200,
+      "receivedAt": "2026-12-10T15:00:30.000Z",
+      "watchLocalDate": "2026-12-10",
+      "watchWeekStart": "2026-12-07",
+      "body": {
+        "schemaVersion": 1,
+        "generatedAt": "2026-12-10T15:00:00.000Z",
+        "expiresAt": "2026-12-10T17:00:00.000Z",
+        "timeZone": "America/New_York",
+        "localDate": "2026-12-10",
+        "weekStart": "2026-12-07",
+        "planStatus": "available",
+        "weeklyPlannedMeters": 0,
+        "today": [{"kind": "cross_training", "type": "cycling", "distanceMeters": null, "status": "completed"}],
+        "nextRun": null,
+        "race": null
+      },
+      "expect": "replace_cache"
+    },
+    {
+      "name": "rest_at_spring_week_boundary",
+      "httpStatus": 200,
+      "receivedAt": "2026-03-09T03:50:00.000Z",
+      "watchLocalDate": "2026-03-08",
+      "watchWeekStart": "2026-03-02",
+      "body": {
+        "schemaVersion": 1,
+        "generatedAt": "2026-03-09T03:45:00.000Z",
+        "expiresAt": "2026-03-09T04:00:00.000Z",
+        "timeZone": "America/New_York",
+        "localDate": "2026-03-08",
+        "weekStart": "2026-03-02",
+        "planStatus": "available",
+        "weeklyPlannedMeters": 32187,
+        "today": [],
+        "nextRun": {"date": "2026-03-09", "type": "easy", "distanceMeters": 8047},
+        "race": null
+      },
+      "expect": "replace_cache"
+    },
+    {
+      "name": "no_plan_race_day",
+      "httpStatus": 200,
+      "receivedAt": "2026-11-02T05:00:30.000Z",
+      "watchLocalDate": "2026-11-02",
+      "watchWeekStart": "2026-11-02",
+      "body": {
+        "schemaVersion": 1,
+        "generatedAt": "2026-11-02T05:00:00.000Z",
+        "expiresAt": "2026-11-02T07:00:00.000Z",
+        "timeZone": "America/New_York",
+        "localDate": "2026-11-02",
+        "weekStart": "2026-11-02",
+        "planStatus": "no_active_plan",
+        "weeklyPlannedMeters": null,
+        "today": [],
+        "nextRun": null,
+        "race": {"name": "Example Half", "date": "2026-11-02"}
+      },
+      "expect": "replace_cache"
+    },
+    {
+      "name": "unavailable",
+      "httpStatus": 503,
+      "receivedAt": "2026-12-10T16:00:00.000Z",
+      "watchLocalDate": "2026-12-10",
+      "watchWeekStart": "2026-12-07",
+      "body": {
+        "schemaVersion": 1,
+        "generatedAt": "2026-12-10T16:00:00.000Z",
+        "expiresAt": "2026-12-10T16:00:00.000Z",
+        "timeZone": "America/New_York",
+        "localDate": "2026-12-10",
+        "weekStart": "2026-12-07",
+        "planStatus": "unavailable",
+        "weeklyPlannedMeters": null,
+        "today": null,
+        "nextRun": null,
+        "race": null
+      },
+      "expect": "retain_eligible_cache"
+    },
+    {
+      "name": "unsupported_schema",
+      "httpStatus": 200,
+      "body": {"schemaVersion": 2},
+      "expect": "retain_eligible_cache"
+    },
+    {
+      "name": "expired_at_midnight",
+      "httpStatus": 200,
+      "receivedAt": "2026-03-09T04:00:00.000Z",
+      "watchLocalDate": "2026-03-09",
+      "watchWeekStart": "2026-03-09",
+      "bodyFrom": "rest_at_spring_week_boundary",
+      "expect": "retain_eligible_cache"
+    },
+    {
+      "name": "travel_day_mismatch",
+      "httpStatus": 200,
+      "receivedAt": "2026-11-02T05:00:30.000Z",
+      "watchLocalDate": "2026-11-01",
+      "watchWeekStart": "2026-10-26",
+      "bodyFrom": "no_plan_race_day",
+      "expect": "retain_eligible_cache"
+    },
+    {
+      "name": "rate_limited",
+      "httpStatus": 429,
+      "retryAfterSeconds": 300,
+      "body": {"error": "rate_limited"},
+      "expect": "retain_eligible_cache"
+    },
+    {
+      "name": "revoked",
+      "httpStatus": 401,
+      "body": {"error": "unauthorized"},
+      "expect": "clear_credential_and_cache"
+    }
+  ],
+  "pairingSamples": [
+    {"name": "pairing_created", "endpoint": "pairing", "request": {}, "httpStatus": 201, "body": {"attemptId": "AAAAAAAAAAAAAAAAAAAAAA", "claimSecret": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD", "code": "ABCD2345", "expiresAt": "2026-12-10T15:15:00.000Z"}},
+    {"name": "claim_pending", "endpoint": "claim", "request": {"attemptId": "AAAAAAAAAAAAAAAAAAAAAA", "claimSecret": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"}, "httpStatus": 202, "body": null},
+    {"name": "owner_approval", "endpoint": "installations", "request": {"action": "approve", "code": "ABCD2345"}, "httpStatus": 200, "body": {"status": "approved"}},
+    {"name": "claim_succeeded", "endpoint": "claim", "request": {"attemptId": "AAAAAAAAAAAAAAAAAAAAAA", "claimSecret": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"}, "httpStatus": 200, "body": {"credential": "tw265_AAAAAAAAAAAAAAAAAAAAAA.FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF", "scope": "training-summary:read", "installationLabel": "Watch A2B3C4", "expiresAt": "2027-03-10T15:05:00.000Z"}},
+    {"name": "lost_claim_response_replay", "endpoint": "claim", "request": {"attemptId": "AAAAAAAAAAAAAAAAAAAAAA", "claimSecret": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"}, "httpStatus": 200, "bodyFrom": "claim_succeeded"},
+    {"name": "claim_expired", "endpoint": "claim", "request": {"attemptId": "AAAAAAAAAAAAAAAAAAAAAA", "claimSecret": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"}, "httpStatus": 410, "body": null},
+    {"name": "installations_listed", "endpoint": "installations", "httpStatus": 200, "body": {"installations": [{"id": "AAAAAAAAAAAAAAAAAAAAAA", "installationLabel": "Watch A2B3C4", "issuedAt": "2026-12-10T15:05:00.000Z", "expiresAt": "2027-03-10T15:05:00.000Z"}, {"id": "CCCCCCCCCCCCCCCCCCCCCC", "installationLabel": "Watch M5N6P7", "issuedAt": "2026-12-10T15:10:00.000Z", "expiresAt": "2027-03-10T15:10:00.000Z"}]}},
+    {"name": "replacement_approved", "endpoint": "installations", "request": {"action": "approve", "code": "EFGH6789", "replaceInstallationId": "AAAAAAAAAAAAAAAAAAAAAA"}, "httpStatus": 200, "body": {"status": "approved"}},
+    {"name": "replacement_claimed", "endpoint": "claim", "request": {"attemptId": "BBBBBBBBBBBBBBBBBBBBBB", "claimSecret": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"}, "httpStatus": 200, "body": {"credential": "tw265_AAAAAAAAAAAAAAAAAAAAAA.GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG", "scope": "training-summary:read", "installationLabel": "Watch A2B3C4", "expiresAt": "2027-03-10T16:05:00.000Z"}},
+    {"name": "revocation_confirmed", "endpoint": "installations", "request": {"action": "revoke", "installationId": "CCCCCCCCCCCCCCCCCCCCCC"}, "httpStatus": 200, "body": {"status": "revoked"}}
+  ],
+  "retryScenarios": [
+    {"name": "creation_429_requires_explicit_retry", "operation": "create", "steps": [{"minute": 0, "manual": true, "send": true, "status": 429}, {"minute": 1, "manual": true, "send": false}, {"minute": 5, "send": false}, {"minute": 10, "manual": true, "send": true, "status": 201}]},
+    {"name": "creation_lost_response_has_no_automatic_retry", "operation": "create", "steps": [{"minute": 0, "manual": true, "send": true, "status": -1}, {"minute": 5, "send": false}, {"minute": 10, "send": false}]},
+    {"name": "claim_requires_live_attempt_and_never_bypasses_429", "operation": "claim", "expiresAtMinute": 15, "steps": [{"minute": 5, "send": true, "status": 429}, {"minute": 6, "manual": true, "send": false}, {"minute": 10, "send": true, "status": 202}, {"minute": 15, "send": false, "pending": false}, {"minute": 20, "send": false}]},
+    {"name": "claim_response_lost_then_recovered", "operation": "claim", "expiresAtMinute": 15, "steps": [{"minute": 4, "send": true, "status": 202}, {"minute": 9, "send": true, "status": -1}, {"minute": 14, "send": true, "status": 200, "pending": false, "paired": true}]},
+    {"name": "claim_cancellation_blocks_due_wake", "operation": "claim", "expiresAtMinute": 15, "steps": [{"minute": 5, "send": true, "status": 503}, {"minute": 6, "cancel": true, "send": false, "pending": false}, {"minute": 10, "send": false}]},
+    {"name": "summary_enters_hourly_cycle_after_repeated_failures", "operation": "summary", "cacheFrom": "multiple_sessions", "steps": [{"minute": 60, "send": true, "status": 429, "cache": "retained"}, {"minute": 64, "send": false}, {"minute": 65, "send": true, "status": 503}, {"minute": 79, "send": false}, {"minute": 80, "send": true, "status": -1}, {"minute": 109, "send": false}, {"minute": 110, "send": true, "status": 503, "cache": "retained"}, {"minute": 120, "send": false, "cache": "expired"}, {"minute": 169, "send": false}, {"minute": 170, "send": true, "status": 503}, {"minute": 174, "send": false}, {"minute": 175, "send": true, "status": 200}, {"minute": 234, "send": false}, {"minute": 235, "send": true, "status": 200}]},
+    {"name": "summary_network_recovery_resets_retry_budget", "operation": "summary", "cacheFrom": "multiple_sessions", "steps": [{"minute": 60, "send": true, "status": -1, "cache": "retained"}, {"minute": 65, "send": true, "status": 200, "cache": "replaced"}, {"minute": 80, "send": false}, {"minute": 125, "send": true, "status": 503}, {"minute": 130, "send": true, "status": 200}]},
+    {"name": "summary_revocation_clears_personalized_state", "operation": "summary", "cacheFrom": "multiple_sessions", "steps": [{"minute": 60, "send": true, "status": 401, "cache": "cleared", "paired": false}, {"minute": 120, "send": false}]},
+    {"name": "summary_cache_expires_at_eastern_midnight_without_a_wake", "operation": "summary", "cacheFrom": "rest_at_spring_week_boundary", "firstDueMinute": 60, "steps": [{"minute": 14, "send": false, "cache": "retained"}, {"minute": 15, "send": false, "cache": "expired"}]}
+  ]
+}
