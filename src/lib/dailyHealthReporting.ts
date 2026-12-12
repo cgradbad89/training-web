@@ -1,5 +1,5 @@
 import { dailyRingProgress, periodRingProgress, resolveGoalForDate, RING_METRICS, type HealthGoalDoc, type RingMetric } from "@/lib/ringMath";
-import { disputedGarminSleepDates, sanitizeDay } from "./dailyHealthQualification";
+import { disputedGarminSleepDates, qualifyGarminDailyContribution, qualifyResolvedHealthDays } from "./dailyHealthQualification";
 import { appleDailyDefinitions, garminDailyMetrics, type ResolvedHealthDay, type ResolvedDailyHealthCell } from "@/types/dailyHealth";
 import type { DayOfWeekGoals } from "@/types/healthGoal";
 
@@ -162,18 +162,19 @@ function contribution(
   metric: ProspectiveRingMetric, cell: ResolvedDailyHealthCell | undefined, date: string,
   goal: ProspectiveHealthGoal | undefined, policy: DailyHealthReportingPolicy | undefined,
 ): Contribution {
-  const matches = cell?.sourceProvider === "garmin";
+  const qualified = qualifyGarminDailyContribution(cell);
   const dailyGoal = metric === "weightedMinutes" ? undefined : goal?.daily[metric]?.[weekdays[weekday(date)]];
   const target = dailyGoal ?? undefined;
-  const state = dailyGoal === null ? "notApplicable" : matches ? cell.state : cell ? "definitionMismatch" : "pending";
+  const state = dailyGoal === null ? "notApplicable" : qualified.state;
   const applicable = state !== "unsupported" && state !== "notApplicable" &&
     !(state === "missing" && policy?.missing === "exclude-explicit-missing");
-  const value = matches && (cell.state === "measured" || cell.state === "measuredZero") ? cell.value : undefined;
+  const value = qualified.value;
   const eligible = !!policy && applicable && value !== undefined && (cell?.completeness === "complete" ||
     (cell?.completeness === "partial" && policy.requiredCompleteness === "complete-or-partial"));
   const inSubtotal = applicable && value !== undefined &&
     (cell?.completeness === "complete" || (cell?.completeness === "partial" && policy?.partialSubtotal === "include"));
-  return { cell, state, applicable, eligible, inSubtotal, value, target, goalVersion: goal?.version };
+  return { cell, state, applicable, eligible, inSubtotal, value, target,
+    goalVersion: metric === "weightedMinutes" ? undefined : goal?.version };
 }
 
 function summarize(contributions: readonly Contribution[], target: number | undefined, finalAllowed: boolean): ProspectiveSummary {
@@ -261,29 +262,7 @@ export function buildDailyHealthReport(input: {
   const legacy = historicalEnd >= range.startDate
     ? legacySummary({ startDate: range.startDate, endDate: historicalEnd }, historical.days, historical.goals) : undefined;
   const prospectiveStart = range.startDate < calendar.effectiveFrom ? calendar.effectiveFrom : range.startDate;
-  const byDay = new Map<string, ResolvedHealthDay>();
-  // Resolve revision order before validation. A malformed newer snapshot cannot revive an older one.
-  const latest = new Map<string, ResolvedHealthDay>();
-  const ambiguous = new Set<string>();
-  for (const candidate of input.daily) {
-    const existing = latest.get(candidate.date);
-    if (!existing || candidate.projectionRevision > existing.projectionRevision) {
-      latest.set(candidate.date, candidate);
-      ambiguous.delete(candidate.date);
-    } else if (candidate.projectionRevision === existing.projectionRevision && candidate !== existing) {
-      // Distinct serializations of a projection are compared after allowlisting.
-      try {
-        if (JSON.stringify(sanitizeDay(candidate.date, existing)) !== JSON.stringify(sanitizeDay(candidate.date, candidate))) {
-          ambiguous.add(candidate.date);
-        }
-      } catch { ambiguous.add(candidate.date); }
-    }
-  }
-  for (const [date, candidate] of latest) {
-    if (!ambiguous.has(date)) {
-      try { byDay.set(date, sanitizeDay(date, candidate)); } catch { /* Withhold invalid projection. */ }
-    }
-  }
+  const byDay = qualifyResolvedHealthDays(input.daily);
   const disputedSleepDates = disputedGarminSleepDates(byDay.values());
   const daily = dates({ startDate: prospectiveStart, endDate: range.endDate }).map(date => {
     const day = byDay.get(date);
@@ -294,21 +273,28 @@ export function buildDailyHealthReport(input: {
     return { date, metrics, projectionRevision: day?.projectionRevision, policyVersion: day?.policyVersion,
       intensityComponents: { moderate: day?.metrics.moderateMinutes, vigorous: day?.metrics.vigorousMinutes } };
   });
+  const dailyRings = daily.length ? dayGoalMetrics.map(metric => {
+    const values = daily.map(row => row.metrics[metric]);
+    const applicable = values.filter(item => item.applicable);
+    const allTargeted = applicable.length > 0 && applicable.every(item => item.target !== undefined);
+    const target = allTargeted ? applicable.reduce((sum, item) => sum + (item.target ?? 0), 0) : undefined;
+    const goalVersions = [...new Set(applicable.flatMap(item => item.goalVersion ? [item.goalVersion] : []))];
+    return { metric, definition: garminDailyMetrics[metric][1], goalVersions,
+      ...summarize(values, target, !!policy && allTargeted) };
+  }) : [];
+  const intensity = weeklyIntensity(range, through, daily, calendar.effectiveFrom, policy);
   const prospective = daily.length ? {
     range: { startDate: prospectiveStart, endDate: range.endDate },
     scoringPolicyVersion: policy?.scoringPolicyVersion,
-    rings: dayGoalMetrics.map(metric => {
-      const values = daily.map(row => row.metrics[metric]);
-      const applicable = values.filter(item => item.applicable);
-      const allTargeted = applicable.length > 0 && applicable.every(item => item.target !== undefined);
-      const target = allTargeted ? applicable.reduce((sum, item) => sum + (item.target ?? 0), 0) : undefined;
-      const goalVersions = [...new Set(applicable.flatMap(item => item.goalVersion ? [item.goalVersion] : []))];
-      return { metric, definition: garminDailyMetrics[metric][1], goalVersions,
-        ...summarize(values, target, !!policy && allTargeted) };
-    }),
-    intensity: weeklyIntensity(range, through, daily, calendar.effectiveFrom, policy),
+    rings: [...dailyRings, {
+      metric: "weightedMinutes" as const,
+      definition: garminDailyMetrics.weightedMinutes[1],
+      goalVersions: [...new Set(intensity.flatMap(week => week.goalVersion ? [week.goalVersion] : []))],
+      ...summarize(daily.map(row => row.metrics.weightedMinutes), undefined, false),
+    }],
+    intensity,
   } : undefined;
-  const comparableTotals = legacy && prospective && policy ? prospective.rings.flatMap(ring => {
+  const comparableTotals = legacy && policy ? dailyRings.flatMap(ring => {
     const metric = ring.metric;
     const historicalDefinition = appleDailyDefinitions[metric];
     if (!policy.comparable.some(pair => pair.metric === metric &&

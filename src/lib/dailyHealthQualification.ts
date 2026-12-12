@@ -249,6 +249,50 @@ export function sanitizeDay(date: string, input: ResolvedHealthDay): ResolvedHea
   return { date, intensityBasis, sleepMembership, policyVersion: input.policyVersion, projectionRevision: input.projectionRevision, projectedAt: input.projectedAt, metrics };
 }
 
+/** Select the authoritative supplied revision before qualifying its measurements. */
+export function qualifyResolvedHealthDays(days: readonly ResolvedHealthDay[]): ReadonlyMap<string, ResolvedHealthDay> {
+  const latest = new Map<string, ResolvedHealthDay>();
+  const ambiguous = new Set<string>();
+  const invalidOrder = new Set<string>();
+  for (const candidate of days) {
+    if (!day(candidate?.date)) continue;
+    const { date, projectionRevision } = candidate;
+    if (!positiveRevision(projectionRevision)) {
+      invalidOrder.add(date);
+      continue;
+    }
+    const existing = latest.get(date);
+    if (!existing || projectionRevision > existing.projectionRevision) {
+      latest.set(date, candidate);
+      ambiguous.delete(date);
+    } else if (projectionRevision === existing.projectionRevision && candidate !== existing) {
+      try {
+        if (JSON.stringify(sanitizeDay(date, existing)) !== JSON.stringify(sanitizeDay(date, candidate))) ambiguous.add(date);
+      } catch {
+        ambiguous.add(date);
+      }
+    }
+  }
+  const qualified = new Map<string, ResolvedHealthDay>();
+  for (const [date, candidate] of latest) {
+    if (invalidOrder.has(date) || ambiguous.has(date)) continue;
+    try {
+      qualified.set(date, sanitizeDay(date, candidate));
+    } catch {
+      // A malformed newest revision must not revive an older measurement.
+    }
+  }
+  return qualified;
+}
+
+/** For cells returned by sanitizeDay. Coverage requirements belong to each consumer. */
+export function qualifyGarminDailyContribution(cell: ResolvedDailyHealthCell | undefined) {
+  if (!cell) return { state: "pending" as const };
+  if (cell.sourceProvider !== "garmin") return { state: "definitionMismatch" as const };
+  const value = cell.state === "measured" || cell.state === "measuredZero" ? cell.value : undefined;
+  return { state: cell.state, value, cell };
+}
+
 // An exact UTC end can be attributed to at most three local dates under the allowed offsets.
 // Each possible date must have a resolved assignment snapshot, even outside the report.
 export function possibleSleepDates(endAt: number): string[] {

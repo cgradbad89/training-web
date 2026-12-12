@@ -1,7 +1,8 @@
 import { Buffer } from "node:buffer";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
 import type { DailyHealthRead } from "@/lib/garmin/dailyHealthStore";
-import { disputedGarminSleepDates, possibleSleepDates, sanitizeDay, validHealthInstant } from "@/lib/dailyHealthQualification";
+import { disputedGarminSleepDates, possibleSleepDates, qualifyGarminDailyContribution,
+  qualifyResolvedHealthDays, sanitizeDay, validHealthInstant } from "@/lib/dailyHealthQualification";
 import { GarminFailure } from "@/lib/garmin/execution";
 import { day } from "@/lib/garmin/providerResponses";
 import { appleDailyDefinitions, garminDailyMetrics, type ResolvedHealthDay } from "@/types/dailyHealth";
@@ -90,7 +91,7 @@ export function projectMeaActiveCalories(input: {
   date: string;
   effectiveFrom: string;
   historical?: Readonly<{ date: string; move_calories?: number }>;
-  resolved?: ResolvedHealthDay;
+  resolved?: ResolvedHealthDay | readonly ResolvedHealthDay[] | null;
 }) {
   const { date, effectiveFrom, historical, resolved } = input;
   if (!day(date) || !day(effectiveFrom)) throw new GarminFailure("input");
@@ -103,16 +104,19 @@ export function projectMeaActiveCalories(input: {
   const definition = garminDailyMetrics.activeKcal[1];
   const base = { date, sourceProvider: "garmin" as const, definition };
   const pending = { ...base, move_calories: undefined, state: "pending" as const };
-  const raw = resolved?.date === date ? resolved.metrics?.activeKcal : undefined;
-  if (raw?.sourceProvider !== "garmin" || !resolved) return pending;
-  try {
-    const cell = sanitizeDay(date, resolved).metrics.activeKcal!;
-    const measured = cell.state === "measured" || cell.state === "measuredZero";
-    const eligible = measured && cell.completeness === "complete";
-    return { ...base, move_calories: eligible ? cell.value : undefined,
-      state: measured && !eligible ? "pending" as const : cell.state, completeness: cell.completeness,
-      observedAt: cell.observedAt, observationRevision: cell.observationRevision, projectionRevision: resolved?.projectionRevision };
-  } catch {
-    return pending;
-  }
+  const snapshots: readonly unknown[] = Array.isArray(resolved) ? resolved : [resolved];
+  const matching = snapshots.filter((snapshot): snapshot is ResolvedHealthDay => {
+    if (!snapshot || typeof snapshot !== "object") return false;
+    const prototype = Object.getPrototypeOf(snapshot);
+    return (prototype === Object.prototype || prototype === null) &&
+      Object.getOwnPropertyDescriptor(snapshot, "date")?.value === date;
+  });
+  const qualified = qualifyResolvedHealthDays(matching).get(date);
+  const { cell, value, state } = qualifyGarminDailyContribution(qualified?.metrics.activeKcal);
+  if (!cell) return pending;
+  const eligible = value !== undefined && cell.completeness === "complete";
+  return { ...base, move_calories: eligible ? value : undefined,
+    state: value !== undefined && !eligible ? "pending" as const : state,
+    completeness: cell.completeness, observedAt: cell.observedAt, observationRevision: cell.observationRevision,
+    projectionRevision: qualified?.projectionRevision, policyVersion: qualified?.policyVersion };
 }
