@@ -25,14 +25,24 @@ export function parseBearerToken(header: string | null): string | null {
   return match ? match[1] : null;
 }
 
-export async function verifyHubOwner(request: Request): Promise<HubOwnerAuthResult> {
+type OwnerTokenVerifier = {
+  verifyIdToken: (token: string) => Promise<{ uid?: unknown; email?: string; email_verified?: boolean }>;
+};
+
+async function defaultOwnerAuth(): Promise<OwnerTokenVerifier> {
+  const { getAuth } = await import("@/lib/firebaseAdmin");
+  return getAuth();
+}
+
+export async function verifyHubOwner(
+  request: Request, getOwnerAuth = defaultOwnerAuth,
+): Promise<HubOwnerAuthResult> {
   const token = parseBearerToken(request.headers.get("Authorization"));
   if (!token) return { ok: false, status: 401, error: "Unauthorized" };
 
-  let auth: { verifyIdToken: (token: string) => Promise<{ uid?: unknown; email?: string; email_verified?: boolean }> };
+  let auth: OwnerTokenVerifier;
   try {
-    const { getAuth } = await import("@/lib/firebaseAdmin");
-    auth = getAuth();
+    auth = await getOwnerAuth();
   } catch {
     return { ok: false, status: 500, error: "Server error" };
   }

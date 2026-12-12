@@ -6,6 +6,8 @@ import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import type { ListedInstallation } from "@/lib/training265/pairing";
 
 const buttonClass = "rounded-lg border border-border bg-card px-3 py-2 text-sm font-semibold text-textPrimary disabled:opacity-50";
+const isolatedOrigin = process.env.NEXT_PUBLIC_TRAINING_265_API_ORIGIN;
+const installationsPath = "/api/training-265/installations";
 const messages: Record<string, string> = {
   invalid_code: "That pairing code is invalid. Check the code on the watch.",
   expired_code: "That pairing code has expired. Request a new code on the watch.",
@@ -33,10 +35,15 @@ export function Training265Controls({ user }: { user: Pick<User, "getIdToken"> }
     setBusy(true);
     setFeedback(undefined);
     try {
+      const origin = isolatedOrigin ? URL.parse(isolatedOrigin) : null;
+      if (isolatedOrigin && (origin?.protocol !== "https:" || origin.origin !== isolatedOrigin)) {
+        throw new Error("Invalid Training 265 origin");
+      }
       const token = await user.getIdToken();
       controller.signal.throwIfAborted();
-      const response = await fetch("/api/training-265/installations", {
-        method: command ? "POST" : "GET", cache: "no-store", mode: "same-origin",
+      const response = await fetch(origin ? origin.origin + installationsPath : installationsPath, {
+        method: command ? "POST" : "GET", cache: "no-store", mode: origin ? "cors" : "same-origin",
+        redirect: "error", referrerPolicy: "no-referrer",
         credentials: "omit", signal: controller.signal,
         headers: { Authorization: `Bearer ${token}`, ...(command && { "Content-Type": "application/json" }) },
         body: command ? JSON.stringify(command) : undefined,

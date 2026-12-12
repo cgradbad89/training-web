@@ -184,10 +184,7 @@ export async function readTraining265Summary(
 
   if (today.length > MAX_SAME_DAY_SESSIONS) throw new RangeError("Training 265 session overflow");
 
-  const expiresAt = new Date(Math.min(
-    now.getTime() + 2 * 60 * 60 * 1000,
-    zonedMidnightInstant(addDaysToKey(localDate, 1)).getTime(),
-  )).toISOString();
+  const expiresAt = zonedMidnightInstant(addDaysToKey(localDate, 1)).toISOString();
   return {
     ...baseline, expiresAt, planStatus: running || crossTraining ? "available" : "no_active_plan",
     weeklyPlannedMeters, today, nextRun, race: await readSelectedRace(reader, uid, localDate, signal),

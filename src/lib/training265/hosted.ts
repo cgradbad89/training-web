@@ -1,18 +1,25 @@
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
 import { Firestore } from "@google-cloud/firestore";
+import { getApps, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
 import { firestoreTraining265Reader } from "./firestoreReader";
 import { firestoreRateLimiter, FirestoreTraining265Store } from "./firestoreStore";
 import type { Training265Dependencies } from "./http";
 import { Training265Pairing } from "./pairing";
-import { PRIVATE_DATABASE } from "./privateSchema";
 
-function serviceCredentials(raw: string | undefined) {
+function serviceCredentials(raw: string | undefined, projectId: string) {
   const data = JSON.parse(raw ?? "{}");
-  if (typeof data.client_email !== "string" || typeof data.private_key !== "string" ||
+  if (data.project_id !== projectId || typeof data.client_email !== "string" ||
+      !data.client_email.endsWith(`@${projectId}.iam.gserviceaccount.com`) || typeof data.private_key !== "string" ||
       !data.client_email || !data.private_key) throw new Error("Invalid Training 265 service configuration");
   return { client_email: data.client_email as string, private_key: data.private_key as string };
+}
+
+export function training265OwnerOrigin(value: string | undefined): string | undefined {
+  const origin = URL.parse(value ?? "");
+  return origin?.protocol === "https:" && origin.origin === value ? origin.origin : undefined;
 }
 
 function decodeKey(value: unknown) {
@@ -25,10 +32,13 @@ export function hostedTraining265(env: NodeJS.ProcessEnv): Training265Dependenci
   if (env.NODE_ENV !== "production" || env.VERCEL_ENV !== "production" ||
       env.TRAINING_265_HOSTED_ENABLED !== "true" || env.FIRESTORE_EMULATOR_HOST ||
       env.FIREBASE_AUTH_EMULATOR_HOST) return;
-  const projectId = env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
-  if (!projectId || projectId.startsWith("demo-")) return;
-  const origin = URL.parse(env.TRAINING_265_OWNER_ORIGIN ?? "");
-  if (!origin || origin.protocol !== "https:" || origin.origin !== env.TRAINING_265_OWNER_ORIGIN) return;
+  const registry = env.TRAINING_265_REGISTRY_PROJECT_ID;
+  const training = env.TRAINING_265_TRAINING_PROJECT_ID;
+  const projectId = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
+  if (!registry || !training || registry === training || !projectId.test(registry) || !projectId.test(training) ||
+      registry.startsWith("demo-") || training.startsWith("demo-")) return;
+  const ownerOrigin = training265OwnerOrigin(env.TRAINING_265_OWNER_ORIGIN);
+  if (!ownerOrigin) return;
 
   try {
     const active = env.TRAINING_265_ACTIVE_KEY_VERSION ?? "";
@@ -45,14 +55,19 @@ export function hostedTraining265(env: NodeJS.ProcessEnv): Training265Dependenci
     const sourceKey = decodeKey(env.TRAINING_265_SOURCE_HMAC_KEY);
     if (!keys.has(active) || !sourceKey || [...keys.values()].some((key) => key.equals(sourceKey))) return;
 
-    const writer = serviceCredentials(env.TRAINING_265_PRIVATE_SERVICE_ACCOUNT_JSON);
-    const reader = serviceCredentials(env.TRAINING_265_READER_SERVICE_ACCOUNT_JSON);
-    if (writer.client_email === reader.client_email) return;
-    const credentials = new Firestore({ projectId, databaseId: PRIVATE_DATABASE, credentials: writer });
-    const trainingData = new Firestore({ projectId, credentials: reader });
+    const writer = serviceCredentials(env.TRAINING_265_PRIVATE_SERVICE_ACCOUNT_JSON, registry);
+    const reader = serviceCredentials(env.TRAINING_265_READER_SERVICE_ACCOUNT_JSON, training);
+    const credentials = new Firestore({ projectId: registry, credentials: writer });
+    const trainingData = new Firestore({ projectId: training, credentials: reader });
     const store = new FirestoreTraining265Store(credentials, true);
     return {
-      ownerOrigin: origin.origin, verifyOwner: verifyHubOwner,
+      ownerOrigin,
+      verifyOwner: (request) => verifyHubOwner(request, async () => {
+        // verifyIdToken uses the issuer project and Google's public signing keys.
+        const name = `training-265-owner-${training}`;
+        return getAuth(getApps().find((app) => app.name === name) ?? initializeApp({ projectId: training }, name));
+      }),
+      crossOriginOwner: true,
       pairing: new Training265Pairing(store, { active, keys }),
       reader: firestoreTraining265Reader(trainingData),
       rateLimit: firestoreRateLimiter(credentials),

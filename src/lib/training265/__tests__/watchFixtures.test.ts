@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fixtures from "../../../../docs/training-265/watch-fixtures.json";
-import { mondayOfKey, todayInZone } from "@/lib/hubWeek";
+import { addDaysToKey, mondayOfKey, todayInZone, zonedMidnightInstant } from "@/lib/hubWeek";
 import { claimSecretPattern, installationIdPattern, pairingCodePattern } from "../pairing";
 
 const minutes = 60_000;
@@ -34,7 +34,10 @@ describe("Training 265 watch handoff fixtures", () => {
     });
     for (const sample of fixtures.samples.filter(({ expect: outcome }) => outcome === "replace_cache")) {
       expect(sample).toMatchObject({
-        httpStatus: 200, body: { schemaVersion: 1, localDate: sample.watchLocalDate, weekStart: sample.watchWeekStart },
+        httpStatus: 200, body: {
+          schemaVersion: 1, localDate: sample.watchLocalDate, weekStart: sample.watchWeekStart,
+          expiresAt: zonedMidnightInstant(addDaysToKey(sample.watchLocalDate!, 1)).toISOString(),
+        },
       });
     }
   });
@@ -92,13 +95,16 @@ describe("Training 265 watch handoff fixtures", () => {
     let pending = operation === "claim";
     let paired = operation === "summary";
     let failures = 0;
+    let retryDate: string | undefined;
+    let summaryAfter = 0;
     let claims = 0;
 
     for (const step of steps) {
       const now = new Date(anchor + step.minute * minutes);
+      const localDate = todayInZone(now);
       let cacheAction = cache ? "retained" : undefined;
       if (cache && (Date.parse(cache.expiresAt!) <= now.getTime()
-          || cache.localDate !== todayInZone(now) || cache.weekStart !== mondayOfKey(todayInZone(now)))) {
+          || cache.localDate !== localDate || cache.weekStart !== mondayOfKey(localDate))) {
         cache = undefined;
         cacheAction = "expired";
       }
@@ -109,7 +115,7 @@ describe("Training 265 watch handoff fixtures", () => {
       const eligible = step.minute >= due && (
         operation === "create" ? step.manual === true && !pending
           : operation === "claim" ? pending && claims < 3
-            : paired
+            : paired && step.minute >= summaryAfter
       );
       expect(eligible, `dispatch at minute ${step.minute}`).toBe(step.send);
       if (eligible) {
@@ -128,15 +134,20 @@ describe("Training 265 watch handoff fixtures", () => {
           cache = undefined;
           cacheAction = "cleared";
           failures = 0;
-        } else if (transient && failures < summaryBackoff.length) {
-          due = step.minute + summaryBackoff[failures++];
         } else {
-          due = step.minute + 60;
-          failures = 0;
+          const midnight = zonedMidnightInstant(addDaysToKey(localDate, 1));
+          const midnightMinute = (midnight.getTime() - anchor) / minutes;
+          summaryAfter = step.minute + 5;
+          due = midnightMinute;
+          if (retryDate !== localDate) failures = 0;
+          retryDate = localDate;
+          if (transient && failures < summaryBackoff.length) {
+            due = Math.min(midnightMinute, step.minute + summaryBackoff[failures++]);
+          }
           if (status === 200) {
-            const localDate = todayInZone(now);
+            failures = 0;
             cache = {
-              generatedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 120 * minutes).toISOString(),
+              generatedAt: now.toISOString(), expiresAt: midnight.toISOString(),
               localDate, weekStart: mondayOfKey(localDate),
             };
             cacheAction = "replaced";

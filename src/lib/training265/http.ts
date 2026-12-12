@@ -45,6 +45,7 @@ export interface Training265Dependencies {
   reader: Training265Reader;
   verifyOwner(request: Request): Promise<HubOwnerAuthResult>;
   ownerOrigin: string;
+  crossOriginOwner?: boolean;
   rateLimit: RateLimiter;
   clock?: () => number;
   summaryTimeoutMs?: number;
@@ -116,15 +117,17 @@ function hasOnlyKeys(body: Record<string, unknown>, allowed: string[]): boolean 
   return Object.keys(body).every((key) => allowed.includes(key));
 }
 
-function sameOrigin(request: Request, ownerOrigin: string): boolean {
+function allowedOwnerOrigin(request: Request, ownerOrigin: string, crossOriginOwner = false): boolean {
   const source = request.headers.get("Sec-Fetch-Site");
   return request.headers.get("Origin") === ownerOrigin &&
-    (source === null || source === "same-origin");
+    (crossOriginOwner || source === null || source === "same-origin");
 }
 
 async function handleOwner(request: Request, deps: Training265Dependencies, signal: AbortSignal): Promise<Response> {
   const mutation = request.method === "POST";
-  if (mutation && !sameOrigin(request, deps.ownerOrigin)) return json({ error: "forbidden" }, 403);
+  if ((mutation || deps.crossOriginOwner) && !allowedOwnerOrigin(request, deps.ownerOrigin, deps.crossOriginOwner)) {
+    return json({ error: "forbidden" }, 403);
+  }
 
   const token = parseBearerToken(request.headers.get("Authorization"));
   if (!token || token.startsWith("tw265_") || token.length > 8192) return json({ error: "unauthorized" }, 401);

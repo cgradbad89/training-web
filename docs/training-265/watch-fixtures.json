@@ -9,7 +9,7 @@
       "body": {
         "schemaVersion": 1,
         "generatedAt": "2026-12-10T15:00:00.000Z",
-        "expiresAt": "2026-12-10T17:00:00.000Z",
+        "expiresAt": "2026-12-11T05:00:00.000Z",
         "timeZone": "America/New_York",
         "localDate": "2026-12-10",
         "weekStart": "2026-12-07",
@@ -34,7 +34,7 @@
       "body": {
         "schemaVersion": 1,
         "generatedAt": "2026-12-10T15:00:00.000Z",
-        "expiresAt": "2026-12-10T17:00:00.000Z",
+        "expiresAt": "2026-12-11T05:00:00.000Z",
         "timeZone": "America/New_York",
         "localDate": "2026-12-10",
         "weekStart": "2026-12-07",
@@ -76,7 +76,7 @@
       "body": {
         "schemaVersion": 1,
         "generatedAt": "2026-11-02T05:00:00.000Z",
-        "expiresAt": "2026-11-02T07:00:00.000Z",
+        "expiresAt": "2026-11-03T05:00:00.000Z",
         "timeZone": "America/New_York",
         "localDate": "2026-11-02",
         "weekStart": "2026-11-02",
@@ -165,9 +165,9 @@
     {"name": "claim_requires_live_attempt_and_never_bypasses_429", "operation": "claim", "expiresAtMinute": 15, "steps": [{"minute": 5, "send": true, "status": 429}, {"minute": 6, "manual": true, "send": false}, {"minute": 10, "send": true, "status": 202}, {"minute": 15, "send": false, "pending": false}, {"minute": 20, "send": false}]},
     {"name": "claim_response_lost_then_recovered", "operation": "claim", "expiresAtMinute": 15, "steps": [{"minute": 4, "send": true, "status": 202}, {"minute": 9, "send": true, "status": -1}, {"minute": 14, "send": true, "status": 200, "pending": false, "paired": true}]},
     {"name": "claim_cancellation_blocks_due_wake", "operation": "claim", "expiresAtMinute": 15, "steps": [{"minute": 5, "send": true, "status": 503}, {"minute": 6, "cancel": true, "send": false, "pending": false}, {"minute": 10, "send": false}]},
-    {"name": "summary_enters_hourly_cycle_after_repeated_failures", "operation": "summary", "cacheFrom": "multiple_sessions", "steps": [{"minute": 60, "send": true, "status": 429, "cache": "retained"}, {"minute": 64, "send": false}, {"minute": 65, "send": true, "status": 503}, {"minute": 79, "send": false}, {"minute": 80, "send": true, "status": -1}, {"minute": 109, "send": false}, {"minute": 110, "send": true, "status": 503, "cache": "retained"}, {"minute": 120, "send": false, "cache": "expired"}, {"minute": 169, "send": false}, {"minute": 170, "send": true, "status": 503}, {"minute": 174, "send": false}, {"minute": 175, "send": true, "status": 200}, {"minute": 234, "send": false}, {"minute": 235, "send": true, "status": 200}]},
-    {"name": "summary_network_recovery_resets_retry_budget", "operation": "summary", "cacheFrom": "multiple_sessions", "steps": [{"minute": 60, "send": true, "status": -1, "cache": "retained"}, {"minute": 65, "send": true, "status": 200, "cache": "replaced"}, {"minute": 80, "send": false}, {"minute": 125, "send": true, "status": 503}, {"minute": 130, "send": true, "status": 200}]},
+    {"name": "summary_defers_until_midnight_after_bounded_retries", "operation": "summary", "cacheFrom": "multiple_sessions", "steps": [{"minute": 60, "send": true, "status": 429, "cache": "retained"}, {"minute": 64, "send": false}, {"minute": 65, "send": true, "status": 503}, {"minute": 79, "send": false}, {"minute": 80, "send": true, "status": -1}, {"minute": 109, "send": false}, {"minute": 110, "send": true, "status": 503}, {"minute": 120, "send": false, "cache": "retained"}, {"minute": 839, "send": false, "cache": "retained"}, {"minute": 840, "send": true, "status": 503, "cache": "expired"}, {"minute": 844, "send": false}, {"minute": 845, "send": true, "status": 429}]},
+    {"name": "summary_network_recovery_satisfies_the_day", "operation": "summary", "cacheFrom": "multiple_sessions", "steps": [{"minute": 60, "send": true, "status": -1, "cache": "retained"}, {"minute": 65, "send": true, "status": 200, "cache": "replaced"}, {"minute": 125, "send": false, "cache": "retained"}, {"minute": 839, "send": false, "cache": "retained"}, {"minute": 840, "send": true, "status": 503, "cache": "expired"}, {"minute": 844, "send": false}, {"minute": 845, "send": true, "status": 429}]},
     {"name": "summary_revocation_clears_personalized_state", "operation": "summary", "cacheFrom": "multiple_sessions", "steps": [{"minute": 60, "send": true, "status": 401, "cache": "cleared", "paired": false}, {"minute": 120, "send": false}]},
-    {"name": "summary_cache_expires_at_eastern_midnight_without_a_wake", "operation": "summary", "cacheFrom": "rest_at_spring_week_boundary", "firstDueMinute": 60, "steps": [{"minute": 14, "send": false, "cache": "retained"}, {"minute": 15, "send": false, "cache": "expired"}]}
+    {"name": "summary_cache_expires_at_eastern_midnight_before_new_fetch", "operation": "summary", "cacheFrom": "rest_at_spring_week_boundary", "firstDueMinute": 15, "steps": [{"minute": 14, "send": false, "cache": "retained"}, {"minute": 15, "send": true, "status": 503, "cache": "expired"}]}
   ]
 }

@@ -104,7 +104,7 @@ describe("Training 265 canonical summary", () => {
 
     const result = await summary(source);
     expect(result).toEqual({
-      schemaVersion: 1, generatedAt: "2026-12-10T15:00:00.000Z", expiresAt: "2026-12-10T17:00:00.000Z",
+      schemaVersion: 1, generatedAt: "2026-12-10T15:00:00.000Z", expiresAt: "2026-12-11T05:00:00.000Z",
       timeZone: "America/New_York", localDate: "2026-12-10", weekStart: monday,
       planStatus: "available",
       weeklyPlannedMeters: Math.round(plannedRunningWeek(running, parseLocalDate(monday)).miles * 1609.344),
@@ -202,10 +202,12 @@ describe("Training 265 canonical summary", () => {
 
   it.each([
     ["2026-03-08T04:45:00Z", "2026-03-07", "2026-03-02", "2026-03-08T05:00:00.000Z"],
+    ["2026-03-08T05:00:00Z", "2026-03-08", "2026-03-02", "2026-03-09T04:00:00.000Z"],
     ["2026-03-09T03:45:00Z", "2026-03-08", "2026-03-02", "2026-03-09T04:00:00.000Z"],
-    ["2026-03-09T04:00:00Z", "2026-03-09", "2026-03-09", "2026-03-09T06:00:00.000Z"],
+    ["2026-03-09T04:00:00Z", "2026-03-09", "2026-03-09", "2026-03-10T04:00:00.000Z"],
+    ["2026-11-01T04:00:00Z", "2026-11-01", "2026-10-26", "2026-11-02T05:00:00.000Z"],
     ["2026-11-02T04:45:00Z", "2026-11-01", "2026-10-26", "2026-11-02T05:00:00.000Z"],
-    ["2026-11-02T05:00:00Z", "2026-11-02", "2026-11-02", "2026-11-02T07:00:00.000Z"],
+    ["2026-11-02T05:00:00Z", "2026-11-02", "2026-11-02", "2026-11-03T05:00:00.000Z"],
   ])("resolves DST and week rollover at %s", async (now, localDate, weekStart, expiresAt) => {
     expect(await summary(reader(), now)).toMatchObject({ localDate, weekStart, expiresAt });
   });
