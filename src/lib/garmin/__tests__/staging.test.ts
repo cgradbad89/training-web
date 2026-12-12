@@ -13,9 +13,10 @@ import { readGarminStagedDetail, stageGarminDetail } from "../staging";
 import type { GarminStagingManifest, GarminStagingReader, GarminStagingReceipt, GarminStagingWriter } from "../staging";
 import { planGarminStagingCleanup } from "../stagingCleanup";
 import type { GarminStagingCleanup } from "../stagingCleanup";
-import { GARMIN_STAGING_LIMITS, sha256 } from "../stagingCodec";
+import { completeManifest, exactGeneration, GARMIN_STAGING_LIMITS, partObjectKey, prepareStaging, sha256, verifyDirectory } from "../stagingCodec";
 import type { GarminNormalizedResult } from "../stagingCodec";
 import { activityFit, fitFrame, makeZip, original } from "./fitFixtures";
+import baselineGoldens from "./goldens/staging-v1-2b2ef2ef.json";
 import { syntheticStagingStorage } from "./syntheticStagingStorage";
 
 const scope: GarminScope = { uid: "fixture-owner", accountKey: "fixture-account", namespace: "fixture-space", category: "workouts" };
@@ -128,6 +129,100 @@ function withIntegrity(result: GarminNormalizedResult, detail: NormalizedDetail)
   };
 }
 
+function storedFixture(manifest: GarminStagingManifest, spans: readonly Uint8Array[]) {
+  const fixture = world();
+  const storage: GarminStagingReader["storage"] = {
+    getManifest: async (_context, { generation }) => generation === manifest.generation ? manifest : undefined,
+    getExactPart: vi.fn(async (_context, { objectKey, generation }, maxBytes) => {
+      const index = manifest.parts.findIndex(part => part.objectKey === objectKey && part.objectGeneration === generation);
+      const bytes = spans[index];
+      return bytes && bytes.byteLength <= maxBytes ? { generation, bytes } : undefined;
+    }),
+  };
+  const read = () => fixture.read(manifest.generation, {
+    authorize: async (_context, generation) => generation === manifest.generation,
+    storage,
+  });
+  return { read, storage };
+}
+
+describe("baseline canonical-gzip-spans-v1 interoperability", () => {
+  it.each(baselineGoldens.cases)("reads baseline-writer $name bytes under the original generation", async golden => {
+    const manifest = golden.manifest as GarminStagingManifest;
+    const parts = golden.gzipBase64.map(encoded => Buffer.from(encoded, "base64"));
+    expect(baselineGoldens.baseline).toBe("2b2ef2ef05040570cd714cf86c475867ca432bf9");
+    expect(manifest).toMatchObject({ manifestVersion: 1, streamSchemaVersion: 1, layoutVersion: "canonical-gzip-spans-v1",
+      compressorVersion: "zlib-1.2.12", source: { sourceDate: "2024-11-08", sourceTimeZone: "America/New_York" },
+      evidence: { normalizerVersion: "garmin-fit-detail-v1", clockPolicyVersion: "garmin-session-elapsed-v1",
+        classificationVersion: "garmin-outdoor-run-v1", parserVersion: "@garmin/fitsdk@21.222.0" } });
+    expect(parts.every(part => part.subarray(0, 10).toString("hex") === "1f8b08000000000002ff")).toBe(true);
+    const canonical = Buffer.concat(parts.map(part => gunzipSync(part)));
+    expect(sha256(canonical)).toBe(manifest.evidence.normalizedSha256);
+    expect(canonical.byteLength).toBe(manifest.uncompressedBytes);
+    const fixture = storedFixture(manifest, parts);
+    const read = await fixture.read();
+    expect(read.status).toBe("verified");
+    if (read.status !== "verified") throw new Error(read.code);
+    expect(read.manifest).toEqual(manifest);
+    expect(serializeNormalizedFitDetail(read.detail)).toBe(canonical.toString("utf8"));
+    expect(read.detail.sessions[0]).toMatchObject({ elapsedSeconds: golden.elapsed, timerSeconds: golden.elapsed });
+    const count = golden.elapsed / golden.interval + 1;
+    expect(read.detail.records).toHaveLength(count);
+    expect(read.detail.coverage).toMatchObject({ pauseState: "resolved", hr: { validCount: count },
+      gps: { validCount: golden.name === "ordinary" ? count : 0 } });
+    expect(fixture.storage.getExactPart).toHaveBeenCalledTimes(parts.length);
+    for (const part of manifest.parts) {
+      expect(fixture.storage.getExactPart).toHaveBeenCalledWith(expect.anything(),
+        { objectKey: part.objectKey, generation: part.objectGeneration }, part.compressedBytes);
+    }
+  });
+
+  it("rejects baseline directory and source drift before requesting any part", async () => {
+    const golden = baselineGoldens.cases[1];
+    const manifest = golden.manifest as GarminStagingManifest;
+    const spans = golden.gzipBase64.map(encoded => Buffer.from(encoded, "base64"));
+    expect(spans).toHaveLength(2);
+    for (const altered of [{ ...manifest, parts: [...manifest.parts].reverse() },
+      { ...manifest, source: { ...manifest.source, sourceDate: "2024-11-09" } }]) {
+      const fixture = storedFixture(altered, spans);
+      expect(await fixture.read()).toEqual({ status: "failed", code: "integrity" });
+      expect(fixture.storage.getExactPart).not.toHaveBeenCalled();
+    }
+  });
+
+  it("rejects a coherent larger v1 generation longer than six hours", async () => {
+    // This injected future-size generation has valid v1 framing, canonical
+    // bytes and identity. Only the legacy-size exception could admit its clock.
+    const basis = world(decoded(20_000));
+    const earlier = await staged(basis);
+    expect(earlier.uncompressedBytes).toBeGreaterThan(2 * 1024 * 1024);
+    const detail = structuredClone(basis.candidate.result.detail);
+    detail.sessions[0].elapsedSeconds = 25_200;
+    const canonical = Buffer.from(serializeNormalizedFitDetail(detail));
+    const evidence = { ...earlier.evidence, normalizedBytes: canonical.byteLength, normalizedSha256: sha256(canonical) };
+    const { counts, ...identityEvidence } = evidence;
+    const { definitions, messages, fieldValues, records, sessions, laps, events } = counts;
+    const generation = sha256(JSON.stringify(["garmin-staging-v1", earlier.sourceBasis, 1, earlier.layoutVersion,
+      earlier.compressorVersion, ...Object.values(identityEvidence), definitions, messages, fieldValues, records, sessions, laps, events]));
+    const bytes: Buffer[] = [];
+    const partSize = GARMIN_STAGING_LIMITS.partDecodedBytes;
+    const directory = Array.from({ length: Math.ceil(canonical.byteLength / partSize) }, (_, ordinal) => {
+      const byteOffset = ordinal * partSize;
+      const span = canonical.subarray(byteOffset, byteOffset + partSize);
+      const gzip = gzipSync(span, { level: 9 });
+      gzip[9] = 255;
+      bytes.push(gzip);
+      return { ordinal, section: "envelope" as const, byteOffset, compressedBytes: gzip.byteLength, uncompressedBytes: span.byteLength,
+        sha256: sha256(gzip), objectKey: partObjectKey(scope, generation, ordinal), objectGeneration: String(ordinal + 1) };
+    });
+    const manifest = completeManifest({ ...earlier, generation, evidence }, directory);
+    expect(() => verifyDirectory(manifest, scope, generation)).not.toThrow();
+    const fixture = storedFixture(manifest, bytes);
+    expect(await fixture.read()).toEqual({ status: "failed", code: "integrity" });
+    expect(fixture.storage.getExactPart).toHaveBeenCalledTimes(directory.length);
+  });
+});
+
 describe("P08c private staging and exact reads", () => {
   it("reproduces canonical bytes across independently gzipped spans and feeds the P06b fixture reader", async () => {
     const w = world(decoded(3000));
@@ -214,7 +309,7 @@ describe("P08c private staging and exact reads", () => {
     expect(next.manifest.generation).not.toBe(previous.generation);
   });
 
-  it.each(["missing", "corrupt", "wrong-generation", "oversize", "bad-compression", "decoded-size"] as const)(
+  it.each(["missing", "corrupt", "wrong-generation", "oversize", "bad-compression", "decoded-size", "extra-member", "zero-padding"] as const)(
     "rejects a %s exact object", async fault => {
       const w = world();
       const manifest = await staged(w);
@@ -227,8 +322,17 @@ describe("P08c private staging and exact reads", () => {
         case "wrong-generation": get.mockResolvedValue({ generation: "1", bytes: stored.bytes }); break;
         case "oversize": stored.bytes = Buffer.alloc(part.compressedBytes + 1); break;
         case "bad-compression":
+        case "extra-member":
+        case "zero-padding":
         case "decoded-size": {
-          stored.bytes = fault === "bad-compression" ? Buffer.from("not gzip") : gzipSync("different decoded size");
+          if (fault === "bad-compression") stored.bytes = Buffer.from("not gzip");
+          if (fault === "decoded-size") {
+            const bytes = gzipSync(Buffer.alloc(part.uncompressedBytes + 1), { level: 9 });
+            bytes[9] = 255;
+            stored.bytes = bytes;
+          }
+          if (fault === "extra-member") stored.bytes = Buffer.concat([stored.bytes, gzipSync("")]);
+          if (fault === "zero-padding") stored.bytes = Buffer.concat([stored.bytes, Buffer.alloc(4)]);
           const descriptor = { ...part, sha256: sha256(stored.bytes), compressedBytes: stored.bytes.length };
           w.state().manifests.set(manifest.generation, { ...manifest, parts: [descriptor], compressedBytes: stored.bytes.length });
           break;
@@ -240,6 +344,24 @@ describe("P08c private staging and exact reads", () => {
       }, expect.any(Number));
     },
   );
+
+  it("requires canonical generation identities before attempting an object read", async () => {
+    const w = world();
+    const manifest = await staged(w);
+    const get = vi.spyOn(w.store.storage, "getExactPart");
+    const part = manifest.parts[0];
+    expect(exactGeneration("18446744073709551615")).toBe(true);
+    for (const objectGeneration of ["18446744073709551616", "01", "0", 9_007_199_254_740_993n]) {
+      expect(exactGeneration(objectGeneration)).toBe(false);
+    }
+    for (const changes of [{ sourceBasis: sha256("different source") },
+      { evidence: { ...manifest.evidence, normalizedSha256: sha256("different content") } },
+      { parts: [{ ...part, objectGeneration: "18446744073709551616" }] }]) {
+      w.state().manifests.set(manifest.generation, { ...manifest, ...changes });
+      expect(await w.read(manifest.generation)).toEqual({ status: "failed", code: "integrity" });
+    }
+    expect(get).not.toHaveBeenCalled();
+  });
 
   const manifestFaults: [string, (manifest: GarminStagingManifest) => object, ("integrity" | "limit")?][] = [
     ["missing descriptor", m => ({ parts: m.parts.slice(0, -1) })],
@@ -269,6 +391,92 @@ describe("P08c private staging and exact reads", () => {
 });
 
 describe("P08c receipt admission", () => {
+  it("stages exactly 21,600 elapsed seconds and declines one extra millisecond before an upload", async () => {
+    const fixture = (elapsedSeconds: number) => {
+      const result = decoded();
+      result.detail.sessions[0].elapsedSeconds = elapsedSeconds;
+      return world(withIntegrity(result, result.detail));
+    };
+    const exact = fixture(21_600);
+    expect(await exact.stage()).toMatchObject({ status: "staged" });
+    expect(exact.state().objects.size).toBe(1);
+    const over = fixture(21_600.001);
+    expect(await over.stage()).toEqual({ status: "failed", code: "limit" });
+    expect(over.state().objects.size).toBe(0);
+    expect(over.state().manifests.size).toBe(0);
+  });
+
+  it("accepts exactly the canonical byte ceiling across all spans and rejects an extra byte or part", () => {
+    // Deliberately long numeric encodings at the verified-result seam exercise
+    // the byte guard independently of practical FIT channel values.
+    const fixture = decoded();
+    const { detail } = fixture;
+    const count = fitLimits.records;
+    detail.events = [];
+    for (const coverage of Object.values(detail.coverage)) {
+      if (typeof coverage === "object") Object.assign(coverage, { validCount: count, eligibleRecordCount: count, availability: "measured" });
+    }
+    detail.records = Array.from({ length: count }, (_, index) => ({ ordinal: index, tMs: detail.sessions[0].startMs,
+      latDeg: 1, lonDeg: 1, distanceM: 1, speedMps: 1, altitudeM: 1, hrBpm: 1, cadenceSpm: 1, powerW: 1,
+      stepLengthM: 1, groundContactMs: 1, verticalOscillationCm: 1, verticalRatioPct: 1 }));
+    fixture.evidence.counts = { definitions: 4, messages: count + 2, fieldValues: count * 13 + 6,
+      records: count, events: 0, laps: 0, sessions: 1 };
+    const longNumber = 1.2345678901234568e-120;
+    const delta = String(longNumber).length - 1;
+    let extra = fitLimits.normalizedBytes - Buffer.byteLength(serializeNormalizedFitDetail(detail));
+    for (const field of ["latDeg", "lonDeg", "altitudeM", "speedMps", "cadenceSpm", "powerW", "stepLengthM", "groundContactMs",
+      "verticalOscillationCm", "verticalRatioPct"] as const) {
+      for (const record of detail.records) {
+        if (extra < delta) break;
+        record[field] = longNumber;
+        extra -= delta;
+      }
+    }
+    expect(extra).toBeGreaterThanOrEqual(0);
+    expect(extra).toBeLessThan(delta);
+    for (const row of detail.records.slice(0, extra)) row.hrBpm = 10;
+    const exact = withIntegrity(fixture, detail);
+    expect(exact.evidence.normalizedBytes).toBe(fitLimits.normalizedBytes);
+    const receipt = receiptFor(exact);
+    const plan = prepareStaging(scope, receipt.source, receipt.evidence, exact);
+    const parts = plan.parts.map(({ descriptor }) => ({ ...descriptor, objectGeneration: "18446744073709551615" }));
+    expect(parts).toHaveLength(GARMIN_STAGING_LIMITS.parts);
+    expect(parts.every(part => part.uncompressedBytes === GARMIN_STAGING_LIMITS.partDecodedBytes)).toBe(true);
+    const manifest = completeManifest(plan.header, parts);
+    expect(() => verifyDirectory(manifest, scope, manifest.generation)).not.toThrow();
+    expect(() => completeManifest(plan.header, [...parts, parts[0]])).toThrow("limit");
+    expect(() => verifyDirectory({ ...manifest, parts: [{ ...parts[0],
+      uncompressedBytes: GARMIN_STAGING_LIMITS.partDecodedBytes + 1 }, ...parts.slice(1)] }, scope, manifest.generation)).toThrow("integrity");
+    const encodedLimit = (compressedBytes: number) => {
+      const resized = [{ ...parts[0], compressedBytes }, ...parts.slice(1)];
+      return completeManifest(plan.header, resized);
+    };
+    expect(() => verifyDirectory(encodedLimit(GARMIN_STAGING_LIMITS.partEncodedBytes), scope, manifest.generation)).not.toThrow();
+    expect(() => verifyDirectory(encodedLimit(GARMIN_STAGING_LIMITS.partEncodedBytes + 1), scope, manifest.generation)).toThrow("integrity");
+
+    const storedSize = (value: unknown): number => {
+      if (typeof value === "string") return Buffer.byteLength(value) + 1;
+      if (typeof value === "number") return 8;
+      if (typeof value === "boolean") return 1;
+      if (Array.isArray(value)) return value.reduce<number>((sum, row) => sum + storedSize(row), 0);
+      return 32 + Object.entries(value as object).reduce((sum, [key, row]) => sum + storedSize(key) + storedSize(row), 0);
+    };
+    const paddingSize = storedSize("padding") + storedSize("");
+    const directoryPadding = GARMIN_STAGING_LIMITS.directoryBytes - storedSize(parts) - paddingSize;
+    const paddedDirectory = (n: number) => completeManifest(plan.header, [{ ...parts[0], padding: "x".repeat(n) }, ...parts.slice(1)]);
+    expect(() => paddedDirectory(directoryPadding)).not.toThrow();
+    expect(() => paddedDirectory(directoryPadding + 1)).toThrow("limit");
+    const manifestPadding = GARMIN_STAGING_LIMITS.manifestBytes - 1_024 - storedSize(manifest) - paddingSize;
+    const paddedManifest = (n: number) => completeManifest({ ...plan.header, padding: "x".repeat(n) }, parts);
+    expect(() => paddedManifest(manifestPadding)).not.toThrow();
+    expect(() => paddedManifest(manifestPadding + 1)).toThrow("limit");
+
+    detail.records.at(-1)!.hrBpm = 10;
+    const oversized = withIntegrity(fixture, detail);
+    expect(oversized.evidence.normalizedBytes).toBe(fitLimits.normalizedBytes + 1);
+    expect(() => prepareStaging(scope, receipt.source, receiptFor(oversized).evidence, oversized)).toThrow("limit");
+  }, 15_000);
+
   it.each(["checked", "held", "rejected"] as const)("rejects %s results before storage", async status => {
     const w = world();
     const result = status === "checked" ? { status, evidence: w.candidate.result.evidence } as const

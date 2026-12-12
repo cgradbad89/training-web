@@ -159,9 +159,22 @@ describe("Garmin FIT projection to normalized detail v1", () => {
   it("enforces record and encoded output ceilings before returning success", () => {
     const tooMany = Array.from({ length: fitLimits.records + 1 }, (_, i) => ({ ...record, ordinal: 20 + i }));
     expect(normalizeFitProjection(activity({ records: tooMany }))).toEqual({ status: "held", code: "limit" });
-    expect(normalizeFitProjection(activity({ records: tooMany.slice(0, fitLimits.records) }))).toEqual({
-      status: "held", code: "limit",
-    });
+    const long = 1.2345678901234568e-120;
+    const records = tooMany.slice(0, fitLimits.records).map(row => ({ ...row,
+      positionLat: 431_212_345, positionLong: -916_543_211, distanceM: long, enhancedSpeedMps: long,
+      enhancedAltitudeM: -long, heartRate: long, fractionalCadenceRpm: 0.12345678901234568, cadenceRpm: 1,
+      powerW: long, stepLengthMm: long, stanceTimeMs: long, verticalOscillationMm: long, verticalRatioPct: long,
+    }));
+    expect(normalizeFitProjection(activity({ records }))).toEqual({ status: "held", code: "limit" });
+  });
+
+  it("accepts 21,600 elapsed seconds and holds a session one millisecond longer", () => {
+    const start = activity();
+    const recording = (elapsedSeconds: number) => activity({ sessions: [{ ...start.sessions[0], elapsedSeconds }], events: [] });
+    expect(normalizeFitProjection(recording(21_600))).toMatchObject({ status: "normalized", detail: { sessions: [
+      expect.objectContaining({ elapsedSeconds: 21_600, timerSeconds: 10.25 }),
+    ] } });
+    expect(normalizeFitProjection(recording(21_600.001))).toEqual({ status: "held", code: "limit" });
   });
 
   it("binds exact UTF-8 JSON to a repeatable, measurement-sensitive digest", () => {

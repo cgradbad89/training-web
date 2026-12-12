@@ -6,6 +6,7 @@ import { workoutCalculationBasis, type WorkoutCalculationInputs, type WorkoutCal
 import type { GarminClaim } from "./canonicalState";
 import type { GarminExecution } from "./execution";
 import { sameScope } from "./execution";
+import { fitLimits } from "./fitLimits.mjs";
 import { reviveGarminDates, type PrivateWorkoutProjection } from "./firestorePublication";
 import { createGarminFirestoreAccess, garminDocumentId, garminFirestoreData, garminHashId, type GarminFirestoreConfig } from "./firestoreState";
 import { readGarminStagedDetail, stagingContext, type GarminStagingContext, type GarminStagingReader } from "./staging";
@@ -36,11 +37,11 @@ export function createGarminRevisionDetailReader(
   config: Config, execution: GarminExecution, reader: GarminStagingReader,
 ): WorkoutDetailReader {
   return {
-    async read(request, { maxRecords = 25_000, signal } = {}) {
+    async read(request, { maxRecords = fitLimits.records, signal } = {}) {
       const identity = { ...request };
       const result = <T extends { status: string }>(value: T) => ({ ...value, identity });
       if (signal?.aborted) return result({ status: "cancelled" as const });
-      if (!Number.isSafeInteger(maxRecords) || maxRecords < 1 || maxRecords > 25_000) {
+      if (!Number.isSafeInteger(maxRecords) || maxRecords < 1 || maxRecords > fitLimits.records) {
         return result({ status: "invalid" as const, reason: "record budget" });
       }
       try {

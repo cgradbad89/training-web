@@ -90,6 +90,8 @@ Prepare *one* normalized contract for both object and chunk readers. Test a cold
 
 ## Consumer impact and cache contracts
 
+GAR-SYNC-02 exercises six-hour synthetic outdoor recordings across immutable v1 object spans and both normalized fixture layouts. The protected command gateway carries only status, and bulk detail stays within private staging and the exact-generation reader. This preserves revisioned analytical inputs and existing Apple/manual paths. Target-host concurrency and request budgets remain separate gates. [Capacity contract](GARMIN_DATA_CONTRACTS.md#gar-sync-02-local-workout-envelope)
+
 Paths in the matrix are relative to `src/` in verified Training Web main unless marked MEA. Existing readers pass through `services/healthWorkouts.ts`, `utils/workoutModelSummary.ts`, `utils/selectActiveWorkouts.ts` and `types/workoutOverride.ts`. Remove excluded workouts, apply existing overrides once, apply confirmed duplicate suppression and use `utils/runSelection.ts` for run-only work. Keep the full eligible workout set for load. Manual provenance controls editing. New source fields must reach both the browser converter and server Hub readers. Avoid the current fallback to Apple Watch, zero calories/distance or an absent native sync timestamp for Garmin records.
 
 | Consumer · current source | Current input → proposed adapter/change | Invariant and acceptance fixture · remaining gate |

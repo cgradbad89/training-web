@@ -15,6 +15,10 @@ import type { GarminStagingReceipt } from "./staging";
 
 type ManualJob = { key: string; request: GarminDiscoveryRequest; invocations: number; authority: GarminAuthority };
 type Status = GarminWorkoutStatus & { active?: string; paused?: boolean };
+const candidateHoldReasons: Record<Extract<GarminCandidateOutcome, { state: "held" }>["holdReason"], true> = {
+  strength: true, pilates: true, "structured-running": true, treadmill: true, multisession: true, activity: true,
+  "source-mismatch": true, "resource-limit": true, "fit-evidence": true, "provider-unavailable": true, "publication-review": true,
+};
 type ExecutionReceipt = {
   state: "running" | "ended" | "completed" | "cancelled";
   key?: string;
@@ -290,11 +294,15 @@ export function createGarminFirestoreManualQueue(config: GarminFirestoreConfig &
     },
     record(context, jobKey, item, outcome: GarminCandidateOutcome) {
       return access.mutate(context, async (tx, { lease }) => {
+        ensureGarminState(outcome.state === "published" || (outcome.state === "held" &&
+          typeof outcome.holdReason === "string" && Object.hasOwn(candidateHoldReasons, outcome.holdReason)));
         ensureGarminState(lease.discoveryJobKey === jobKey);
         const ref = access.candidate(jobKey, item.activityId);
         const old = (await tx.get(ref)).data();
-        ensureGarminState(old && isDeepStrictEqual(old.item, item) && (old.state === "queued" || old.state === outcome));
-        if (old.state === "queued") tx.update(ref, { state: outcome });
+        ensureGarminState(old && isDeepStrictEqual(old.item, item) && (old.state === "queued" || old.state === outcome.state));
+        if (old.state === "queued") tx.update(ref, outcome.state === "held" ?
+          { state: "held", holdReason: outcome.holdReason } : { state: "published" });
+        else if (outcome.state === "held" && old.holdReason !== undefined) ensureGarminState(old.holdReason === outcome.holdReason);
       });
     },
     writeStageReceipt(context, key, receipt) {
