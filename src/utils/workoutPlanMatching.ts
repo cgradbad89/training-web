@@ -11,15 +11,17 @@ const PILATES_ACTIVITY_TYPES = new Set([
   "yoga", "mindandbody", "mind_and_body", "pilates", "flexibility", "cooldown",
 ]);
 
-export function isPilatesActivity(workout: HealthWorkout): boolean {
+type WorkoutPlanActivity = Pick<HealthWorkout, "workoutId" | "activityType" | "isRunLike" | "startDate">;
+
+export function isPilatesActivity(workout: Pick<WorkoutPlanActivity, "activityType">): boolean {
   return PILATES_ACTIVITY_TYPES.has(workout.activityType.toLowerCase().trim());
 }
 
-export function isStrengthLikeActivity(workout: HealthWorkout): boolean {
+export function isStrengthLikeActivity(workout: WorkoutPlanActivity): boolean {
   return !workout.isRunLike && !isPilatesActivity(workout);
 }
 
-function matchesEntry(entry: PlannedWorkoutEntry, workout: HealthWorkout): boolean {
+function matchesEntry(entry: PlannedWorkoutEntry, workout: WorkoutPlanActivity): boolean {
   if (entry.category === "orangetheory") return !workout.isRunLike;
   if (entry.category) {
     return !workout.isRunLike && WORKOUT_CATEGORY_HK_TYPES[entry.category].some(
@@ -37,21 +39,21 @@ function sessionDate(plan: WorkoutPlan, entry: PlannedWorkoutEntry): Date {
   return date;
 }
 
-export interface WorkoutPlanMatchAssignment {
+export interface WorkoutPlanMatchAssignment<W extends WorkoutPlanActivity = HealthWorkout> {
   planId: string;
   entryId: string;
-  workout: HealthWorkout;
+  workout: W;
 }
 
 /** Pure candidate assignment; the caller filters exclusions before calling. */
-export function matchWorkoutPlanSessions(
+export function matchWorkoutPlanSessions<W extends WorkoutPlanActivity>(
   plans: WorkoutPlan[],
-  workouts: HealthWorkout[],
+  workouts: W[],
   today: Date = new Date(),
-): WorkoutPlanMatchAssignment[] {
+): WorkoutPlanMatchAssignment<W>[] {
   const todayStart = new Date(today);
   todayStart.setHours(0, 0, 0, 0);
-  const byDate = new Map<string, HealthWorkout[]>();
+  const byDate = new Map<string, W[]>();
   for (const workout of workouts) {
     const key = toLocalIsoDate(workout.startDate);
     const bucket = byDate.get(key) ?? [];
@@ -62,7 +64,7 @@ export function matchWorkoutPlanSessions(
     bucket.sort((a, b) => a.startDate.getTime() - b.startDate.getTime());
   }
 
-  const assignments: WorkoutPlanMatchAssignment[] = [];
+  const assignments: WorkoutPlanMatchAssignment<W>[] = [];
   for (const otfPass of [false, true]) {
     for (const plan of plans) {
       for (const week of plan.weeks) {
