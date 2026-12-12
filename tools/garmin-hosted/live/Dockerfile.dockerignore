@@ -1,6 +1,7 @@
 **
 !src/lib/garmin/canonicalClaims.ts
 !src/lib/garmin/client.ts
+!src/lib/garmin/dailyHealthEndpoints.ts
 !src/lib/garmin/discovery.ts
 !src/lib/garmin/execution.ts
 !src/lib/garmin/firestoreManualWorkouts.ts
