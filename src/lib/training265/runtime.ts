@@ -2,14 +2,12 @@ import { randomBytes } from "node:crypto";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
 import { mondayOfKey, todayInZone } from "@/lib/hubWeek";
 import { handleTraining265, syntheticRateLimiter, type Training265Dependencies, type Training265Endpoint } from "./http";
-import { hostedTraining265 } from "./hosted";
 import { SyntheticPairingStore, Training265Pairing } from "./pairing";
 
 const localhost = new Set(["localhost", "127.0.0.1", "[::1]"]);
 type SyntheticServices = Omit<Training265Dependencies, "ownerOrigin">;
 type FixtureGlobal = typeof globalThis & {
   training265SyntheticServices?: SyntheticServices;
-  training265HostedServices?: Training265Dependencies;
 };
 
 function loopbackOrigin(request: Request): string | undefined {
@@ -71,12 +69,7 @@ function syntheticDependencies(request: Request): Training265Dependencies | unde
 }
 
 export function training265Request(endpoint: Training265Endpoint, request: Request): Promise<Response> {
-  const state = globalThis as FixtureGlobal;
-  if (process.env.TRAINING_265_HOSTED_ENABLED === "true") {
-    state.training265HostedServices ??= hostedTraining265(process.env);
-  }
-  const hosted = process.env.TRAINING_265_HOSTED_ENABLED === "true" ? state.training265HostedServices : undefined;
   const wasConfigured = process.env.NODE_ENV === "production" && process.env.VERCEL_ENV === "production" &&
     Boolean(process.env.TRAINING_265_OWNER_ORIGIN);
-  return handleTraining265(endpoint, request, hosted ?? syntheticDependencies(request), wasConfigured);
+  return handleTraining265(endpoint, request, syntheticDependencies(request), wasConfigured);
 }
