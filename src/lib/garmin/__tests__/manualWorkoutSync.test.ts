@@ -165,8 +165,11 @@ describe("P12 durable synchronization", () => {
     const world = manualWorld();
     world.transport.mockImplementation(req => req.url.includes("/download-service/") ?
       Promise.resolve(response("", 404)) : world.baseTransport(req));
-    expect(await status(await world.request("sync", 1))).toMatchObject({ state: "partial", issue: "review" });
-    expect(await status(await ownerGet(world))).not.toHaveProperty("lastSuccessAt");
+    const expected = { state: "partial", issue: "review", lastAttemptAt: world.fixture.now };
+    expect(await status(await world.request("sync", 1))).toEqual(expected);
+    expect(await status(await ownerGet(world))).toEqual(expected);
+    const candidates = [...world.db.rows].filter(([path]) => path.includes("/candidates/"));
+    expect(candidates.map(([, row]) => row)).toEqual([expect.objectContaining({ state: "held", holdReason: "provider-unavailable" })]);
     expect(world.decode).not.toHaveBeenCalled();
     expect(world.stored.size).toBe(0);
   });

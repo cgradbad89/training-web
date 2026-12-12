@@ -112,7 +112,9 @@ describe("Garmin FIT intake preflight", () => {
   });
 
   it("caps actual archive bytes, declared expansion and understated DEFLATE expansion", async () => {
-    const oversize = Buffer.alloc(fitLimits.archiveBytes + 1);
+    const exact = Buffer.alloc(fitLimits.archiveBytes);
+    expect(await inspectGarminOriginal(original(exact))).toEqual({ status: "rejected", code: "invalid-archive" });
+    const oversize = Buffer.alloc(exact.length + 1);
     expect(await inspectGarminOriginal(original(oversize))).toEqual({ status: "rejected", code: "limit" });
 
     const repeated = Buffer.alloc(256 * 1024);
@@ -131,25 +133,34 @@ describe("Garmin FIT intake preflight", () => {
     }
     const zip = makeZip(large, { method: 8, expanded: fitLimits.expandedBytes });
     expect(await inspectGarminOriginal(original(zip))).toEqual({ status: "rejected", code: "limit" });
+    const atExpandedLimit = makeZip(large.subarray(0, fitLimits.expandedBytes), { method: 8 });
+    expect(await inspectGarminOriginal(original(atExpandedLimit))).toEqual({ status: "rejected", code: "invalid-fit" });
+    const overExpandedLimit = makeZip(large.subarray(0, fitLimits.expandedBytes + 1), { method: 8 });
+    expect(await inspectGarminOriginal(original(overExpandedLimit))).toEqual({ status: "rejected", code: "limit" });
   });
 
   it.each([
     [18, fitLimits.sessions], [19, fitLimits.laps], [20, fitLimits.records], [21, fitLimits.events],
     [999, fitLimits.messages],
   ])("caps message %i at %i before decoding", async (global, ceiling) => {
-    const fit = fitFrame(Buffer.concat([fileId, definition(0, global, [[3, 1, 2]]), Buffer.alloc(2 * (ceiling + 1))]));
-    expect(await inspectGarminOriginal(original(makeZip(fit)))).toEqual({ status: "rejected", code: "limit" });
+    const count = global === 999 ? ceiling - 1 : ceiling;
+    const fixture = (n: number) => original(makeZip(fitFrame(Buffer.concat([fileId, definition(0, global, [[3, 1, 2]]), Buffer.alloc(2 * n)]))));
+    expect(await inspectGarminOriginal(fixture(count))).toMatchObject({ status: "checked", evidence: { counts: { messages: count + 1 } } });
+    expect(await inspectGarminOriginal(fixture(count + 1))).toEqual({ status: "rejected", code: "limit" });
   });
 
   it("accounts for every array value and definition before decoder allocation", async () => {
     const row = definition(0, 999, [[3, 255, 13]]);
-    const bytes = Buffer.alloc(256 * (Math.floor(fitLimits.fieldValues / 255) + 1));
-    const definitions = Buffer.concat(Array.from({ length: fitLimits.definitions + 1 }, () => row));
-    for (const data of [Buffer.concat([fileId, row, bytes]), definitions]) {
-      expect(await inspectGarminOriginal(original(makeZip(fitFrame(data))))).toEqual({
-        status: "rejected", code: "limit",
-      });
-    }
+    const definitions = Buffer.concat([fileId, ...Array.from({ length: fitLimits.definitions - 1 }, () => row)]);
+    const values = fitLimits.fieldValues - 1;
+    const bytes = Buffer.alloc(256 * Math.floor(values / 255));
+    const remaining = values % 255;
+    const fieldValues = Buffer.concat([fileId, row, bytes, definition(0, 999, [[3, remaining, 13]]), Buffer.alloc(remaining + 1)]);
+    const inspect = (data: Buffer) => inspectGarminOriginal(original(makeZip(fitFrame(data))));
+    expect(await inspect(definitions)).toMatchObject({ status: "checked", evidence: { counts: { definitions: fitLimits.definitions } } });
+    expect(await inspect(Buffer.concat([definitions, row]))).toEqual({ status: "rejected", code: "limit" });
+    expect(await inspect(fieldValues)).toMatchObject({ status: "checked", evidence: { counts: { fieldValues: fitLimits.fieldValues } } });
+    expect(await inspect(Buffer.concat([fieldValues, Buffer.alloc(remaining + 1)]))).toEqual({ status: "rejected", code: "limit" });
   });
 
   it("retires workers on cancellation and deadline and admits a fresh request after cleanup", async () => {

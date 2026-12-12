@@ -225,6 +225,8 @@ Each line is an independently reviewable change or acceptance milestone. The own
 
 ## Recommended next engineering packages
 
+GAR-SYNC-02 provides local disabled backend capacity and recovery evidence for P08b, P08c and P09a using generated recordings. GAR-COMPAT-01 still needs its hosted resource, security and IAM evidence, G16 egress validation and separately authorized consumer acceptance. This capacity work leaves P13, G22 and P14 open. [GAR-SYNC-02 evidence and open comparisons](GARMIN_VALIDATION_PLAN.md#gar-sync-02-disabled-backend-readiness)
+
 All three can proceed while the extended local reliability observation remains open. Each needs independent authorization and stays disabled. P09a follows P08c's contract for isolated verification. P09b, P10 and P11 can develop fixtures against agreed interfaces while the pilot is open. Hosted checks and real comparison require their own authorization. P13 acceptance and separate P14 approval precede any active source switch or retirement.
 
 | Order | Objective and scope | Dependencies and gates | Complexity and owner approval |

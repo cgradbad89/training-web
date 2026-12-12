@@ -313,12 +313,14 @@ describe("Training 265 summary HTTP boundary", () => {
     const { issued } = await pair();
     expect((await send("installations", "GET", undefined, issued.credential)).status).toBe(401);
     const auth = { Authorization: `Bearer ${issued.credential}` };
-    const requests = await Promise.all([
-      getHubSummary(new Request(`${origin}/api/hub/summary`, { headers: auth })),
-      postCoach(new NextRequest(`${origin}/api/coach`, { method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: "{}" })),
-      getGarminWorkouts(new Request(`${origin}/api/garmin/workouts`, { headers: auth })),
-    ]);
-    expect(requests.map((response) => response.status)).toEqual([401, 401, 401]);
+    // Exercise each route after the Firebase Auth mock has resolved for the previous request.
+    verifyIdToken.mockClear();
+    expect((await getHubSummary(new Request(`${origin}/api/hub/summary`, { headers: auth }))).status).toBe(401);
+    expect((await postCoach(new NextRequest(`${origin}/api/coach`, {
+      method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: "{}",
+    }))).status).toBe(401);
+    expect((await getGarminWorkouts(new Request(`${origin}/api/garmin/workouts`, { headers: auth }))).status).toBe(401);
+    expect(verifyIdToken.mock.calls).toEqual([[issued.credential], [issued.credential], [issued.credential]]);
     expect(readPlans).not.toHaveBeenCalled();
   });
 

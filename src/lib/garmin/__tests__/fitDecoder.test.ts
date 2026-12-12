@@ -6,7 +6,8 @@ import { createFixtureDetailReader } from "@/utils/workoutDetailFixtures";
 import { decodeGarminOriginal, inspectGarminOriginal } from "../fitIntake";
 import { fitLimits } from "../fitLimits.mjs";
 import { serializeNormalizedFitDetail, type FitSourceEvidence } from "../fitNormalization";
-import { makeZip, original, syntheticFit } from "./fitFixtures";
+import { fitActivityHold } from "../fitSdkDecoder.mjs";
+import { makeZip, original, recordingFit, syntheticFit } from "./fitFixtures";
 
 const start = 1_100_000_000;
 const utc = Date.UTC(1989, 11, 31) + start * 1000;
@@ -15,6 +16,25 @@ const optedIn = process.env.P08B_LOCAL_FIT_SDK === "1" && !process.env.CI && !pr
 const acquisition = (options: Parameters<typeof syntheticFit>[0] = {}) => original(makeZip(syntheticFit(options)));
 
 afterEach(() => vi.unstubAllEnvs());
+
+it.each([
+  ["strength", { sport: 10, subSport: 20 }, 1, true, source],
+  ["pilates", { sport: 4, subSport: 44 }, 1, false, source],
+  ["pilates", { sport: 10, subSport: 44 }, 1, false, source],
+  ["treadmill", { sport: 1, subSport: 1 }, 1, false, { ...source, environment: "indoor" }],
+  ["structured-running", { sport: 1, subSport: 0 }, 1, true, source],
+  ["structured-running", { sport: 1, subSport: 0 }, 1, false, { ...source, structured: true }],
+  ["multisession", { sport: 1, subSport: 0 }, 2, false, source],
+] as const)("returns the %s FIT hold reason with the SDK disabled", (reason, session, reported, workout, context) => {
+  expect(fitActivityHold(context, session, reported, workout)).toEqual({ status: "held", code: "activity", reason });
+});
+
+it("keeps source-unknown running held and sends ordinary outdoor running to normalization without the SDK", () => {
+  const session = { sport: 1, subSport: 0 };
+  expect(fitActivityHold({ ...source, environment: "unknown" }, session, 1, false)).toEqual({ status: "held", code: "activity" });
+  expect(fitActivityHold(source, session, undefined, false)).toEqual({ status: "held", code: "activity" });
+  expect(fitActivityHold(source, session, 1, false)).toBeUndefined();
+});
 
 it.each(["CI", "GITHUB_ACTIONS", "VERCEL", "NODE_ENV", "P08B_LOCAL_FIT_SDK"])(
   "keeps SDK execution disabled under %s", async key => {
@@ -115,15 +135,30 @@ describe.runIf(optedIn)("P08b local SDK end-to-end", () => {
     }
   });
 
-  it("holds indoor, manual, structured, unsupported sport and unresolved multisession evidence", async () => {
+  it("holds indoor, manual, unknown and unsupported evidence", async () => {
     for (const context of [{ ...source, environment: "indoor" as const }, { ...source, manual: true },
-      { ...source, structured: true }, { ...source, environment: "unknown" as const }]) {
+      { ...source, environment: "unknown" as const }]) {
       expect(await decodeGarminOriginal(acquisition(), context)).toEqual({ status: "held", code: "activity" });
     }
-    for (const options of [{ sport: 2 }, { subtype: 1 }, { subtype: 3 }, { fileType: 6 },
-      { secondSession: true }, { reportedSessions: 2 }, { structured: true }]) {
+    for (const options of [{ sport: 2 }, { subtype: 3 }, { fileType: 6 }]) {
       expect(await decodeGarminOriginal(acquisition(options), source)).toEqual({ status: "held", code: "activity" });
     }
+  });
+
+  it.each([
+    ["strength", { sport: 10, subtype: 20, routeLess: true, structured: true }],
+    ["pilates", { sport: 4, subtype: 44, routeLess: true }],
+    ["treadmill", { subtype: 1, routeLess: true }],
+    ["structured-running", { structured: true }],
+    ["multisession", { secondSession: true }],
+    ["multisession", { reportedSessions: 2 }],
+  ] as const)("holds %s with a class reason and no measurement payload", async (reason, options) => {
+    expect(await decodeGarminOriginal(acquisition(options), source)).toEqual({ status: "held", code: "activity", reason });
+  });
+
+  it("holds externally confirmed structured running even without FIT workout steps", async () => {
+    expect(await decodeGarminOriginal(acquisition(), { ...source, structured: true }))
+      .toEqual({ status: "held", code: "activity", reason: "structured-running" });
   });
 
   it("rejects corrupt, truncated and out-of-order inputs without bytes, measurements or identifiers", async () => {
@@ -139,14 +174,20 @@ describe.runIf(optedIn)("P08b local SDK end-to-end", () => {
     });
   });
 
-  it("enforces wire record and encoded result ceilings on the decode entry point", async () => {
+  it("enforces the exact wire-record ceiling and six-hour session clock", async () => {
+    const elapsed = fitLimits.elapsedSeconds;
+    const samples = Array.from({ length: fitLimits.records }, (_, i) => Math.floor(i * elapsed / fitLimits.records));
+    const generate = (elapsed: number) => original(makeZip(recordingFit({ start, elapsed, samples }).fit, { method: 8 }));
+    expect(await decodeGarminOriginal(generate(elapsed), source)).toMatchObject({ status: "normalized", evidence: {
+      counts: { records: fitLimits.records },
+    } });
     expect(await decodeGarminOriginal(acquisition({ repeatRecords: fitLimits.records + 1 }), source)).toEqual({
       status: "rejected", code: "limit",
     });
-    expect(await decodeGarminOriginal(acquisition({ repeatRecords: 16_000 }), source)).toEqual({
+    expect(await decodeGarminOriginal(generate(elapsed + 0.001), source)).toEqual({
       status: "held", code: "limit",
     });
-  });
+  }, 12_000);
 
   it("retires a cancelled or expired decode before allowing another result", async () => {
     const controller = new AbortController();

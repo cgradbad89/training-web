@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { gzipSync, gunzipSync } from "node:zlib";
+import { crc32, gzipSync, inflateRawSync } from "node:zlib";
 import { isDeepStrictEqual } from "node:util";
 import type { NormalizedDetail } from "@/types/workoutDetail";
 import { coverageIssue, recordIssue, structureIssue, validCount } from "@/utils/normalizedWorkoutDetail";
@@ -8,19 +8,24 @@ import { fitDecoder, fitLimits, fitProfileVersions, fitProtocolVersions } from "
 import { fitNormalizationPolicy, serializeNormalizedFitDetail } from "./fitNormalization";
 import type { GarminScope } from "./execution";
 
+const partDecodedBytes = 128 * 1024;
+const longestObjectGeneration = "18446744073709551615";
+const legacyNormalizedBytes = 2 * 1024 * 1024;
 export const GARMIN_STAGING_LIMITS = Object.freeze({
   normalizedBytes: fitLimits.normalizedBytes,
   records: fitLimits.records,
-  partDecodedBytes: 128 * 1024,
+  partDecodedBytes,
   partEncodedBytes: 160 * 1024,
-  parts: 16,
-  directoryBytes: 12 * 1024,
-  manifestBytes: 32 * 1024,
+  parts: fitLimits.normalizedBytes / partDecodedBytes,
+  directoryBytes: 32 * 1024,
+  manifestBytes: 64 * 1024,
   cleanupObjects: 128,
 });
 
 const layoutVersion = "canonical-gzip-spans-v1";
 const compressor = `zlib-${process.versions.zlib}`;
+const gzipHeader = Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255]);
+const gzipTrailerBytes = 8;
 const countKeys = ["definitions", "messages", "fieldValues", "records", "sessions", "laps", "events"] as const;
 const detailKeys = ["schemaVersion", "records", "sessions", "laps", "events", "pauseIntervals", "coverage"];
 const evidenceKeys = [
@@ -77,7 +82,8 @@ export function isDigest(value: unknown): value is string {
 }
 
 export function exactGeneration(value: unknown): value is string {
-  return typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
+  return typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value) &&
+    (value.length < longestObjectGeneration.length || value <= longestObjectGeneration);
 }
 
 export function scopeKey(scope: GarminScope) {
@@ -96,8 +102,9 @@ export function verifiedGarminEvidence(evidence: GarminNormalizedResult["evidenc
   return takeFields(evidence, evidenceKeys);
 }
 
-function validateEvidence(evidence: GarminVerifiedEvidence, detail: NormalizedDetail) {
-  requireStaging(isDigest(evidence.fitSha256) && isDigest(evidence.normalizedSha256));
+function validateEvidence(evidence: GarminVerifiedEvidence) {
+  requireStaging(evidence && Object.keys(evidence).length === evidenceKeys.length &&
+    evidenceKeys.every(key => Object.hasOwn(evidence, key)) && isDigest(evidence.fitSha256) && isDigest(evidence.normalizedSha256));
   requireStaging(fitProfileVersions.includes(evidence.fitProfileVersion) &&
     fitProtocolVersions.includes(evidence.protocolVersion) &&
     evidence.parserVersion === fitDecoder.parserVersion && evidence.decoderProfileVersion === fitDecoder.profileVersion &&
@@ -114,10 +121,14 @@ function validateEvidence(evidence: GarminVerifiedEvidence, detail: NormalizedDe
   requireStaging(validCount(evidence.uncompressedBytes) && evidence.uncompressedBytes > 0 &&
     validCount(evidence.normalizedBytes) && evidence.normalizedBytes > 0 &&
     counts.definitions > 0 && counts.messages > 0 && counts.fieldValues >= counts.messages &&
-    counts.records + counts.sessions + counts.laps + counts.events < counts.messages &&
-    counts.records === detail.records.length && counts.sessions === detail.sessions.length &&
+    counts.records > 0 && counts.sessions === 1 &&
+    counts.records + counts.sessions + counts.laps + counts.events < counts.messages);
+}
+
+function validateDetailEvidence(detail: NormalizedDetail, { counts }: GarminVerifiedEvidence) {
+  requireStaging(counts.records === detail.records.length && counts.sessions === detail.sessions.length &&
     counts.laps === detail.laps.length && counts.events === detail.events.length &&
-    [...detail.records, ...detail.events].every(row => row.ordinal < counts.messages));
+    detail.records.every(row => row.ordinal < counts.messages) && detail.events.every(row => row.ordinal < counts.messages));
 }
 
 function validateArchive(evidence: FitIntakeEvidence) {
@@ -155,19 +166,24 @@ function validateDetail(detail: NormalizedDetail) {
     record.tMs <= endMs + 1_000 && !eventOrdinals.has(record.ordinal)));
 }
 
-function describe(
-  scope: GarminScope, source: GarminStagingSource, evidence: GarminVerifiedEvidence, detail: NormalizedDetail,
-  compressorVersion: string,
-) {
+function generationIdentity(scope: GarminScope, source: GarminStagingSource, evidence: GarminVerifiedEvidence,
+  compressorVersion: string) {
   const sourceBasis = sha256(JSON.stringify([
     "garmin-staging-source-v1", scopeKey(scope), source.activityKey, source.sourceDate,
     source.sourceTimeZone ?? null, evidence.fitSha256,
   ]));
   const generation = sha256(JSON.stringify([
-    "garmin-staging-v1", sourceBasis, detail.schemaVersion, layoutVersion, compressorVersion,
+    "garmin-staging-v1", sourceBasis, 1, layoutVersion, compressorVersion,
     ...evidenceKeys.filter(key => key !== "counts").map(key => evidence[key]),
     ...countKeys.map(key => evidence.counts[key]),
   ]));
+  return { sourceBasis, generation };
+}
+
+function describe(
+  scope: GarminScope, source: GarminStagingSource, evidence: GarminVerifiedEvidence, detail: NormalizedDetail,
+  compressorVersion: string,
+) {
   let maxRecordGapMs = 0;
   let equalTimestampPairs = 0;
   for (let i = 1; i < detail.records.length; i++) {
@@ -181,8 +197,7 @@ function describe(
     sourceProvider: "garmin" as const,
     scope,
     source,
-    sourceBasis,
-    generation,
+    ...generationIdentity(scope, source, evidence, compressorVersion),
     evidence,
     streamSchemaVersion: detail.schemaVersion,
     coverage: detail.coverage,
@@ -217,9 +232,11 @@ export function prepareStaging(
   const { detail, evidence } = result;
   try {
     validateDetail(detail);
+    requireStaging(detail.sessions[0].elapsedSeconds <= fitLimits.elapsedSeconds, "limit");
     validateArchive(evidence);
     const bound = verifiedGarminEvidence(evidence);
-    validateEvidence(bound, detail);
+    validateEvidence(bound);
+    validateDetailEvidence(detail, bound);
     requireStaging(isDeepStrictEqual(bound, verified), "denied");
     const canonical = Buffer.from(serializeNormalizedFitDetail(detail));
     requireStaging(canonical.length <= GARMIN_STAGING_LIMITS.normalizedBytes, "limit");
@@ -242,7 +259,7 @@ export function prepareStaging(
       parts.push({ descriptor, bytes });
     }
     // Budget for the longest permitted object generations before writing anything.
-    completeManifest(header, parts.map(({ descriptor }) => ({ ...descriptor, objectGeneration: "9".repeat(20) })));
+    completeManifest(header, parts.map(({ descriptor }) => ({ ...descriptor, objectGeneration: longestObjectGeneration })));
     return { header, parts };
   } catch (error) {
     if (error instanceof StagingFailure) throw error;
@@ -281,14 +298,19 @@ export function completeManifest(header: StagingHeader, parts: readonly GarminSt
 export function verifyDirectory(manifest: GarminStagingManifest, scope: GarminScope, generation: string) {
   requireStaging(manifest.manifestVersion === 1 && manifest.state === "staged" && manifest.complete === true &&
     manifest.validationState === "verified" && manifest.storageKind === "private-gcs" &&
-    manifest.layoutVersion === layoutVersion && typeof manifest.compressorVersion === "string" &&
+    manifest.streamSchemaVersion === 1 && manifest.layoutVersion === layoutVersion && typeof manifest.compressorVersion === "string" &&
     /^zlib-[A-Za-z0-9.+-]{1,32}$/.test(manifest.compressorVersion) && manifest.generation === generation &&
     isDeepStrictEqual(manifest.scope, scope) && Array.isArray(manifest.parts) && manifest.parts.length > 0);
   checkManifestBudget(manifest);
+  validateEvidence(manifest.evidence);
+  const source = cleanSource(manifest.source);
+  const identity = generationIdentity(scope, source, manifest.evidence, manifest.compressorVersion);
+  requireStaging(isDeepStrictEqual(source, manifest.source) && identity.generation === generation &&
+    identity.sourceBasis === manifest.sourceBasis);
   let decoded = 0;
   let encoded = 0;
   for (const [ordinal, part] of manifest.parts.entries()) {
-    requireStaging(part.ordinal === ordinal && part.section === "envelope" && part.byteOffset === decoded &&
+    requireStaging(Object.keys(part).length === 8 && part.ordinal === ordinal && part.section === "envelope" && part.byteOffset === decoded &&
       part.objectKey === partObjectKey(scope, generation, ordinal) && exactGeneration(part.objectGeneration) &&
       isDigest(part.sha256) && Number.isSafeInteger(part.compressedBytes) &&
       part.compressedBytes > 0 && part.compressedBytes <= GARMIN_STAGING_LIMITS.partEncodedBytes &&
@@ -305,22 +327,32 @@ export function verifyDirectory(manifest: GarminStagingManifest, scope: GarminSc
 export function decodeSpan(part: GarminStagedPart, encoded: Uint8Array) {
   requireStaging(encoded instanceof Uint8Array && encoded.byteLength === part.compressedBytes && sha256(encoded) === part.sha256);
   try {
-    const span = gunzipSync(encoded, { maxOutputLength: part.uncompressedBytes });
-    requireStaging(span.byteLength === part.uncompressedBytes);
+    const bytes = Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+    const trailer = bytes.length - gzipTrailerBytes;
+    requireStaging(trailer > gzipHeader.length && bytes.subarray(0, gzipHeader.length).equals(gzipHeader));
+    const deflated = bytes.subarray(gzipHeader.length, trailer);
+    // Node returns the engine with info:true. @types/node 20 declares only the buffer result.
+    const { buffer: span, engine } = inflateRawSync(deflated, { maxOutputLength: part.uncompressedBytes, info: true }) as unknown as {
+      buffer: Buffer; engine: { bytesWritten: number };
+    };
+    requireStaging(engine.bytesWritten === deflated.length && span.byteLength === part.uncompressedBytes &&
+      bytes.readUInt32LE(trailer) === crc32(span) && bytes.readUInt32LE(trailer + 4) === span.byteLength);
     return span;
   } catch {
     throw new StagingFailure("integrity");
   }
 }
 
-export function verifyEnvelope(manifest: GarminStagingManifest, spans: readonly Uint8Array[]): NormalizedDetail {
-  const canonical = Buffer.concat(spans);
+export function verifyEnvelope(manifest: GarminStagingManifest, canonical: Buffer): NormalizedDetail {
   try {
     requireStaging(canonical.length === manifest.uncompressedBytes && sha256(canonical) === manifest.evidence.normalizedSha256);
-    const detail: NormalizedDetail = JSON.parse(canonical.toString("utf8"));
+    const json = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(canonical);
+    const detail: NormalizedDetail = JSON.parse(json);
     validateDetail(detail);
-    validateEvidence(manifest.evidence, detail);
-    requireStaging(canonical.equals(Buffer.from(serializeNormalizedFitDetail(detail))));
+    validateDetailEvidence(detail, manifest.evidence);
+    // Previously readable small v1 generations retain their original clock envelope.
+    requireStaging(canonical.length <= legacyNormalizedBytes || detail.sessions[0].elapsedSeconds <= fitLimits.elapsedSeconds);
+    requireStaging(json === serializeNormalizedFitDetail(detail));
     const rebuilt = completeManifest(describe(manifest.scope, cleanSource(manifest.source),
       takeFields(manifest.evidence, evidenceKeys), detail, manifest.compressorVersion), manifest.parts);
     requireStaging(isDeepStrictEqual(rebuilt, manifest));
