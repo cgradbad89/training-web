@@ -1,6 +1,6 @@
 import { type RunningPlan, type PlannedRunEntry } from "@/types/plan";
 import { type HealthWorkout } from "@/types/healthWorkout";
-import { applyOverride, type WorkoutOverride } from "@/types/workoutOverride";
+import { applyOverride, type OverridableWorkout, type WorkoutOverride } from "@/types/workoutOverride";
 import { parseLocalDate, toLocalIsoDate, weeksBetweenMondays } from "@/utils/dates";
 
 export type MatchQuality = "full" | "partial";
@@ -71,8 +71,10 @@ export function planWeekIndexFor(
   return Math.floor(dayDiff / 7);
 }
 
-export interface PlanMatch {
-  activity: HealthWorkout;
+export type PlanMatchingWorkout = OverridableWorkout & Pick<HealthWorkout, "isRunLike" | "startDate">;
+
+export interface PlanMatch<W extends PlanMatchingWorkout = HealthWorkout> {
+  activity: W;
   quality: MatchQuality;
 }
 
@@ -111,7 +113,7 @@ function plannedEntryDate(plan: RunningPlan, entry: PlannedRunEntry): Date {
  * STRINGS, so they are agnostic to how a key was derived — this changes only
  * which day a run reports, not what "within one day" means.
  */
-function workoutDate(w: HealthWorkout): string {
+function workoutDate(w: Pick<HealthWorkout, "startDate">): string {
   return toLocalIsoDate(w.startDate);
 }
 
@@ -204,17 +206,17 @@ function pickBestCandidate(
  * `PlanMatch.activity` carries the override-applied workout when overrides are
  * supplied, so downstream displays show the same effective distance graded.
  */
-export function matchPlanToActual(
+export function matchPlanToActual<W extends PlanMatchingWorkout>(
   plan: RunningPlan,
-  workouts: HealthWorkout[],
+  workouts: W[],
   overrides?: Record<string, WorkoutOverride>
-): Map<string, PlanMatch | null> {
+): Map<string, PlanMatch<W> | null> {
   const runs = workouts
     .filter((w) => w.isRunLike)
     .map((w) =>
       overrides ? applyOverride(w, overrides[w.workoutId] ?? null) : w
     );
-  const result = new Map<string, PlanMatch | null>();
+  const result = new Map<string, PlanMatch<W> | null>();
   // Global used set — prevents a run from matching entries across different weeks
   const usedGlobal = new Set<string>();
 
@@ -308,7 +310,7 @@ export type RunEntryStatus = "met" | "partial" | "missed" | "upcoming";
 export function statusForRunEntry(
   plan: RunningPlan,
   entry: PlannedRunEntry,
-  matchMap: Map<string, PlanMatch | null>,
+  matchMap: ReadonlyMap<string, Pick<PlanMatch, "quality"> | null>,
   now: Date = new Date()
 ): RunEntryStatus {
   const match = matchMap.get(entry.id);

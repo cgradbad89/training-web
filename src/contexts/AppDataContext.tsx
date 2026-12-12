@@ -27,6 +27,7 @@
  *    workouts feed the whole object to useEnrichTrainingLoads.
  */
 
+import { APP_DATA_WORKOUTS_LIMIT } from "@/utils/workoutHistoryLimit";
 import React, {
   createContext,
   useCallback,
@@ -65,7 +66,7 @@ import { type UserSettings } from "@/types/userSettings";
  *  filtering this shared array client-side — without the higher cap, a
  *  heavy-run user's non-run history could fall outside the shared top-N
  *  window that used to be reserved for non-runs alone. */
-export const APP_DATA_WORKOUTS_LIMIT = 1000;
+export { APP_DATA_WORKOUTS_LIMIT };
 export const WORKOUT_DELTA_OVERLAP_DAYS = 7;
 
 export type AppDataResolution = "loading" | "success" | "error";
