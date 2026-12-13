@@ -3,6 +3,7 @@
 import { GarminWorkoutControls } from "./GarminWorkoutControls";
 import { Training265Controls } from "./Training265Controls";
 import { isRacePerformanceDisplayEnabled } from "@/lib/racePerformanceGate";
+import { isAuthorizedTrainingUser } from "@/lib/trainingAuthorization";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, HeartPulse, Save, Sparkles, Watch } from "lucide-react";
@@ -375,6 +376,8 @@ export default function SettingsPage() {
       ? "Could not load Settings data."
       : null;
   const recomputing = recomputeStatus.state === "running";
+  const garminPreview = process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_GARMIN_SETTINGS_PREVIEW === "true";
+  const garminOwnerPilot = process.env.NODE_ENV === "production" && isAuthorizedTrainingUser(user?.email, user?.emailVerified);
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -392,10 +395,10 @@ export default function SettingsPage() {
         </p>
       </div>
 
-      {process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_GARMIN_SETTINGS_PREVIEW === "true" && user ? (
+      {user && (garminPreview || garminOwnerPilot) ? (
         <Card>
-          <SectionTitle icon={Activity} title="Garmin" subtitle="Workout synchronization" />
-          <GarminWorkoutControls key={user.uid} user={user} />
+          <SectionTitle icon={Activity} title="Garmin" subtitle={garminOwnerPilot ? "One-time workout import" : "Workout synchronization"} />
+          <GarminWorkoutControls key={user.uid} user={user} oneShot={garminOwnerPilot} />
         </Card>
       ) : null}
 
