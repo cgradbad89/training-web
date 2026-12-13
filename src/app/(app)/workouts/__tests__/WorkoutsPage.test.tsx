@@ -101,7 +101,7 @@ vi.mock("@/services/hrStream", () => ({
 vi.mock("next/dynamic", () => ({
   default: () => () => null,
 }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/workouts" }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), usePathname: () => "/workouts" }));
 
 // Imported after the mocks are registered.
 import WorkoutsPage from "../page";
@@ -176,7 +176,7 @@ function clickWorkoutRow() {
   // sidebar, rendered before the list), so scope to the WorkoutRow's root
   // <div> specifically rather than the first "cursor-pointer" match overall.
   const row = Array.from(
-    container.querySelectorAll<HTMLDivElement>("div.cursor-pointer")
+    container.querySelectorAll<HTMLButtonElement>('button[data-activity-return^="workout:"]')
   )[0];
   expect(row).toBeTruthy();
   act(() => { row!.click(); });

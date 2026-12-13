@@ -277,7 +277,7 @@ export default function RunDetailPage() {
   const [loading, setLoading] = useState(true);
   const [routeLoading, setRouteLoading] = useState(true);
   const [routeError, setRouteError] = useState<string | null>(null);
-  const [activeRunningPlan, setActiveRunningPlan] = useState<RunningPlan | null>(null);
+  const [activeRunningPlan, setActiveRunningPlan] = useState<RunningPlan | null>();
 
   // Route Performance + Run Impact data — loaded in a SEPARATE, non-blocking
   // effect so the core run view never waits on the all-workouts query.
@@ -1155,7 +1155,7 @@ export default function RunDetailPage() {
     [planWindowWorkouts, allOverrides]
   );
   const runTitleMap = useMemo(
-    () => buildRunTitleMap(activeRunningPlan, effectivePlanWindowWorkouts),
+    () => buildRunTitleMap(activeRunningPlan ?? null, effectivePlanWindowWorkouts),
     [activeRunningPlan, effectivePlanWindowWorkouts]
   );
 
@@ -1164,10 +1164,15 @@ export default function RunDetailPage() {
   // happens ONLY for an easy/long run with a cap-only target whose workout has
   // an hrStream; everything else renders from data already loaded.
   const runPlanMatchMap = useMemo(
-    () => buildRunPlanMatchMap(activeRunningPlan, effectivePlanWindowWorkouts),
+    () => buildRunPlanMatchMap(activeRunningPlan ?? null, effectivePlanWindowWorkouts),
     [activeRunningPlan, effectivePlanWindowWorkouts]
   );
   const planMatch = runPlanMatchMap.get(workoutId) ?? null;
+  const planMatchLabel = planMatch
+    ? planMatch.quality === "partial" ? "Partial plan match" : "Matched plan session"
+    : activeRunningPlan === null || (
+        activeRunningPlan && effectivePlanWindowWorkouts.some((entry) => entry.workoutId === workoutId)
+      ) ? "Additional run" : null;
   const hrTarget = planMatch ? resolveHrTarget(planMatch.entry) : null;
   const timeAboveEligible =
     planMatch != null && isTimeAboveCapEligible(planMatch.entry, hrTarget);
@@ -1378,6 +1383,7 @@ export default function RunDetailPage() {
       <div className="flex items-center gap-3">
         <button
           onClick={() => router.back()}
+          aria-label="Back"
           className="p-2 rounded-xl hover:bg-surface transition-colors text-textSecondary"
         >
           <ArrowLeft size={20} />
@@ -1651,6 +1657,9 @@ export default function RunDetailPage() {
                 : "\u2014"
             }
             unit={displayWorkout.distanceMiles > 0 ? "mi" : undefined}
+            sublabel={override?.distanceMilesOverride != null && workout.distanceMiles !== displayWorkout.distanceMiles
+              ? `Recorded ${workout.distanceMiles.toFixed(2)} mi`
+              : undefined}
           />
           <StatBlock
             label="Pace"
@@ -1822,7 +1831,9 @@ export default function RunDetailPage() {
                 )}
               </>
             ) : (
-              <span className="text-sm text-textSecondary italic">No shoe assigned</span>
+              <span className="text-sm text-textSecondary italic">
+                {assignments[workout.workoutId] === null ? "No shoe selected" : "No shoe assigned"}
+              </span>
             )}
           </div>
           {displayWorkout.weather && (
@@ -1866,22 +1877,39 @@ export default function RunDetailPage() {
         />
       )}
 
+      {displayWorkout.isRunLike && (
+        <section aria-label="Training contribution" className="rounded-2xl border border-border bg-card p-5">
+          <h2 className="text-sm font-semibold text-textPrimary">Training contribution</h2>
+          <p className="mt-1 text-sm text-textSecondary">
+            {isExcluded ? "Excluded from training totals." : (
+              <>
+                {displayWorkout.distanceMiles.toFixed(2)} mi in weekly mileage
+                {planMatchLabel && ` · ${planMatchLabel}`}
+              </>
+            )}
+          </p>
+        </section>
+      )}
+
       {/* ── This Run's Impact (independent of route matching) ── */}
       {displayWorkout.isRunLike && (predictionImpact || ctlImpact || currentEstimateImpact) && (
-        <RunImpactSection
-          currentEstimate={currentEstimateImpact}
-          hrEnhancedEstimate={hrEnhancedImpact}
-          prediction={
-            predictionImpact && activeRace
-              ? {
-                  impact: predictionImpact,
-                  raceName: activeRace.name,
-                  raceDateIso: activeRace.raceDate,
-                }
-              : null
-          }
-          ctl={ctlImpact}
-        />
+        <details className="rounded-2xl border border-border bg-card p-4">
+          <summary className="cursor-pointer text-sm font-semibold text-textPrimary">Legacy prediction and load estimates</summary>
+          <RunImpactSection
+            currentEstimate={currentEstimateImpact}
+            hrEnhancedEstimate={hrEnhancedImpact}
+            prediction={
+              predictionImpact && activeRace
+                ? {
+                    impact: predictionImpact,
+                    raceName: activeRace.name,
+                    raceDateIso: activeRace.raceDate,
+                  }
+                : null
+            }
+            ctl={ctlImpact}
+          />
+        </details>
       )}
 
       {isManual && displayWorkout.notes && (

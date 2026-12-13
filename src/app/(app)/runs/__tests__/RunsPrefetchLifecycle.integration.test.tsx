@@ -18,7 +18,7 @@ const h = vi.hoisted(() => ({
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({
   user: { uid: "synthetic-owner" }, sessionEpoch: h.epoch, isSessionCurrent: h.isSessionCurrent,
 }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }), usePathname: () => h.pathname }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ push: h.push }), usePathname: () => h.pathname }));
 vi.mock("@/services/workoutOverrides", () => ({ excludeWorkout: h.exclude, restoreWorkout: h.restore }));
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({

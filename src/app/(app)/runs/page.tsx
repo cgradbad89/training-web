@@ -1,6 +1,7 @@
 "use client";
 
 import React, {
+  Suspense,
   useState,
   useEffect,
   useMemo,
@@ -8,7 +9,7 @@ import React, {
   useCallback,
 } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, AlertTriangle, EyeOff, Download, RefreshCw } from "lucide-react";
 
 import { TrainingLoadBadge } from "@/components/ui/TrainingLoadBadge";
@@ -40,7 +41,10 @@ import {
   type RunTitleContext,
 } from "@/utils/runPlanTitle";
 import { type RunningPlan } from "@/types/plan";
-import { weekStart as getWeekStart } from "@/utils/dates";
+import { weekStart as getWeekStart, weekEnd } from "@/utils/dates";
+import { isWorkoutInWeek, selectWeekRuns } from "@/utils/weekActivitySummary";
+import { activityReturnPosition, parseActivityWeek, restoreActivityPosition, type ActivityReturnPosition } from "@/utils/reporting/activityWeek";
+import { ActivityWeekScope } from "@/components/ui/redesign/weekly/ActivityWeekScope";
 import { weeklyAvgDenominator } from "@/utils/weeklyAvgDenominator";
 import { useCurrentLocalYear, useRollingSelectedYear } from "@/hooks/useCurrentLocalYear";
 import {
@@ -381,6 +385,7 @@ interface RunRowProps {
   onToggleDropdown: () => void;
   onAssign: (shoeId: string | null) => void;
   onRowClick: () => void;
+  onDetailNavigate: () => void;
   isDuplicate?: boolean;
   maxHr: number;
   restingHr: number;
@@ -398,6 +403,7 @@ function RunRow({
   onToggleDropdown,
   onAssign,
   onRowClick,
+  onDetailNavigate,
   isDuplicate,
   maxHr,
   restingHr,
@@ -430,14 +436,17 @@ function RunRow({
         {/* Col 2: Run info */}
         <div className="flex flex-col min-w-0 flex-1 gap-0.5">
           <div className="flex items-center gap-1.5">
-            <span className="text-sm font-medium text-textPrimary truncate max-w-[180px]">
+            <Link href={`/runs/${encodeURIComponent(run.workoutId)}`} prefetch={false}
+              onClick={(event) => event.stopPropagation()} onNavigate={onDetailNavigate}
+              data-activity-return={`run:${run.workoutId}`}
+              className="truncate rounded text-sm font-medium text-textPrimary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2">
               {resolveActivityTitle({
                 customTitle: run.customTitle,
                 activityType: run.displayType,
                 distanceMiles: run.distanceMiles,
                 matchedPlanEntry,
               })}
-            </span>
+            </Link>
             {isDuplicate && (
               <span className="text-warning" title="Possible duplicate — click to view and exclude if needed">
                 <AlertTriangle size={12} />
@@ -589,6 +598,7 @@ interface WeekGroupProps {
   setOpenDropdown: (id: string | null) => void;
   onAssign: (workoutId: string, shoeId: string | null) => void;
   onRunClick: (workoutId: string) => void;
+  onRunNavigate: (workoutId: string) => void;
   duplicateIds: Set<string>;
   maxHr: number;
   restingHr: number;
@@ -608,6 +618,7 @@ function WeekGroup({
   onAssign,
   duplicateIds,
   onRunClick,
+  onRunNavigate,
   maxHr,
   runTitleMap,
   efficiencyByRun,
@@ -663,6 +674,7 @@ function WeekGroup({
             }
             onAssign={(shoeId) => onAssign(run.workoutId, shoeId)}
             onRowClick={() => onRunClick(run.workoutId)}
+            onDetailNavigate={() => onRunNavigate(run.workoutId)}
             isDuplicate={duplicateIds.has(run.workoutId)}
             maxHr={maxHr}
             restingHr={restingHr}
@@ -746,7 +758,30 @@ function ShoesUsed({ runs, shoes, manualAssignments }: ShoesUsedProps) {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
+type RunsWeekReturn = {
+  week: string;
+  documentTimeOrigin: number;
+  position: ActivityReturnPosition;
+  distance: DistanceFilter;
+  load: LoadFilter;
+  prOnly: boolean;
+};
+
+function savedRunsWeek(week: string | null): RunsWeekReturn | undefined {
+  if (!week || typeof window === "undefined" || window.location.pathname !== "/runs") return;
+  const state = window.history.state?.runsWeekReturn as RunsWeekReturn | undefined;
+  if (state?.week === week && state.documentTimeOrigin === window.performance.timeOrigin) return state;
+}
+
 export default function RunsPage() {
+  return <Suspense fallback={<RunsSkeleton />}><Runs /></Suspense>;
+}
+
+function Runs() {
+  const weekParam = useSearchParams()?.get("week") ?? null;
+  const requestedWeek = useMemo(() => parseActivityWeek(weekParam), [weekParam]);
+  const requestedEnd = useMemo(() => requestedWeek && weekEnd(requestedWeek), [requestedWeek]);
+  const saved = savedRunsWeek(requestedWeek ? weekParam : null);
   const router = useRouter();
   const { user } = useAuth();
   const uid = user?.uid ?? null;
@@ -843,14 +878,38 @@ export default function RunsPage() {
   // Combinable run filters — applied AFTER year/month windowing. Reset to
   // defaults when the time window changes so the user doesn't get stuck in
   // a filter that hides everything in a freshly-selected month.
-  const [distanceFilter, setDistanceFilter] = useState<DistanceFilter>("all");
-  const [loadFilter, setLoadFilter] = useState<LoadFilter>("all");
-  const [prOnly, setPrOnly] = useState<boolean>(false);
+  const [distanceFilter, setDistanceFilter] = useState<DistanceFilter>(() =>
+    DISTANCE_OPTIONS.find((option) => option.value === saved?.distance)?.value ?? "all");
+  const [loadFilter, setLoadFilter] = useState<LoadFilter>(() =>
+    LOAD_OPTIONS.find((option) => option.value === saved?.load)?.value ?? "all");
+  const [prOnly, setPrOnly] = useState(saved?.prOnly === true);
+  const filterWindow = requestedWeek ? weekParam : `${selectedYear}:${selectedMonth}`;
+  const previousFilterWindow = useRef(filterWindow);
   useEffect(() => {
+    if (previousFilterWindow.current === filterWindow) return;
+    previousFilterWindow.current = filterWindow;
     setDistanceFilter("all");
     setLoadFilter("all");
     setPrOnly(false);
-  }, [selectedYear, selectedMonth]);
+  }, [filterWindow]);
+
+  const restoredReturn = useRef(false);
+  useEffect(() => {
+    if (loading || restoredReturn.current) return;
+    restoredReturn.current = true;
+    if (saved?.position) restoreActivityPosition(saved.position);
+  }, [loading, saved]);
+
+  function rememberRun(id: string) {
+    if (!requestedWeek || !weekParam) return;
+    const position = activityReturnPosition();
+    position.focusKey = `run:${id}`;
+    const runsWeekReturn: RunsWeekReturn = {
+      week: weekParam, documentTimeOrigin: window.performance.timeOrigin, position,
+      distance: distanceFilter, load: loadFilter, prOnly,
+    };
+    window.history.replaceState({ ...window.history.state, runsWeekReturn }, "");
+  }
 
   const weekRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -931,11 +990,12 @@ export default function RunsPage() {
   // filteredRuns (preserving today's year-level behaviour). With a month
   // selected, narrows to that month within selectedYear.
   const windowRuns = useMemo(() => {
+    if (requestedWeek && requestedEnd) return selectWeekRuns(visibleRuns, requestedWeek, requestedEnd);
     if (selectedMonth === null) return filteredRuns;
     return filteredRuns.filter(
       (r) => getLocalDate(r).getMonth() === selectedMonth
     );
-  }, [filteredRuns, selectedMonth]);
+  }, [filteredRuns, selectedMonth, requestedWeek, requestedEnd, visibleRuns]);
 
   // Distance / Load / PR filters applied on top of windowRuns. This is the
   // canonical "what the user sees" set — drives summary, week groups,
@@ -968,21 +1028,23 @@ export default function RunsPage() {
     if (totalLoad <= 0) return null;
 
     // Shared Monday-anchored denominator (also used by the Workouts page).
-    const weeksSpanned = weeklyAvgDenominator(selectedYear, selectedMonth, new Date());
+    const weeksSpanned = requestedWeek ? 1 : weeklyAvgDenominator(selectedYear, selectedMonth, new Date());
     if (weeksSpanned <= 0) return null;
 
     return totalLoad / weeksSpanned;
-  }, [displayedRuns, selectedYear, selectedMonth, maxHr, restingHr]);
+  }, [displayedRuns, selectedYear, selectedMonth, maxHr, restingHr, requestedWeek]);
 
   const garminMirrorGroups = useMemo(() => {
     if (isRefreshing || workoutsResolution !== "success" || overridesResolution !== "success") return [];
     const candidates = rawRuns.filter(run =>
       !overrides[run.workoutId]?.isExcluded &&
-      run.startDate.getFullYear() === selectedYear &&
-      (selectedMonth === null || run.startDate.getMonth() === selectedMonth)
+      (requestedWeek && requestedEnd
+        ? isWorkoutInWeek(run, requestedWeek, requestedEnd)
+        : run.startDate.getFullYear() === selectedYear &&
+          (selectedMonth === null || run.startDate.getMonth() === selectedMonth))
     );
     return detectGarminMirrorGroups(candidates);
-  }, [isRefreshing, workoutsResolution, overridesResolution, rawRuns, overrides, selectedYear, selectedMonth]);
+  }, [isRefreshing, workoutsResolution, overridesResolution, rawRuns, overrides, selectedYear, selectedMonth, requestedWeek, requestedEnd]);
 
   // Detect duplicate pairs and derive badge IDs
   const duplicatePairs = useMemo(
@@ -1015,9 +1077,10 @@ export default function RunsPage() {
       duplicatePairs.filter(
         (pair) =>
           !overrides[pair.otfWorkoutId]?.isExcluded &&
-          !dismissedPairIds.has(pair.otfWorkoutId)
+          !dismissedPairIds.has(pair.otfWorkoutId) &&
+          (!requestedWeek || windowRuns.some((run) => run.workoutId === pair.otfWorkoutId))
       ),
-    [duplicatePairs, overrides, dismissedPairIds]
+    [duplicatePairs, overrides, dismissedPairIds, requestedWeek, windowRuns]
   );
 
   const groupedWeeks = useMemo(() => {
@@ -1078,8 +1141,8 @@ export default function RunsPage() {
           month: "long",
         })
       : null;
-  const summaryTitle =
-    monthName !== null
+  const summaryTitle = requestedWeek ? "Weekly summary"
+    : monthName !== null
       ? `${monthName} ${selectedYear} Summary`
       : `${selectedYear} Summary`;
 
@@ -1117,6 +1180,7 @@ export default function RunsPage() {
 
         {/* Year + Month selector */}
         <div className="bg-card rounded-2xl border border-border p-4 flex flex-col gap-4">
+          {requestedWeek ? <ActivityWeekScope week={requestedWeek} list="runs" /> : <>
           <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
             Year
           </p>
@@ -1146,6 +1210,7 @@ export default function RunsPage() {
               </option>
             ))}
           </select>
+          </>}
 
           {/* Additional filters — combinable with each other and with the
               year/month window above. Reset on year/month change so a
@@ -1199,8 +1264,8 @@ export default function RunsPage() {
           />
         </div>
 
-        {/* Mini calendar — hidden on mobile */}
-        <div className="hidden lg:block bg-card rounded-2xl border border-border p-4">
+        {/* The annual calendar applies to the year/month view. */}
+        {!requestedWeek && <div className="hidden lg:block bg-card rounded-2xl border border-border p-4">
           <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary mb-3">
             Calendar
           </p>
@@ -1212,7 +1277,7 @@ export default function RunsPage() {
             onDayClick={scrollToWeek}
             lockedMonth={selectedMonth}
           />
-        </div>
+        </div>}
 
         {/* Export Button */}
         <button
@@ -1362,7 +1427,8 @@ export default function RunsPage() {
             ) : (
               <EmptyState
                 title={
-                  monthName !== null
+                  requestedWeek ? "No runs recorded this week"
+                    : monthName !== null
                     ? `No runs recorded in ${monthName} ${selectedYear}`
                     : `No runs recorded in ${selectedYear}`
                 }
@@ -1380,7 +1446,11 @@ export default function RunsPage() {
               openDropdown={openDropdown}
               setOpenDropdown={setOpenDropdown}
               onAssign={handleAssign}
-              onRunClick={(id) => router.push(`/runs/${id}`)}
+              onRunClick={(id) => {
+                rememberRun(id);
+                router.push(`/runs/${encodeURIComponent(id)}`);
+              }}
+              onRunNavigate={rememberRun}
               duplicateIds={duplicateIds}
               maxHr={maxHr}
               restingHr={restingHr}
@@ -1416,7 +1486,8 @@ export default function RunsPage() {
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
         type="runs"
-        data={allRuns}
+        data={requestedWeek ? displayedRuns : allRuns}
+        week={requestedWeek ? weekParam ?? undefined : undefined}
         uid={uid}
         maxHr={maxHr}
         restingHr={restingHr}

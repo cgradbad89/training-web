@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback, Suspense } from "react";
 import {
   Dumbbell,
   Wind,
@@ -16,6 +16,7 @@ import {
   type LucideProps,
 } from "lucide-react";
 
+import { useSearchParams } from "next/navigation";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { WorkoutsSkeleton } from "./WorkoutsSkeleton";
 import { useAuth } from "@/hooks/useAuth";
@@ -33,7 +34,10 @@ import {
 } from "@/services/dismissedDuplicates";
 import { formatDuration } from "@/utils/pace";
 import { resolveActivityTitle } from "@/utils/resolveActivityTitle";
-import { weekStart } from "@/utils/dates";
+import { weekStart, weekEnd } from "@/utils/dates";
+import { selectWeekNonRuns } from "@/utils/weekActivitySummary";
+import { parseActivityWeek } from "@/utils/reporting/activityWeek";
+import { ActivityWeekScope } from "@/components/ui/redesign/weekly/ActivityWeekScope";
 import { weeklyAvgDenominator } from "@/utils/weeklyAvgDenominator";
 import { useCurrentLocalYear, useRollingSelectedYear } from "@/hooks/useCurrentLocalYear";
 import { type HealthWorkout } from "@/types/healthWorkout";
@@ -202,6 +206,7 @@ function YearSummary({
   workouts,
   year,
   summaryTitle,
+  singleWeek,
   maxHr,
   restingHr,
 }: {
@@ -210,11 +215,12 @@ function YearSummary({
   /** Title rendered at the top of the card — matches the runs page's
    *  "<Year> Summary" label so the sidebar cards read consistently. */
   summaryTitle: string;
+  singleWeek: boolean;
   maxHr: number;
   restingHr: number;
 }) {
   // Monday-anchored weeks touched (shared with the Runs page).
-  const elapsed = weeklyAvgDenominator(year, null, new Date());
+  const elapsed = singleWeek ? 1 : weeklyAvgDenominator(year, null, new Date());
   const count = workouts.length;
 
   const avgDurationSec =
@@ -407,7 +413,10 @@ function WorkoutRow({
   const badge = getTypeBadge(workout);
 
   return (
-    <div onClick={onClick} className="flex items-center gap-3 py-3 px-4 hover:bg-surface rounded-lg transition-colors cursor-pointer">
+    <div onClick={(event) => {
+      event.currentTarget.querySelector("button")?.focus({ preventScroll: true });
+      onClick();
+    }} className="flex items-center gap-3 rounded-lg px-4 py-3 text-left transition-colors hover:bg-surface">
       {/* Col 1: Date */}
       <div className="flex flex-col items-center w-11 shrink-0 select-none">
         <span className="text-xs text-textSecondary leading-none">{dayAbbrev}</span>
@@ -417,14 +426,20 @@ function WorkoutRow({
       {/* Col 2: Icon + Name */}
       <div className="flex items-center gap-2 flex-1 min-w-0">
         <Icon size={16} className="text-textSecondary shrink-0" />
-        <span className="text-sm font-medium truncate max-w-[200px]">
+        <button type="button" data-activity-return={`workout:${workout.workoutId}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            event.currentTarget.focus({ preventScroll: true });
+            onClick();
+          }}
+          className="truncate rounded text-left text-sm font-medium hover:underline focus-visible:outline-2">
           {resolveActivityTitle({
             customTitle: workout.customTitle,
             activityType: workout.displayType,
             rawActivityType: workout.activityType,
             distanceMiles: workout.distanceMiles,
           })}
-        </span>
+        </button>
       </div>
 
       {/* Col 3: Type Badge */}
@@ -594,6 +609,12 @@ function DuplicateSuggestionBanner({
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function WorkoutsPage() {
+  return <Suspense fallback={<WorkoutsSkeleton />}><Workouts /></Suspense>;
+}
+
+function Workouts() {
+  const weekParam = useSearchParams()?.get("week") ?? null;
+  const requestedWeek = useMemo(() => parseActivityWeek(weekParam), [weekParam]);
   const { user } = useAuth();
   const uid = user?.uid ?? null;
 
@@ -732,11 +753,10 @@ export default function WorkoutsPage() {
     activeTab === "excluded" ? excludedWorkouts : allWorkouts;
 
   const yearWorkouts = useMemo(
-    () =>
-      sourceWorkouts.filter(
-        (w) => getLocalDate(w).getFullYear() === selectedYear
-      ),
-    [sourceWorkouts, selectedYear]
+    () => requestedWeek
+      ? selectWeekNonRuns(sourceWorkouts, requestedWeek, weekEnd(requestedWeek))
+      : sourceWorkouts.filter((w) => getLocalDate(w).getFullYear() === selectedYear),
+    [sourceWorkouts, selectedYear, requestedWeek]
   );
 
   const filteredWorkouts = useMemo(
@@ -822,6 +842,7 @@ export default function WorkoutsPage() {
         {/* Filters card — Year navigator + category tabs. Same shell as
             the runs-page filters card so the two pages read consistently. */}
         <div className="bg-card rounded-2xl border border-border p-4 flex flex-col gap-4">
+          {requestedWeek ? <ActivityWeekScope week={requestedWeek} list="workouts" /> : <>
           <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
             Year
           </p>
@@ -830,6 +851,7 @@ export default function WorkoutsPage() {
             selected={selectedYear}
             onChange={setSelectedYear}
           />
+          </>}
           <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
             Type
           </p>
@@ -840,7 +862,8 @@ export default function WorkoutsPage() {
         <YearSummary
           workouts={filteredWorkouts}
           year={selectedYear}
-          summaryTitle={`${selectedYear} Summary`}
+          summaryTitle={requestedWeek ? "Weekly summary" : `${selectedYear} Summary`}
+          singleWeek={requestedWeek !== null}
           maxHr={maxHr}
           restingHr={restingHr}
         />
@@ -848,7 +871,7 @@ export default function WorkoutsPage() {
         {/* Calendar — hidden on mobile, matches the runs page placement.
             valuesByDate already comes from filteredWorkouts so the heat
             map tracks whichever tab is active. */}
-        <div className="hidden lg:block bg-card rounded-2xl border border-border p-4">
+        {!requestedWeek && <div className="hidden lg:block bg-card rounded-2xl border border-border p-4">
           <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary mb-3">
             Calendar
           </p>
@@ -860,16 +883,16 @@ export default function WorkoutsPage() {
             onDayClick={scrollToWeek}
             lockedMonth={null}
           />
-        </div>
+        </div>}
 
-        {/* Export Button */}
-        <button
+        {/* Excluded recordings stay outside the effective weekly export. */}
+        {!(requestedWeek && activeTab === "excluded") && <button
           onClick={() => setIsExportModalOpen(true)}
           className="w-full flex items-center justify-center gap-2 py-2.5 bg-surface border border-border text-textPrimary text-sm font-semibold rounded-xl hover:bg-surface/80 transition-colors"
         >
           <Download className="w-4 h-4 text-textSecondary" />
           Export Workouts
-        </button>
+        </button>}
       </aside>
 
       {/* ── Right Main Area ──────────────────────────────────── */}
@@ -878,7 +901,8 @@ export default function WorkoutsPage() {
             they sit directly above the list they affect. */}
         {suggestionPairs.length > 0 && (
           <div className="flex flex-col gap-3 mb-4">
-            {suggestionPairs.map((pair) => (
+            {suggestionPairs.filter((pair) => !requestedWeek ||
+              yearWorkouts.some((activity) => activity.workoutId === pair.otfWorkoutId)).map((pair) => (
               <DuplicateSuggestionBanner
                 key={pair.otfWorkoutId}
                 pair={pair}
@@ -917,10 +941,10 @@ export default function WorkoutsPage() {
             {allWorkouts.length === 0 && excludedWorkouts.length === 0 ? (
               <EmptyState title="No workouts recorded yet" />
             ) : activeTab === "excluded" ? (
-              <EmptyState title={`No excluded workouts in ${selectedYear}`} />
+              <EmptyState title={requestedWeek ? "No excluded workouts this week" : `No excluded workouts in ${selectedYear}`} />
             ) : (
               <EmptyState
-                title={`No ${activeTabLabel} workouts in ${selectedYear}`}
+                title={requestedWeek ? "No workouts match this week’s filters" : `No ${activeTabLabel} workouts in ${selectedYear}`}
               />
             )}
           </div>
@@ -961,7 +985,8 @@ export default function WorkoutsPage() {
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
         type="workouts"
-        data={allWorkouts}
+        data={requestedWeek && activeTab !== "excluded" ? filteredWorkouts : allWorkouts}
+        week={requestedWeek && activeTab !== "excluded" ? weekParam ?? undefined : undefined}
         uid={uid}
         maxHr={maxHr}
         restingHr={restingHr}

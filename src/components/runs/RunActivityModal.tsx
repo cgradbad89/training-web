@@ -1,7 +1,7 @@
 "use client";
 
 import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { X } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
@@ -11,6 +11,7 @@ import { type RoutePoint } from "@/services/routes";
 import { getRoutePoints } from "@/utils/routeCache";
 import { getMileSplits } from "@/utils/mileSplitsCache";
 import { computeMileSplits, type MileSplit } from "@/utils/mileSplits";
+import { keepActivityDialogFocus, useActivityDialogFocus } from "@/components/ui/redesign/weekly/useActivityDialogFocus";
 import { formatPace, formatDuration } from "@/utils/pace";
 import { type RunEntryStatus } from "@/utils/planMatching";
 
@@ -117,6 +118,8 @@ export function RunActivityModal({
 }: RunActivityModalProps): React.JSX.Element | null {
   const { user } = useAuth();
   const uid = user?.uid ?? null;
+  const dialog = useRef<HTMLDivElement>(null);
+  useActivityDialogFocus(isOpen, dialog);
 
   // ── Mile-splits state (route points + per-mile HR subcollection) ──────────
   // Pace is GPS-derived (same path as the run detail page); per-mile HR comes
@@ -233,7 +236,9 @@ export function RunActivityModal({
     >
       {/* Slide-up drawer on mobile, centered card on desktop (max-width 480px). */}
       <div
+        ref={dialog}
         role="dialog"
+        onKeyDown={keepActivityDialogFocus}
         aria-modal="true"
         aria-labelledby="run-activity-title"
         className="flex max-h-[calc(100dvh-1rem)] w-full flex-col overflow-hidden rounded-t-2xl bg-card shadow-xl lg:max-h-[90vh] lg:w-[480px] lg:max-w-[480px] lg:rounded-2xl"
@@ -405,8 +410,8 @@ export function RunActivityModal({
         <div className="flex shrink-0 items-center justify-between gap-3 p-5 border-t border-border bg-card">
           {matchedRun ? (
             <Link
-              href={`/runs/${matchedRun.workoutId}`}
-              onNavigate={onRunDetailNavigate}
+              href={`/runs/${encodeURIComponent(matchedRun.workoutId)}`}
+              onNavigate={() => onRunDetailNavigate?.()}
               className="text-sm font-medium text-primary hover:underline"
             >
               View Full Run →

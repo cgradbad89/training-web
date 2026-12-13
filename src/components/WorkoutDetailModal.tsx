@@ -1,7 +1,7 @@
 "use client";
 
 import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   X,
   Clock,
@@ -28,6 +28,8 @@ import { TrainingLoadBadge } from "@/components/ui/TrainingLoadBadge";
 import { resolveDisplayLoad } from "@/utils/trainingLoad";
 import { fetchHRStream, type HRStreamSample } from "@/services/hrStream";
 import dynamic from "next/dynamic";
+import { WORKOUT_CATEGORY_HK_TYPES } from "@/types/plan";
+import { keepActivityDialogFocus, useActivityDialogFocus } from "@/components/ui/redesign/weekly/useActivityDialogFocus";
 import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
 
 // Lazy-load the Recharts HR chart (client-only) so opening the workout modal
@@ -56,6 +58,8 @@ export function WorkoutDetailModal({
   onClose,
   onExcludeChange,
 }: WorkoutDetailModalProps) {
+  const dialog = useRef<HTMLDivElement>(null);
+  useActivityDialogFocus(true, dialog);
   const [saving, setSaving] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const isExcluded = override?.isExcluded === true;
@@ -171,10 +175,15 @@ export function WorkoutDetailModal({
     >
       {/* Slide-up drawer on mobile, centered modal on desktop. */}
       <div
+        ref={dialog}
         role="dialog"
         aria-modal="true"
         aria-labelledby="workout-detail-title"
-        className="flex max-h-[calc(100dvh-1rem)] w-full flex-col overflow-hidden rounded-t-2xl bg-card shadow-xl lg:max-h-[90vh] lg:max-w-md lg:rounded-2xl"
+        className="flex h-[100dvh] w-full flex-col overflow-hidden bg-card shadow-xl lg:h-auto lg:max-h-[90vh] lg:max-w-2xl lg:rounded-2xl"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onClose();
+          else keepActivityDialogFocus(event);
+        }}
         onClick={(event) => event.stopPropagation()}
       >
         {/* Header */}
@@ -299,7 +308,7 @@ export function WorkoutDetailModal({
                 </span>
               </div>
               <p className="text-sm font-medium text-textPrimary">
-                {workout.sourceName || "Apple Watch"}
+                {workout.sourceName || "Source unavailable"}
               </p>
               <p className="text-xs text-textSecondary mt-0.5 truncate">
                 {workout.activityType.replace(/_/g, " ")}
@@ -386,6 +395,13 @@ export function WorkoutDetailModal({
                   </button>
                 </div>
               )}
+            </div>
+          )}
+
+          {!workout.isRunLike && WORKOUT_CATEGORY_HK_TYPES.strength.includes(workout.activityType) && (
+            <div className="mx-5 mb-4 rounded-xl border border-border p-4">
+              <h3 className="text-sm font-semibold text-textPrimary">Performed sets</h3>
+              <p className="mt-1 text-sm text-textSecondary">A verified exercise log is unavailable for this recording.</p>
             </div>
           )}
 

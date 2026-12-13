@@ -4,14 +4,15 @@ import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Dumbbell, Footprints } from "lucide-react";
 import type { RunningPlan, WorkoutPlan, WorkoutCategory, PlannedRunEntry } from "@/types/plan";
-import { isRunningPlan } from "@/types/plan";
+import { isRunningPlan, isWorkoutPlan } from "@/types/plan";
 import type { HealthWorkout } from "@/types/healthWorkout";
 import type { WorkoutOverride } from "@/types/workoutOverride";
 import { buildCalendarEvents, type CalendarEvent } from "@/utils/planCalendar";
-import { weekStart as getWeekStart, toLocalIsoDate } from "@/utils/dates";
+import { weekStart as getWeekStart, weekEnd, toLocalIsoDate } from "@/utils/dates";
 import type { RunEntryStatus } from "@/utils/planMatching";
 import { RunActivityModal } from "@/components/runs/RunActivityModal";
 import { RunStatusIcon } from "@/components/RunStatusIcon";
+import { resolveCalendarWorkoutAssociations } from "@/utils/workoutPlanMatching";
 
 const CATEGORY_PILL: Record<WorkoutCategory, string> = {
   strength: "bg-blue-600 text-white", orangetheory: "bg-orange-500 text-white",
@@ -56,7 +57,11 @@ export function EventPill({ event, onClick }: { event: CalendarEvent; onClick: (
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={(e) => {
+        e.currentTarget.focus({ preventScroll: true });
+        onClick();
+      }}
+      data-activity-return={calendarEventKey(event)}
       className={`w-full text-left rounded px-1.5 py-0.5 text-xs truncate leading-tight flex items-center gap-1 ${eventPillClass(event)} ${event.kind === "planned-workout" && event.completed ? "opacity-60" : ""}`}
     >
       {event.kind === "planned-running" && <RunStatusIcon status={event.status} size={12} />}
@@ -78,7 +83,9 @@ interface WeekCalendarProps {
   prebuiltEvents?: CalendarEvent[];
   includeActualOnly?: boolean;
   onActualWorkoutClick?: (workout: HealthWorkout) => void;
-  onRunDetailNavigate?: () => void;
+  onRunDetailNavigate?: (focusKey?: string) => void;
+  onSessionNavigate?: () => void;
+  renderWeekActions?: (events: CalendarEvent[], openEvent: (event: CalendarEvent) => void) => React.ReactNode;
   weekStart?: Date;
   onEventClick?: (event: CalendarEvent) => void;
 }
@@ -86,17 +93,20 @@ interface WeekCalendarProps {
 /** Local event construction stays planned-only unless explicitly opted in. */
 export function WeekCalendar({
   plans, actualRuns, overrides, prebuiltEvents, includeActualOnly = false,
-  onActualWorkoutClick, onRunDetailNavigate, weekStart, onEventClick,
+  onActualWorkoutClick, onRunDetailNavigate, onSessionNavigate, renderWeekActions, weekStart, onEventClick,
 }: WeekCalendarProps) {
   const router = useRouter();
   const [selected, setSelected] = useState<{
     entry: PlannedRunEntry; activity: HealthWorkout | null;
-    status: RunEntryStatus; date: Date;
+    status: RunEntryStatus; date: Date; focusKey: string;
   } | null>(null);
   const monday = useMemo(() => weekStart ?? getWeekStart(new Date()), [weekStart]);
   const builtEvents = useMemo(
-    () => prebuiltEvents ?? buildCalendarEvents(plans, actualRuns, overrides, { includeActualOnly }),
-    [prebuiltEvents, plans, actualRuns, overrides, includeActualOnly]
+    () => prebuiltEvents ?? buildCalendarEvents(plans, actualRuns, overrides, {
+      includeActualOnly,
+      actualWeek: includeActualOnly ? { start: monday, end: weekEnd(monday) } : undefined,
+    }),
+    [prebuiltEvents, plans, actualRuns, overrides, includeActualOnly, monday]
   );
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(monday, i)), [monday]);
   const todayKey = toLocalIsoDate(new Date());
@@ -104,12 +114,20 @@ export function WeekCalendar({
   function handleClick(event: CalendarEvent) {
     if (onEventClick) return onEventClick(event);
     if (event.kind === "planned-workout") {
+      if (includeActualOnly && event.completed && onActualWorkoutClick) {
+        const recording = resolveCalendarWorkoutAssociations(plans.filter(isWorkoutPlan), actualRuns)
+          .matchedByEntryId.get(event.entryId);
+        if (recording) return onActualWorkoutClick(recording);
+      }
+      onSessionNavigate?.();
       router.push(`/workout/${event.planId}/${event.weekIndex}/${event.weekday}/${event.sessionIndex}`);
       return;
     }
     if (event.kind === "actual-run") {
-      onRunDetailNavigate?.();
-      router.push(`/runs/${event.activity.workoutId}`);
+      const focusKey = document.activeElement?.closest<HTMLElement>("[data-activity-return]")?.dataset.activityReturn
+        ?? calendarEventKey(event);
+      onRunDetailNavigate?.(focusKey);
+      router.push(`/runs/${encodeURIComponent(event.activity.workoutId)}`);
       return;
     }
     if (event.kind === "actual-workout") {
@@ -119,12 +137,17 @@ export function WeekCalendar({
     const plan = plans.find((candidate) => candidate.id === event.planId);
     if (!plan || !isRunningPlan(plan)) return;
     const entry = plan.weeks.flatMap((week) => week.entries).find((candidate) => candidate.id === event.entryId);
-    if (entry) setSelected({ entry, activity: event.activity, status: event.status, date: event.date });
+    if (entry) {
+      const focusKey = document.activeElement?.closest<HTMLElement>("[data-activity-return]")?.dataset.activityReturn
+        ?? calendarEventKey(event);
+      setSelected({ entry, activity: event.activity, status: event.status, date: event.date, focusKey });
+    }
   }
 
   return (
     <>
-      <div className="overflow-x-auto">
+      {renderWeekActions?.(builtEvents, handleClick)}
+      <section aria-label="Training week" className="overflow-x-auto">
         <div className="min-w-[560px] grid grid-cols-7 gap-px bg-border rounded-xl overflow-hidden border border-border">
           {days.map((day, i) => {
             const isToday = toLocalIsoDate(day) === todayKey;
@@ -147,11 +170,11 @@ export function WeekCalendar({
             );
           })}
         </div>
-      </div>
+      </section>
       {selected && (
         <RunActivityModal isOpen onClose={() => setSelected(null)} plannedEntry={selected.entry}
           matchedRun={selected.activity} status={selected.status} sessionDate={selected.date}
-          onRunDetailNavigate={onRunDetailNavigate} />
+          onRunDetailNavigate={() => onRunDetailNavigate?.(selected.focusKey)} />
       )}
     </>
   );

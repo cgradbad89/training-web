@@ -66,6 +66,7 @@ async function renderDashboard() {
 async function click(selector: string) {
   const target = container.querySelector<HTMLElement>(selector);
   expect(target).toBeTruthy();
+  target!.focus();
   await act(async () => target!.click());
 }
 
@@ -111,7 +112,10 @@ describe("Dashboard Run Detail return", () => {
     const historyLength = window.history.length;
     const savedHistory = {
       ...existingHistory,
-      dashboardRunReturn: { weekStart: "2026-11-16", documentTimeOrigin: window.performance.timeOrigin },
+      dashboardRunReturn: {
+        weekStart: "2026-11-16", documentTimeOrigin: window.performance.timeOrigin,
+        position: { scrollTop: 0, focusKey: entry === "actual-run calendar pill" ? "actual-run-historical-run" : "run:historical-run" },
+      },
     };
     if (entry === "actual-run calendar pill") {
       mocks.push.mockImplementation(() => expect(window.history.state).toEqual(savedHistory));
@@ -127,6 +131,7 @@ describe("Dashboard Run Detail return", () => {
     await renderDashboard();
     expect(container.querySelector("h1")?.textContent).toBe(historicalTitle);
     expect(container.querySelector(historicalRun)?.textContent).toContain("4.00 mi");
+    expect(document.activeElement).toBe(container.querySelector(selector));
     expect(container.querySelector('a[href="/runs/current-run"]')).toBeNull();
     expect(container.querySelector('button:has(svg[aria-label="Actual workout"])')?.textContent).toContain("Strength Training");
   });
@@ -149,7 +154,7 @@ describe("Dashboard Run Detail return", () => {
     await act(async () => link!.click());
     expect(window.history.state).toEqual({
       ...existingHistory,
-      dashboardRunReturn: { weekStart: "2026-11-16", documentTimeOrigin: window.performance.timeOrigin },
+      dashboardRunReturn: expect.objectContaining({ weekStart: "2026-11-16", documentTimeOrigin: window.performance.timeOrigin }),
     });
   });
 
@@ -167,11 +172,15 @@ describe("Dashboard Run Detail return", () => {
     expect(container.querySelector("h1")?.textContent).toBe("This Week");
   });
 
-  it("keeps the existing mobile navigation behavior", async () => {
+  it("retains the selected week and opener after returning on mobile", async () => {
     vi.mocked(window.matchMedia).mockReturnValue({ matches: false } as MediaQueryList);
     await selectHistoricalWeek();
     await click(historicalRun);
-    expect(window.history.state).toEqual(existingHistory);
+    expect(window.history.state.dashboardRunReturn.weekStart).toBe("2026-11-16");
+    await act(async () => root.render(null));
+    await renderDashboard();
+    expect(container.querySelector("h1")?.textContent).toBe(historicalTitle);
+    expect(document.activeElement).toBe(container.querySelector(historicalRun));
   });
 
   it("clears a previous handoff when the user selects another week", async () => {

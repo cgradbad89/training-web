@@ -17,6 +17,7 @@ interface ExportModalProps {
   onClose: () => void;
   type: "runs" | "workouts";
   data: HealthWorkout[];
+  week?: string;
   uid: string | null;
   maxHr: number;
   restingHr: number;
@@ -35,6 +36,7 @@ export function ExportModal({
   onClose,
   type,
   data,
+  week,
   uid,
   maxHr,
   restingHr,
@@ -69,11 +71,12 @@ export function ExportModal({
     setTotalToProcess(0);
 
     try {
-      const filteredData = filterByTimeRange(data, selectedRange);
+      const filteredData = week ? data : filterByTimeRange(data, selectedRange);
+      const filename = `${type}_export_${week ?? selectedRange}.csv`;
 
       if (type === "workouts") {
         const csv = generateWorkoutsCsv(filteredData, maxHr, restingHr);
-        downloadCsv(`workouts_export_${selectedRange}.csv`, csv);
+        downloadCsv(filename, csv);
       } else {
         if (!uid) throw new Error("User not authenticated");
 
@@ -88,7 +91,7 @@ export function ExportModal({
         );
 
         const csv = generateRunsCsv(filteredData, splitsMap, maxHr, restingHr);
-        downloadCsv(`runs_export_${selectedRange}.csv`, csv);
+        downloadCsv(filename, csv);
       }
       onClose();
     } catch (error) {
@@ -115,6 +118,7 @@ export function ExportModal({
           {!isExporting && (
             <button
               onClick={onClose}
+              aria-label="Close export"
               className="p-1.5 text-textSecondary hover:bg-surface rounded-lg transition-colors"
             >
               <X className="h-5 w-5" />
@@ -123,43 +127,49 @@ export function ExportModal({
         </div>
 
         <div className="mb-6 space-y-3">
-          <p className="text-sm text-textSecondary">
-            Select a time frame to export your data as a CSV file.
-          </p>
-          <div className="space-y-2">
-            {OPTIONS.map((opt) => (
-              <label
-                key={opt.value}
-                className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
-                  selectedRange === opt.value
-                    ? "border-primary bg-primary/5"
-                    : "border-border hover:bg-surface"
-                } ${isExporting ? "opacity-50 cursor-not-allowed" : ""}`}
-              >
-                <input
-                  type="radio"
-                  name="timeRange"
-                  value={opt.value}
-                  checked={selectedRange === opt.value}
-                  onChange={() => setSelectedRange(opt.value)}
-                  disabled={isExporting}
-                  className="w-4 h-4 text-primary bg-surface border-border focus:ring-primary focus:ring-2"
-                />
-                <span className="text-sm font-medium text-textPrimary">
-                  {opt.label}
-                </span>
-              </label>
-            ))}
-          </div>
-
-          {type === "runs" && selectedRange === "all_time" && (
-            <div className="flex items-start gap-2 mt-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
-              <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
-              <p className="text-xs text-amber-800 dark:text-amber-200">
-                Exporting all time runs may take a moment to fetch pace and heart rate splits.
-              </p>
+          {week ? (
+            <p className="text-sm text-textSecondary">
+              Export {data.length} {data.length === 1 ? type.slice(0, -1) : type} from the week of {week}.
+            </p>
+          ) : <>
+            <p className="text-sm text-textSecondary">
+              Select a time frame to export your data as a CSV file.
+            </p>
+            <div className="space-y-2">
+              {OPTIONS.map((opt) => (
+                <label
+                  key={opt.value}
+                  className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
+                    selectedRange === opt.value
+                      ? "border-primary bg-primary/5"
+                      : "border-border hover:bg-surface"
+                  } ${isExporting ? "opacity-50 cursor-not-allowed" : ""}`}
+                >
+                  <input
+                    type="radio"
+                    name="timeRange"
+                    value={opt.value}
+                    checked={selectedRange === opt.value}
+                    onChange={() => setSelectedRange(opt.value)}
+                    disabled={isExporting}
+                    className="w-4 h-4 text-primary bg-surface border-border focus:ring-primary focus:ring-2"
+                  />
+                  <span className="text-sm font-medium text-textPrimary">
+                    {opt.label}
+                  </span>
+                </label>
+              ))}
             </div>
-          )}
+
+            {type === "runs" && selectedRange === "all_time" && (
+              <div className="flex items-start gap-2 mt-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+                <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <p className="text-xs text-amber-800 dark:text-amber-200">
+                  Exporting all time runs may take a moment to fetch pace and heart rate splits.
+                </p>
+              </div>
+            )}
+          </>}
         </div>
 
         {isExporting && type === "runs" && totalToProcess > 0 && (
