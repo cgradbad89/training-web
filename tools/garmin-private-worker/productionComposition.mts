@@ -120,9 +120,10 @@ export function buildProductionWorker(manifest: ProductionWorkerManifest, ownerT
   return createLocalOwnerWorker({
     pin, retry, signature: importSignature, manifestSignature: workerSignature, importPublicKey: ownerTrustAnchor,
     permitPublicKey: permitKey, provider, workoutStartMs, observeUntil: manifest.observeUntil, ...persistence,
-    gcs: { ...persistence.gcs, onWriteFailure: (stage) => {
-      // This fixed enum is internal operations telemetry. Do not attach context from the request.
-      console.warn(stage);
+    gcs: { ...persistence.gcs, signal: shutdown, onWriteFailure: (stage, http) => {
+      // Status and allowlisted tokens only. Never attach request, response or error objects.
+      if (http) console.warn(stage + " " + JSON.stringify(http));
+      else console.warn(stage);
     } },
     verifyWorkload: createProductionWorkloadVerifier({ request: fetch }),
     providerSend: createProductionGarminTransport(pin, shutdown),
