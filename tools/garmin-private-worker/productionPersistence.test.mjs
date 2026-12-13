@@ -23,10 +23,11 @@ function fixture(t) {
   const original = https.request;
   t.after(() => { https.request = original; syncBuiltinESMExports(); });
   const reads = [], writes = [], tokens = [];
-  const f = { reads, writes, tokens, now: 1000, failWrite: false, writeStatus: 200, metadataPatch: {} };
+  const f = { reads, writes, tokens, now: 1000, failWrite: false, writeStatus: 200, metadataPatch: {}, errorBody: undefined };
   const metadata = {
     bucket, name: key, generation: gen, timeFinalized: "1970-01-01T00:00:01.234Z", size: String(contents.length),
     contentType: "application/json", md5Hash: createHash("md5").update(contents).digest("base64"),
+    storageClass: "STANDARD", metadata: { unused: "this unsupplied field cannot be required" },
   };
   https.request = (url, options, callback) => {
     assert.equal(options.agent, false);
@@ -36,9 +37,11 @@ function fixture(t) {
     req.end = bytes => {
       writes.push({ url: url.href, options, body: bytes.toString() });
       const isFirestore = url.href === prefix + ":commit";
-      const body = isFirestore ? { commitTime: "1970-01-01T00:00:01.100Z" } : { ...metadata, ...f.metadataPatch };
+      const body = isFirestore ? { commitTime: "1970-01-01T00:00:01.100Z" } :
+        f.errorBody ?? { ...metadata, ...f.metadataPatch };
       const result = Readable.from([Buffer.from(JSON.stringify(body))]);
       result.statusCode = f.failWrite ? 503 : f.writeStatus;
+      result.headers = { "content-type": "application/json" };
       result.rawHeaders = ["content-type", "application/json"];
       queueMicrotask(() => callback(result));
     };
@@ -96,6 +99,7 @@ test("production persistence sends exactly one typed native Commit and GCS creat
   const u = new URL(upload.url);
   assert.equal(u.pathname, "/upload/storage/v1/b/" + bucket + "/o");
   assert.equal(u.searchParams.get("ifGenerationMatch"), "0");
+  assert.equal(u.searchParams.has("fields"), false);
   assert.equal(upload.options.headers.authorization, "Bearer fixture-creator");
   assert.equal(upload.body, contents.toString());
   assert.equal(f.writes.length, 2);
@@ -186,7 +190,7 @@ test("service shutdown during Firestore work does not issue a commit credential"
 
 test("production credential-to-native-upload path tolerates modeled IAM clock skew and keeps HTTP failure opaque", async t => {
   const f = fixture(t);
-  const stages = [], mints = [];
+  const stages = [], diagnostics = [], mints = [];
   let clockSkewMs = 200;
   let overrideRemainingMs;
   const base = "http://metadata.google.internal/computeMetadata/v1/";
@@ -219,7 +223,7 @@ test("production credential-to-native-upload path tolerates modeled IAM clock sk
   const persistence = createProductionPersistence({ ...f.config,
     getGcsCreateToken: signal => ports.accessToken("create-object", signal) });
   const witness = () => createPrivateObjectWitness({ key, cutoff, reconcileUntil: 8000,
-    maxNormalizedBytes: 512, now: () => f.now, ...persistence.gcs, onWriteFailure: code => stages.push(code) });
+    maxNormalizedBytes: 512, now: () => f.now, ...persistence.gcs, onWriteFailure: (code, http) => { stages.push(code); diagnostics.push(http); } });
   const first = witness();
   assert.equal((await first.create(key, contents)).generation, gen);
   assert.deepEqual(stages, []);
@@ -250,7 +254,14 @@ test("production credential-to-native-upload path tolerates modeled IAM clock sk
   f.metadataPatch = { timeFinalized: null };
   await assert.rejects(witness().create(key, contents), /storage evidence unavailable/);
   assert.deepEqual(stages.slice(-1), ["storage-write-acknowledgment"]);
-  assert.equal(mints.length, 5);
-  assert.equal(f.writes.length, 4);
+  f.writeStatus = 400;
+  f.errorBody = { error: { code: 400, status: "INVALID_ARGUMENT", message: "fixture secret must never leave response",
+    errors: [{ reason: "invalidParameter", location: "fixture secret field" }] } };
+  await assert.rejects(witness().create(key, contents), { message: "Private workout storage evidence unavailable" });
+  assert.deepEqual(stages.slice(-1), ["storage-write-http-other"]);
+  assert.deepEqual(diagnostics, [undefined, { status: 403 }, { status: 412 }, undefined,
+    { status: 400, reason: "invalidParameter", canonical: "INVALID_ARGUMENT" }]);
+  assert.equal(mints.length, 6);
+  assert.equal(f.writes.length, 5);
   assert.equal(f.reads.length, 0);
 });

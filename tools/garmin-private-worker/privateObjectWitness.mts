@@ -1,6 +1,6 @@
 /** Detached one-object port. Not a production entrypoint or a visibility decision. */
 import { createHash } from "node:crypto";
-import { NativeStorageWriteError, type NativeStorageWriteFailure } from "./singleAttemptWrite.mts";
+import { NativeStorageWriteError, type NativeStorageWriteFailure, type StorageHttpDiagnostic } from "./singleAttemptWrite.mts";
 
 export type StorageWriteFailure = NativeStorageWriteFailure | "storage-write-credential" |
   "storage-write-send-unconfirmed" | "storage-write-acknowledgment";
@@ -93,7 +93,7 @@ export function createPrivateObjectWitness(config: Readonly<{
   issueCreateToken: (signal: AbortSignal) => Promise<string>;
   issueReadToken: (signal: AbortSignal) => Promise<string>;
   request: typeof fetch;
-  onWriteFailure?: (failure: StorageWriteFailure) => void;
+  onWriteFailure?: (failure: StorageWriteFailure, http?: StorageHttpDiagnostic) => void;
 }>) {
   const { key, cutoff, reconcileUntil, maxNormalizedBytes: cap, signal: external, issueCreateToken, issueReadToken,
     request, onWriteFailure, now = Date.now } = config;
@@ -120,7 +120,7 @@ export function createPrivateObjectWitness(config: Readonly<{
       generation, ifGenerationMatch: generation, ...(media ? { alt: "media" } : { fields }),
     });
   const uploadUrl = origin + "/upload/storage/v1/b/" + bucket + "/o?" + new URLSearchParams({
-    uploadType: "media", name: key, ifGenerationMatch: "0", fields,
+    uploadType: "media", name: key, ifGenerationMatch: "0",
   });
   const auth = async (write: boolean, signal: AbortSignal) => {
     gate(write, signal);
@@ -157,6 +157,7 @@ export function createPrivateObjectWitness(config: Readonly<{
       // Report only after acquiring this witness's sole attempt. Bad inputs, duplicate
       // requests and ordinary reads cannot generate diagnostic events.
       let failure: StorageWriteFailure | undefined;
+      let writeSignal: AbortSignal | undefined;
       try {
         gate(true);
         if (requestKey !== key || !(normalized instanceof Uint8Array) || !normalized.byteLength ||
@@ -170,7 +171,7 @@ export function createPrivateObjectWitness(config: Readonly<{
         const md5 = createHash("md5").update(data).digest("base64");
         attempted = true;
         failure = "storage-write-credential";
-        const signal = deadline(true);
+        const signal = writeSignal = deadline(true);
         const token = await auth(true, signal);
         failure = "storage-write-send-unconfirmed";
         const response = await send(true, uploadUrl, token, signal, data);
@@ -184,7 +185,12 @@ export function createPrivateObjectWitness(config: Readonly<{
       } catch (error) {
         if (failure && onWriteFailure) {
           const stage = error instanceof NativeStorageWriteError ? error.stage : failure;
-          try { onWriteFailure(stage); } catch { /* Availability never changes admission or quarantine. */ }
+          try {
+            // Logging is also a side effect. Never emit from a timed-out or stopped operation.
+            gate(true, writeSignal);
+            if (error instanceof NativeStorageWriteError && error.http) onWriteFailure(stage, error.http);
+            else onWriteFailure(stage);
+          } catch { /* Availability never changes admission or quarantine. */ }
         }
         throw failed();
       }

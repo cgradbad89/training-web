@@ -54,6 +54,7 @@ test("upload pinned compact bytes without overwrite; read exact generation bytes
   assert.equal(upload.u.searchParams.get("name"), key);
   assert.equal(upload.u.searchParams.get("ifGenerationMatch"), "0");
   assert.equal(upload.u.searchParams.get("uploadType"), "media");
+  assert.deepEqual([...upload.u.searchParams.keys()], ["uploadType", "name", "ifGenerationMatch"]);
   assert.equal(Buffer.from(upload.init.body).compare(payload), 0);
   for (const q of [metadata, media]) {
     assert.equal(q.init.method, "GET");
@@ -63,6 +64,7 @@ test("upload pinned compact bytes without overwrite; read exact generation bytes
     assert.equal(q.u.searchParams.get("ifGenerationMatch"), generation);
   }
   assert.equal(metadata.u.searchParams.has("alt"), false);
+  assert.equal(metadata.u.searchParams.get("fields"), "bucket,name,generation,timeFinalized,size,md5Hash,contentType,contentEncoding");
   assert.equal(media.u.searchParams.get("alt"), "media");
 });
 
@@ -161,4 +163,25 @@ test("concurrent local attempted create is spent before provider acknowledgement
   release();
   assert.equal((await pending).digest, sha);
   assert.equal(f.requests.length, 1);
+});
+
+test("an on-time dispatch whose error settles at cutoff or after cancellation emits no telemetry", async () => {
+  for (const stop of [f => { f.now = cutoff; }, f => f.c.abort()]) {
+    const f = fixture();
+    let enter, reject;
+    const entered = new Promise(resolve => { enter = resolve; });
+    const codes = [];
+    const port = f.build({ onWriteFailure: (...args) => codes.push(args) });
+    f.queue.push(() => new Promise((_, reply) => { reject = reply; enter(); }));
+    const pending = port.create(key, payload);
+    // Install the rejection handler before abort can settle the operation.
+    const assertion = assert.rejects(pending, { message: "Private workout storage evidence unavailable" });
+    await entered;
+    stop(f);
+    reject(new Error("fixture sensitive provider error"));
+    await assertion;
+    await assert.rejects(port.create(key, payload), generic);
+    assert.equal(f.requests.length, 1);
+    assert.deepEqual(codes, []);
+  }
 });

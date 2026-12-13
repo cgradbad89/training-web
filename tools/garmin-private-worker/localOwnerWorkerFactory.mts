@@ -15,7 +15,7 @@ const required = ["associated", "detail", "fit", "token"] as const;
 const deny = () => Error("Private worker is not qualified");
 const maxObservationMs = 15 * 60_000;
 type Provider = ReturnType<typeof createPrivateWorkoutProvider>;
-type GcsPorts = Pick<Parameters<typeof createPrivateObjectWitness>[0], "issueCreateToken" | "issueReadToken" | "request" | "onWriteFailure">;
+type GcsPorts = Pick<Parameters<typeof createPrivateObjectWitness>[0], "issueCreateToken" | "issueReadToken" | "request" | "onWriteFailure" | "signal">;
 
 export type LocalOwnerWorkerCandidate = Readonly<{
   pin: ImportPin;
@@ -57,7 +57,7 @@ export function createLocalOwnerWorker(candidate?: LocalOwnerWorkerCandidate, no
 
   const { pin: requested, retry, signature, manifestSignature, importPublicKey, permitPublicKey, provider: approval, workoutStartMs,
     observeUntil, store, verifyWorkload, providerSend, readSyntheticOrApprovedKey, acquireCompact,
-    gcs: { issueCreateToken, issueReadToken, request: objectRequest, onWriteFailure } } = candidate;
+    gcs: { issueCreateToken, issueReadToken, request: objectRequest, onWriteFailure, signal } } = candidate;
   if ((retry !== undefined && !validPrivateImportRetry(retry)) || !validAcquisitionProfile(requested.acquisition) ||
       requested.acquisition.steps.length !== required.length ||
       !required.every((step, i) => requested.acquisition!.steps[i] === step) ||
@@ -86,7 +86,7 @@ export function createLocalOwnerWorker(candidate?: LocalOwnerWorkerCandidate, no
   const objectName = retry?.priorObjectKey ?? privateImportObjectKey(pin);
   const witness = createPrivateObjectWitness({ key: objectName, cutoff: pin.cutoff,
     reconcileUntil: observeUntil, maxNormalizedBytes: 512, now, issueCreateToken,
-    issueReadToken, request: objectRequest, onWriteFailure });
+    issueReadToken, request: objectRequest, onWriteFailure, signal });
 
   const ledger = createDurablePrivateImport<Uint8Array>({
     pin, retry, signature: Buffer.from(signature), publicKey: importPublicKey, store, now, acquisitionBudget: budget,
