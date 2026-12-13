@@ -1,5 +1,9 @@
 /** Detached one-object port. Not a production entrypoint or a visibility decision. */
 import { createHash } from "node:crypto";
+import { NativeStorageWriteError, type NativeStorageWriteFailure } from "./singleAttemptWrite.mts";
+
+export type StorageWriteFailure = NativeStorageWriteFailure | "storage-write-credential" |
+  "storage-write-send-unconfirmed" | "storage-write-acknowledgment";
 
 const bucket = "malignant-metro-training-garmin-private";
 const origin = "https://storage.googleapis.com";
@@ -89,9 +93,10 @@ export function createPrivateObjectWitness(config: Readonly<{
   issueCreateToken: (signal: AbortSignal) => Promise<string>;
   issueReadToken: (signal: AbortSignal) => Promise<string>;
   request: typeof fetch;
+  onWriteFailure?: (failure: StorageWriteFailure) => void;
 }>) {
   const { key, cutoff, reconcileUntil, maxNormalizedBytes: cap, signal: external, issueCreateToken, issueReadToken,
-    request, now = Date.now } = config;
+    request, onWriteFailure, now = Date.now } = config;
   if (!keyPattern.test(key) || !Number.isSafeInteger(cutoff) || cutoff < 1 ||
       !Number.isSafeInteger(reconcileUntil) || reconcileUntil <= cutoff || reconcileUntil - cutoff > 3600_000 ||
       !Number.isSafeInteger(cap) || cap < 1 || cap > 1024 * 1024 || issueCreateToken === issueReadToken) throw failed();
@@ -149,6 +154,9 @@ export function createPrivateObjectWitness(config: Readonly<{
   }
   return Object.freeze({
     async create(requestKey: string, normalized: Uint8Array): Promise<Generation> {
+      // Report only after acquiring this witness's sole attempt. Bad inputs, duplicate
+      // requests and ordinary reads cannot generate diagnostic events.
+      let failure: StorageWriteFailure | undefined;
       try {
         gate(true);
         if (requestKey !== key || !(normalized instanceof Uint8Array) || !normalized.byteLength ||
@@ -161,16 +169,25 @@ export function createPrivateObjectWitness(config: Readonly<{
         const digest = createHash("sha256").update(data).digest("hex");
         const md5 = createHash("md5").update(data).digest("base64");
         attempted = true;
+        failure = "storage-write-credential";
         const signal = deadline(true);
         const token = await auth(true, signal);
+        failure = "storage-write-send-unconfirmed";
         const response = await send(true, uploadUrl, token, signal, data);
+        failure = "storage-write-acknowledgment";
         accepted(response, uploadUrl);
         const m = parseMetadata(await bytes(response, maxMetadata, signal), key, cap);
         const provided = response.headers.get("X-Goog-Generation");
         if (m.size !== data.byteLength || m.md5 !== md5 || (provided !== null && provided !== m.generation)) throw failed();
         // A late, authenticated settlement may be observed; only the ledger may classify it.
         return Object.freeze({ key, generation: m.generation, digest, created: m.created });
-      } catch { throw failed(); }
+      } catch (error) {
+        if (failure && onWriteFailure) {
+          const stage = error instanceof NativeStorageWriteError ? error.stage : failure;
+          try { onWriteFailure(stage); } catch { /* Availability never changes admission or quarantine. */ }
+        }
+        throw failed();
+      }
     },
     async stat(requestKey: string, generation: string): Promise<Generation | undefined> {
       try {

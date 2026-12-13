@@ -288,3 +288,22 @@ it("does not send even one discovery page from the trusted callback", async () =
   expect(f.docs().dispatch).toBeUndefined();
   expect(f.gcsFetch).not.toHaveBeenCalled();
 });
+
+it("reports only one categorical storage failure and keeps the full owner path quarantined without retry", async () => {
+  const f = fixture();
+  const onWriteFailure = vi.fn(() => { throw new Error("reporting unavailable"); });
+  f.issueCreateToken.mockRejectedValueOnce(new Error("fixture raw credential failure, must never propagate"));
+  const c = f.connect({ ...f.candidate, gcs: { ...f.candidate.gcs, onWriteFailure } });
+  expect(await c.sync()).toEqual({ state: "partial", issue: "review" });
+  expect(f.docs().receipt?.data.state).toBe("quarantined");
+  expect(f.docs().dispatch?.data).toEqual(f.candidate.pin);
+  expect(f.docs().budget?.data.completed).toHaveLength(4);
+  expect(f.docs().witness).toBeUndefined();
+  expect(f.docs().object).toBeUndefined();
+  expect(await c.sync()).toEqual({ state: "partial", issue: "review" });
+  expect(await c.status()).toEqual({ state: "partial", issue: "review" });
+  expect(f.send).toHaveBeenCalledTimes(4);
+  expect(f.issueCreateToken).toHaveBeenCalledOnce();
+  expect(f.gcsFetch).not.toHaveBeenCalled();
+  expect(onWriteFailure.mock.calls).toEqual([["storage-write-credential"]]);
+});

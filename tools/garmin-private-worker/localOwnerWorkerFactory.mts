@@ -15,7 +15,7 @@ const required = ["associated", "detail", "fit", "token"] as const;
 const deny = () => Error("Private worker is not qualified");
 const maxObservationMs = 15 * 60_000;
 type Provider = ReturnType<typeof createPrivateWorkoutProvider>;
-type GcsPorts = Pick<Parameters<typeof createPrivateObjectWitness>[0], "issueCreateToken" | "issueReadToken" | "request">;
+type GcsPorts = Pick<Parameters<typeof createPrivateObjectWitness>[0], "issueCreateToken" | "issueReadToken" | "request" | "onWriteFailure">;
 
 export type LocalOwnerWorkerCandidate = Readonly<{
   pin: ImportPin;
@@ -55,7 +55,7 @@ export function createLocalOwnerWorker(candidate?: LocalOwnerWorkerCandidate, no
 
   const { pin: requested, signature, manifestSignature, importPublicKey, permitPublicKey, provider: approval, workoutStartMs,
     observeUntil, store, verifyWorkload, providerSend, readSyntheticOrApprovedKey, acquireCompact,
-    gcs: { issueCreateToken, issueReadToken, request: objectRequest } } = candidate;
+    gcs: { issueCreateToken, issueReadToken, request: objectRequest, onWriteFailure } } = candidate;
   if (!validAcquisitionProfile(requested.acquisition) ||
       requested.acquisition.steps.length !== required.length ||
       !required.every((step, i) => requested.acquisition!.steps[i] === step) ||
@@ -87,7 +87,7 @@ export function createLocalOwnerWorker(candidate?: LocalOwnerWorkerCandidate, no
   ]));
   const witness = createPrivateObjectWitness({ key: objectName, cutoff: pin.cutoff,
     reconcileUntil: observeUntil, maxNormalizedBytes: 512, now, issueCreateToken,
-    issueReadToken, request: objectRequest });
+    issueReadToken, request: objectRequest, onWriteFailure });
 
   const ledger = createDurablePrivateImport<Uint8Array>({
     pin, signature: Buffer.from(signature), publicKey: importPublicKey, store, now, acquisitionBudget: budget,

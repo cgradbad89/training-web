@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { test } from "node:test";
 import { createProductionPersistence } from "./productionPersistence.mts";
 import { createPrivateObjectWitness } from "./privateObjectWitness.mts";
+import { createProductionGooglePorts, productionRuntimePrincipal } from "./productionIdentity.mts";
 
 const prefix = "https://firestore.googleapis.com/v1/projects/malignant-metro/databases/training-garmin-private/documents";
 const gBase = "https://storage.googleapis.com";
@@ -22,7 +23,7 @@ function fixture(t) {
   const original = https.request;
   t.after(() => { https.request = original; syncBuiltinESMExports(); });
   const reads = [], writes = [], tokens = [];
-  const f = { reads, writes, tokens, now: 1000, failWrite: false };
+  const f = { reads, writes, tokens, now: 1000, failWrite: false, writeStatus: 200, metadataPatch: {} };
   const metadata = {
     bucket, name: key, generation: gen, timeFinalized: "1970-01-01T00:00:01.234Z", size: String(contents.length),
     contentType: "application/json", md5Hash: createHash("md5").update(contents).digest("base64"),
@@ -35,9 +36,9 @@ function fixture(t) {
     req.end = bytes => {
       writes.push({ url: url.href, options, body: bytes.toString() });
       const isFirestore = url.href === prefix + ":commit";
-      const body = isFirestore ? { commitTime: "1970-01-01T00:00:01.100Z" } : metadata;
+      const body = isFirestore ? { commitTime: "1970-01-01T00:00:01.100Z" } : { ...metadata, ...f.metadataPatch };
       const result = Readable.from([Buffer.from(JSON.stringify(body))]);
-      result.statusCode = f.failWrite ? 503 : 200;
+      result.statusCode = f.failWrite ? 503 : f.writeStatus;
       result.rawHeaders = ["content-type", "application/json"];
       queueMicrotask(() => callback(result));
     };
@@ -181,4 +182,75 @@ test("service shutdown during Firestore work does not issue a commit credential"
   assert.deepEqual(f.tokens, ["firestore", "firestore"]);
   assert.equal(f.writes.length, 0);
   assert.deepEqual(f.reads.map(r => r[0]), [prefix + ":beginTransaction", prefix + ":batchGet"]);
+});
+
+test("production credential-to-native-upload path tolerates modeled IAM clock skew and keeps HTTP failure opaque", async t => {
+  const f = fixture(t);
+  const stages = [], mints = [];
+  let clockSkewMs = 200;
+  let overrideRemainingMs;
+  const base = "http://metadata.google.internal/computeMetadata/v1/";
+  const runtimeToken = "synthetic-runtime-token";
+  const storageToken = "synthetic-storage-token";
+  const ports = createProductionGooglePorts({ now: () => f.now, request: async (url, init) => {
+    if (url.startsWith(base)) {
+      const headers = { "Metadata-Flavor": "Google" };
+      const field = url.slice(base.length);
+      if (field.endsWith("/token")) {
+        assert.equal(field, "instance/service-accounts/" + productionRuntimePrincipal + "/token");
+        return Response.json({ access_token: runtimeToken, token_type: "Bearer", expires_in: 300 }, { headers });
+      }
+      const value = { "project/project-id": "malignant-metro", "project/numeric-project-id": "969397424975",
+        "instance/region": "projects/969397424975/regions/us-east1",
+        "instance/service-accounts/default/email": productionRuntimePrincipal }[field];
+      assert.ok(value);
+      return new Response(value, { headers });
+    }
+    assert.match(url, /\/garmin-private-writer@malignant-metro\.iam\.gserviceaccount\.com:generateAccessToken$/);
+    assert.equal(init.headers.authorization, "Bearer " + runtimeToken);
+    const body = JSON.parse(init.body);
+    mints.push(body);
+    assert.deepEqual(body.scope, ["https://www.googleapis.com/auth/devstorage.read_write"]);
+    const match = /^(\d+)s$/.exec(body.lifetime);
+    assert.ok(match);
+    const remaining = overrideRemainingMs ?? Number(match[1]) * 1000 + clockSkewMs;
+    return Response.json({ accessToken: storageToken, expireTime: new Date(f.now + remaining).toISOString() });
+  } });
+  const persistence = createProductionPersistence({ ...f.config,
+    getGcsCreateToken: signal => ports.accessToken("create-object", signal) });
+  const witness = () => createPrivateObjectWitness({ key, cutoff, reconcileUntil: 8000,
+    maxNormalizedBytes: 512, now: () => f.now, ...persistence.gcs, onWriteFailure: code => stages.push(code) });
+  const first = witness();
+  assert.equal((await first.create(key, contents)).generation, gen);
+  assert.deepEqual(stages, []);
+  assert.deepEqual(mints[0], { scope: ["https://www.googleapis.com/auth/devstorage.read_write"], lifetime: "570s" });
+  assert.equal(f.writes[0].options.headers.authorization, "Bearer " + storageToken);
+
+  const wrongWindow = witness();
+  overrideRemainingMs = 600_001;
+  await assert.rejects(wrongWindow.create(key, contents), /storage evidence unavailable/);
+  await assert.rejects(wrongWindow.create(key, contents), /storage evidence unavailable/);
+  assert.equal(f.writes.length, 1);
+  assert.deepEqual(stages, ["storage-write-credential"]);
+
+  overrideRemainingMs = undefined;
+  clockSkewMs = 1;
+  f.writeStatus = 403;
+  const forbidden = witness();
+  await assert.rejects(forbidden.create(key, contents), { message: "Private workout storage evidence unavailable" });
+  await assert.rejects(forbidden.create(key, contents), /storage evidence unavailable/);
+  assert.equal(f.writes.length, 2);
+  assert.deepEqual(stages, ["storage-write-credential", "storage-write-http-auth"]);
+
+  f.writeStatus = 412;
+  await assert.rejects(witness().create(key, contents), /storage evidence unavailable/);
+  assert.deepEqual(stages.slice(-1), ["storage-write-http-conflict"]);
+
+  f.writeStatus = 200;
+  f.metadataPatch = { timeFinalized: null };
+  await assert.rejects(witness().create(key, contents), /storage evidence unavailable/);
+  assert.deepEqual(stages.slice(-1), ["storage-write-acknowledgment"]);
+  assert.equal(mints.length, 5);
+  assert.equal(f.writes.length, 4);
+  assert.equal(f.reads.length, 0);
 });

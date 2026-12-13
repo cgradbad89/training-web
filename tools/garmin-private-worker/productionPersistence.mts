@@ -1,7 +1,7 @@
 // Detached production persistence wiring. Nothing here starts a worker or loads a credential.
 import { createPrivateImportFirestore } from "./durableImportFirestore.mts";
 import { PRIVATE_IMPORT_TARGET, type PrivateImportStore } from "./durableImport.mts";
-import { createSingleAttemptWrite } from "./singleAttemptWrite.mts";
+import { createSingleAttemptWrite, NativeStorageWriteError } from "./singleAttemptWrite.mts";
 
 const fsBase = "https://firestore.googleapis.com/v1/projects/" + PRIVATE_IMPORT_TARGET.project +
   "/databases/" + PRIVATE_IMPORT_TARGET.database + "/documents";
@@ -108,7 +108,10 @@ export function createProductionPersistence(config: Config) {
       if (packet.url.origin === gcsOrigin && packet.url.pathname === gcsUpload) return await singleWrite(packet.url, packet.init);
       if (!readOnlyGcs(packet.url, packet.init)) throw denied();
       return await sendRead(packet);
-    } catch { throw denied(); }
+    } catch (error) {
+      if (error instanceof NativeStorageWriteError) throw error;
+      throw denied();
+    }
   };
   const ordinaryStore = createPrivateImportFirestore({ now, async token() {
     if (shutdown?.aborted) throw denied();

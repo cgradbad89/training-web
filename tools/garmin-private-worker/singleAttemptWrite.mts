@@ -7,6 +7,17 @@ const storage = "/upload/storage/v1/b/malignant-metro-training-garmin-private/o"
 const firestore = "/v1/projects/malignant-metro/databases/training-garmin-private/documents:commit";
 const closed = () => Error("Private write transport closed");
 
+export type NativeStorageWriteFailure = "storage-write-http-auth" | "storage-write-http-conflict" |
+  "storage-write-http-other" | "storage-write-transport";
+
+export class NativeStorageWriteError extends Error {
+  readonly stage: NativeStorageWriteFailure;
+  constructor(stage: NativeStorageWriteFailure) {
+    super("Private write transport closed");
+    this.stage = stage;
+  }
+}
+
 export function createSingleAttemptWrite(cutoff: number, now = Date.now) {
   if (!Number.isSafeInteger(cutoff) || cutoff <= 0) throw closed();
   let expired = false;
@@ -52,7 +63,11 @@ export function createSingleAttemptWrite(cutoff: number, now = Date.now) {
         const status = result.statusCode ?? 0;
         if (status !== 200 || signal.aborted) {
           result.destroy();
-          reject(closed());
+          // Never read or log the provider error body, URL, identifier or credential.
+          const stage = signal.aborted ? "storage-write-transport" :
+            status === 401 || status === 403 ? "storage-write-http-auth" :
+            status === 409 || status === 412 ? "storage-write-http-conflict" : "storage-write-http-other";
+          reject(cloud ? new NativeStorageWriteError(stage) : closed());
           return;
         }
         try {
@@ -61,9 +76,9 @@ export function createSingleAttemptWrite(cutoff: number, now = Date.now) {
             received.append(result.rawHeaders[i], result.rawHeaders[i + 1]);
           }
           resolve(new Response(Readable.toWeb(result) as ReadableStream<Uint8Array>, { status, headers: received }));
-        } catch { result.destroy(); reject(closed()); }
+        } catch { result.destroy(); reject(cloud ? new NativeStorageWriteError("storage-write-transport") : closed()); }
       });
-      req.once("error", () => reject(closed()));
+      req.once("error", () => reject(cloud ? new NativeStorageWriteError("storage-write-transport") : closed()));
       // A slow DNS/TLS handshake is not a license to release a queued HTTP
       // mutation. No headers are flushed before end(), and no reused socket.
       req.once("socket", socket => {
