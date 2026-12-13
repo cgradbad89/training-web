@@ -5,6 +5,7 @@ import { createPrivateHealthKitEvidenceVerifier } from "../privateHealthKitEvide
 import { createPrivateHealthKitLink } from "../privateHealthKitLink.server";
 import { createPrivateHealthKitLinkFirestore } from "../privateHealthKitLinkFirestore.server";
 import { createPrivateHealthKitLinkPersistence } from "../privateHealthKitLinkPersistence.server";
+import { createPrivateHealthKitLinkSession } from "../privateHealthKitLinkSession.server";
 
 it("binds generated native evidence to the exact owner and command through the local REST-to-link stack", async () => {
   const now = Date.parse("2026-12-13T00:00:00Z");
@@ -60,13 +61,16 @@ it("binds generated native evidence to the exact owner and command through the l
   const linker = createPrivateHealthKitLink({
     store, owner: async () => ({ uid, emailVerified: true, email: TRAINING_WEB_OWNER_EMAIL }), key: Buffer.alloc(32, 128),
   });
-  const pair = { healthKitId, activityId };
-  expect(await linker.preview(pair)).toEqual({ status: "unavailable" });
+  const session = createPrivateHealthKitLinkSession(Object.freeze(binding), linker);
+  expect(await session.preview()).toEqual({ status: "unavailable" });
   expect(writes).toEqual([]);
   nativeProof = makeProof(command);
-  const preview = await linker.preview(pair);
+  const preview = await session.preview();
   if (preview.status !== "review") throw Error("Expected exact synthetic review");
-  expect(await linker.link({ ...pair, confirmed: true, operation: command, review: preview.review })).toEqual({ status: "linked", revision: 1 });
+  expect(await session.link({ confirmed: true, operation: "52fc8dea-e3e9-457d-93fd-aab5e9a2b72d", review: preview.review }))
+    .toEqual({ status: "denied" });
+  expect(writes).toEqual([]);
+  expect(await session.link({ confirmed: true, operation: command, review: preview.review })).toEqual({ status: "linked", revision: 1 });
   expect(writes).toHaveLength(3);
   expect(writes.map(name => name.split("/").at(-2)).sort()).toEqual(["journal", "nativeHeads", "reverseClaims"]);
 });
