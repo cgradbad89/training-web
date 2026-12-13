@@ -36,11 +36,15 @@ export type Measurement<T, U extends string = string> = Readonly<{
   | Readonly<{ status: WithheldMeasurement; reason?: string }>
 );
 
+type HistorySourceEvidence =
+  | Readonly<{ kind: "complete-enumeration"; rawCount?: never; limit?: never }>
+  | Readonly<{ kind: "bounded-query"; rawCount: number; limit: number }>;
+
 export type HistoryEvidence = Readonly<{
   resolution: "resolved" | "pending" | "failed";
   covered?: DateRange;
-  /** Evidence about the raw query, before any filtering. */
-  source?: { rawCount: number; limit: number };
+  /** Evidence from the reader, before any filtering. Omission does not establish exhaustion. */
+  source?: HistorySourceEvidence;
   exhaustiveness: "verified" | "truncated" | "unknown";
   revision?: string;
 }>;

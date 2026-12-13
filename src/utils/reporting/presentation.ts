@@ -34,9 +34,14 @@ export function resolveReportingCoverage(requested: DateRange, evidence: History
   const overlaps = covered.start <= requested.end && covered.end >= requested.start;
   if (!overlaps) return { requested, covered, revision, status: "partial" };
 
-  const atLimit = source !== undefined && source.rawCount >= source.limit;
+  const sourceExhausted = source?.kind === "complete-enumeration"
+    ? !("rawCount" in source || "limit" in source)
+    : source?.kind === "bounded-query" &&
+      Number.isSafeInteger(source.rawCount) && source.rawCount >= 0 &&
+      Number.isSafeInteger(source.limit) && source.limit > 0 &&
+      source.rawCount < source.limit;
   const complete = evidence.exhaustiveness === "verified" &&
-    !atLimit && covered.start <= requested.start && covered.end >= requested.end;
+    sourceExhausted && covered.start <= requested.start && covered.end >= requested.end;
   return { requested, covered, revision, status: complete ? "complete" : "partial" };
 }
 

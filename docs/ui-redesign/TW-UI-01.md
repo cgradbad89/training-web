@@ -126,6 +126,7 @@ Rollback is a local revert of this additive candidate, with no data or productio
 | `src/components/ui/redesign/QualifiedWorkoutFacts.tsx` | Source-labeled field renderers |
 | `src/components/ui/redesign/useQualifiedWorkoutDetail.ts` | Cancellation, clearing and exact view-scoped adapter reuse |
 | `src/components/ui/redesign/fixtures/ReportingFixture.tsx` | Browser-only Mature, Early, Apple and Mixed fixtures |
+| `src/components/ui/redesign/__tests__/ReportingShell.test.tsx` | Mobile navigation dismissal and focus restoration |
 | `src/components/ui/redesign/__tests__/qualifiedWorkoutDetail.test.tsx` | Mocked adjunct and lifecycle evidence |
 | `src/utils/reporting/contracts.ts` | Reporting, measurement, coverage, proposed profile/log identity |
 | `src/utils/reporting/presentation.ts` | Civil-date, coverage, comparison-definition and unit helpers |
@@ -147,3 +148,10 @@ Rollback is a local revert of this additive candidate, with no data or productio
 - The offline webpack production build passed with existing local Geist files substituted for the remote font response. Final focused application suites passed 929 tests with 22 gated skips. The new sources and tests passed explicit lint with zero warnings and an additional test-inclusive TypeScript check.
 - Independent review is pending at this first local handoff. Review the complete candidate diff for scope and correctness before a public push, then run required checks on that exact head. The documented Apple/manual integration, device and assistive-technology checks, approved provider rehearsal and owner acceptance all remain pending.
 - The required full application suite after the successful webpack build passed 5,439 tests of 5,535. The 96 skipped cases retained their existing gates. This candidate adds 32 tests. Initial `validate` ran before the last route-pace case was added, which accounts for the one-test difference.
+
+## Independent review remediation
+
+- Coverage now requires explicit verified complete enumeration or a bounded query with both raw values present. A bounded query proves exhaustion only when its raw count and positive cap are safe integers and the nonnegative count is strictly below the cap. Missing, dropped, contradictory, capped and malformed proof cannot produce a complete result. A verified source range that is disjoint from the requested dates also remains partial.
+- The mobile More dialog belongs to the pathname where it opened. An external pathname change closes it, clears that opening and restores focus to More. Returning to the original pathname leaves the dialog closed. Escape and link selection use the same close behavior.
+- Regressions exercise the explicit source proof, omitted and malformed metadata, capped queries, disjoint dates, the external navigation path, Escape and link selection through the shell. The navigation tests model the mobile media query and native dialog cancel event in the existing DOM test environment.
+- The remediation passed all 24 targeted checks, the offline webpack build, TypeScript and lint. The full post-build suite passed 5,460 of 5,556 tests with 96 existing skips, and all 74 worker tests passed. The exact candidate remains local for independent re-review. The default Turbopack build remains a required GitHub Quality Gate check under the established offline build exception.

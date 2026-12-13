@@ -66,7 +66,7 @@ it("reproduces false completeness when a capped raw snapshot contains a filtered
     expect(context.workoutsHistoryComplete).toBe(true);
     expect(resolveReportingCoverage(requested, { resolution: "resolved",
       covered: { start: "2026-12-11", end: "2026-12-12" }, exhaustiveness: "truncated",
-      source: { rawCount: 1000, limit: APP_DATA_WORKOUTS_LIMIT } }).status).toBe("partial");
+      source: { kind: "bounded-query", rawCount: 1000, limit: APP_DATA_WORKOUTS_LIMIT } }).status).toBe("partial");
   });
 });
 

@@ -60,15 +60,19 @@ function DesktopNavigation(props: NavigationProps) {
   );
 }
 
-function MobileNavigation(props: NavigationProps) {
-  const [more, setMore] = useState(false);
-  const activeInMore = SECONDARY_MOBILE_ITEMS.some((item) => isCurrent(props.pathname, item));
+function MobileNavigation({ pathname, renderLink }: NavigationProps) {
+  const [openPathname, setOpenPathname] = useState<string | null>(null);
+  const more = openPathname === pathname;
+  if (openPathname !== null && !more) setOpenPathname(null);
+
+  const activeInMore = SECONDARY_MOBILE_ITEMS.some((item) => isCurrent(pathname, item));
+  const closeMore = () => setOpenPathname(null);
 
   useEffect(() => {
     if (!more) return;
     const desktop = window.matchMedia("(min-width: 1024px)");
     const closeOnDesktop = () => {
-      if (desktop.matches) setMore(false);
+      if (desktop.matches) setOpenPathname(null);
     };
     desktop.addEventListener("change", closeOnDesktop);
     closeOnDesktop();
@@ -79,18 +83,18 @@ function MobileNavigation(props: NavigationProps) {
     <>
       <nav className={styles.mobile} aria-label="Primary">
         <ul>
-          <NavigationItems {...props} items={PRIMARY_MOBILE_ITEMS} />
+          <NavigationItems pathname={pathname} renderLink={renderLink} items={PRIMARY_MOBILE_ITEMS} />
           <li>
             <button type="button" aria-haspopup="dialog" aria-expanded={more} data-active={activeInMore}
-              onClick={() => setMore(true)}>
+              onClick={() => setOpenPathname(pathname)}>
               <MoreHorizontal size={22} aria-hidden="true" /> More
             </button>
           </li>
         </ul>
       </nav>
-      <ReportingDialog open={more} onClose={() => setMore(false)} title="More navigation" placement="sheet">
+      <ReportingDialog open={more} onClose={closeMore} title="More navigation" placement="sheet">
         <nav className={styles.more} aria-label="More">
-          <ul><NavigationItems {...props} items={SECONDARY_MOBILE_ITEMS} onSelect={() => setMore(false)} /></ul>
+          <ul><NavigationItems pathname={pathname} renderLink={renderLink} items={SECONDARY_MOBILE_ITEMS} onSelect={closeMore} /></ul>
         </nav>
       </ReportingDialog>
     </>
