@@ -11,6 +11,18 @@ export function recordedHealthValue(value: number | undefined): number | undefin
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+export function averageRecordedSleep(metrics: readonly HealthMetric[], minimumNights = 1): number | null {
+  let total = 0;
+  let nights = 0;
+  for (const metric of metrics) {
+    const hours = recordedHealthValue(metric.sleep_total_hours);
+    if (hours === undefined) continue;
+    total += hours;
+    nights++;
+  }
+  return nights >= minimumNights && nights > 0 ? total / nights : null;
+}
+
 export function recordedSleepTime(value: string | undefined): string | null {
   if (!value || !/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return null;
   const time = new Date(value);

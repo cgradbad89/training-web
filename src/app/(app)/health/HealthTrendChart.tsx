@@ -12,6 +12,7 @@ import {
   ReferenceLine,
   ResponsiveContainer,
 } from "recharts";
+import { recordedHealthValue } from "@/utils/reporting/healthEvidence";
 
 /**
  * Generic health-metric trend chart (line or bar) for the Health page. Extracted
@@ -55,9 +56,17 @@ export function HealthTrendChart({
   sparseArchive?: boolean;
   onDateClick?: (date: string) => void;
 }) {
-  const measured = data.filter((point) => point.value !== undefined &&
-    (dailyEvidence ? Number.isFinite(point.value) && point.value >= 0 : point.value > 0));
-  if (measured.length < (dailyEvidence ? 1 : 2)) {
+  const filtered = dailyEvidence
+    ? data.map((point) => ({
+        ...point,
+        value: recordedHealthValue(point.value),
+        time: Date.parse(`${point.date}T12:00:00Z`),
+      }))
+    : data.filter((point) => point.value !== undefined && point.value > 0);
+  const hasEnoughData = dailyEvidence
+    ? filtered.some((point) => point.value !== undefined)
+    : filtered.length >= 2;
+  if (!hasEnoughData) {
     return (
       <div className="h-28 flex items-center justify-center">
         <p className="text-xs text-textSecondary">Not enough data</p>
@@ -65,9 +74,6 @@ export function HealthTrendChart({
     );
   }
 
-  const filtered = dailyEvidence
-    ? data.map((point) => ({ ...point, time: Date.parse(`${point.date}T12:00:00Z`) }))
-    : measured;
   const chartDate = (label: string | number) => typeof label === "number"
     ? new Date(label).toISOString().slice(0, 10)
     : label;
@@ -188,8 +194,9 @@ export function HealthTrendChart({
           dataKey="value"
           stroke={color}
           strokeWidth={sparseArchive ? 0 : 2}
-          dot={sparseArchive ? { r: 3, fill: color, strokeWidth: 0 } : dailyEvidence && measured.length < 2}
+          dot={dailyEvidence ? { r: 3, fill: color, strokeWidth: 0 } : false}
           connectNulls={false}
+          isAnimationActive={dailyEvidence ? false : "auto"}
           activeDot={{ r: 4 }}
         />
       </LineChart>

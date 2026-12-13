@@ -33,7 +33,7 @@ import dynamic from "next/dynamic";
 import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
 import { HealthSkeleton } from "./HealthSkeleton";
 import { HealthOverviewEvidence, HealthRecovery } from "./HealthRecovery";
-import { uniformSleepGoal, isHealthDate, recordedHealthValue, sleepEvidence } from "@/utils/reporting/healthEvidence";
+import { averageRecordedSleep, isHealthDate, recordedHealthValue, sleepEvidence, uniformSleepGoal } from "@/utils/reporting/healthEvidence";
 import {
   Heart,
   Moon,
@@ -158,7 +158,7 @@ function formatDateOrdinal(dateStr: string): string {
 }
 
 function formatHours(h: number | undefined): string {
-  if (!h) return "—";
+  if (h === undefined) return "—";
   const hrs = Math.floor(h);
   const mins = Math.round((h - hrs) * 60);
   return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
@@ -883,17 +883,9 @@ function SleepAnalytics({
 }: SleepAnalyticsProps) {
   // ── Overall summary (circular-mean bedtime / wake, arithmetic mean duration) ──
   const summary = useMemo(() => {
-    const daysWithData = summaryMetrics.filter(
-      (m) => typeof m.sleep_total_hours === "number" && m.sleep_total_hours > 0
-    );
-    // "Today" is a single-day snapshot, so one night of data is enough; the
-    // multi-day ranges still require ≥3 to average meaningfully.
     const minDays = summaryRange === "today" ? 1 : 3;
-    if (daysWithData.length < minDays) return null;
-
-    const avgDuration =
-      daysWithData.reduce((s, m) => s + (m.sleep_total_hours as number), 0) /
-      daysWithData.length;
+    const avgDuration = averageRecordedSleep(summaryMetrics, minDays);
+    if (avgDuration === null) return null;
 
     const bedDates = summaryMetrics
       .filter((m): m is HealthMetric & { sleep_start: string } =>
@@ -925,8 +917,9 @@ function SleepAnalytics({
 
     for (const m of metrics) {
       const dow = dayOfWeekFromIsoDate(m.date);
-      if (typeof m.sleep_total_hours === "number" && m.sleep_total_hours > 0) {
-        hours[dow].push(m.sleep_total_hours);
+      const duration = recordedHealthValue(m.sleep_total_hours);
+      if (duration !== undefined) {
+        hours[dow].push(duration);
         if (ringGoals) goals[dow].add(resolveGoalForDate(ringGoals, "sleep_total_hours", m.date));
       }
       if (m.sleep_start) {
@@ -1009,7 +1002,7 @@ function SleepAnalytics({
       </ChartCard>
 
       <ChartCard title="Bedtime & Wake Time">
-        {!hasAnyTimes ? (
+        {!hasAnyTimes && !hasAnyHours ? (
           <div className="h-[180px] flex items-center justify-center">
             <p className="text-xs text-textSecondary">
               No bedtime / wake-time data yet
@@ -1869,8 +1862,8 @@ function HealthPageContent() {
     ? today?.stand_hours
     : (tfAvg("stand_hours") ?? undefined);
   const dispSleep = isTodayTimeframe
-    ? today?.sleep_total_hours
-    : (tfAvg("sleep_total_hours") ?? undefined);
+    ? recordedHealthValue(today?.sleep_total_hours)
+    : averageRecordedSleep(tfDocs) ?? undefined;
   const dispAwake = isTodayTimeframe
     ? today?.sleep_awake_mins
     : (tfAvg("sleep_awake_mins") ?? undefined);
@@ -2594,8 +2587,8 @@ function HealthPageContent() {
                 label="Total Sleep"
                 color={getColor("sleep")}
                 today={dispSleep}
-                avg7={a7("sleep_total_hours")}
-                avg30={a30("sleep_total_hours")}
+                avg7={averageRecordedSleep(last7)}
+                avg30={averageRecordedSleep(last30)}
                 formatter={(v) => formatHours(v)}
                 status={sleepStatus}
                 goalText={sleepGoalText}

@@ -64,17 +64,31 @@ describe("HealthTrendChart", () => {
     expect(container.querySelector(".recharts-responsive-container")).not.toBeNull();
   });
 
-  it("keeps a recorded zero visible in daily evidence alongside missing dates and a dated goal", () => {
-    act(() => root.render(
-      <HealthTrendChart dailyEvidence label="Sleep" color="var(--color-chart-primary)" data={[
-        { date: "2026-08-27", value: undefined, goal: 7 },
-        { date: "2026-08-28", value: 0, goal: 8 },
-        { date: "2026-08-29", value: undefined, goal: 8 },
-      ]} />
-    ));
-    expect(container.textContent).not.toContain("Not enough data");
-    expect(container.querySelector(".recharts-responsive-container")).not.toBeNull();
-  });
+  it.each([["Sleep", 6.5], ["Awake", 18]] as const)(
+    "renders a visible zero and a positive %s mark without joining them across missing dates",
+    (label, positive) => {
+      const color = "#235a9e";
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 640, 112));
+      const goal = label === "Sleep" ? 8 : undefined;
+      act(() => root.render(
+        <HealthTrendChart dailyEvidence label={label} color={color} data={[
+          { date: "2026-08-26", value: 0, goal },
+          { date: "2026-08-27", value: undefined, goal },
+          { date: "2026-08-28", value: positive, goal },
+          { date: "2026-08-29", value: undefined, goal },
+        ]} />
+      ));
+
+      const dots = [...container.querySelectorAll<SVGCircleElement>(`circle.recharts-line-dot[fill="${color}"]`)];
+      expect(dots).toHaveLength(2);
+      const [zero, aboveZero] = dots.sort((a, b) => Number(a.getAttribute("cx")) - Number(b.getAttribute("cx")));
+      expect(zero.getAttribute("r")).toBe("3");
+      expect(Number(zero.getAttribute("cx"))).toBeLessThan(Number(aboveZero.getAttribute("cx")));
+      expect(Number(zero.getAttribute("cy"))).toBeGreaterThan(Number(aboveZero.getAttribute("cy")));
+      const actualLine = container.querySelector(`path.recharts-line-curve[stroke="${color}"]`);
+      expect(actualLine?.getAttribute("d") ?? "").not.toMatch(/L/);
+    },
+  );
 
   it("renders a bar chart variant without throwing", () => {
     expect(() => {

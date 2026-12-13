@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_GOALS, periodRingProgress } from "@/lib/ringMath";
 import type { HealthGoalDoc } from "@/types/healthGoal";
-import { uniformSleepGoal, isHealthDate, recordedSleepTime, sleepEvidence } from "../healthEvidence";
+import { averageRecordedSleep, isHealthDate, recordedSleepTime, sleepEvidence, uniformSleepGoal } from "../healthEvidence";
 
 const day = { mon: 8, tue: 8, wed: 8, thu: 8, fri: 8, sat: 7, sun: 9 };
 const base = { steps: day, exercise_mins: day, move_calories: day, stand_hours: day, sleep_total_hours: day };
@@ -27,6 +27,21 @@ describe("dated Apple sleep evidence", () => {
     expect(uniformSleepGoal(days)).toBeUndefined();
     expect(periodRingProgress(days.map(({ date, value }) => ({ date, value: value ?? null })), goalVersions,
       "sleep_total_hours", range.start, range.end)).toBeCloseTo(6.5 / 23.5);
+  });
+
+  it("averages only finite recorded sleep and counts a recorded zero toward the minimum", () => {
+    const metrics = [
+      { date: "2026-03-07", sleep_total_hours: 0 },
+      { date: "2026-03-08" },
+      { date: "2026-03-09", sleep_total_hours: 8 },
+      { date: "2026-03-10", sleep_total_hours: -1 },
+      { date: "2026-03-11", sleep_total_hours: Number.NaN },
+      { date: "2026-03-12", sleep_total_hours: Number.POSITIVE_INFINITY },
+    ];
+    expect(averageRecordedSleep(metrics, 2)).toBe(4);
+    expect(averageRecordedSleep(metrics, 3)).toBeNull();
+    expect(averageRecordedSleep(metrics.slice(0, 2))).toBe(0);
+    expect(averageRecordedSleep(metrics.slice(1, 2))).toBeNull();
   });
 
   it("distinguishes a failed goal read from successfully loaded historical defaults", () => {

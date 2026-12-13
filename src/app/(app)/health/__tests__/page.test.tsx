@@ -245,6 +245,56 @@ describe("Health Dashboard Page", () => {
     expect(healthMetricsService.fetchAllHealthMetrics).not.toHaveBeenCalled();
   });
 
+  it("counts recorded zero sleep in Overview, Recovery and Trends, including weekday goal changes", async () => {
+    const dailyGoal = { mon: 8, tue: 8, wed: 8, thu: 8, fri: 8, sat: 8, sun: 8 };
+    const metrics = { steps: dailyGoal, exercise_mins: dailyGoal, move_calories: dailyGoal,
+      stand_hours: dailyGoal, sleep_total_hours: dailyGoal };
+    vi.mocked(fetchRingGoals).mockResolvedValue([
+      { effectiveFrom: "2026-08-01", createdAt: 1, metrics },
+      { effectiveFrom: "2026-08-29", createdAt: 2,
+        metrics: { ...metrics, sleep_total_hours: { ...dailyGoal, sat: 9 } } },
+    ]);
+    rangeData.rolling.mockResolvedValue([
+      { date: "2026-08-15", sleep_awake_mins: 3 },
+      { date: "2026-08-22", sleep_total_hours: 8 },
+      { date: "2026-08-27", sleep_total_hours: 6 },
+      { date: "2026-08-28", sleep_awake_mins: 4 },
+      { date: "2026-08-29", sleep_total_hours: 0, sleep_awake_mins: 0 },
+    ]);
+    await renderPage(root);
+
+    const summary = container.querySelector('section[aria-label="Health overview"]');
+    expect(summary?.textContent).toContain("Sleep0.0 h");
+    await clickButton(container, "This Week");
+    expect(summary?.textContent).toContain("Average recorded sleep3.0 h");
+    await clickButton(container, "30D");
+    expect(summary?.textContent).toContain("Average recorded sleep4.7 h");
+    await clickButton(container, "Today");
+    await clickButton(container, "Inspect wake date");
+
+    const recovery = container.querySelector('section[aria-label="Recovery"]');
+    expect(recovery?.textContent).toContain("Sleep duration0.0 h");
+    expect(recovery?.textContent).toContain("Sleep goal for this wake date · 9 h");
+    await clickAriaLabel(container, "Previous wake date");
+    expect(recovery?.textContent).toContain("Sleep durationUnavailable");
+    expect(recovery?.textContent).toContain("Awake time4 min");
+    await clickButton(container, "View sleep trends");
+
+    const sleepKpi = [...container.querySelectorAll('[role="button"]')].find((element) =>
+      [...element.querySelectorAll("p")].some((label) => label.textContent === "Total Sleep"));
+    expect(sleepKpi?.textContent).toContain("Total Sleep0h");
+    expect(sleepKpi?.textContent).toContain("7-day avg3h");
+    expect(sleepKpi?.textContent).toContain("30-day avg4h 40m");
+    const duration = [...container.querySelectorAll("p")].find((label) => label.textContent === "Avg Duration");
+    expect(duration?.previousElementSibling?.textContent).toBe("4.7 hrs");
+    const weekday = (label: string) => [...container.querySelectorAll("tr")]
+      .find((row) => row.cells[0]?.textContent === label)?.cells[3];
+    expect(weekday("Fri")?.textContent).toBe("—");
+    expect(weekday("Sat")?.textContent).toBe("4.0 hrs");
+    expect(weekday("Sat")?.classList.contains("text-textPrimary")).toBe(true);
+    expect(container.textContent).toContain("3 of 31 wake dates recorded");
+  });
+
   it("distinguishes a covered empty wake date from an unavailable goal read", async () => {
     rangeData.search = "tab=recovery&date=2026-08-28";
     vi.mocked(fetchRingGoals).mockRejectedValueOnce(new Error("synthetic unavailable goals"));
