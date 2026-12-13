@@ -1,5 +1,9 @@
-import { createGarminManualWorkoutRoute } from "@/lib/garmin/manualWorkoutRoute";
-import { verifyHubOwner } from "@/lib/hubOwnerAuth";
+import { privateWorkerReleaseAnchorSpki } from "@/lib/garmin/privateWorkerReleaseAnchor.mjs";
+import { createPinnedProductionGarminRoutes } from "./productionBridge";
 
-// This application has no approved hosted Garmin runtime composition.
-export const { GET, POST } = createGarminManualWorkoutRoute({ verifyOwner: verifyHubOwner, operations: () => undefined });
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+// An immutable reviewed anchor and signed server-side one-command record are
+// both required. The empty build anchor cannot be replaced by runtime settings.
+export const { GET, POST } = createPinnedProductionGarminRoutes(privateWorkerReleaseAnchorSpki);

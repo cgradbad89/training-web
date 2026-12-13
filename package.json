@@ -11,7 +11,8 @@
     "lint:ci": "git ls-files -z -- '*.js' '*.jsx' '*.ts' '*.tsx' '*.mjs' '*.cjs' | xargs -0 eslint --max-warnings 104",
     "typecheck": "tsc --noEmit --pretty false -p tsconfig.build.json",
     "test": "vitest run",
-    "validate": "npm run typecheck && npm run lint:ci && npm test && npm run build",
+    "test:garmin-worker": "node --experimental-transform-types --import ./tools/garmin-hosted/bootstrap.mjs --test tools/garmin-private-worker/*.test.mjs",
+    "validate": "npm run typecheck && npm run lint:ci && npm test && npm run test:garmin-worker && npm run build",
     "snapshot:export": "SNAPSHOT_EXPORT=1 vitest run scripts/exportFirestoreSnapshot.test.ts",
     "snapshot:import": "SNAPSHOT_IMPORT=1 vitest run scripts/importFirestoreSnapshot.test.ts",
     "plan:replace-rnr:dry": "RNR_REPLACE=dry vitest run scripts/replaceRnrPlanFrom20261118.test.ts",
@@ -22,6 +23,7 @@
   "dependencies": {
     "@google-cloud/firestore": "^7.11.6",
     "@react-google-maps/api": "^2.20.8",
+    "@vercel/oidc": "3.2.0",
     "ai": "^7.0.70",
     "firebase": "^12.11.0",
     "firebase-admin": "^13.7.0",
