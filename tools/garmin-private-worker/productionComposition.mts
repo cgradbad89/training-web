@@ -5,7 +5,7 @@ import type { GarminTransport, GarminTransportResponse } from "../../src/lib/gar
 import type { PrivateWorkoutProviderPin } from "../../src/lib/garmin/privateWorkoutProvider.server.ts";
 import { createLocalOwnerWorker } from "./localOwnerWorkerFactory.mts";
 import { durableProviderAuthorityDigest } from "./durableImportBudget.mts";
-import type { ImportPin } from "./durableImport.mts";
+import { validPrivateImportRetry, type ImportPin } from "./durableImport.mts";
 import { createTrustedOrdinaryAcquisition } from "./trustedOrdinaryAcquisition.mts";
 import { createProductionGooglePorts, createProductionWorkloadVerifier } from "./productionIdentity.mts";
 import { createProductionPersistence } from "./productionPersistence.mts";
@@ -32,8 +32,11 @@ export function parseProductionWorkerConfig(encoded: string, cutoff: number, rev
   const raw = new TextDecoder("utf-8", { fatal: true }).decode(decode(encoded, 4096));
   const obj: unknown = JSON.parse(raw);
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw failure();
-  const c = obj as Record<(typeof pinFields)[number], unknown>;
-  if (JSON.stringify(c) !== raw || Object.keys(c).join(",") !== pinFields.join(",") ||
+  const c = obj as Record<(typeof pinFields)[number] | "retry", unknown>;
+  const retry = c.retry;
+  const keys = retry !== undefined ? [...pinFields, "retry"] : pinFields;
+  if (JSON.stringify(c) !== raw || Object.keys(c).join(",") !== keys.join(",") ||
+      (retry !== undefined && !validPrivateImportRetry(retry)) ||
       typeof c.owner !== "string" || !label.test(c.owner) || /^__.*__$/.test(c.owner) ||
       typeof c.account !== "string" || !label.test(c.account) ||
       typeof c.workout !== "string" || !/^[1-9][0-9]{0,18}$/.test(c.workout) || BigInt(c.workout) > BigInt("9223372036854775807") ||
@@ -53,7 +56,7 @@ export function parseProductionWorkerConfig(encoded: string, cutoff: number, rev
   });
   const pin: ImportPin = Object.freeze({ owner: c.owner, account: c.account, workout: c.workout, command: c.command,
     dispatch: c.dispatch, cutoff, acquisition: Object.freeze({ authorityDigest: durableProviderAuthorityDigest(provider), steps }) });
-  return Object.freeze({ pin, provider, permitKey, workoutStartMs: c.workoutStartMs,
+  return Object.freeze({ pin, retry: retry === undefined ? undefined : Object.freeze(retry), provider, permitKey, workoutStartMs: c.workoutStartMs,
     secret: Object.freeze({ resource: c.secretResource, sha256: c.secretSha256 as string, cutoff }),
     importSignature: decode(c.importSignature, 64, 64), workerSignature: decode(c.workerSignature, 64, 64),
     outdoorSignature: decode(c.outdoorSignature, 64, 64) });
@@ -107,15 +110,15 @@ export function createProductionGarminTransport(pin: ImportPin, shutdown: AbortS
 
 export function buildProductionWorker(manifest: ProductionWorkerManifest, ownerTrustAnchor: KeyObject, shutdown: AbortSignal) {
   const candidate = parseProductionWorkerConfig(manifest.configuration, manifest.dispatchCutoff, manifest.revision);
-  const { pin, provider, permitKey, workoutStartMs, importSignature, workerSignature, outdoorSignature, secret } = candidate;
+  const { pin, retry, provider, permitKey, workoutStartMs, importSignature, workerSignature, outdoorSignature, secret } = candidate;
   const identity = createProductionGooglePorts({ request: fetch });
   const persistence = createProductionPersistence({
-    cutoff: pin.cutoff, shutdown, getFirestoreToken: () => identity.accessToken("firestore", AbortSignal.any([shutdown, AbortSignal.timeout(4000)])),
+    cutoff: pin.cutoff, shutdown, ...(retry ? { retry: { pin, prior: retry } } : {}), getFirestoreToken: () => identity.accessToken("firestore", AbortSignal.any([shutdown, AbortSignal.timeout(4000)])),
     getGcsCreateToken: signal => identity.accessToken("create-object", AbortSignal.any([shutdown, signal])),
     getGcsReadToken: signal => identity.accessToken("read-object", AbortSignal.any([shutdown, signal])),
   });
   return createLocalOwnerWorker({
-    pin, signature: importSignature, manifestSignature: workerSignature, importPublicKey: ownerTrustAnchor,
+    pin, retry, signature: importSignature, manifestSignature: workerSignature, importPublicKey: ownerTrustAnchor,
     permitPublicKey: permitKey, provider, workoutStartMs, observeUntil: manifest.observeUntil, ...persistence,
     gcs: { ...persistence.gcs, onWriteFailure: (stage) => {
       // This fixed enum is internal operations telemetry. Do not attach context from the request.
