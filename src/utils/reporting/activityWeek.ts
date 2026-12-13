@@ -23,12 +23,19 @@ export function activityReturnPosition(): ActivityReturnPosition {
   };
 }
 
-/** The matching control may no longer exist after an edit or exclusion. */
-export function restoreActivityPosition(position: ActivityReturnPosition) {
+/** Restore the saved position once its control is ready, or use an explicit fallback. */
+export function restoreActivityPosition(
+  position: ActivityReturnPosition,
+  { waitForFocus = false, fallback }: { waitForFocus?: boolean; fallback?: HTMLElement | null } = {},
+): boolean {
+  const target = typeof position.focusKey === "string"
+    ? [...document.querySelectorAll<HTMLElement>("[data-activity-return]")]
+        .find((element) => element.dataset.activityReturn === position.focusKey)
+    : undefined;
+  if (position.focusKey && !target && waitForFocus) return false;
+
   const region = scrollRegion();
   if (region && Number.isFinite(position.scrollTop) && position.scrollTop >= 0) region.scrollTop = position.scrollTop;
-  if (typeof position.focusKey === "string") {
-    [...document.querySelectorAll<HTMLElement>("[data-activity-return]")]
-      .find((element) => element.dataset.activityReturn === position.focusKey)?.focus({ preventScroll: true });
-  }
+  (target ?? (position.focusKey ? fallback : null))?.focus({ preventScroll: true });
+  return true;
 }

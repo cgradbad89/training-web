@@ -91,7 +91,6 @@ import {
   computeWeekScore,
   buildWeekScoreBreakdown,
   isWeekEmpty,
-  isWeekScoreReady,
   daysElapsedInWeek,
   isScheduledThroughToday,
   type WeekScoreInput,
@@ -1405,53 +1404,31 @@ function WeekScoreSkeleton() {
   );
 }
 
-/** Single ring + three sub-score bars summarising the current week's
- *  adherence and load. Pure presentation — all numbers come from
- *  computeWeekScore() at the page level. */
-function WeekScoreCard({
-  input,
-  loading = false,
-}: {
-  input: WeekScoreInput;
-  loading?: boolean;
-}) {
-  // Disclosure state — declared before any early return (React #310). The
-  // loading early-return below MUST stay after this hook to keep hook order
-  // stable across the loading→ready transition.
+type WeekScoreDisplay =
+  | { status: "loading" | "unavailable" | "future" }
+  | { status: "ready"; input: WeekScoreInput };
+
+function WeekScoreCard({ score }: { score: WeekScoreDisplay }) {
   const [showBreakdown, setShowBreakdown] = useState(false);
 
-  // Gate the score until ALL inputs (runs/miles, workouts, resolved load) are
-  // loaded. Without this, an unloaded plan zeroes the run/workout denominators
-  // and the zero-denominator → 100% rule flashes a false perfect score.
-  if (loading) {
-    return <WeekScoreSkeleton />;
-  }
+  if (score.status === "loading") return <WeekScoreSkeleton />;
 
-  const empty = isWeekEmpty(input);
-
-  // Compute the score unconditionally so we still render *something* on an
-  // empty week; the rendered branch decides whether to show the gauge or
-  // the placeholder.
-  const result: WeekScoreResult = computeWeekScore(input);
-  // Per-component breakdown for the explainer (sums to result.total).
-  const breakdown = buildWeekScoreBreakdown(input);
-
-  if (empty) {
+  if (score.status !== "ready" || isWeekEmpty(score.input)) {
+    const message = score.status === "future"
+      ? "Week Score will be available when this week starts."
+      : score.status === "unavailable"
+        ? "Week Score is unavailable because some training data could not be loaded."
+        : "Check back as your week builds.";
     return (
       <Card>
-        <div className="flex items-center gap-4">
-          <div className="flex-1">
-            <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary mb-2">
-              Week Score
-            </p>
-            <p className="text-sm text-textSecondary">
-              Check back as your week builds.
-            </p>
-          </div>
-        </div>
+        <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-textSecondary">Week Score</p>
+        <p className="text-sm text-textSecondary">{message}</p>
       </Card>
     );
   }
+
+  const result = computeWeekScore(score.input);
+  const breakdown = buildWeekScoreBreakdown(score.input);
 
   return (
     <Card>
@@ -1687,9 +1664,13 @@ export default function DashboardPage() {
     maxHr,
     restingHr,
     workoutsLoading,
+    workoutsResolution,
     plansLoading,
     plansResolution,
+    overridesLoading,
+    overridesResolution,
     settingsLoading,
+    settingsResolution,
     patchOverrides,
     refreshWorkouts,
   } = useAppData();
@@ -1718,20 +1699,21 @@ export default function DashboardPage() {
   }, [refreshWorkouts]);
 
   const loading = workoutsLoading;
+  const plansLoaded = !plansLoading && plansResolution === "success";
+  const returnTargetsPending = workoutsResolution === "loading" ||
+    plansLoading || plansResolution === "loading" ||
+    overridesLoading || overridesResolution === "loading";
+  const weekHeading = useRef<HTMLHeadingElement>(null);
   const restoredPosition = useRef(false);
   useEffect(() => {
     if (loading || restoredPosition.current) return;
-    restoredPosition.current = true;
     const saved = dashboardReturn();
-    if (saved?.weekStart === weekFromIso && saved.position) restoreActivityPosition(saved.position);
-  }, [loading, weekFromIso]);
-  // Per-source "fetch resolved" flags for the Week Score gate. `loading` only
-  // tracks the workouts snapshot; plans + settings load independently, so the
-  // card must wait for these too (else an unloaded plan flashes a false
-  // perfect score via the zero-denominator → 100% rule). Now derived from the
-  // shared context's loading flags.
-  const plansLoaded = !plansLoading && plansResolution === "success";
-  const settingsLoaded = !settingsLoading;
+    if (saved?.weekStart !== weekFromIso || !saved.position) return;
+    restoredPosition.current = restoreActivityPosition(saved.position, {
+      waitForFocus: returnTargetsPending,
+      fallback: weekHeading.current,
+    });
+  }, [loading, weekFromIso, returnTargetsPending, plansLoaded]);
 
   // Active running / workout plan for the selected week's cards — derived from
   // the shared plans list (previously set inside a local fetchPlans effect).
@@ -1952,15 +1934,16 @@ export default function DashboardPage() {
     daysElapsed,
   };
 
-  // Gate the Week Score card until every source feeding it has loaded. `!loading`
-  // = workouts snapshot in; plans/settings tracked separately. A loaded-but-empty
-  // source (no active plan) still counts as ready, so a real zero-scheduled week
-  // shows its on-track result rather than the skeleton.
-  const weekScoreReady = isWeekScoreReady({
-    workoutsLoaded: !loading,
-    plansLoaded,
-    settingsLoaded,
-  });
+  const scoreSources = [workoutsResolution, plansResolution, overridesResolution, settingsResolution];
+  let weekScore: WeekScoreDisplay = { status: "loading" };
+  if (daysElapsed === 0) {
+    weekScore = { status: "future" };
+  } else if (scoreSources.includes("error")) {
+    weekScore = { status: "unavailable" };
+  } else if (!workoutsLoading && !plansLoading && !overridesLoading && !settingsLoading &&
+    scoreSources.every((source) => source === "success")) {
+    weekScore = { status: "ready", input: weekScoreInput };
+  }
 
   // ─── KPI data ────────────────────────────────────────────────────────────────
 
@@ -1991,7 +1974,7 @@ export default function DashboardPage() {
     <div className="flex flex-col gap-5 p-4 lg:p-5 max-w-[1300px] mx-auto">
       {/* Page title */}
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-textPrimary">{pageTitle}</h1>
+        <h1 ref={weekHeading} tabIndex={-1} className="text-2xl font-bold text-textPrimary">{pageTitle}</h1>
         <div className="flex items-center gap-1">
           <AddActivityButton defaultKind="outdoor_run" />
           <button
@@ -2020,7 +2003,9 @@ export default function DashboardPage() {
       {/* Row 2: Week Score — single-glance summary of run/load/workout
           adherence for the selected week. (The standalone Plan Progress
           row was folded into the Running row's first two tiles below.) */}
-      <WeekScoreCard input={weekScoreInput} loading={!weekScoreReady} />
+      <section aria-label="Week Score" aria-live="polite">
+        <WeekScoreCard score={weekScore} />
+      </section>
 
       <WeekCalendar
         plans={calendarPlans}

@@ -1,19 +1,26 @@
 import { act, type AnchorHTMLAttributes } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { AppDataResolution } from "@/contexts/AppDataContext";
 import type { HealthWorkout } from "@/types/healthWorkout";
 import type { RunningPlan, WorkoutPlan } from "@/types/plan";
 import type { WorkoutOverride } from "@/types/workoutOverride";
 import { activity } from "@/utils/reporting/__tests__/fixtures";
+import { computeWeekScore, daysElapsedInWeek, isWeekEmpty } from "@/utils/weekScore";
 import Dashboard from "../dashboard/page";
 import RunsPage from "../runs/page";
 import RunDetail from "../runs/[id]/page";
 import WorkoutsPage from "../workouts/page";
+import WorkoutSession from "../workout/[planId]/[weekIndex]/[weekday]/[[...sessionIndex]]/page";
+
+const scoreSources = ["workouts", "plans", "overrides", "settings"] as const;
+type ScoreSource = (typeof scoreSources)[number];
 
 const state = vi.hoisted(() => ({
   workouts: [] as HealthWorkout[],
   overrides: {} as Record<string, WorkoutOverride>,
   plans: [] as (RunningPlan | WorkoutPlan)[],
+  resolution: {} as Record<ScoreSource, AppDataResolution>,
   push: (url: string) => window.history.pushState({ __NA: true }, "", url),
   back: vi.fn(),
   isCurrent: () => true,
@@ -26,7 +33,11 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: state.push, back: state.back }),
   usePathname: () => window.location.pathname,
   useSearchParams: () => new URLSearchParams(window.location.search),
-  useParams: () => ({ id: decodeURIComponent(window.location.pathname.split("/").at(-1)!) }),
+  useParams: () => {
+    const [, route, id, weekIndex, weekday, session] = window.location.pathname.split("/");
+    return route === "workout" ? { planId: id, weekIndex, weekday, sessionIndex: [session] }
+      : { id: decodeURIComponent(id ?? "") };
+  },
 }));
 vi.mock("next/link", () => ({
   default: ({
@@ -52,10 +63,14 @@ vi.mock("@/hooks/useAuth", () => ({
 vi.mock("@/contexts/AppDataContext", () => ({
   useAppData: () => ({
     workouts: state.workouts, overrides: state.overrides, plans: state.plans,
-    races: [], userSettings: null, maxHr: 185, restingHr: 60, workoutsLoading: false,
-    plansLoading: false, overridesLoading: false, settingsLoading: false,
-    workoutsResolution: "success", plansResolution: "success", overridesResolution: "success",
-    settingsResolution: "success", racesResolution: "success",
+    races: [], userSettings: null, maxHr: 185, restingHr: 60,
+    workoutsLoading: state.resolution.workouts === "loading",
+    plansLoading: state.resolution.plans === "loading",
+    overridesLoading: state.resolution.overrides === "loading",
+    settingsLoading: state.resolution.settings === "loading",
+    workoutsResolution: state.resolution.workouts, plansResolution: state.resolution.plans,
+    overridesResolution: state.resolution.overrides, settingsResolution: state.resolution.settings,
+    racesResolution: "success",
     sourceHasLoaded: { workouts: true, overrides: true, plans: true, races: true, settings: true },
     patchOverrides: vi.fn(), patchTrainingLoad: vi.fn(), refreshWorkouts: state.refresh,
   }),
@@ -80,7 +95,11 @@ vi.mock("@/services/healthWorkouts", async (load) => ({
 }));
 vi.mock("@/services/hrStream", () => ({ fetchHRStream: state.hrStream }));
 vi.mock("@/services/userSettings", () => ({ fetchUserSettings: async () => null }));
-vi.mock("@/services/plans", () => ({ fetchPlans: async () => state.plans }));
+vi.mock("@/services/plans", () => ({
+  fetchPlans: async () => state.plans,
+  fetchPlan: async (_: string, planId: string) => state.plans.find((plan) => plan.id === planId) ?? null,
+  updatePlan: vi.fn(),
+}));
 vi.mock("@/services/races", () => ({ fetchRaces: async () => [] }));
 vi.mock("@/services/workoutOverrides", () => ({
   fetchOverride: async (_: string, id: string) => state.overrides[id] ?? null,
@@ -153,7 +172,7 @@ async function click(element: HTMLElement | null | undefined) {
 async function showCurrentPage() {
   const path = window.location.pathname;
   const page = path === "/runs" ? <RunsPage /> : path === "/workouts" ? <WorkoutsPage />
-    : path.startsWith("/runs/") ? <RunDetail /> : <Dashboard />;
+    : path.startsWith("/runs/") ? <RunDetail /> : path.startsWith("/workout/") ? <WorkoutSession /> : <Dashboard />;
   await act(async () => root.render(page));
 }
 
@@ -173,6 +192,7 @@ beforeEach(() => {
     [excluded.workoutId]: { ...appleOverride, workoutId: excluded.workoutId, distanceMilesOverride: null, isExcluded: true },
   };
   state.plans = [running, workouts];
+  state.resolution = { workouts: "success", plans: "success", overrides: "success", settings: "success" };
   state.getWorkout.mockReset().mockImplementation(async (_, id) => state.workouts.find((row) => row.workoutId === id) ?? null);
   state.back.mockReset().mockImplementation(() => window.history.back());
   state.hrStream.mockClear();
@@ -287,6 +307,96 @@ it("shows both next-day prescriptions and a missed session with its existing det
   expect(document.activeElement).toBe(missed);
   await click(byKey("session:strength-plan:next-workout"));
   expect(window.location.pathname).toBe("/workout/strength-plan/0/7/0");
+});
+
+it.each(["success", "error"] as const)("restores the planned-session return when plans settle with %s", async (resolution) => {
+  await showCurrentPage();
+  const sessionKey = "session:strength-plan:next-workout";
+  host.scrollTop = 260;
+  await click(byKey(sessionKey));
+  expect(window.location.pathname).toBe("/workout/strength-plan/0/7/0");
+  await showCurrentPage();
+  expect(host.querySelector("h1")?.textContent).toBe("Strength plan · Sunday Pilates");
+
+  host.scrollTop = 0;
+  state.plans = [];
+  state.resolution.plans = "loading";
+  await goBack();
+  expect(window.location.pathname + window.location.search).toBe(origin);
+  expect(byKey(sessionKey)).toBeNull();
+  expect(document.activeElement).toBe(document.body);
+  expect(host.scrollTop).toBe(0);
+
+  state.plans = resolution === "success" ? [running, workouts] : [];
+  state.resolution.plans = resolution;
+  await showCurrentPage();
+  const target = resolution === "success" ? byKey(sessionKey) : host.querySelector("h1");
+  expect(target).toBeTruthy();
+  expect(document.activeElement).toBe(target);
+  expect(host.scrollTop).toBe(260);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+const scoreCard = () => host.querySelector('section[aria-label="Week Score"]');
+const scoreNumber = () => scoreCard()?.querySelector("svg text")?.textContent;
+
+it.each(scoreSources)("withholds Week Score while %s is pending or failed, then shows it after success", async (source) => {
+  state.resolution[source] = "loading";
+  await showCurrentPage();
+  if (source === "workouts") {
+    expect(host.querySelector('[aria-label="Loading dashboard"]')).toBeTruthy();
+  } else {
+    expect(scoreCard()?.textContent).toContain("Loading week score");
+  }
+  expect(scoreNumber()).toBeUndefined();
+
+  state.resolution[source] = "error";
+  await showCurrentPage();
+  expect(scoreCard()?.textContent).toContain("Week Score is unavailable");
+  expect(scoreNumber()).toBeUndefined();
+  expect(button("How is this calculated?")).toBeUndefined();
+
+  state.resolution[source] = "success";
+  await showCurrentPage();
+  expect(scoreNumber()).toBe("91");
+});
+
+function addSyntheticLoad() {
+  const baseline = activity("apple-baseline", new Date(2026, 11, 1, 9), { trainingLoadV2: 420 });
+  state.workouts = [...state.workouts.filter((row) => row !== extra), { ...extra, trainingLoadV2: 60 }, baseline];
+}
+
+it.each([
+  { today: 12, expected: "73", basis: "vs plan through Sat" },
+  { today: 14, expected: "44", basis: "vs full-week plan" },
+])("preserves valid score $expected with $basis", async ({ today, expected, basis }) => {
+  addSyntheticLoad();
+  vi.setSystemTime(at(today));
+  await showCurrentPage();
+  expect(scoreNumber()).toBe(expected);
+  expect(scoreCard()?.textContent).toContain(basis);
+  await click(button("How is this calculated?"));
+  expect(scoreCard()?.textContent).toContain(`${expected}/100 pts`);
+});
+
+it("withholds a zero-elapsed future score even when the existing scorer would display 100", async () => {
+  addSyntheticLoad();
+  state.workouts = state.workouts.filter((row) => row !== nextWeek);
+  const future = at(14);
+  const originalInput = {
+    actualMiles: 0, plannedMiles: 0, thisWeekTotalLoad: 0, avgWeeklyLoad: 120,
+    sessionsCompleted: 0, sessionsPlanned: 0, daysElapsed: daysElapsedInWeek(future, at(12)),
+  };
+  expect(originalInput.daysElapsed).toBe(0);
+  expect(isWeekEmpty(originalInput)).toBe(false);
+  expect(computeWeekScore(originalInput).total).toBe(100);
+
+  window.history.replaceState(null, "", "/dashboard?week=2026-12-14");
+  await showCurrentPage();
+  expect(host.querySelector("h1")?.textContent).toBe("Next Week");
+  expect(scoreCard()?.textContent).toContain("Week Score will be available when this week starts.");
+  expect(scoreNumber()).toBeUndefined();
+  expect(button("How is this calculated?")).toBeUndefined();
 });
 
 it("shows the same activity membership when the week has no plan", async () => {

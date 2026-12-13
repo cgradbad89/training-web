@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import Dashboard from "@/app/(app)/dashboard/page";
 import type { HealthWorkout } from "@/types/healthWorkout";
 import type { RunningPlan, WorkoutPlan } from "@/types/plan";
+import { computeWeekScore } from "@/utils/weekScore";
 import { activity } from "./fixtures";
 
 const mocks = vi.hoisted(() => ({
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   workoutsResolution: "success",
   settingsResolution: "success",
   overridesLoading: false,
+  overridesResolution: "success",
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("next/link", () => ({
@@ -46,7 +48,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 11, 7, 12));
   Object.assign(mocks, {
     workouts: [], plans: [], workoutsLoading: false, settingsLoading: false, plansResolution: "success",
-    workoutsResolution: "success", settingsResolution: "success", overridesLoading: false,
+    workoutsResolution: "success", settingsResolution: "success", overridesLoading: false, overridesResolution: "success",
   });
   window.history.replaceState(null, "", "/dashboard");
   container = document.createElement("div");
@@ -62,36 +64,52 @@ afterEach(async () => {
 });
 
 const render = () => act(async () => root.render(<Dashboard />));
-const scoreCard = () => [...container.querySelectorAll("p")].find((node) => node.textContent === "Week Score");
+const scoreCard = () => container.querySelector('section[aria-label="Week Score"]');
+const scoreNumber = () => scoreCard()?.querySelector("svg text")?.textContent;
 const findButton = (text: string) => [...container.querySelectorAll("button")].find((node) => node.textContent?.trim() === text);
 
-it("reproduces a displayed 100 on an upcoming week with zero elapsed days and a positive rolling baseline", async () => {
+it("withholds an upcoming score with the original positive rolling baseline that earned 100", async () => {
   mocks.workouts = [activity("recent", new Date(2026, 11, 6, 8), { trainingLoadV2: 90 })];
+  expect(computeWeekScore({
+    actualMiles: 0, plannedMiles: 0, thisWeekTotalLoad: 0, avgWeeklyLoad: 90 / 4,
+    sessionsCompleted: 0, sessionsPlanned: 0, daysElapsed: 0,
+  }).total).toBe(100);
+
   await render();
   const next = container.querySelector<HTMLButtonElement>('button[aria-label="Next week"]');
   expect(next?.disabled).toBe(false);
   await act(async () => next!.click());
-  expect(scoreCard()).toBeDefined();
-  expect(container.textContent).toContain("Upcoming week");
-  expect(container.textContent).toContain("Excellent week");
-  expect([...container.querySelectorAll("svg text")].map((node) => node.textContent)).toContain("100");
+  expect(scoreCard()?.textContent).toContain("Week Score will be available when this week starts.");
+  expect(scoreNumber()).toBeUndefined();
 });
 
-it("stays gated for plan failure but reproduces a score with failed workouts/settings and pending overrides", async () => {
+it("keeps retained records from displaying a score until every source resolves successfully", async () => {
   mocks.workouts = [activity("retained", new Date(2026, 11, 7, 8), { trainingLoadV2: 25 })];
   mocks.workoutsResolution = "error";
   mocks.settingsResolution = "error";
   mocks.overridesLoading = true;
+  mocks.overridesResolution = "loading";
   mocks.plansResolution = "error";
   await render();
-  expect(container.textContent).toContain("Loading week score");
-  expect(scoreCard()).toBeUndefined();
+  expect(scoreCard()?.textContent).toContain("Week Score is unavailable");
+  expect(scoreNumber()).toBeUndefined();
 
   mocks.plansResolution = "success";
   await render();
-  expect(container.textContent).not.toContain("Loading week score");
-  expect(scoreCard()).toBeDefined();
-  expect(container.textContent).toContain("Excellent week");
+  expect(scoreCard()?.textContent).toContain("Week Score is unavailable");
+  expect(scoreNumber()).toBeUndefined();
+
+  mocks.workoutsResolution = "success";
+  mocks.settingsResolution = "success";
+  await render();
+  expect(scoreCard()?.textContent).toContain("Loading week score");
+  expect(scoreNumber()).toBeUndefined();
+
+  mocks.overridesLoading = false;
+  mocks.overridesResolution = "success";
+  await render();
+  expect(scoreCard()?.textContent).toContain("Excellent week");
+  expect(scoreNumber()).toBe("100");
 });
 
 it("counts through-today prescriptions, persisted completion, and only eligible effort while counting shorter running miles", async () => {
