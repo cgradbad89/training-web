@@ -5,7 +5,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 
 /**
  * Loading placeholder for the health page's initial data fetch. The page
- * defaults to the "Today" tab, so this mirrors that tab's actual shape:
+ * defaults to Overview, so this mirrors the shell and ring controls:
  * header, tab strip, the Activity Rings hero card (220px circle), and the
  * 5-column per-ring KPI card grid beneath it. Presentation-only; no
  * data/logic.

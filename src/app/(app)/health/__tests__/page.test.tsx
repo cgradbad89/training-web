@@ -5,6 +5,8 @@ import HealthPage from "../page";
 import * as healthMetricsService from "@/services/healthMetrics";
 import * as authHook from "@/hooks/useAuth";
 import { HealthDataProvider } from "@/contexts/HealthDataContext";
+import { fetchHealthGoals as fetchRingGoals } from "@/services/healthGoals";
+import type { HealthGoalDoc } from "@/types/healthGoal";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -12,7 +14,7 @@ const sessionCurrent = () => true;
 function PageTree() {
   return <HealthDataProvider uid="test-user-123" sessionEpoch={1} isSessionCurrent={sessionCurrent} healthActive><HealthPage /></HealthDataProvider>;
 }
-const rangeData = vi.hoisted(() => ({ rolling: vi.fn(), extension: vi.fn() }));
+const rangeData = vi.hoisted(() => ({ rolling: vi.fn(), extension: vi.fn(), search: "" }));
 
 const localStorageValues = new Map<string, string>();
 const focus = vi.hoisted(() => ({
@@ -56,7 +58,7 @@ vi.mock("@/hooks/useRefetchOnFocus", () => ({
 }));
 
 vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(rangeData.search),
 }));
 
 vi.mock("next/dynamic", () => ({
@@ -142,6 +144,8 @@ describe("Health Dashboard Page", () => {
     vi.setSystemTime(new Date(2026, 7, 29, 12));
     vi.clearAllMocks();
     focus.refetch = null;
+    rangeData.search = "";
+    vi.mocked(fetchRingGoals).mockReset().mockResolvedValue([]);
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -176,6 +180,80 @@ describe("Health Dashboard Page", () => {
     
     expect(rangeData.rolling).toHaveBeenCalledWith("test-user-123", healthMetricsService.healthMetricsCutoffISO(90), localIsoDate(new Date()));
     expect(rangeData.rolling).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses one Apple date ledger for overview, recovery, calendar and trends without expanding reads", async () => {
+    const day = { mon: 8, tue: 8, wed: 8, thu: 8, fri: 7, sat: 8, sun: 8 };
+    const metrics = { steps: day, exercise_mins: day, move_calories: day, stand_hours: day, sleep_total_hours: day };
+    const versions: HealthGoalDoc[] = [
+      { effectiveFrom: "2026-08-01", createdAt: 1, metrics },
+      { effectiveFrom: "2026-08-29", createdAt: 2, metrics },
+      { effectiveFrom: "2026-08-29", createdAt: 3, metrics: { ...metrics, sleep_total_hours: { ...day, sat: 9 } } },
+    ];
+    vi.mocked(fetchRingGoals).mockResolvedValue(versions);
+    rangeData.rolling.mockResolvedValue([
+      { date: "2026-08-27", sleep_total_hours: 6.5, resting_hr: 53, vo2_max: 45 },
+      { date: "2026-08-28", sleep_total_hours: 7.25, sleep_awake_mins: 0, weight_lbs: 164, bmi: 23.2,
+        sleep_start: "2026-08-28T03:30:00Z", sleep_end: "2026-08-28T10:45:00Z", vo2_max: 47 },
+      { date: "2026-08-29", sleep_awake_mins: 4 },
+      { date: "2026-08-30", sleep_total_hours: 8, vo2_max: 99 },
+    ]);
+    await renderPage(root);
+
+    const overview = container.querySelector('section[aria-label="Health overview"]');
+    expect(overview?.textContent).toContain("2026-08-29");
+    expect(overview?.textContent).not.toContain("47.0");
+    await clickButton(container, "This Week");
+    expect(overview?.textContent).toContain("47.0 mL/kg/min");
+    expect(overview?.textContent).toContain("Sport unavailable");
+    expect(overview?.textContent).toContain("164.0 lb");
+    expect(overview?.textContent).toContain("BMI 23.2");
+    expect(overview?.textContent).not.toContain("99.0");
+    await clickButton(container, "Daily Avg");
+
+    await clickButton(container, "Calendar");
+    const calendarDay = [...container.querySelectorAll<HTMLButtonElement>("button[aria-label]")]
+      .find((button) => button.getAttribute("aria-label")?.includes("Aug 28"));
+    expect(calendarDay).toBeTruthy();
+    await act(async () => calendarDay!.click());
+    await clickButton(container, "Inspect wake date");
+
+    const recovery = container.querySelector('section[aria-label="Recovery"]');
+    const input = recovery?.querySelector<HTMLInputElement>('input[type="date"]');
+    expect(input?.value).toBe("2026-08-28");
+    expect(document.activeElement).toBe(input);
+    expect(recovery?.textContent).toContain("Sleep duration7.3 h");
+    expect(recovery?.textContent).toContain("Awake time0 min");
+    expect(recovery?.textContent).toContain("Sleep goal for this wake date · 7 h");
+    expect(recovery?.textContent).toContain("Nightly HRVUnavailable");
+    expect(recovery?.textContent).toContain("Sleep stagesUnavailable");
+
+    await clickAriaLabel(container, "Next wake date");
+    expect(input?.value).toBe("2026-08-29");
+    expect(recovery?.textContent).toContain("Sleep durationUnavailable");
+    expect(recovery?.textContent).toContain("Awake time4 min");
+    expect(recovery?.textContent).toContain("Sleep goal for this wake date · 9 h");
+
+    await clickButton(container, "View sleep trends");
+    expect(container.textContent).toContain("2 of 31 wake dates recorded");
+    expect(container.textContent).toContain("goal on each wake date");
+    await clickButton(container, "Inspect sleep by wake date");
+    const returnedDate = container.querySelector<HTMLInputElement>('section[aria-label="Recovery"] input');
+    expect(returnedDate?.value).toBe("2026-08-29");
+    expect(document.activeElement).toBe(returnedDate);
+    expect(rangeData.rolling).toHaveBeenCalledTimes(1);
+    expect(healthMetricsService.fetchAllHealthMetrics).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes a covered empty wake date from an unavailable goal read", async () => {
+    rangeData.search = "tab=recovery&date=2026-08-28";
+    vi.mocked(fetchRingGoals).mockRejectedValueOnce(new Error("synthetic unavailable goals"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await renderPage(root);
+    expect(container.querySelector<HTMLInputElement>('section[aria-label="Recovery"] input')?.value).toBe("2026-08-28");
+    expect(container.textContent).toContain("No health record for this wake date.");
+    expect(container.textContent).toContain("Sleep goal unavailable");
+    expect(container.textContent).not.toContain("Sleep goal for this wake date · 8 h");
   });
 
   it("authoritatively requests the rolling range again on manual Refresh", async () => {
@@ -311,7 +389,7 @@ describe("Health Dashboard Page", () => {
       .mockResolvedValueOnce([]);
     await renderPage(root);
     await clickButton(container, "Trends");
-    await clickButton(container, "Today");
+    await clickButton(container, "Overview");
     await clickButton(container, "Trends");
 
     expect(rangeData.extension).toHaveBeenCalledTimes(2);
@@ -321,7 +399,7 @@ describe("Health Dashboard Page", () => {
     window.localStorage.setItem("health_time_range", "ytd");
     await renderPage(root);
     await clickButton(container, "Trends");
-    await clickButton(container, "Today");
+    await clickButton(container, "Overview");
     await clickButton(container, "Trends");
 
     expect(rangeData.extension).toHaveBeenCalledTimes(1);
@@ -335,9 +413,9 @@ describe("Health Dashboard Page", () => {
       .mockResolvedValueOnce([]);
     await renderPage(root);
     await clickButton(container, "Trends");
-    await clickButton(container, "Today");
+    await clickButton(container, "Overview");
     await clickButton(container, "Trends");
-    await clickButton(container, "Today");
+    await clickButton(container, "Overview");
     await clickButton(container, "Trends");
 
     expect(healthMetricsService.fetchAllHealthMetrics).toHaveBeenCalledTimes(2);

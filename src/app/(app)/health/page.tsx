@@ -32,6 +32,8 @@ import {
 import dynamic from "next/dynamic";
 import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
 import { HealthSkeleton } from "./HealthSkeleton";
+import { HealthOverviewEvidence, HealthRecovery } from "./HealthRecovery";
+import { uniformSleepGoal, isHealthDate, recordedHealthValue, sleepEvidence } from "@/utils/reporting/healthEvidence";
 import {
   Heart,
   Moon,
@@ -487,9 +489,10 @@ function ChartCard({
 
 // ── Time Range Filter ────────────────────────────────────────────────────────
 
-export type TimeRange = "today" | "30d" | "60d" | "90d" | "ytd" | "all";
+export type TimeRange = "today" | "7d" | "30d" | "60d" | "90d" | "ytd" | "all";
 
 const TIME_RANGE_OPTIONS: readonly TimeRange[] = [
+  "7d",
   "30d",
   "60d",
   "90d",
@@ -502,6 +505,7 @@ const TIME_RANGE_OPTIONS: readonly TimeRange[] = [
 // not for the trend lines.
 const SLEEP_SUMMARY_RANGE_OPTIONS: readonly TimeRange[] = [
   "today",
+  "7d",
   "30d",
   "60d",
   "90d",
@@ -511,6 +515,7 @@ const SLEEP_SUMMARY_RANGE_OPTIONS: readonly TimeRange[] = [
 
 const TIME_RANGE_LABELS: Record<TimeRange, string> = {
   today: "Today",
+  "7d": "7D",
   "30d": "30D",
   "60d": "60D",
   "90d": "90D",
@@ -523,6 +528,7 @@ const TIME_RANGE_STORAGE_KEY = "health_time_range";
 function isTimeRange(v: unknown): v is TimeRange {
   return (
     v === "today" ||
+    v === "7d" ||
     v === "30d" ||
     v === "60d" ||
     v === "90d" ||
@@ -584,10 +590,11 @@ function TimeRangeSelector({
 
 // ── Health page tabs + ring timeframe ───────────────────────────────────────
 
-type HealthTab = "today" | "calendar" | "trends";
+type HealthTab = "today" | "recovery" | "calendar" | "trends";
 
 const HEALTH_TABS: { value: HealthTab; label: string }[] = [
-  { value: "today", label: "Today" },
+  { value: "today", label: "Overview" },
+  { value: "recovery", label: "Recovery" },
   { value: "calendar", label: "Calendar" },
   { value: "trends", label: "Trends" },
 ];
@@ -614,6 +621,7 @@ const TREND_FIELDS: readonly string[] = [
   ...BODY_KPIS,
   ...ACTIVITY_KPIS,
   ...RECOVERY_KPIS,
+  "vo2_max",
 ];
 
 /** Per-ring KPI card order on the Today tab (mockup: Move first). */
@@ -738,39 +746,23 @@ function RingValueModeSelector({
   );
 }
 
-/** "YYYY-MM-DD" for today (local). */
-function localTodayIsoDate(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+function trendDateRange(range: TimeRange, end: string, archive: HealthMetric[]): CoveredRange | null {
+  if (range === "all") {
+    const start = archive.reduce<string | undefined>((first, metric) =>
+      isHealthDate(metric.date) && metric.date <= end && (!first || metric.date < first) ? metric.date : first, undefined);
+    return start ? { start, end } : null;
+  }
+  if (range === "today") return { start: end, end };
+  if (range === "7d") return { start: shiftISODate(end, -6), end };
+  if (range === "ytd") return { start: `${end.slice(0, 4)}-01-01`, end };
+  const days = range === "30d" ? 30 : range === "60d" ? 60 : 90;
+  return { start: shiftISODate(end, -days), end };
 }
 
-/** Filter healthMetrics docs to the chosen range. Docs are returned ASC by `date`. */
-function filterMetricsByRange(
-  metrics: HealthMetric[],
-  range: TimeRange
-): HealthMetric[] {
-  const sorted = [...metrics].sort((a, b) => a.date.localeCompare(b.date));
-  if (range === "all") return sorted;
-  if (range === "today") {
-    const today = localTodayIsoDate();
-    return sorted.filter((m) => m.date === today);
-  }
-  if (range === "ytd") {
-    const now = new Date();
-    const jan1 = `${now.getFullYear()}-01-01`;
-    return sorted.filter((m) => m.date >= jan1);
-  }
-  const days = range === "30d" ? 30 : range === "60d" ? 60 : 90;
-  const now = new Date();
-  now.setDate(now.getDate() - days);
-  const y = now.getFullYear();
-  const mo = String(now.getMonth() + 1).padStart(2, "0");
-  const dy = String(now.getDate()).padStart(2, "0");
-  const cutoff = `${y}-${mo}-${dy}`;
-  return sorted.filter((m) => m.date >= cutoff);
+function filterMetricsByRange(metrics: HealthMetric[], range: TimeRange, end: string): HealthMetric[] {
+  const bounds = trendDateRange(range, end, metrics);
+  return bounds ? metrics.filter((metric) => metric.date >= bounds.start && metric.date <= bounds.end)
+    .sort((a, b) => a.date.localeCompare(b.date)) : [];
 }
 
 /** Pick the right source array for a given range — avoids pulling large data unnecessarily. */
@@ -808,10 +800,6 @@ function tightDomain(
     Math.ceil(max + range * padding),
   ];
 }
-
-// Suppress unused-var warning for localTodayIsoDate — it's a reserved helper
-// for future range calcs; tightDomain uses its own math.
-void localTodayIsoDate;
 
 // ── Sleep Column Tooltip ──────────────────────────────────────────────────────
 
@@ -873,7 +861,7 @@ function dayOfWeekFromIsoDate(isoDate: string): number {
 
 interface SleepAnalyticsProps {
   metrics: HealthMetric[];
-  sleepGoal?: { goal: number; warningPct?: number; dangerPct?: number };
+  ringGoals: HealthGoalDoc[] | null;
   summaryMetrics: HealthMetric[];
   summaryRange: TimeRange;
   onSummaryRangeChange: (r: TimeRange) => void;
@@ -888,7 +876,7 @@ interface SleepAnalyticsProps {
  */
 function SleepAnalytics({
   metrics,
-  sleepGoal,
+  ringGoals,
   summaryMetrics,
   summaryRange,
   onSummaryRangeChange,
@@ -931,6 +919,7 @@ function SleepAnalytics({
   const perDay = useMemo(() => {
     // index 0..6 = Mon..Sun
     const hours: number[][] = Array.from({ length: 7 }, () => []);
+    const goals: Set<number>[] = Array.from({ length: 7 }, () => new Set());
     const bedStarts: Date[][] = Array.from({ length: 7 }, () => []);
     const wakeEnds: Date[][] = Array.from({ length: 7 }, () => []);
 
@@ -938,6 +927,7 @@ function SleepAnalytics({
       const dow = dayOfWeekFromIsoDate(m.date);
       if (typeof m.sleep_total_hours === "number" && m.sleep_total_hours > 0) {
         hours[dow].push(m.sleep_total_hours);
+        if (ringGoals) goals[dow].add(resolveGoalForDate(ringGoals, "sleep_total_hours", m.date));
       }
       if (m.sleep_start) {
         const d = new Date(m.sleep_start);
@@ -955,9 +945,10 @@ function SleepAnalytics({
         hrs.length > 0 ? hrs.reduce((a, b) => a + b, 0) / hrs.length : null;
       const avgBed = circularMeanTime(bedStarts[dow]);
       const avgWake = circularMeanTime(wakeEnds[dow]);
-      return { day, dow, avgHours, avgBed, avgWake };
+      const goal = goals[dow].size === 1 ? [...goals[dow]][0] : undefined;
+      return { day, dow, avgHours, avgBed, avgWake, goal };
     });
-  }, [metrics]);
+  }, [metrics, ringGoals]);
 
   const hasAnyHours = perDay.some((d) => d.avgHours !== null);
   const hasAnyTimes = perDay.some((d) => d.avgBed !== null || d.avgWake !== null);
@@ -968,15 +959,8 @@ function SleepAnalytics({
   const wakeLabel = isTodaySummary ? "Wake Time" : "Avg Wake Time";
   const durationLabel = isTodaySummary ? "Duration" : "Avg Duration";
 
-  function statusFor(avgHours: number | null): GoalStatus {
-    if (avgHours == null || !sleepGoal) return "neutral";
-    return evaluateMetricGoal(
-      avgHours,
-      sleepGoal.goal,
-      "higher",
-      sleepGoal.warningPct,
-      sleepGoal.dangerPct
-    );
+  function statusFor(avgHours: number | null, goal: number | undefined): GoalStatus {
+    return avgHours == null || goal === undefined ? "neutral" : evaluateMetricGoal(avgHours, goal, "higher");
   }
 
   return (
@@ -1060,7 +1044,7 @@ function SleepAnalytics({
               </thead>
               <tbody>
                 {perDay.map((row) => {
-                  const status = statusFor(row.avgHours);
+                  const status = statusFor(row.avgHours, row.goal);
                   const durationColor =
                     status === "neutral" ? "text-textPrimary" : statusColor(status);
                   return (
@@ -1096,8 +1080,8 @@ function SleepAnalytics({
           <SleepByDowChart
             data={perDay.map((d) => ({
               day: d.day,
-              avg: d.avgHours ?? 0,
-              fill: statusChartColor(statusFor(d.avgHours)),
+              avg: d.avgHours,
+              fill: statusChartColor(statusFor(d.avgHours, d.goal)),
             }))}
             domain={tightDomain(perDay.map((d) => d.avgHours)) ?? ["auto", "auto"]}
           />
@@ -1188,9 +1172,13 @@ function HealthPageContent() {
 
   // ── Tabs + activity rings state ─────────────────────────────────────────
   const [activeTab, setActiveTab] = useState<HealthTab>("today");
+  const [wakeDate, setWakeDate] = useState<string | null>(null);
+  const wakeDateInput = useRef<HTMLInputElement>(null);
+  const shouldFocusWakeDate = useRef(false);
   const [ringTimeframe, setRingTimeframe] = useState<RingTimeframe>("today");
   const [ringMode, setRingMode] = useState<RingValueMode>("total");
   const [ringGoals, setRingGoals] = useState<HealthGoalDoc[]>([]);
+  const [ringGoalsLoaded, setRingGoalsLoaded] = useState(false);
   const [ringGoalEditorOpen, setRingGoalEditorOpen] = useState(false);
   // Metric whose Trends section should be scrolled into view after a ring /
   // KPI-card click (or ?metric= deep link) lands on the Trends tab.
@@ -1206,8 +1194,11 @@ function HealthPageContent() {
   const searchParams = useSearchParams();
   const applyDeepLink = useEffectEvent(() => {
     const tab = searchParams.get("tab");
-    if (tab === "today" || tab === "calendar" || tab === "trends") {
-      setActiveTab(tab);
+    if (tab === "today" || tab === "overview") setActiveTab("today");
+    if (tab === "recovery" || tab === "calendar" || tab === "trends") setActiveTab(tab);
+    if (tab === "recovery") {
+      const date = searchParams.get("date");
+      if (date && isHealthDate(date) && date <= localDay) setWakeDate(date);
     }
     const metric = searchParams.get("metric");
     if (metric && TREND_FIELDS.includes(metric)) {
@@ -1243,7 +1234,12 @@ function HealthPageContent() {
     if (!userId) return;
     const generation = pageGenerationRef.current;
     fetchRingGoalVersions(userId)
-      .then(data => { if (isPageCurrent(generation)) setRingGoals(data); })
+      .then(data => {
+        if (isPageCurrent(generation)) {
+          setRingGoals(data);
+          setRingGoalsLoaded(true);
+        }
+      })
       .catch(err => { if (isPageCurrent(generation)) console.error("Ring goals fetch error:", err); });
   }, [userId, isPageCurrent]);
 
@@ -1487,6 +1483,47 @@ function HealthPageContent() {
       .finally(() => { if (isPageCurrent(generation)) setHourlyHRLoading(false); });
   }, [userId, isPageCurrent]);
 
+  const recoveryRecords = useMemo(() => {
+    const byDate = new Map(calendarMetricsLive);
+    for (const record of allMetrics) {
+      if (isHealthDate(record.date) && record.date <= localDay && !byDate.has(record.date) &&
+        metricsCache?.coverage.get(record.date)?.lastSuccessAt == null &&
+        calendarCache.coverage.get(record.date)?.lastSuccessAt == null) {
+        byDate.set(record.date, record);
+      }
+    }
+    return byDate;
+  }, [calendarMetricsLive, allMetrics, calendarCache, metricsCache, localDay]);
+  const wakeDateMin = useMemo(() => {
+    let first = healthRollingRange(localDay).start;
+    for (const date of recoveryRecords.keys()) {
+      if (date < first) first = date;
+    }
+    return wakeDate && wakeDate < first ? wakeDate : first;
+  }, [recoveryRecords, localDay, wakeDate]);
+  const inspectedDate = wakeDate ?? localDay;
+  const coverage = metricsCache?.coverage.get(inspectedDate) ?? calendarCache.coverage.get(inspectedDate);
+  const wakeReadStatus = coverage?.error ? "error"
+    : pendingRanges.some(({ start, end }) => inspectedDate >= start && inspectedDate <= end) ? "pending"
+      : coverage?.lastSuccessAt != null || recoveryRecords.has(inspectedDate) ? "loaded" : "unloaded";
+
+  function selectWakeDate(date: string) {
+    if (isHealthDate(date) && date >= wakeDateMin && date <= localDay) setWakeDate(date);
+  }
+
+  function openWakeDate(date: string) {
+    if (!isHealthDate(date) || date > localDay) return;
+    shouldFocusWakeDate.current = true;
+    setWakeDate(date);
+    setActiveTab("recovery");
+  }
+
+  useEffect(() => {
+    if (activeTab !== "recovery" || !shouldFocusWakeDate.current || !wakeDateInput.current) return;
+    shouldFocusWakeDate.current = false;
+    wakeDateInput.current.focus();
+  }, [activeTab, wakeDate]);
+
   // Stats for the selected day. The rolling 90-day query covers the 30-day-back
   // navigation cap, so we filter from cached data — no extra query needed.
   const today = useMemo(() => {
@@ -1705,12 +1742,12 @@ function HealthPageContent() {
     } => {
       const range = rangeFor(key);
       const src = sourceForRange(range, metrics, ytdMetrics, allMetrics);
-      const filtered = filterMetricsByRange(src, range);
+      const filtered = filterMetricsByRange(src, range, localDay);
       const data = filtered.map((m) => ({ date: m.date, value: accessor(m) }));
       const domain = tightDomain(data.map((d) => d.value));
       return { data, domain, range };
     },
-    [rangeFor, metrics, ytdMetrics, allMetrics]
+    [rangeFor, metrics, ytdMetrics, allMetrics, localDay]
   );
 
   // Chart slices — one per selectable KPI. Sleep analytics uses the sleep
@@ -1733,18 +1770,36 @@ function HealthPageContent() {
     const range = rangeFor("sleep_total_hours");
     return filterMetricsByRange(
       sourceForRange(range, metrics, ytdMetrics, allMetrics),
-      range
+      range,
+      localDay
     );
-  }, [rangeFor, metrics, ytdMetrics, allMetrics]);
+  }, [rangeFor, metrics, ytdMetrics, allMetrics, localDay]);
 
   // Sleep summary tile has its own independent range override.
   const sleepSummaryMetrics = useMemo(() => {
     const range = rangeFor("sleep_summary");
     return filterMetricsByRange(
       sourceForRange(range, metrics, ytdMetrics, allMetrics),
-      range
+      range,
+      localDay
     );
-  }, [rangeFor, metrics, ytdMetrics, allMetrics]);
+  }, [rangeFor, metrics, ytdMetrics, allMetrics, localDay]);
+
+  const sleepBounds = activeTab === "trends" ? trendDateRange(sleepSlice.range, localDay, allMetrics) : null;
+  const archivedSleepDates = sleepSlice.range === "all"
+    ? sleepAnalyticsMetrics.filter((record) => isHealthDate(record.date) && recordedHealthValue(record.sleep_total_hours) !== undefined)
+        .map((record) => record.date) : undefined;
+  const sleepDays = sleepBounds ? sleepEvidence(
+    sleepAnalyticsMetrics, sleepBounds, ringGoalsLoaded ? ringGoals : null, archivedSleepDates,
+  ) : [];
+  const sleepCovered = sleepSlice.range !== "all" && sleepBounds &&
+    metricsCache && getUncoveredGaps(metricsCache, sleepBounds).length === 0;
+  const awakeBounds = activeTab === "trends" ? trendDateRange(awakeSlice.range, localDay, allMetrics) : null;
+  const awakeByDate = new Map(awakeSlice.data.map((row) => [row.date, recordedHealthValue(row.value)]));
+  const awakeDays = awakeSlice.range === "all"
+    ? awakeSlice.data.filter((row) => isHealthDate(row.date) && recordedHealthValue(row.value) !== undefined)
+    : awakeBounds ? eachDate(awakeBounds.start, awakeBounds.end).map((date) => ({ date, value: awakeByDate.get(date) })) : [];
+  const vo2Slice = buildSlice("vo2_max", (record) => record.vo2_max);
 
   // Hourly HR chart data
   const hourlyHRChartData = useMemo(() => {
@@ -1862,14 +1917,13 @@ function HealthPageContent() {
     ? `Goal: ≥${Math.round(goals.steps.goal).toLocaleString()} steps`
     : undefined;
 
-  const sleepStatus: GoalStatus = statusOrNeutral(goals?.sleep, (g) =>
-    dispSleep !== undefined
-      ? evaluateMetricGoal(dispSleep, g.goal, "higher", g.warningPct, g.dangerPct)
-      : "neutral"
-  );
-  const sleepGoalText = goals?.sleep
-    ? `Goal: ≥${goals.sleep.goal} h`
-    : undefined;
+  const periodSleepGoals = ringGoalsLoaded ? sleepEvidence([], ringRange, ringGoals) : [];
+  const resolvedSleepGoal = uniformSleepGoal(periodSleepGoals);
+  const sleepStatus = dispSleep === undefined || resolvedSleepGoal === undefined
+    ? "neutral" : evaluateMetricGoal(dispSleep, resolvedSleepGoal, "higher");
+  const sleepGoalText = resolvedSleepGoal === undefined
+    ? periodSleepGoals.length ? "Goal varies by wake date" : undefined
+    : `Goal: ≥${resolvedSleepGoal} h`;
 
   const brushingStatus: GoalStatus = statusOrNeutral(goals?.brushing, (g) =>
     dispBrushCount !== undefined
@@ -1965,25 +2019,10 @@ function HealthPageContent() {
     );
   }
 
-  if (!today && metrics.length === 0) {
-    return (
-      <div className="p-8 text-center">
-        <Heart className="w-12 h-12 text-textSecondary mx-auto mb-3" />
-        <h2 className="text-lg font-bold text-textPrimary mb-2">
-          No health data yet
-        </h2>
-        <p className="text-sm text-textSecondary max-w-xs mx-auto">
-          Open the iOS app and tap <strong>Sync Health Data</strong> in
-          Settings to sync your HealthKit data here.
-        </p>
-      </div>
-    );
-  }
-
   return (
-    <div className="p-6 max-w-5xl mx-auto">
+    <div className="mx-auto max-w-[1300px] p-3 sm:p-5">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6 gap-4">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-textPrimary">Health</h1>
           {lastSynced && (
@@ -2012,7 +2051,7 @@ function HealthPageContent() {
             const atToday = selectedDate === todayStr;
             const atMinBound = selectedDate <= minDate;
             return (
-              <div className="hidden sm:flex items-center gap-1 text-sm text-textSecondary">
+              <div className="flex items-center gap-1 text-sm text-textSecondary">
                 {!atMinBound ? (
                   <button
                     type="button"
@@ -2064,7 +2103,7 @@ function HealthPageContent() {
         </div>
       </div>
 
-      {/* Tabs: Today | Calendar | Trends */}
+      {/* Health views */}
       <div className="mb-6 overflow-x-auto">
         <HealthTabsBar value={activeTab} onChange={setActiveTab} />
       </div>
@@ -2072,7 +2111,13 @@ function HealthPageContent() {
       {/* ── Today tab ─────────────────────────────────────────────── */}
       {activeTab === "today" && (
         <>
-          {/* Hero rings + timeframe selector + ring-goal editor */}
+          <HealthOverviewEvidence records={tfDocs} start={ringRange.start} end={ringRange.end}
+            avgSleep={dispSleep} avgRestingHr={isTodayTimeframe ? today?.resting_hr : tfAvg("resting_hr") ?? undefined}
+            validWeight={isValidWeight} onRecovery={() => openWakeDate(anchorDate)} />
+          {!today && metrics.length === 0 && (
+            <p className="mb-4 text-sm text-textSecondary">No health data yet. Sync Health Data in the iOS app to import Apple Health records.</p>
+          )}
+          {/* Historic ring calculations use the existing period and denominator. */}
           <div className="bg-card rounded-2xl border border-border p-5 mb-8">
             <div className="flex items-center justify-between gap-2 flex-wrap mb-5">
               <div className="flex items-center gap-2 flex-wrap">
@@ -2095,6 +2140,9 @@ function HealthPageContent() {
                 <Settings className="w-4 h-4" />
               </button>
             </div>
+            <p className="mb-2 text-xs text-textSecondary">
+              Apple Health activity rings{ringRange.end === localDay ? " · Today’s totals reflect data synced so far" : ""}
+            </p>
             <ActivityRings
               rings={ringData}
               size={220}
@@ -2129,6 +2177,13 @@ function HealthPageContent() {
         </>
       )}
 
+      {activeTab === "recovery" && (
+        <HealthRecovery date={inspectedDate} earliest={wakeDateMin} latest={localDay}
+          records={recoveryRecords} readStatus={wakeReadStatus} dateInputRef={wakeDateInput}
+          goals={ringGoalsLoaded ? ringGoals : null} onDate={selectWakeDate}
+          onTrends={() => goToTrend("sleep_total_hours")} />
+      )}
+
       {/* ── Calendar tab ───────────────────────────────────────────── */}
       {activeTab === "calendar" && (
         <RingCalendar
@@ -2136,11 +2191,21 @@ function HealthPageContent() {
           goals={ringGoals}
           onVisibleRangeChange={handleCalendarRange}
           onMetricClick={goToTrend}
+          onWakeDateClick={openWakeDate}
         />
       )}
 
       {activeTab === "trends" && (
       <>
+
+      <div id="trend-vo2_max" className="mb-6 scroll-mt-24">
+        <ChartCard title="Apple Health VO₂ max"
+          actions={<TimeRangeSelector size="sm" value={vo2Slice.range} onChange={(range) => setChartRange("vo2_max", range)} />}>
+          <TrendChart data={vo2Slice.data} label="VO₂ max" color={getColor("hr")}
+            formatter={(value) => `${value.toFixed(1)} mL/kg/min`} />
+          <p className="mt-2 text-xs text-textSecondary">Historical Apple Health observations. Sport qualification is unavailable.</p>
+        </ChartCard>
+      </div>
 
       {/* ── Body ─────────────────────────────────────────────────── */}
       <Section
@@ -2295,7 +2360,7 @@ function HealthPageContent() {
                       Heart Rate by Time of Day
                     </p>
                     <p className="text-xs text-textSecondary mt-0.5">
-                      30-day average HR
+                      Apple Health · 30-day average HR
                       {hourlyHRLastSync ? ` · last sync ${hourlyHRLastSync}` : ""}
                     </p>
                   </div>
@@ -2515,7 +2580,7 @@ function HealthPageContent() {
 
       {/* ── Recovery (Sleep + Oral Care combined) ───────────────── */}
       <Section
-        title="Recovery"
+        title="Sleep and oral care"
         actions={
           <SectionActions
             onSelectAll={() => selectAllInSection(RECOVERY_KPIS)}
@@ -2591,7 +2656,7 @@ function HealthPageContent() {
               >
                 <SleepAnalytics
                   metrics={sleepAnalyticsMetrics}
-                  sleepGoal={goals?.sleep}
+                  ringGoals={ringGoalsLoaded ? ringGoals : null}
                   summaryMetrics={sleepSummaryMetrics}
                   summaryRange={rangeFor("sleep_summary")}
                   onSummaryRangeChange={(r) => setChartRange("sleep_summary", r)}
@@ -2607,14 +2672,28 @@ function HealthPageContent() {
                   }
                 >
                   <TrendChart
-                    data={sleepSlice.data}
+                    data={sleepDays}
                     label="Sleep"
                     color={getColor("sleep")}
-                    formatter={(v) => formatHours(v)}
-                    refValue={goals?.sleep?.goal}
-                    refLabel={goals?.sleep ? `Goal ${goals.sleep.goal}h` : undefined}
-                    yDomain={sleepSlice.domain}
+                    formatter={(value) => `${value.toFixed(1)} h`}
+                    dailyEvidence
+                    sparseArchive={sleepSlice.range === "all"}
+                    onDateClick={openWakeDate}
                   />
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-textSecondary">
+                    <p>
+                      Apple Health · {sleepDays.filter((day) => day.value !== undefined).length}
+                      {sleepCovered ? ` of ${sleepDays.length} wake dates recorded`
+                        : sleepSlice.range === "all" ? " recorded wake dates · Archive coverage unavailable"
+                          : " recorded wake dates · Full range coverage unavailable"}
+                      {ringGoalsLoaded && sleepDays.some((day) => day.value !== undefined) &&
+                        (sleepSlice.range === "all" ? " · Dated goals on recorded nights" : " · Dashed line shows the goal on each wake date")}
+                    </p>
+                    <button type="button" onClick={() => openWakeDate(wakeDate ?? anchorDate)}
+                      className="font-semibold text-primary hover:underline">
+                      Inspect sleep by wake date
+                    </button>
+                  </div>
                 </ChartCard>
               </div>
             )}
@@ -2631,9 +2710,12 @@ function HealthPageContent() {
                 }
               >
                 <TrendChart
-                  data={awakeSlice.data}
+                  data={awakeDays}
                   label="Awake"
                   color="#6b7280"
+                  dailyEvidence
+                  sparseArchive={awakeSlice.range === "all"}
+                  onDateClick={openWakeDate}
                   formatter={(v) => `${Math.round(v)} min`}
                   refValue={goals?.awakeMins?.goal}
                   refLabel={
@@ -2641,7 +2723,6 @@ function HealthPageContent() {
                       ? `Goal ≤${goals.awakeMins.goal} min`
                       : undefined
                   }
-                  yDomain={awakeSlice.domain}
                 />
               </ChartCard>
               </div>

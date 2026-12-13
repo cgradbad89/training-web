@@ -38,8 +38,11 @@ export function HealthTrendChart({
   type = "line",
   yDomain,
   yTickFormatter,
+  dailyEvidence = false,
+  sparseArchive = false,
+  onDateClick,
 }: {
-  data: { date: string; value: number | undefined }[];
+  data: { date: string; value: number | undefined; goal?: number }[];
   label: string;
   color: string;
   formatter?: (v: number) => string;
@@ -48,11 +51,13 @@ export function HealthTrendChart({
   type?: "line" | "bar";
   yDomain?: [number, number];
   yTickFormatter?: (v: number) => string;
+  dailyEvidence?: boolean;
+  sparseArchive?: boolean;
+  onDateClick?: (date: string) => void;
 }) {
-  const filtered = data.filter(
-    (d) => d.value !== undefined && d.value > 0
-  );
-  if (filtered.length < 2) {
+  const measured = data.filter((point) => point.value !== undefined &&
+    (dailyEvidence ? Number.isFinite(point.value) && point.value >= 0 : point.value > 0));
+  if (measured.length < (dailyEvidence ? 1 : 2)) {
     return (
       <div className="h-28 flex items-center justify-center">
         <p className="text-xs text-textSecondary">Not enough data</p>
@@ -60,6 +65,12 @@ export function HealthTrendChart({
     );
   }
 
+  const filtered = dailyEvidence
+    ? data.map((point) => ({ ...point, time: Date.parse(`${point.date}T12:00:00Z`) }))
+    : measured;
+  const chartDate = (label: string | number) => typeof label === "number"
+    ? new Date(label).toISOString().slice(0, 10)
+    : label;
   const fmt = formatter ?? ((v: number) => String(v));
   const yFmt = yTickFormatter ?? fmt;
   const chartMargin = { top: 4, right: 8, bottom: 0, left: 8 };
@@ -120,12 +131,19 @@ export function HealthTrendChart({
 
   return (
     <ResponsiveContainer width="100%" height={112}>
-      <LineChart data={filtered} margin={chartMargin}>
+      <LineChart data={filtered} margin={chartMargin}
+        onClick={onDateClick ? ({ activeLabel }) => {
+          if (typeof activeLabel === "string" || (typeof activeLabel === "number" && Number.isFinite(activeLabel))) {
+            onDateClick(chartDate(activeLabel));
+          }
+        } : undefined}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--color-chart-grid)" />
         <XAxis
-          dataKey="date"
+          dataKey={dailyEvidence ? "time" : "date"}
+          type={dailyEvidence ? "number" : "category"}
+          domain={dailyEvidence ? ["dataMin", "dataMax"] : undefined}
           tick={{ fontSize: 9, fill: 'var(--color-chart-axis)' }}
-          tickFormatter={formatDate}
+          tickFormatter={(value) => formatDate(chartDate(value))}
           interval="preserveStartEnd"
           axisLine={false}
           tickLine={false}
@@ -139,8 +157,8 @@ export function HealthTrendChart({
           domain={yDomain}
         />
         <Tooltip
-          formatter={(v) => [fmt(Number(v)), label]}
-          labelFormatter={(v) => formatDate(String(v))}
+          formatter={(v, name) => [fmt(Number(v)), name === "goal" ? "Dated sleep goal" : label]}
+          labelFormatter={(v) => formatDate(chartDate(v))}
           contentStyle={{
             fontSize: 11,
             borderRadius: 8,
@@ -160,12 +178,18 @@ export function HealthTrendChart({
             label={{ value: refLabel, fontSize: 9, fill: color }}
           />
         )}
+        {dailyEvidence && data.some((point) => point.goal !== undefined) && (
+          <Line type="stepAfter" dataKey="goal" stroke="var(--color-chart-axis)"
+            strokeDasharray="4 3" dot={sparseArchive ? { r: 2, fill: "var(--color-chart-axis)" } : false}
+            strokeWidth={sparseArchive ? 0 : 1} isAnimationActive={false} />
+        )}
         <Line
-          type="monotone"
+          type={dailyEvidence ? "linear" : "monotone"}
           dataKey="value"
           stroke={color}
-          strokeWidth={2}
-          dot={false}
+          strokeWidth={sparseArchive ? 0 : 2}
+          dot={sparseArchive ? { r: 3, fill: color, strokeWidth: 0 } : dailyEvidence && measured.length < 2}
+          connectNulls={false}
           activeDot={{ r: 4 }}
         />
       </LineChart>

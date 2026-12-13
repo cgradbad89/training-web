@@ -64,6 +64,18 @@ describe("HealthTrendChart", () => {
     expect(container.querySelector(".recharts-responsive-container")).not.toBeNull();
   });
 
+  it("keeps a recorded zero visible in daily evidence alongside missing dates and a dated goal", () => {
+    act(() => root.render(
+      <HealthTrendChart dailyEvidence label="Sleep" color="var(--color-chart-primary)" data={[
+        { date: "2026-08-27", value: undefined, goal: 7 },
+        { date: "2026-08-28", value: 0, goal: 8 },
+        { date: "2026-08-29", value: undefined, goal: 8 },
+      ]} />
+    ));
+    expect(container.textContent).not.toContain("Not enough data");
+    expect(container.querySelector(".recharts-responsive-container")).not.toBeNull();
+  });
+
   it("renders a bar chart variant without throwing", () => {
     expect(() => {
       act(() => {

@@ -208,6 +208,24 @@ describe("Phase 2A authenticated training session lifecycle", () => {
     loaders(0); expect(h.delta).not.toHaveBeenCalled(); expect(h.healthRange).toHaveBeenCalledTimes(2);
   });
 
+  it("cold authenticated Recovery loads the exact wake date with zero unrelated training work", async () => {
+    h.search = "tab=recovery&date=2026-10-04";
+    h.healthRange.mockResolvedValue([{ date: "2026-10-04", sleep_total_hours: 7.5, sleep_awake_mins: 0 }]);
+    await mount("/health");
+    const recovery = container.querySelector('section[aria-label="Recovery"]');
+    expect(recovery?.querySelector<HTMLInputElement>("input")?.value).toBe("2026-10-04");
+    expect(recovery?.textContent).toContain("Sleep duration7.5 h");
+    loaders(0);
+    expect(h.delta).not.toHaveBeenCalled();
+    expect(h.listen).not.toHaveBeenCalled();
+    expect(h.candidates).not.toHaveBeenCalled();
+    expect(h.match).not.toHaveBeenCalled();
+    expect(h.computePR).not.toHaveBeenCalled();
+    expect(h.batchCommit).not.toHaveBeenCalled();
+    expect(h.healthAll).not.toHaveBeenCalled();
+    expect(h.healthRange).toHaveBeenCalledTimes(1);
+  });
+
   it("first training activation initializes all canonical sources once and eligible runners start", async () => {
     await mount("/health");
     const before = renders.length;
