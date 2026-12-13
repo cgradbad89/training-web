@@ -64,7 +64,8 @@ test("upload pinned compact bytes without overwrite; read exact generation bytes
     assert.equal(q.u.searchParams.get("ifGenerationMatch"), generation);
   }
   assert.equal(metadata.u.searchParams.has("alt"), false);
-  assert.equal(metadata.u.searchParams.get("fields"), "bucket,name,generation,timeFinalized,size,md5Hash,contentType,contentEncoding");
+  assert.deepEqual([...metadata.u.searchParams.keys()], ["generation", "ifGenerationMatch"]);
+  assert.deepEqual([...media.u.searchParams.keys()], ["generation", "ifGenerationMatch", "alt"]);
   assert.equal(media.u.searchParams.get("alt"), "media");
 });
 
@@ -183,5 +184,20 @@ test("an on-time dispatch whose error settles at cutoff or after cancellation em
     await assert.rejects(port.create(key, payload), generic);
     assert.equal(f.requests.length, 1);
     assert.deepEqual(codes, []);
+  }
+});
+
+test("unmasked metadata read rejects missing, malformed and oversized finalization evidence before media", async () => {
+  for (const response of [
+    meta({ timeFinalized: undefined }),
+    meta({ timeFinalized: "2026-02-31T12:00:00Z" }),
+    meta({ metadata: { unneeded: "a".repeat(16 * 1024) } }),
+  ]) {
+    const f = fixture();
+    // timeCreated is still present on each response; it cannot replace timeFinalized.
+    f.queue.push(response, new Response(payload));
+    await assert.rejects(f.port.stat(key, generation), generic);
+    assert.equal(f.requests.length, 1);
+    assert.deepEqual([...f.requests[0].u.searchParams.keys()], ["generation", "ifGenerationMatch"]);
   }
 });

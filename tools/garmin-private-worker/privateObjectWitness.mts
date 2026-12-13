@@ -11,7 +11,6 @@ const keyPattern = /^private-import\/[a-f0-9]{64}$/;
 const generationPattern = /^[1-9][0-9]{0,29}$/;
 const tokenPattern = /^[A-Za-z0-9._~-]{1,8192}$/;
 const maxMetadata = 16 * 1024;
-const fields = "bucket,name,generation,timeFinalized,size,md5Hash,contentType,contentEncoding";
 const failed = () => Error("Private workout storage evidence unavailable");
 type Stamp = Readonly<{ seconds: number; nanoseconds: number }>;
 type Generation = Readonly<{ key: string; generation: string; digest: string; created: Stamp }>;
@@ -117,7 +116,9 @@ export function createPrivateObjectWitness(config: Readonly<{
   }
   const readUrl = (generation: string, media: boolean) => origin + "/storage/v1/b/" + bucket + "/o/" +
     encodeURIComponent(key) + "?" + new URLSearchParams({
-      generation, ifGenerationMatch: generation, ...(media ? { alt: "media" } : { fields }),
+      // The full metadata response includes timeFinalized; Cloud Storage's
+      // partial-response selector rejects that field. Verify it below as before.
+      generation, ifGenerationMatch: generation, ...(media ? { alt: "media" } : {}),
     });
   const uploadUrl = origin + "/upload/storage/v1/b/" + bucket + "/o?" + new URLSearchParams({
     uploadType: "media", name: key, ifGenerationMatch: "0",

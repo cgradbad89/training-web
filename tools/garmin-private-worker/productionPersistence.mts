@@ -9,7 +9,6 @@ const gcsOrigin = "https://storage.googleapis.com";
 const gcsBucket = "malignant-metro-training-garmin-private";
 const gcsUpload = "/upload/storage/v1/b/" + gcsBucket + "/o";
 const gcsRead = "/storage/v1/b/" + gcsBucket + "/o/";
-const fields = "bucket,name,generation,timeFinalized,size,md5Hash,contentType,contentEncoding";
 const denied = () => Error("Private persistence transport closed");
 const transaction = /^[A-Za-z0-9+/=]{1,1024}$/;
 const generation = /^[1-9][0-9]{0,29}$/;
@@ -64,8 +63,8 @@ function readOnlyGcs(url: URL, init: RequestInit) {
       !objectPath.test(url.pathname.slice(gcsRead.length)) || init.method !== "GET" || init.body != null) return false;
   const q = url.searchParams;
   const g = q.get("generation");
-  return q.size === 3 && g !== null && generation.test(g) && q.get("ifGenerationMatch") === g &&
-    (q.get("fields") === fields || q.get("alt") === "media");
+  return g !== null && generation.test(g) && q.get("ifGenerationMatch") === g &&
+    (q.size === 2 || (q.size === 3 && q.get("alt") === "media"));
 }
 
 export function createProductionPersistence(config: Config) {
