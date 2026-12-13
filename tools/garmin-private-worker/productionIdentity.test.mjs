@@ -116,8 +116,8 @@ function stub({ principal = productionRuntimePrincipal, payload = {}, onSecret, 
     assert.equal(init.method, "POST");
     if (signalCheck) signalCheck(init.signal);
     const scope = "https://www.googleapis.com/auth/devstorage." + (url.includes("-reader@") ? "read_only" : "read_write");
-    assert.deepEqual(JSON.parse(init.body), { scope: [scope], lifetime: "600s" });
-    return Response.json({ accessToken: storageToken, expireTime: expireTime ?? new Date(instant + 599_000).toISOString() });
+    assert.deepEqual(JSON.parse(init.body), { scope: [scope], lifetime: "570s" });
+    return Response.json({ accessToken: storageToken, expireTime: expireTime ?? new Date(instant + 570_000).toISOString() });
   }});
   return { calls, ports };
 }
@@ -177,4 +177,17 @@ test("fixed metadata identity proof is read-only and obtains no token", async ()
   const wrong = stub({ principal: privateWorkerInvoker });
   await assert.rejects(wrong.ports.identifyRuntime(signal()));
   assert.equal(wrong.calls.length, 4);
+});
+
+test("storage token issuance tolerates modest positive IAM skew without raising the hard remaining-lifetime ceiling", async () => {
+  for (const offset of [570_000, 570_001, 570_200, 599_999, 600_000]) {
+    const { calls, ports } = stub({ expireTime: new Date(instant + offset).toISOString() });
+    assert.equal(await ports.accessToken("create-object", signal()), storageToken);
+    assert.equal(calls.filter(([url]) => /:generateAccessToken$/.test(url)).length, 1);
+  }
+  for (const offset of [0, -1, 600_001]) {
+    const { calls, ports } = stub({ expireTime: new Date(instant + offset).toISOString() });
+    await assert.rejects(ports.accessToken("create-object", signal()), /denied/);
+    assert.equal(calls.filter(([url]) => /:generateAccessToken$/.test(url)).length, 1);
+  }
 });

@@ -125,6 +125,10 @@ export function createProductionWorkloadVerifier({ request, now = Date.now }: {
 }
 
 type TokenPurpose = "firestore" | "read-object" | "create-object";
+// Request less than the unchanged hard local ceiling. A fast IAM response
+// timed by Google's clock may otherwise be just over an identical local limit.
+const storageTokenRequestedSeconds = 570;
+const storageTokenMaxRemainingMs = 600_000;
 const storageScope = "https://www.googleapis.com/auth/devstorage.";
 const tokenPattern = /^[A-Za-z0-9._~-]{12,8192}$/;
 const printableSecret = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -185,13 +189,13 @@ export function createProductionGooglePorts({ request, now = Date.now }: {
         const response = await send(request, "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/" +
           principal + ":generateAccessToken", signal, {
           method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-          body: JSON.stringify({ scope: [scope], lifetime: "600s" }),
+          body: JSON.stringify({ scope: [scope], lifetime: storageTokenRequestedSeconds + "s" }),
         });
         const { accessToken, expireTime } = json(await responseBytes(response, 16384, signal));
         const current = now();
         const expires = typeof expireTime === "string" ? Date.parse(expireTime) : NaN;
         if (!str(accessToken, tokenPattern) || !Number.isFinite(expires) ||
-            expires <= current || expires > current + 600_000) denied();
+            expires <= current || expires > current + storageTokenMaxRemainingMs) denied();
         signal.throwIfAborted();
         return accessToken;
       } catch { return denied(); }

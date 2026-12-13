@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { PRIVATE_IMPORT_TARGET, type ImportPin, type PrivateImportStore, type PrivateImportTransaction,
+import { PRIVATE_IMPORT_TARGET, validPrivateImportRetry, validPrivateRetryPredecessor, type PrivateImportRetry, type Doc, type ImportPin, type PrivateImportStore, type PrivateImportTransaction,
   type Receipt, type Stamp, type Witness } from "./durableImport.mts";
 
 import type { AcquisitionBudgetRow } from "./durableImportBudget.mts";
@@ -15,6 +15,11 @@ const stamp = (s: string): Stamp => {
   if (!Number.isSafeInteger(ms)) throw Error("invalid server timestamp");
   return { seconds: ms / 1000, nanoseconds: Number((m[2] ?? "").padEnd(9, "0")) };
 };
+
+export function decodePrivateImportFirestoreDoc<T>(doc: RemoteDoc): Doc<T> {
+  if (typeof doc.fields?.payload?.stringValue !== "string") throw Error("invalid private state");
+  return { data: JSON.parse(doc.fields.payload.stringValue) as T, create: stamp(doc.createTime), update: stamp(doc.updateTime) };
+}
 
 async function responseJson(response: Response) {
   if (!response.ok || !response.body) {
@@ -43,9 +48,11 @@ async function responseJson(response: Response) {
 // Nothing in application/worker composition constructs this detached adapter.
 export function createPrivateImportFirestore(config: {
   token: () => Promise<string>;
-  fetch: typeof fetch; now?: () => number;
+  fetch: typeof fetch; now?: () => number; retry?: Readonly<{ pin: ImportPin; prior: PrivateImportRetry }>;
 }): PrivateImportStore {
   if ("project" in config || "database" in config) throw Error("private Firestore target cannot be overridden");
+  const retry = config.retry;
+  if (retry !== undefined && (!validPrivateImportRetry(retry.prior) || !retry.pin?.acquisition)) throw Error("invalid retry scope");
   const base = "projects/" + PRIVATE_IMPORT_TARGET.project + "/databases/" + PRIVATE_IMPORT_TARGET.database + "/documents";
   const now = config.now ?? Date.now;
   const transport = config.fetch;
@@ -55,8 +62,11 @@ export function createPrivateImportFirestore(config: {
       if (write && (!Number.isSafeInteger(commitBefore) || commitBefore! <= 0)) throw Error("private write requires cutoff");
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(owner)) throw Error("invalid private receipt owner");
       const ownerKey = createHash("sha256").update(owner).digest("hex");
-      const root = base + "/garminPrivateImportOwners/" + ownerKey + "/oneTime/";
-      const names = ["receipt", "dispatch", "publication", "acquisitionBudget"].map(n => root + n);
+      if (retry && retry.pin.owner !== owner) throw Error("invalid retry owner");
+      const root = base + "/garminPrivateImportOwners/" + ownerKey + "/";
+      const siblings = ["receipt", "dispatch", "publication", "acquisitionBudget"];
+      const names = siblings.map(n => root + (retry ? "oneTimeRetry/" : "oneTime/") + n);
+      const readNames = retry ? [...names, ...siblings.map(n => root + "oneTime/" + n)] : names;
       const timeout = AbortSignal.timeout(5000);
       const signal = operationSignal ? AbortSignal.any([timeout, operationSignal]) : timeout;
       let commitDispatched = false;
@@ -83,21 +93,25 @@ export function createPrivateImportFirestore(config: {
         const begun = await request("beginTransaction", { options: { readWrite: {} } }) as { transaction?: string };
         transaction = begun?.transaction;
         if (typeof transaction !== "string" || !/^[A-Za-z0-9+/=]{1,1024}$/.test(transaction)) throw Error("invalid private transaction");
-        const rows = await request("batchGet", { documents: names, transaction }) as { found?: RemoteDoc; missing?: string }[];
-        if (!Array.isArray(rows) || rows.length !== names.length) throw Error("incomplete private snapshot");
+        const rows = await request("batchGet", { documents: readNames, transaction }) as { found?: RemoteDoc; missing?: string }[];
+        if (!Array.isArray(rows) || rows.length !== readNames.length) throw Error("incomplete private snapshot");
         const docs = new Map<string, RemoteDoc | undefined>();
         for (const row of rows) {
           const name = row.found?.name ?? row.missing;
-          if (!name || !names.includes(name) || docs.has(name) || Boolean(row.found) === Boolean(row.missing)) {
+          if (!name || !readNames.includes(name) || docs.has(name) || Boolean(row.found) === Boolean(row.missing)) {
             throw Error("invalid private snapshot binding");
           }
           docs.set(name, row.found);
         }
         function read<T>(index: number) {
-          const doc = docs.get(names[index]);
+          const doc = docs.get(readNames[index]);
           if (!doc) return undefined;
-          if (typeof doc.fields?.payload?.stringValue !== "string") throw Error("invalid private state");
-          return { data: JSON.parse(doc.fields.payload.stringValue) as T, create: stamp(doc.createTime), update: stamp(doc.updateTime) };
+          return decodePrivateImportFirestoreDoc<T>(doc);
+        }
+        if (retry && !validPrivateRetryPredecessor(retry.pin, retry.prior,
+          [read<Receipt>(4), read<ImportPin>(5), read<Witness>(6), read<AcquisitionBudgetRow>(7)], now())) {
+          await request("rollback", { transaction });
+          throw Error("ineligible retry predecessor");
         }
         const writes: Write[] = [];
         function put(index: number, data: Receipt | ImportPin | Witness | AcquisitionBudgetRow, exists: boolean) {

@@ -6,7 +6,7 @@ import { readAssociatedWorkouts } from "../../src/lib/garmin/providerResponses";
 import { createPrivateWorkoutProvider, type PrivateWorkoutProviderPin } from "../../src/lib/garmin/privateWorkoutProvider.server.ts";
 import { acquisitionScope, digestAcquisition, validAcquisitionProfile } from "./acquisitionEvidence.mts";
 import { decodeCompactWorkout } from "./compactWorkoutEnvelope.mts";
-import { createDurablePrivateImport, PRIVATE_IMPORT_TARGET, type ImportPin, type PrivateImportStore } from "./durableImport.mts";
+import { createDurablePrivateImport, PRIVATE_IMPORT_TARGET, privateImportObjectKey, validPrivateImportRetry, type PrivateImportRetry, type ImportPin, type PrivateImportStore } from "./durableImport.mts";
 import { createDurableImportBudget, durableProviderAuthorityDigest } from "./durableImportBudget.mts";
 import { createOwnerWorkerIngress } from "./ownerIngress.mts";
 import { createPrivateObjectWitness } from "./privateObjectWitness.mts";
@@ -15,10 +15,11 @@ const required = ["associated", "detail", "fit", "token"] as const;
 const deny = () => Error("Private worker is not qualified");
 const maxObservationMs = 15 * 60_000;
 type Provider = ReturnType<typeof createPrivateWorkoutProvider>;
-type GcsPorts = Pick<Parameters<typeof createPrivateObjectWitness>[0], "issueCreateToken" | "issueReadToken" | "request">;
+type GcsPorts = Pick<Parameters<typeof createPrivateObjectWitness>[0], "issueCreateToken" | "issueReadToken" | "request" | "onWriteFailure">;
 
 export type LocalOwnerWorkerCandidate = Readonly<{
   pin: ImportPin;
+  retry?: PrivateImportRetry;
   signature: Uint8Array;
   manifestSignature: Uint8Array;
   importPublicKey: KeyObject;
@@ -38,12 +39,13 @@ export type LocalOwnerWorkerCandidate = Readonly<{
 
 /** Separately domain-signed by the independently verified import authority. */
 export function localOwnerWorkerManifest(pin: ImportPin, workoutStartMs: number, observeUntil: number,
-  permitPublicKey: KeyObject, credential: Pick<PrivateWorkoutProviderPin, "credentialDigest" | "keyExpiresAt">) {
+  permitPublicKey: KeyObject, credential: Pick<PrivateWorkoutProviderPin, "credentialDigest" | "keyExpiresAt">, retry?: PrivateImportRetry) {
   return Buffer.from(JSON.stringify([
     "training-web-private-worker-config-v2", PRIVATE_IMPORT_TARGET.project, PRIVATE_IMPORT_TARGET.database,
     PRIVATE_IMPORT_TARGET.operation, ...JSON.parse(acquisitionScope(pin)) as unknown[],
     workoutStartMs, observeUntil, digestAcquisition(permitPublicKey.export({ type: "spki", format: "der" })),
     credential.credentialDigest, credential.keyExpiresAt,
+    ...(retry ? ["one-time-retry-v1", retry.priorSnapshotDigest, retry.priorObjectKey] : []),
   ]), "utf8");
 }
 
@@ -53,10 +55,10 @@ export function createLocalOwnerWorker(candidate?: LocalOwnerWorkerCandidate, no
     return Response.json({ state: "disabled" }, { status: 503, headers: { "cache-control": "private, no-store" } });
   };
 
-  const { pin: requested, signature, manifestSignature, importPublicKey, permitPublicKey, provider: approval, workoutStartMs,
+  const { pin: requested, retry, signature, manifestSignature, importPublicKey, permitPublicKey, provider: approval, workoutStartMs,
     observeUntil, store, verifyWorkload, providerSend, readSyntheticOrApprovedKey, acquireCompact,
-    gcs: { issueCreateToken, issueReadToken, request: objectRequest } } = candidate;
-  if (!validAcquisitionProfile(requested.acquisition) ||
+    gcs: { issueCreateToken, issueReadToken, request: objectRequest, onWriteFailure } } = candidate;
+  if ((retry !== undefined && !validPrivateImportRetry(retry)) || !validAcquisitionProfile(requested.acquisition) ||
       requested.acquisition.steps.length !== required.length ||
       !required.every((step, i) => requested.acquisition!.steps[i] === step) ||
       requested.acquisition.authorityDigest !== durableProviderAuthorityDigest(approval) ||
@@ -70,7 +72,7 @@ export function createLocalOwnerWorker(candidate?: LocalOwnerWorkerCandidate, no
       typeof readSyntheticOrApprovedKey !== "function" || typeof store?.run !== "function" ||
       typeof issueCreateToken !== "function" || typeof issueReadToken !== "function" || typeof objectRequest !== "function" ||
       !(manifestSignature instanceof Uint8Array) || manifestSignature.byteLength !== 64 ||
-      !verify(null, localOwnerWorkerManifest(requested, workoutStartMs, observeUntil, permitPublicKey, approval),
+      !verify(null, localOwnerWorkerManifest(requested, workoutStartMs, observeUntil, permitPublicKey, approval, retry),
         importPublicKey, Buffer.from(manifestSignature))) throw deny();
 
   const pin = Object.freeze({ ...requested, acquisition: Object.freeze({
@@ -80,17 +82,14 @@ export function createLocalOwnerWorker(candidate?: LocalOwnerWorkerCandidate, no
     continuityKey: Uint8Array.from(approval.continuityKey) });
   const selected = Object.freeze({ workoutId: pin.workout, startMs: workoutStartMs });
   const budget = createDurableImportBudget({ pin, expected: provider, store, now });
-  // Match the importer's profiled signing domain exactly; never accept a caller-supplied object key.
-  const objectName = "private-import/" + digestAcquisition(JSON.stringify([
-    "training-web-private-import-profiled-v1", PRIVATE_IMPORT_TARGET.project, PRIVATE_IMPORT_TARGET.database,
-    PRIVATE_IMPORT_TARGET.operation, ...JSON.parse(acquisitionScope(pin)) as unknown[],
-  ]));
+  // A signed retry must reuse the predecessor's exact immutable key, not generate a second object.
+  const objectName = retry?.priorObjectKey ?? privateImportObjectKey(pin);
   const witness = createPrivateObjectWitness({ key: objectName, cutoff: pin.cutoff,
     reconcileUntil: observeUntil, maxNormalizedBytes: 512, now, issueCreateToken,
-    issueReadToken, request: objectRequest });
+    issueReadToken, request: objectRequest, onWriteFailure });
 
   const ledger = createDurablePrivateImport<Uint8Array>({
-    pin, signature: Buffer.from(signature), publicKey: importPublicKey, store, now, acquisitionBudget: budget,
+    pin, retry, signature: Buffer.from(signature), publicKey: importPublicKey, store, now, acquisitionBudget: budget,
     ports: {
       async acquire(active) {
         const window = pin.cutoff - now();

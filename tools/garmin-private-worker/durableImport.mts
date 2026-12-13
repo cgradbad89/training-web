@@ -12,6 +12,7 @@ export type ImportPin = Readonly<{
   owner: string; account: string; workout: string; command: string; dispatch: string; cutoff: number;
   acquisition?: AcquisitionProfile
 }>;
+export type PrivateImportRetry = Readonly<{ priorSnapshotDigest: string; priorObjectKey: string }>;
 export type Stamp = Readonly<{ seconds: number; nanoseconds: number }>;
 export type Generation = Readonly<{ key: string; generation: string; digest: string; created: Stamp }>;
 type ReceiptState = "admitted" | "dispatched" | "cancelled" | "published" | "quarantined";
@@ -66,23 +67,66 @@ const canonical = (pin: ImportPin) => JSON.stringify([
   PRIVATE_IMPORT_TARGET.project, PRIVATE_IMPORT_TARGET.database, PRIVATE_IMPORT_TARGET.operation,
   ...JSON.parse(acquisitionScope(pin)) as unknown[],
 ]);
+export function validPrivateImportRetry(value: unknown): value is PrivateImportRetry {
+  if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype ||
+      Object.keys(value).join(",") !== "priorSnapshotDigest,priorObjectKey") return false;
+  const r = value as PrivateImportRetry;
+  return typeof r.priorSnapshotDigest === "string" && digest.test(r.priorSnapshotDigest) &&
+    typeof r.priorObjectKey === "string" && /^private-import\/[a-f0-9]{64}$/.test(r.priorObjectKey);
+}
+export const privateImportObjectKey = (pin: ImportPin) =>
+  "private-import/" + createHash("sha256").update(canonical(pin)).digest("hex");
+export function privateImportApprovalBytes(pin: ImportPin, retry?: PrivateImportRetry): Buffer {
+  return Buffer.from(retry ? JSON.stringify(["training-web-one-private-retry-v1", canonical(pin),
+    retry.priorSnapshotDigest, retry.priorObjectKey]) : canonical(pin));
+}
+export type PriorRetrySnapshot = readonly [
+  Doc<Receipt> | undefined, Doc<ImportPin> | undefined, Doc<Witness> | undefined, Doc<AcquisitionBudgetRow> | undefined,
+];
+export function privateImportPriorDigest(snapshot: PriorRetrySnapshot) {
+  return digestAcquisition(JSON.stringify(["training-web-private-retry-predecessor-v1",
+    ...snapshot.map(d => d ? [d.data, d.create.seconds, d.create.nanoseconds, d.update.seconds, d.update.nanoseconds] : null)]));
+}
 const match = (candidate: ImportPin, pin: ImportPin) => validPin(candidate) && canonical(candidate) === canonical(pin);
 const docBefore = (d: Doc<unknown>, cutoff: number) => stamp(d.create) && stamp(d.update) &&
   diff(d.create, d.update) === 0 && diff(d.create, time(cutoff)) < 0;
 
+// Exact predecessor only, observed in the SAME Firestore transaction as each retry transaction.
+export function validPrivateRetryPredecessor(pin: ImportPin, retry: PrivateImportRetry,
+  snapshot: PriorRetrySnapshot, now: number): boolean {
+  try {
+    const [receipt, dispatch, publication, budget] = snapshot;
+    if (!validPrivateImportRetry(retry) || !receipt || !dispatch || publication || !budget ||
+        receipt.data.state !== "quarantined" || Object.hasOwn(receipt.data, "generation") ||
+        !stamp(receipt.create) || !stamp(receipt.update)) return false;
+    const prior = receipt.data.pin;
+    if (!validPin(prior) || !validPin(pin) || !prior.acquisition || !pin.acquisition ||
+        !Number.isSafeInteger(now) || now < prior.cutoff || prior.cutoff >= pin.cutoff ||
+        prior.owner !== pin.owner || prior.account !== pin.account || prior.workout !== pin.workout ||
+        new Set([prior.command, prior.dispatch, pin.command, pin.dispatch]).size !== 4 ||
+        !docBefore(dispatch, prior.cutoff) || !match(dispatch.data, prior) ||
+        diff(receipt.create, dispatch.create) >= 0 || diff(receipt.update, dispatch.create) <= 0 ||
+        diff(receipt.update, time(prior.cutoff)) >= 0) return false;
+    const seal = inspectAcquisitionSeal(prior, budget, receipt.create);
+    return !!seal && seal.bytes <= 512 && diff(seal.at, dispatch.create) <= 0 &&
+      privateImportObjectKey(prior) === retry.priorObjectKey && privateImportPriorDigest(snapshot) === retry.priorSnapshotDigest;
+  } catch { return false; }
+}
+
 export function createDurablePrivateImport<T>(config: {
   pin: ImportPin; signature: Uint8Array; publicKey: KeyObject | string;
   store: PrivateImportStore; ports: PrivateImportPorts<T>; now?: () => number;
+  retry?: PrivateImportRetry;
   acquisitionBudget?: { acknowledgedSeal(bytes: Uint8Array): string | undefined };
 }) {
   const pin = Object.freeze({ ...config.pin, ...(config.pin.acquisition ? { acquisition: Object.freeze({
     authorityDigest: config.pin.acquisition.authorityDigest, steps: Object.freeze([...config.pin.acquisition.steps]),
   }) } : {}) });
   const publicKey = typeof config.publicKey === "string" ? createPublicKey(config.publicKey) : config.publicKey;
-  if (!validPin(pin) || publicKey.asymmetricKeyType !== "ed25519" ||
-      !verify(null, Buffer.from(canonical(pin)), publicKey, config.signature)) throw new Error("invalid private import policy");
+  if (!validPin(pin) || (config.retry !== undefined && (!pin.acquisition || !validPrivateImportRetry(config.retry))) || publicKey.asymmetricKeyType !== "ed25519" ||
+      !verify(null, privateImportApprovalBytes(pin, config.retry), publicKey, config.signature)) throw new Error("invalid private import policy");
   const { store, ports, now = Date.now } = config;
-  const key = "private-import/" + createHash("sha256").update(canonical(pin)).digest("hex");
+  const key = config.retry?.priorObjectKey ?? privateImportObjectKey(pin);
   let locallyCancelled = false;
   let cutoffObserved = false;
   let admissionUncertain = false;
