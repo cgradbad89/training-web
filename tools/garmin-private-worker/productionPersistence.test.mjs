@@ -69,7 +69,15 @@ function fixture(t) {
       if (url === prefix + ":rollback") return Response.json({});
       const g = new URL(url);
       assert(g.origin === gBase && g.searchParams.get("generation") === gen && g.searchParams.get("ifGenerationMatch") === gen);
-      return g.searchParams.has("alt") ? new Response(contents) : Response.json(metadata);
+      // Hosted Cloud Storage returns the field in full metadata but rejects this
+      // same field as a partial response selector. Reproduce that exact distinction.
+      if (g.searchParams.get("fields")?.split(",").includes("timeFinalized")) {
+        return Response.json({ error: { code: 400, message: "Invalid field selection timeFinalized",
+          errors: [{ reason: "invalidParameter" }] } }, { status: 400 });
+      }
+      if (g.searchParams.has("alt")) return new Response(contents);
+      assert.deepEqual([...g.searchParams.keys()], ["generation", "ifGenerationMatch"]);
+      return Response.json(metadata);
     },
   };
   f.persistence = createProductionPersistence(config);
@@ -117,6 +125,11 @@ test("bad scope and changed cutoff close before a read seam call; native failure
     gBase + "/storage/v1/b/" + bucket + "/o", gBase + "/storage/v1/b/" + bucket + "/o/" + encodeURIComponent(key),
     gBase + "/storage/v1/b/" + bucket + "/o/" + encodeURIComponent(key) + "?generation=1&ifGenerationMatch=9&alt=media",
     gBase + "/storage/v1/b/" + bucket + "/o/" + encodeURIComponent(key) + "?generation=1&ifGenerationMatch=1&alt=media&alt=media",
+    gBase + "/storage/v1/b/" + bucket + "/o/" + encodeURIComponent(key) + "?generation=1&ifGenerationMatch=1&fields=bucket,name,generation,timeFinalized,size,md5Hash,contentType,contentEncoding",
+    gBase + "/storage/v1/b/" + bucket + "/o/" + encodeURIComponent(key) + "?generation=1&ifGenerationMatch=1&fields=timeFinalized",
+    gBase + "/storage/v1/b/" + bucket + "/o/" + encodeURIComponent(key) + "?generation=1&ifGenerationMatch=1&generation=1",
+    gBase + "/storage/v1/b/" + bucket + "/o/" + encodeURIComponent(key) + "?generation=1&ifGenerationMatch=1&alt=json",
+    gBase + "/storage/v1/b/" + bucket + "/o/" + encodeURIComponent(key) + "?generation=1&ifGenerationMatch=1&alt=media&fields=timeFinalized",
     prefix + ":commit",
   ]) await assert.rejects(gcs.request(uri, o), /closed/);
   await assert.rejects(store.run(pin.owner, true, tx => tx.readReceipt(), cutoff + 1), /closed/);
