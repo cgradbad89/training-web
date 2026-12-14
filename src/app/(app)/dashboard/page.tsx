@@ -793,11 +793,13 @@ function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd,
 interface WorkoutPlanProgressCardProps {
   activeWorkoutPlan: WorkoutPlan | null;
   weekStart: Date;
+  onSessionNavigate: (focusKey: string) => void;
 }
 
 function WorkoutPlanProgressCard({
   activeWorkoutPlan,
   weekStart,
+  onSessionNavigate,
 }: WorkoutPlanProgressCardProps) {
   if (!activeWorkoutPlan) {
     return (
@@ -887,10 +889,13 @@ function WorkoutPlanProgressCard({
                 })();
             const sIdx = sessionIndexByEntryId.get(entry.id) ?? 0;
             const href = `/workout/${activeWorkoutPlan.id}/${weekIndex}/${entry.weekday}/${sIdx}`;
+            const focusKey = `workout-plan:${encodeURIComponent(activeWorkoutPlan.id)}:${weekIndex}:${encodeURIComponent(entry.id)}`;
             return (
               <Link
                 key={entry.id}
                 href={href}
+                data-activity-return={focusKey}
+                onNavigate={() => onSessionNavigate(focusKey)}
                 className={`flex items-center gap-2.5 py-1.5 rounded-lg -mx-1 px-1 hover:bg-surface transition-colors ${
                   isComplete ? "opacity-60" : ""
                 }`}
@@ -1602,6 +1607,7 @@ type DashboardRunReturn = {
   weekStart: string;
   documentTimeOrigin: number;
   position?: ActivityReturnPosition;
+  documentScrollTop?: number;
 };
 
 function dashboardReturn(): DashboardRunReturn | undefined {
@@ -1626,15 +1632,20 @@ export default function DashboardPage() {
   const weekFromIso = toIsoDate(selectedWeekStart);
   const weekToIso = toIsoDate(selectedWeekEnd);
 
-  function rememberWeekForRun(focusKey?: string) {
+  function rememberWeekReturn(focusKey?: string) {
     if (window.location.pathname !== "/dashboard") return;
     const position = activityReturnPosition();
     if (typeof focusKey === "string") position.focusKey = focusKey;
+    // This card can be below the fold of the document even when the main region does not scroll.
+    const documentScrollTop = position.focusKey?.startsWith("workout-plan:")
+      ? document.scrollingElement?.scrollTop
+      : undefined;
     // The entry belongs to the Dashboard we leave. A reload starts a new document.
     const dashboardRunReturn: DashboardRunReturn = {
       weekStart: weekFromIso,
       documentTimeOrigin: window.performance.timeOrigin,
       position,
+      ...(documentScrollTop !== undefined ? { documentScrollTop } : {}),
     };
     window.history.replaceState({ ...window.history.state, dashboardRunReturn }, "");
   }
@@ -1709,10 +1720,22 @@ export default function DashboardPage() {
     if (loading || restoredPosition.current) return;
     const saved = dashboardReturn();
     if (saved?.weekStart !== weekFromIso || !saved.position) return;
+    const fallback = weekHeading.current;
     restoredPosition.current = restoreActivityPosition(saved.position, {
       waitForFocus: returnTargetsPending,
-      fallback: weekHeading.current,
+      fallback,
     });
+    if (restoredPosition.current && saved.position.focusKey?.startsWith("workout-plan:")) {
+      if (fallback && document.activeElement === fallback) {
+        // Browser history can reapply its saved document offset after focus restoration.
+        window.requestAnimationFrame(() => {
+          if (document.activeElement === fallback) fallback.scrollIntoView({ block: "nearest" });
+        });
+      } else if (document.scrollingElement && typeof saved.documentScrollTop === "number"
+        && Number.isFinite(saved.documentScrollTop) && saved.documentScrollTop >= 0) {
+        document.scrollingElement.scrollTop = saved.documentScrollTop;
+      }
+    }
   }, [loading, weekFromIso, returnTargetsPending, plansLoaded]);
 
   // Active running / workout plan for the selected week's cards — derived from
@@ -2013,8 +2036,8 @@ export default function DashboardPage() {
         overrides={overrides}
         includeActualOnly
         onActualWorkoutClick={setSelectedWorkout}
-        onRunDetailNavigate={rememberWeekForRun}
-        onSessionNavigate={rememberWeekForRun}
+        onRunDetailNavigate={rememberWeekReturn}
+        onSessionNavigate={rememberWeekReturn}
         weekStart={selectedWeekStart}
         renderWeekActions={plansLoaded ? (events, onOpen) => (
           <WeekPlanActions events={events} plans={calendarPlans} week={selectedWeekStart}
@@ -2068,14 +2091,14 @@ export default function DashboardPage() {
           overrides={overrides}
           weekStart={selectedWeekStart}
           weekEnd={selectedWeekEnd}
-          onRunDetailNavigate={rememberWeekForRun}
+          onRunDetailNavigate={rememberWeekReturn}
         />
         <ThisWeekRunsCard
           workouts={activeWorkouts}
           weekStart={selectedWeekStart}
           maxHr={maxHr}
           restingHr={restingHr}
-          onRunDetailNavigate={rememberWeekForRun}
+          onRunDetailNavigate={rememberWeekReturn}
         />
       </div>
 
@@ -2098,6 +2121,7 @@ export default function DashboardPage() {
         <WorkoutPlanProgressCard
           activeWorkoutPlan={activeWorkoutPlan}
           weekStart={selectedWeekStart}
+          onSessionNavigate={rememberWeekReturn}
         />
         <WorkoutSummaryCard
           workouts={activeWorkouts}
@@ -2106,7 +2130,7 @@ export default function DashboardPage() {
           maxHr={maxHr}
           restingHr={restingHr}
           onSelect={setSelectedWorkout}
-          onListNavigate={() => rememberWeekForRun("week-workouts")}
+          onListNavigate={() => rememberWeekReturn("week-workouts")}
         />
       </div>
 

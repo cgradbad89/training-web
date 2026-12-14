@@ -428,6 +428,7 @@ export default function WorkoutDetailPage() {
       {/* Header */}
       <div className="flex items-center gap-3">
         <button
+          aria-label="Back"
           onClick={() => router.back()}
           className="p-2 rounded-xl hover:bg-surface transition-colors text-textSecondary"
         >
