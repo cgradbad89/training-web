@@ -2,7 +2,7 @@
 
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
 import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   X,
   Clock,
@@ -29,6 +29,7 @@ import { fetchHRStream, type HRStreamSample } from "@/services/hrStream";
 import dynamic from "next/dynamic";
 import { WORKOUT_CATEGORY_HK_TYPES } from "@/types/plan";
 import { keepActivityDialogFocus, useActivityDialogFocus } from "@/components/ui/redesign/weekly/useActivityDialogFocus";
+import { buildHRChartData } from "@/utils/workoutHRChart";
 import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
 
 // Lazy-load the Recharts HR chart (client-only) so opening the workout modal
@@ -71,36 +72,34 @@ export function WorkoutDetailModal({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // Per-sample HR stream for non-route workouts (hrStream subcollection).
-  // Only fetched when the workout actually has a stream — avoids a wasted
-  // Firestore read on the ~290 streamless workouts. The chart self-hides when
-  // fewer than 2 points are available, so no extra empty-state is needed here.
-  const [hrSamples, setHrSamples] = useState<HRStreamSample[]>([]);
-  const [, setHrLoading] = useState(false);
-
-  const publishedDetail = requiresPublishedDetail(workout);
+  // Use only the existing per-workout stream, with its published-detail guard.
+  const [hrStream, setHrStream] = useState<{
+    userId: string;
+    workoutId: string;
+    samples: HRStreamSample[] | null;
+  } | null>(null);
+  const canReadHrStream = workout.hasHRStream === true && !requiresPublishedDetail(workout);
   useEffect(() => {
-    if (workout.hasHRStream !== true || publishedDetail) {
-      setHrSamples([]);
-      return;
-    }
+    if (!canReadHrStream) return;
     let alive = true;
-    setHrLoading(true);
     fetchHRStream(userId, workout.workoutId)
       .then((samples) => {
-        if (alive) setHrSamples(samples);
+        if (alive) setHrStream({ userId, workoutId: workout.workoutId, samples });
       })
-      .catch((e) => {
-        console.error("Failed to load HR stream", e);
-        if (alive) setHrSamples([]);
-      })
-      .finally(() => {
-        if (alive) setHrLoading(false);
+      .catch((error) => {
+        if (!alive) return;
+        console.error("Failed to load HR stream", error);
+        setHrStream({ userId, workoutId: workout.workoutId, samples: null });
       });
     return () => {
       alive = false;
     };
-  }, [userId, workout.workoutId, workout.hasHRStream, publishedDetail]);
+  }, [userId, workout.workoutId, canReadHrStream]);
+
+  const samples = canReadHrStream && hrStream?.userId === userId && hrStream.workoutId === workout.workoutId
+    ? hrStream.samples
+    : undefined;
+  const hrChartData = useMemo(() => samples ? buildHRChartData(samples) : [], [samples]);
 
   async function handleExclude() {
     setSaving(true);
@@ -243,22 +242,9 @@ export function WorkoutDetailModal({
                 </span>
               </div>
               <p className="text-xl font-bold text-textPrimary">
-                {formatDuration(workout.durationSeconds)}
-              </p>
-            </div>
-
-            {/* Calories */}
-            <div className="bg-surface rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <Flame size={14} className="text-textSecondary" />
-                <span className="text-xs text-textSecondary uppercase tracking-widest font-semibold">
-                  Calories
-                </span>
-              </div>
-              <p className="text-xl font-bold text-textPrimary">
-                {workout.calories
-                  ? Math.round(workout.calories) + " kcal"
-                  : "\u2014"}
+                {Number.isFinite(workout.durationSeconds) && workout.durationSeconds > 0
+                  ? formatDuration(workout.durationSeconds)
+                  : "Unavailable"}
               </p>
             </div>
 
@@ -271,9 +257,9 @@ export function WorkoutDetailModal({
                 </span>
               </div>
               <p className="text-xl font-bold text-textPrimary">
-                {workout.avgHeartRate
+                {workout.avgHeartRate != null && Number.isFinite(workout.avgHeartRate) && workout.avgHeartRate > 0
                   ? Math.round(workout.avgHeartRate) + " bpm"
-                  : "\u2014"}
+                  : "Unavailable"}
               </p>
             </div>
 
@@ -293,10 +279,52 @@ export function WorkoutDetailModal({
               <p className="text-sm font-medium text-textPrimary">
                 {activitySourceLabel(workout)}
               </p>
-              <p className="text-xs text-textSecondary mt-0.5 truncate">
-                {workout.activityType.replace(/_/g, " ")}
-              </p>
             </div>
+          </div>
+
+          <div className="mx-5 mb-4 grid gap-4">
+            <section aria-label="Plan & Actual" className="rounded-xl border border-border p-4">
+              <h3 className="font-semibold text-textPrimary">Plan &amp; Actual</h3>
+              <p className="mt-2 text-sm text-textPrimary">Recorded activity: {workout.displayType}</p>
+              <p className="mt-1 text-sm text-textSecondary">No verified plan association for this recording.</p>
+            </section>
+
+            <section aria-label="Training Effect" className="rounded-xl border border-border p-4">
+              <h3 className="font-semibold text-textPrimary">Training Effect</h3>
+              <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+                <div>
+                  <dt className="text-textSecondary">Aerobic</dt>
+                  <dd className="font-medium text-textPrimary">Unavailable</dd>
+                </div>
+                <div>
+                  <dt className="text-textSecondary">Anaerobic</dt>
+                  <dd className="font-medium text-textPrimary">Unavailable</dd>
+                </div>
+                <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                  <dt className="flex items-center gap-2 text-textSecondary"><Flame size={14} aria-hidden="true" /> Activity calories</dt>
+                  <dd className="font-medium text-textPrimary">
+                    {Number.isFinite(workout.calories) && workout.calories > 0
+                      ? Math.round(workout.calories) + " kcal"
+                      : "Unavailable"}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+
+            <section aria-label="Recorded samples" className="rounded-xl border border-border p-4">
+              <h3 className="font-semibold text-textPrimary">Recorded samples</h3>
+              {hrChartData.length >= 2 ? (
+                <div className="mt-3">
+                  <WorkoutHRChart data={hrChartData} />
+                </div>
+              ) : (
+                <p className="mt-2 text-sm text-textSecondary">
+                  {canReadHrStream && samples === undefined ? "Loading recorded heart-rate samples…"
+                    : samples === null ? "Recorded heart-rate samples could not be loaded."
+                    : "Heart-rate trace unavailable for this recording."}
+                </p>
+              )}
+            </section>
           </div>
 
           {isManual && workout.distanceMiles > 0 && (
@@ -318,14 +346,6 @@ export function WorkoutDetailModal({
               <p className="whitespace-pre-wrap text-sm text-textPrimary">
                 {workout.notes}
               </p>
-            </div>
-          )}
-
-          {/* Full-workout HR line (non-route workouts with an hrStream).
-              Self-hides when fewer than 2 samples are available. */}
-          {hrSamples.length > 0 && (
-            <div className="px-5 pb-4">
-              <WorkoutHRChart samples={hrSamples} />
             </div>
           )}
 

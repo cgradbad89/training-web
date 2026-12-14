@@ -90,3 +90,36 @@ describe("Calendar workout session links", () => {
     expect(h.back).not.toHaveBeenCalled();
   });
 });
+
+describe("Active workout exercise index", () => {
+  it("switches the shared current step from the index and retains in-memory edits across navigation", async () => {
+    const entry = plan.weeks[0].entries[0];
+    const row = { id: "row", kind: "exercise" as const, name: "Dumbbell row", sets: 1, reps: 8, weight_lbs: 25 };
+    h.fetchPlan.mockResolvedValue({ ...plan, weeks: [{ weekNumber: 1, entries: [
+      { ...entry, exercises: [...entry.exercises!, row] },
+    ] }] });
+    await mount();
+    await click("Start Workout");
+    const index = container.querySelector('[aria-label="Exercise index"]')!;
+    const disclosure = index.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => disclosure.click());
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    const [squat, dumbbellRow] = [...index.querySelectorAll<HTMLButtonElement>("li button")];
+    expect(squat.getAttribute("aria-current")).toBe("step");
+    const complete = container.querySelector<HTMLButtonElement>('button[aria-label="Set 1 complete"]')!;
+    await act(async () => complete.click());
+    dumbbellRow.focus();
+    await act(async () => dumbbellRow.click());
+    expect(document.activeElement).toBe(dumbbellRow);
+    expect(dumbbellRow.getAttribute("aria-current")).toBe("step");
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Set 1 reps"]')?.value).toBe("8");
+    await click("Previous");
+    expect(squat.getAttribute("aria-current")).toBe("step");
+    expect(container.querySelector('button[aria-label="Set 1 complete"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(squat.textContent).toContain("1/1");
+    await click("Next");
+    expect(dumbbellRow.getAttribute("aria-current")).toBe("step");
+    expect(h.updatePlan).not.toHaveBeenCalled();
+  });
+});
