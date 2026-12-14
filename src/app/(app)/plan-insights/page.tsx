@@ -46,8 +46,14 @@ import {
   restoreActivityReportPosition,
 } from "@/utils/reporting/activityReportReturn";
 import { activityReturnPosition } from "@/utils/reporting/activityWeek";
-import { insightSessionKey, reviewPlanSessions, type InsightSession } from "@/utils/reporting/planInsightSessions";
-import { planWeekIndexFor } from "@/utils/planMatching";
+import {
+  hasUnsafePlanMileageMembership,
+  insightSessionKey,
+  isPlanWeekWithinReport,
+  reviewPlanSessions,
+  type InsightSession,
+} from "@/utils/reporting/planInsightSessions";
+import { matchPlanToActual, planWeekIndexFor } from "@/utils/planMatching";
 import { resolvePlanStartDate } from "@/utils/planDateEdit";
 import {
   buildActualVsPlannedWeeks,
@@ -470,6 +476,11 @@ export default function PlanInsightsPage() {
   const activityReady = sourceHasLoaded.workouts && sourceHasLoaded.overrides &&
     workoutsResolution === "success" && overridesResolution === "success";
   const completeHistory = activityReady && workoutsHistoryComplete;
+  const trainingReportNotice = completeHistory ? null : activityReady
+    ? "Actual mileage and period comparisons are unavailable because the loaded workout history is incomplete."
+    : workoutsResolution === "error" || overridesResolution === "error"
+      ? "Actual mileage and comparisons are unavailable because workouts or corrections could not be loaded."
+      : "Waiting for workout records and corrections.";
   const reportRuns = useMemo(() => {
     if (!activityReady) return [];
     const end = new Date(today);
@@ -491,17 +502,6 @@ export default function PlanInsightsPage() {
       throughDate: getWeekStart(new Date()),
     });
   }, [activePlan, reportRuns, maxHr, restingHr]);
-
-  const adherenceData = useMemo<WeekAdherenceData[]>(() => {
-    if (!adherence) return [];
-    return adherence.weeks.map((w) => ({
-      label: w.label,
-      planned: w.plannedMiles,
-      actual: w.actualMiles,
-      weekNumber: w.weekNumber,
-      runLoad: w.runLoad,
-    }));
-  }, [adherence]);
 
   // Plan summary stats
   const planStats = useMemo(() => {
@@ -529,10 +529,11 @@ export default function PlanInsightsPage() {
   // In-memory derivation only — buildActualVsPlannedWeeks reuses the canonical
   // matchPlanToActual / statusForRunEntry engine. No Firestore writes. All hooks
   // here precede the `loading` early return (React error #310).
+  const reportMatches = useMemo(() => activePlan ? matchPlanToActual(activePlan, reportRuns) : null, [activePlan, reportRuns]);
   const actualVsPlannedWeeks = useMemo(() => {
-    if (!activePlan) return [];
-    return buildActualVsPlannedWeeks(activePlan, reportRuns, today, raceDateCutoff);
-  }, [activePlan, reportRuns, today, raceDateCutoff]);
+    if (!activePlan || !reportMatches) return [];
+    return buildActualVsPlannedWeeks(activePlan, reportRuns, today, raceDateCutoff, reportMatches);
+  }, [activePlan, reportRuns, today, raceDateCutoff, reportMatches]);
 
   const sessions = useMemo(
     () => reviewPlanSessions(actualVsPlannedWeeks, today, raceDateCutoff, completeHistory),
@@ -540,9 +541,19 @@ export default function PlanInsightsPage() {
   );
   const matchedSessions = actualVsPlannedWeeks.flatMap((week) => week.rows).filter((row) =>
     row.workoutId && (!raceDateCutoff || row.date <= raceDateCutoff));
-  const hasBoundaryMatch = actualVsPlannedWeeks.some((week) => week.rows.some((row) =>
-    row.workoutStart && (toLocalIsoDate(row.workoutStart) < toLocalIsoDate(week.start) ||
-      toLocalIsoDate(row.workoutStart) > toLocalIsoDate(week.end))));
+  const hasUnsafeMileage = useMemo(() => activePlan !== null && reportMatches !== null && activityReady &&
+    hasUnsafePlanMileageMembership(activePlan, reportRuns, actualVsPlannedWeeks, reportMatches),
+  [activePlan, activityReady, reportRuns, actualVsPlannedWeeks, reportMatches]);
+  const canReportMileage = completeHistory && !hasUnsafeMileage;
+  const adherenceData: WeekAdherenceData[] = (adherence?.weeks ?? []).map((week, index) => ({
+    label: week.label,
+    planned: week.plannedMiles,
+    actual: canReportMileage && Number.isFinite(week.actualMiles) &&
+      isPlanWeekWithinReport(actualVsPlannedWeeks[index], today, raceDateCutoff) ? week.actualMiles : null,
+    weekNumber: week.weekNumber,
+    runLoad: week.runLoad,
+  }));
+
   const closedWeeks = adherence?.weeks.filter((week, index) => {
     const end = actualVsPlannedWeeks[index]?.end;
     return end && end < today && (!raceDateCutoff || end <= raceDateCutoff) && week.plannedMiles > 0;
@@ -609,15 +620,18 @@ export default function PlanInsightsPage() {
   }
 
   // This week's actual mileage
+  const currentReportWeek = activePlan ? actualVsPlannedWeeks[planWeekIndexFor(activePlan.startDate, today)] : undefined;
+  const currentWeekInReport = currentReportWeek && isPlanWeekWithinReport(currentReportWeek, today, raceDateCutoff);
   const thisWeekMiles = useMemo(() => {
-    const ws = getWeekStart(new Date());
+    if (!canReportMileage || !currentWeekInReport) return null;
+    const ws = getWeekStart(today);
     const we = new Date(ws);
     we.setDate(ws.getDate() + 6);
     we.setHours(23, 59, 59, 999);
     return reportRuns
       .filter((r) => r.startDate >= ws && r.startDate <= we)
       .reduce((s, r) => s + r.distanceMiles, 0);
-  }, [reportRuns]);
+  }, [reportRuns, today, canReportMileage, currentWeekInReport]);
 
   const thisWeekPlanned = currentPlanWeek
     ? currentPlanWeek.entries.reduce((s, e) => s + e.distanceMiles, 0)
@@ -968,6 +982,8 @@ export default function PlanInsightsPage() {
           overrides={overrides}
           plan={activePlan}
           selectedRace={activeRace}
+          trainingReportNotice={trainingReportNotice}
+          unsafePlanMileage={hasUnsafeMileage}
           sources={{
             workouts: { hasLoaded: sourceHasLoaded.workouts, resolution: workoutsResolution },
             overrides: { hasLoaded: sourceHasLoaded.overrides, resolution: overridesResolution },
@@ -1074,7 +1090,7 @@ export default function PlanInsightsPage() {
                   )}
 
                   {/* Delta vs prediction (preserved from removed tile) */}
-                  {actualSec != null && raceFit && raceDistanceMiles && (() => {
+                  {completeHistory && actualSec != null && raceFit && raceDistanceMiles && (() => {
                     const predictedSec = predictSeconds(raceFit, raceDistanceMiles);
                     const diff = predictedSec - actualSec;
                     const isUnder = diff >= 0;
@@ -1093,7 +1109,7 @@ export default function PlanInsightsPage() {
             })()}
           </Card>
 
-          {raceDistanceMiles && (
+          {completeHistory && raceDistanceMiles && (
             <PredictionCard
               label={raceDistanceLabel + " Prediction"}
               distanceMiles={raceDistanceMiles}
@@ -1102,7 +1118,8 @@ export default function PlanInsightsPage() {
             />
           )}
 
-          {!raceFit && (
+          {trainingReportNotice && <p role="status" className="text-sm text-textSecondary">{trainingReportNotice}</p>}
+          {completeHistory && !raceFit && (
             <Card className="border-warning/30">
               <div className="flex items-start gap-3">
                 <AlertTriangle size={18} className="text-warning shrink-0 mt-0.5" />
@@ -1123,7 +1140,7 @@ export default function PlanInsightsPage() {
           {/* Weekly predicted-finish trend vs. goal (recomputed each plan week).
               Only present with a linked plan + race distance; the chart itself
               shows a "not enough data yet" state until ≥2 weeks can predict. */}
-          {predictionTrend.length > 0 && (
+          {completeHistory && predictionTrend.length > 0 && (
             <PredictionTrendChart
               data={predictionTrend}
             />
@@ -1132,9 +1149,13 @@ export default function PlanInsightsPage() {
       )}
 
       {/* ── Plan Progress ────────────────────────────────── */}
-      {performanceInputsAvailable && sourceHasLoaded.plans && activeRace && activePlan && (
-        <>
+      {sourceHasLoaded.plans && activeRace && activePlan && (
+        <section aria-label="Linked plan report" className="space-y-5">
           <SectionHeader icon={Calendar} title={`Plan: ${activePlan.name}`} />
+          {trainingReportNotice && <p role="status" className="text-sm text-textSecondary">{trainingReportNotice}</p>}
+          {hasUnsafeMileage && <p role="status" className="text-sm text-textSecondary">
+            Actual mileage totals are unavailable because workout assignments across plan weeks need review.
+          </p>}
 
           {/* Summary stats row */}
           {planStats && (
@@ -1155,10 +1176,10 @@ export default function PlanInsightsPage() {
                   Closed weeks at mileage target
                 </p>
                 <p className="text-2xl font-bold text-textPrimary">
-                  {completeHistory && !hasBoundaryMatch && closedWeeks.length > 0 ? `${closedTargetsMet} / ${closedWeeks.length}` : "—"}
+                  {canReportMileage && closedWeeks.length > 0 ? `${closedTargetsMet} / ${closedWeeks.length}` : "—"}
                 </p>
                 <p className="text-xs text-textSecondary mt-1">
-                  {hasBoundaryMatch ? "Week-boundary matches need review." : "85% of planned miles, including bonus runs."}
+                  85% of planned miles in eligible closed weeks, including bonus runs.
                 </p>
               </Card>
               <Card>
@@ -1172,39 +1193,41 @@ export default function PlanInsightsPage() {
               </Card>
               <Card>
                 <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-1">
-                  Matched sessions
+                  {completeHistory && !hasUnsafeMileage ? "Matched sessions" : "Observed matched sessions"}
                 </p>
-                <p className="text-2xl font-bold text-textPrimary tabular-nums">{activityReady ? matchedSessions.length : "—"}</p>
+                <p className="text-2xl font-bold text-textPrimary tabular-nums">
+                  {canReportMileage || matchedSessions.length > 0 ? matchedSessions.length : "—"}
+                </p>
                 <p className="text-xs text-textSecondary mt-1">Full and partial matches in loaded records</p>
               </Card>
             </div>
           )}
 
           {/* This week progress bar */}
-          {activityReady && currentPlanWeek && thisWeekPlanned > 0 && (!raceDateCutoff || raceDateCutoff >= today) && (
+          {currentPlanWeek && thisWeekPlanned > 0 && (!raceDateCutoff || raceDateCutoff >= today) && (
             <Card>
               <div className="flex justify-between items-center mb-2">
                 <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide">
                   This Week to Date — Week {currentPlanWeek.weekNumber}
                 </p>
                 <p className="text-sm text-textSecondary tabular-nums">
-                  {thisWeekMiles.toFixed(1)} / {thisWeekPlanned.toFixed(1)} mi
+                  {thisWeekMiles === null
+                    ? `${thisWeekPlanned.toFixed(1)} mi scheduled · actual unavailable`
+                    : `${thisWeekMiles.toFixed(1)} / ${thisWeekPlanned.toFixed(1)} mi`}
                 </p>
               </div>
-              <div className="h-3 bg-surface rounded-full overflow-hidden border border-border">
+              {thisWeekMiles !== null && <div className="h-3 bg-surface rounded-full overflow-hidden border border-border">
                 <div
                   className={`h-full rounded-full transition-all duration-500 ${
                     thisWeekMiles >= thisWeekPlanned ? "bg-success" : "bg-primary"
                   }`}
                   style={{ width: `${Math.min(100, (thisWeekMiles / thisWeekPlanned) * 100)}%` }}
                 />
-              </div>
+              </div>}
             </Card>
           )}
 
-          {/* Plan vs Actual chart */}
-          {activityReady && !hasBoundaryMatch && <PlanAdherenceChart data={adherenceData} />}
-          {hasBoundaryMatch && <p className="text-sm text-textSecondary">Weekly mileage charts are unavailable for this selection because a matched run crosses a plan week boundary.</p>}
+          <PlanAdherenceChart data={adherenceData} />
           <SessionsToReview review={sessions} completeHistory={completeHistory} activityReady={activityReady}
             earlierOpen={earlierOpen} onToggleEarlier={setEarlierOpen} onSelect={openReviewSession} />
 
@@ -1217,9 +1240,8 @@ export default function PlanInsightsPage() {
 
           <div className="bg-card rounded-2xl border border-border p-6">
             <p className="text-xs text-textSecondary mb-4">
-              <span className="text-success font-medium">Positive</span> = on/ahead of plan ·{" "}
-              <span className="text-danger font-medium">Negative</span> = behind plan ·{" "}
-              <span className="text-textSecondary font-medium">Neutral</span> = rest/missed
+              Planned / actual. Actual subtotals use matched recordings through today. Weekly differences require a closed week within the race report and complete workout evidence.
+              {!completeHistory && activityReady && " Identified recordings below are from loaded history only."}
             </p>
 
             {actualVsPlannedWeeks.some((w) => w.rows.length > 0) ? (
@@ -1237,14 +1259,12 @@ export default function PlanInsightsPage() {
                   <tbody>
                     {actualVsPlannedWeeks.map((week) => {
                       const expanded = expandedWeeks.has(week.weekIndex);
-                      const wkDist = distanceDelta(
-                        week.plannedDistanceTotal,
-                        week.actualDistanceTotal
-                      );
-                      const wkPace = paceDelta(
-                        week.plannedPaceAvgSecPerMile,
-                        week.actualPaceAvgSecPerMile
-                      );
+                      const showActual = canReportMileage && isPlanWeekWithinReport(week, today, raceDateCutoff);
+                      const showWeeklyDelta = showActual && week.end < today;
+                      const actualDistance = showActual ? week.actualDistanceTotal : null;
+                      const actualPace = showActual ? week.actualPaceAvgSecPerMile : null;
+                      const wkDist = showWeeklyDelta ? distanceDelta(week.plannedDistanceTotal, actualDistance) : null;
+                      const wkPace = showWeeklyDelta ? paceDelta(week.plannedPaceAvgSecPerMile, actualPace) : null;
                       return (
                         <React.Fragment key={week.weekIndex}>
                           {/* Week subtotal / collapse toggle */}
@@ -1267,7 +1287,7 @@ export default function PlanInsightsPage() {
                             </td>
                             <td className="py-2.5 text-right tabular-nums text-textPrimary">
                               {week.plannedDistanceTotal.toFixed(1)} /{" "}
-                              {week.actualDistanceTotal.toFixed(1)}
+                              {actualDistance?.toFixed(1) ?? "—"}
                               {wkDist && (
                                 <span className={`ml-1.5 text-xs ${DELTA_TONE_CLASS[wkDist.tone]}`}>
                                   {wkDist.label}
@@ -1279,8 +1299,8 @@ export default function PlanInsightsPage() {
                                 ? formatPace(week.plannedPaceAvgSecPerMile)
                                 : "—"}{" "}
                               /{" "}
-                              {week.actualPaceAvgSecPerMile != null
-                                ? formatPace(week.actualPaceAvgSecPerMile)
+                              {actualPace != null
+                                ? formatPace(actualPace)
                                 : "—"}
                               {wkPace && (
                                 <span className={`ml-1.5 text-xs ${DELTA_TONE_CLASS[wkPace.tone]}`}>
@@ -1299,10 +1319,12 @@ export default function PlanInsightsPage() {
                               const statusLabel = row.status === "rest" ? "Rest"
                                 : raceDateCutoff && row.date > raceDateCutoff ? "Outside race report"
                                 : row.conflictingEntryId ? "Session identity needs review"
-                                : row.status === "met" ? "Matched"
-                                : row.status === "partial" ? "Partial match"
+                                : row.status === "met" ? (completeHistory ? "Matched" : "Observed match")
+                                : row.status === "partial" ? (completeHistory ? "Partial match" : "Observed partial match")
+                                : toLocalIsoDate(row.date) > todayKey ? "Upcoming"
+                                : !activityReady ? "Recording evidence unavailable"
                                 : row.status === "missed" ? (completeHistory ? "Missed" : "No match in available history")
-                                : toLocalIsoDate(row.date) === todayKey ? "Pending" : "Upcoming";
+                                : "Pending";
                               const isActive =
                                 row.status === "met" || row.status === "partial";
                               const labelClass = isActive
@@ -1399,9 +1421,7 @@ export default function PlanInsightsPage() {
               />
             )}
           </div>
-
-
-        </>
+        </section>
       )}
 
       {sourceHasLoaded.plans && activeRace && !activePlan && (
@@ -1413,7 +1433,7 @@ export default function PlanInsightsPage() {
         </Card>
       )}
 
-      {performanceInputsAvailable && activeRace && (
+      {performanceInputsAvailable && completeHistory && activeRace && (
         <>
       {/* ── Half Marathon Readiness ─────────────────────────── */}
       {!racePerformanceEnabled && <>
@@ -1538,7 +1558,8 @@ export default function PlanInsightsPage() {
       {/* ── Training Trend ───────────────────────────────── */}
       <SectionHeader icon={TrendingUp} title="Recent Trends" />
 
-      {runs.length > 0 && (
+      {trainingReportNotice && <p role="status" className="text-sm text-textSecondary">{trainingReportNotice}</p>}
+      {completeHistory && trendRuns.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Card>
             <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-1">

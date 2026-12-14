@@ -17,7 +17,13 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { uid: "u1" }, sessionEpoch: h.sessionEpoch, isSessionCurrent: h.isSessionCurrent }) }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => null, useRouter: () => ({ push: vi.fn() }), usePathname: () => h.pathname }));
-vi.mock("next/dynamic", () => ({ default: () => () => null }));
+vi.mock("next/dynamic", () => ({
+  default: (loader: () => unknown) => loader.toString().includes("PlanAdherenceChart")
+    ? function ObservedMileageChart({ data }: { data: { planned: number; actual: number | null }[] }) {
+        return <output aria-label="Weekly chart input">{JSON.stringify(data)}</output>;
+      }
+    : () => null,
+}));
 vi.mock("next/link", () => ({
   default: ({ href, onNavigate, children, className, "data-activity-return": returnKey }: React.ComponentProps<"a"> & {
     onNavigate?: () => void; "data-activity-return"?: string;
@@ -44,6 +50,7 @@ import PlanInsightsPage from "../page";
 import { currentFixture } from "@/utils/__tests__/fixtures/currentPerformanceFixture";
 import { AppDataProvider, useAppData, type AppDataContextValue } from "@/contexts/AppDataContext";
 import { buildBestEffortSegments } from "@/utils/bestEffortExtraction";
+import { buildPlanAdherence } from "@/utils/planAdherence";
 import { DEFAULT_MAX_HR, DEFAULT_RESTING_HR } from "@/utils/trainingLoad";
 
 let root: Root;
@@ -379,5 +386,126 @@ describe("Plan Insights session review entry point", () => {
     expect(picker().value).toBe("report");
     expect(review().querySelector("details")?.open).toBe(true);
     expect(document.activeElement).toBe(link());
+  });
+});
+
+
+describe("Plan Insights verified mileage", () => {
+  const planEntry = (id: string, weekIndex: number, weekday: number, distanceMiles: number): PlannedRunEntry => ({
+    id, weekIndex, weekday, dayOfWeek: weekday - 1, runType: "outdoor", distanceMiles,
+    description: `Session ${weekIndex + 1}`, targetPaceSecondsPerMile: 600,
+  });
+  const observed = (id: string, date: string, distanceMiles: number, extra: Partial<HealthWorkout> = {}): HealthWorkout => ({
+    ...run(), workoutId: id, startDate: new Date(`${date}T12:00:00Z`), endDate: new Date(`${date}T13:00:00Z`),
+    distanceMiles, durationSeconds: distanceMiles * 600, ...extra,
+  });
+
+  function setReport({
+    workouts = [], raceDate = "2026-11-08",
+    entries = [planEntry("first", 0, 1, 5), planEntry("second", 1, 1, 7)],
+  }: { workouts?: HealthWorkout[]; raceDate?: string; entries?: PlannedRunEntry[] } = {}) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-21T16:00:00Z"));
+    vi.stubEnv("NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV", "production");
+    const plan: RunningPlan = {
+      id: "mileage-plan", name: "Synthetic mileage plan", status: "active", isActive: true,
+      startDate: "2026-10-12", createdAt: "", updatedAt: "",
+      weeks: [0, 1].map((weekIndex) => ({ weekNumber: weekIndex + 1, entries: entries.filter((entry) => entry.weekIndex === weekIndex) })),
+    };
+    h.plans.mockResolvedValue([plan]);
+    h.races.mockResolvedValue([race({ id: "mileage-race", name: "Synthetic mileage race", raceDate, linkedPlanId: plan.id })]);
+    h.workouts.mockResolvedValue(workouts);
+    return plan;
+  }
+
+  const report = () => container.querySelector<HTMLElement>('[aria-label="Linked plan report"]')!;
+  const chart = () => JSON.parse(report().querySelector('[aria-label="Weekly chart input"]')!.textContent!) as { planned: number; actual: number | null }[];
+  const week = (number: number) => [...report().querySelectorAll<HTMLButtonElement>("tbody button")]
+    .find((button) => button.textContent?.startsWith(`Week ${number}`))!.closest("tr")!;
+  function mileageCell(number: number) {
+    return week(number).cells[1].textContent?.trim();
+  }
+  const currentProgress = () => [...report().querySelectorAll("p")].find((item) => item.textContent?.includes("This Week to Date"))!.parentElement!.textContent;
+
+  it.each(["workouts", "overrides"] as const)("shows the plan and withholds actuals when the %s fetch fails", async (source) => {
+    setReport({ workouts: [observed("stale", "2026-10-12", 5)] });
+    h[source].mockRejectedValue(new Error("synthetic read failure"));
+    await mount();
+    expect(report().textContent).toContain("Actual mileage and comparisons are unavailable");
+    expect(currentProgress()).toContain("7.0 mi scheduled · actual unavailable");
+    expect(chart().map(({ planned, actual }) => [planned, actual])).toEqual([[5, null], [7, null]]);
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(mileageCell(2)).toBe("7.0 / —");
+    expect(report().textContent).not.toContain("· Missed");
+    expect(container.textContent).not.toContain("Recorded mileage change:");
+    expect(container.textContent).not.toContain("Completed sessions · 4 weeks0");
+  });
+
+  it("keeps partial-history observations separate from current and closed-week totals", async () => {
+    const workouts = [observed("recorded", "2026-10-19", 7),
+      ...Array.from({ length: 999 }, (_, i) => observed(`other-${i}`, "2026-10-18", 0, {
+        isRunLike: false, durationSeconds: 600, activityType: "yoga",
+      }))];
+    setReport({ workouts });
+    await mount();
+    expect(appData.workoutsHistoryComplete).toBe(false);
+    expect(report().textContent).toContain("loaded workout history is incomplete");
+    expect(report().textContent).toContain("Observed match");
+    expect(report().querySelector('a[href="/runs/recorded"]')).toBeTruthy();
+    expect(report().textContent).not.toContain("· Missed");
+    expect(chart().map((row) => row.actual)).toEqual([null, null]);
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(mileageCell(2)).toBe("7.0 / —");
+    expect(currentProgress()).toContain("actual unavailable");
+    expect(container.textContent).not.toContain("Recorded mileage change:");
+  });
+
+  it("retains scheduled values for a week cut short by a past race and weeks beyond it", async () => {
+    setReport({ raceDate: "2026-10-14", workouts: [observed("race-period", "2026-10-12", 5)] });
+    await mount();
+    expect(appData.workoutsHistoryComplete).toBe(true);
+    expect(chart().map(({ planned, actual }) => [planned, actual])).toEqual([[5, null], [7, null]]);
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(mileageCell(2)).toBe("7.0 / —");
+    expect(report().textContent).toContain("Outside race report");
+  });
+
+  it("withholds totals when the same raw match reaches two weeks through a duplicate entry ID", async () => {
+    const sunday = observed("shared", "2026-10-18", 5);
+    const plan = setReport({ workouts: [sunday], entries: [planEntry("duplicate", 0, 1, 5), planEntry("duplicate", 1, 1, 7)] });
+    expect(buildPlanAdherence(plan, [sunday], { maxHr: 185 }).weeks.map((row) => row.actualMiles)).toEqual([5, 5]);
+    await mount();
+    expect(report().textContent).toContain("assignments across plan weeks need review");
+    expect(chart().map((row) => row.actual)).toEqual([null, null]);
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(mileageCell(2)).toBe("7.0 / —");
+    expect(report().querySelector('a[href="/runs/shared"]')).toBeNull();
+  });
+
+  it("withholds a match-plus-bonus repeat when the matched entry is outside the race report", async () => {
+    const sunday = observed("boundary", "2026-10-18", 5);
+    const plan = setReport({ raceDate: "2026-10-18", workouts: [sunday] });
+    expect(buildPlanAdherence(plan, [sunday], { maxHr: 185 }).weeks.map((row) => row.actualMiles)).toEqual([5, 5]);
+    await mount();
+    expect(report().textContent).toContain("assignments across plan weeks need review");
+    expect(chart().map((row) => row.actual)).toEqual([null, null]);
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(report().textContent).toContain("Outside race report");
+  });
+
+  it("preserves healthy matched and bonus mileage and an actual zero, then withholds retained data on a failed refresh", async () => {
+    setReport({ workouts: [observed("matched", "2026-10-12", 6), observed("bonus", "2026-10-16", 2)] });
+    await mount();
+    expect(chart().map(({ planned, actual }) => [planned, actual])).toEqual([[5, 8], [7, 0]]);
+    expect(mileageCell(1)).toMatch(/5\.0 \/ 6\.0\s*\+1\.0/);
+    expect(mileageCell(2)).toBe("7.0 / 0.0");
+    expect(report().textContent).toContain("1 / 1");
+    expect(currentProgress()).toContain("0.0 / 7.0 mi");
+    h.workouts.mockRejectedValueOnce(new Error("synthetic refresh failure"));
+    await act(async () => appData.refreshWorkouts());
+    expect(appData.sourceHasLoaded.workouts).toBe(true);
+    expect(chart().map((row) => row.actual)).toEqual([null, null]);
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(currentProgress()).toContain("actual unavailable");
   });
 });

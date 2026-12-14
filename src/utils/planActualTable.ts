@@ -19,6 +19,7 @@ import { type HealthWorkout } from "@/types/healthWorkout";
 import {
   matchPlanToActual,
   statusForRunEntry,
+  type PlanMatch,
   type RunEntryStatus,
 } from "@/utils/planMatching";
 import { evaluateHrTarget, resolveHrTarget, type HrTargetResult } from "@/utils/hrTarget";
@@ -39,7 +40,6 @@ export interface ActualVsPlannedRow {
   longRun: boolean;
   conflictingEntryId: boolean;
   workoutId: string | null;
-  workoutStart: Date | null;
   hrResult: HrTargetResult | null;
   weekday: string; // "Mon".."Sun"
   dateLabel: string; // e.g. "Apr 7"
@@ -226,8 +226,8 @@ export function buildActualVsPlannedWeeks(
   runs: HealthWorkout[],
   now: Date = new Date(),
   reportEnd: Date | null = null,
+  matchMap: ReadonlyMap<string, PlanMatch | null> = matchPlanToActual(plan, runs),
 ): ActualVsPlannedWeek[] {
-  const matchMap = matchPlanToActual(plan, runs);
   const planStart = parseLocalDate(plan.startDate);
   const asOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const entryCounts = new Map<string, number>();
@@ -260,7 +260,6 @@ export function buildActualVsPlannedWeeks(
         return {
           ...identity,
           workoutId: null,
-          workoutStart: null,
           hrResult: null,
           weekday,
           dateLabel,
@@ -282,7 +281,6 @@ export function buildActualVsPlannedWeeks(
       return {
         ...identity,
         workoutId: activity?.workoutId ?? null,
-        workoutStart: activity?.startDate ?? null,
         hrResult: target && activity ? evaluateHrTarget(target, activity.avgHeartRate) : null,
         weekday,
         dateLabel,

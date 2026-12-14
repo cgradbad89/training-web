@@ -36,7 +36,7 @@ export function SessionsToReview({ review, completeHistory, activityReady, earli
       <div>
         <h3 className="text-sm font-semibold text-textPrimary">Current week</h3>
         {review.current.length > 0 ? <ReviewRows sessions={review.current} onSelect={onSelect} />
-          : <p className="mt-1 text-sm text-textSecondary">{completeHistory ? "No current exceptions." : "No current exceptions identified in the available evidence."}</p>}
+          : <p className="mt-1 text-sm text-textSecondary">{!activityReady ? "Current exceptions are unavailable." : completeHistory ? "No current exceptions." : "No current exceptions identified in the available evidence."}</p>}
       </div>
       {review.earlier.length > 0 && (
         <details open={earlierOpen} onToggle={(event) => onToggleEarlier(event.currentTarget.open)} className="border-t border-border pt-3">
@@ -45,7 +45,7 @@ export function SessionsToReview({ review, completeHistory, activityReady, earli
         </details>
       )}
       {review.pending.length > 0 && <div>
-        <h3 className="text-sm font-semibold text-textPrimary">Pending today</h3>
+        <h3 className="text-sm font-semibold text-textPrimary">{activityReady ? "Pending today" : "Scheduled today"}</h3>
         <ReviewRows sessions={review.pending} onSelect={onSelect} />
       </div>}
       {review.upcomingLongRuns.length > 0 && <div>
