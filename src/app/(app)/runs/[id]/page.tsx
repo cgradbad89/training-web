@@ -1933,6 +1933,14 @@ export default function RunDetailPage() {
             </div>
           )}
               </div>
+      <ZoneBreakdown
+        points={routePoints}
+        maxHR={resolvedMaxHR}
+        restingHR={resolvedRestingHR}
+        thresholdPaceSecPerMile={userSettings?.thresholdPaceSecPerMile}
+        cache={displayWorkout.zoneBreakdown}
+        samplesLoading={routeLoading}
+      />
       {/* ── Overlaid Analysis Chart (elevation + pace + GAP + HR) ─
           Renders from the persisted decimated cache while the route
           subcollection is still loading; switches to the raw points (with the
@@ -1946,17 +1954,6 @@ export default function RunDetailPage() {
           />
         )}
 
-      {/* ── Heart Rate Zone Breakdown ──────────────────────── */}
-      {effectiveHasRoute &&
-        (routePoints.length > 1 || displayWorkout.zoneBreakdown) && (
-          <ZoneBreakdown
-            points={routePoints}
-            maxHR={resolvedMaxHR}
-            restingHR={resolvedRestingHR}
-            thresholdPaceSecPerMile={userSettings?.thresholdPaceSecPerMile}
-            cache={displayWorkout.zoneBreakdown}
-          />
-        )}
               {!effectiveHasRoute && <p className="rounded-xl border border-border bg-card p-4 text-sm text-textSecondary">
                 Route-based performance charts are unavailable for this recording.
               </p>}

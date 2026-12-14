@@ -1057,9 +1057,10 @@ function HealthHeroTile({
   return (
     <Card className="h-full">
       <div className="flex items-center justify-between gap-2 flex-wrap mb-4">
-        <h2 className="text-sm font-semibold uppercase tracking-widest text-textSecondary">
-          Activity Rings
-        </h2>
+        <div>
+          <h2 className="text-sm font-semibold uppercase tracking-widest text-textSecondary">Activity Rings</h2>
+          <p className="mt-0.5 text-xs text-textSecondary">Apple Health · five rings</p>
+        </div>
         <div className="flex items-center gap-2 flex-wrap">
           {/* Total ↔ Daily Avg applies to the multi-day week ring only. */}
           {mode === "week" && !isFutureWeek && (
@@ -1291,6 +1292,10 @@ type DashboardRunReturn = {
   documentScrollTop?: number;
 };
 
+function isPlannedWorkoutReturn(focusKey: string | null) {
+  return focusKey?.startsWith("workout-plan:") || focusKey?.startsWith("planned-workout-");
+}
+
 function dashboardReturn(): DashboardRunReturn | undefined {
   if (typeof window === "undefined" || window.location.pathname !== "/dashboard") return;
   const saved = window.history.state?.dashboardRunReturn as DashboardRunReturn | undefined;
@@ -1317,8 +1322,8 @@ export default function DashboardPage() {
     if (window.location.pathname !== "/dashboard") return;
     const position = activityReturnPosition();
     if (typeof focusKey === "string") position.focusKey = focusKey;
-    // This card can be below the fold of the document even when the main region does not scroll.
-    const documentScrollTop = position.focusKey?.startsWith("workout-plan:")
+    // The workout origin can be in the calendar or the plan card. Either can need the document offset.
+    const documentScrollTop = isPlannedWorkoutReturn(position.focusKey)
       ? document.scrollingElement?.scrollTop
       : undefined;
     // The entry belongs to the Dashboard we leave. A reload starts a new document.
@@ -1404,9 +1409,8 @@ export default function DashboardPage() {
     if (loading || restoredPosition.current) return;
     const saved = dashboardReturn();
     if (saved?.weekStart !== weekFromIso || !saved.position) return;
-    const fromPlannedWorkout = saved.position.focusKey?.startsWith("workout-plan:");
-    // These cards sit ahead of the workout control and can still change the
-    // document height after the plan rows are already mounted.
+    const fromPlannedWorkout = isPlannedWorkoutReturn(saved.position.focusKey);
+    // Earlier content can still change the document height after workout controls mount.
     if (fromPlannedWorkout && (returnTargetsPending || settingsResolution === "loading" ||
       racesResolution === "loading" || (uid && weekHealthResult?.scope !== weekFromIso))) return;
     const fallback = weekHeading.current;

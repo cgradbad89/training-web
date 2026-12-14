@@ -1,3 +1,5 @@
+import { computeHRZones, HR_ZONE_MODEL_VERSION } from "@/utils/zones";
+
 export const fixtureUid = "tw-generated-reviewer";
 export const fixtureEmail = "reviewer@training-web-fixture.invalid";
 export const appleRunIds = ["fixture-apple-river-a", "fixture-apple-river-b", "fixture-apple-river-c"] as const;
@@ -6,6 +8,8 @@ export const fixtureWorkoutIds = [...appleRunIds, manualActivityId];
 export const planId = "fixture-running-plan";
 export const workoutPlanId = "fixture-strength-plan";
 export const unavailable = "This action is unavailable in the generated-data review.";
+
+const heartRateAnchors = { maxHr: 185, restingHr: 59 };
 
 function shift(date: Date, days: number) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, 9);
@@ -40,6 +44,19 @@ export function generateRecords(now = new Date()) {
       routeClusterId: "fixture-river-loop", trainingLoadV2: 37 + index,
       trainingLoadMethod: "avg-hr-fallback", trainingLoadBasisComplete: true,
       bestEfforts: {}, prBadges: [],
+      ...(index === 0 && {
+        // A generated time series exercises the normal stored zone view without a GPS trace.
+        zoneBreakdown: {
+          ...heartRateAnchors,
+          hrZoneModelVersion: HR_ZONE_MODEL_VERSION,
+          hrZones: computeHRZones([116, 134, 143, 151, 166].map((bpm) => ({
+            bpm, seconds: durationSeconds / 5,
+          })), heartRateAnchors),
+          paceZones: [],
+          thresholdPaceSecPerMile: null,
+          computedAt: Date.parse(startDate) + durationSeconds * 1000,
+        },
+      }),
     });
     return startDate;
   });
@@ -75,7 +92,8 @@ export function generateRecords(now = new Date()) {
   });
   add("settings/prefs", {
     uid: fixtureUid, displayName: "Generated reviewer", email: fixtureEmail,
-    maxHeartRate: 185, restingHeartRate: 59, defaultTargetPaceSecPerMile: 565,
+    maxHeartRate: heartRateAnchors.maxHr, restingHeartRate: heartRateAnchors.restingHr,
+    defaultTargetPaceSecPerMile: 565,
   });
   add("shoes/fixture-river-shoes", {
     id: "fixture-river-shoes", name: "Fixture Daily Trainer", brand: "Fixture",

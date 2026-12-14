@@ -42,12 +42,13 @@ function addDays(date: Date, n: number): Date {
 
 const DAY_HEADERS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-export function EventPill({ event, onClick, returnKey, statusLabel, compactLabel }: {
+export function EventPill({ event, onClick, returnKey, statusLabel, compactLabel, roomyOnPhone = false }: {
   event: CalendarEvent;
   onClick: () => void;
   returnKey?: string;
   statusLabel?: string;
   compactLabel?: string;
+  roomyOnPhone?: boolean;
 }) {
   const actual = event.kind === "actual-run" || event.kind === "actual-workout";
   const time = actual ? event.activity.startDate.toLocaleTimeString("en-US", {
@@ -64,6 +65,11 @@ export function EventPill({ event, onClick, returnKey, statusLabel, compactLabel
     : statusLabel === "Matched run" || statusLabel === "Matched workout" ? "Full"
     : statusLabel === "Partial match" ? "Part"
     : statusLabel === "Upcoming" ? "Plan" : statusLabel?.split(" · ")[0];
+  const sizing = roomyOnPhone
+    ? "min-h-11 px-2 py-1.5 text-sm sm:min-h-0 sm:px-1.5 sm:py-0.5 sm:text-xs"
+    : "px-1.5 py-0.5 text-xs";
+  const labelClass = compactLabel ? "hidden truncate sm:block"
+    : roomyOnPhone ? "min-w-0 break-words sm:truncate" : "truncate";
   return (
     <button
       type="button"
@@ -74,7 +80,7 @@ export function EventPill({ event, onClick, returnKey, statusLabel, compactLabel
       data-activity-return={returnKey ?? calendarEventKey(event)}
       title={statusLabel ? `${event.label} · ${statusLabel}` : undefined}
       aria-label={compactLabel ? `${event.label}, ${statusLabel}` : undefined}
-      className={`w-full text-left rounded px-1.5 py-0.5 text-xs truncate leading-tight flex items-center gap-1 ${eventPillClass(event)} ${event.kind === "planned-workout" && event.completed ? "opacity-60" : ""}`}
+      className={`flex w-full items-center gap-1 rounded text-left leading-tight ${sizing} ${eventPillClass(event)} ${event.kind === "planned-workout" && event.completed ? "opacity-60" : ""}`}
     >
       {!statusLabel && event.kind === "planned-running" && <RunStatusIcon status={event.status} size={12} />}
       {!statusLabel && workoutStatus && <RunStatusIcon status={workoutStatus} size={12} />}
@@ -83,7 +89,7 @@ export function EventPill({ event, onClick, returnKey, statusLabel, compactLabel
       {compactLabel && <span className="w-full truncate text-center text-[10px] leading-tight sm:hidden">
         {compactLabel}<span className="block opacity-90">{compactStatus}</span>
       </span>}
-      <span className={compactLabel ? "hidden truncate sm:block" : "truncate"}>
+      <span className={labelClass}>
         {actual && `${time} · `}{event.label}
         {event.kind === "planned-running" && event.distanceMiles != null && ` · ${event.distanceMiles.toFixed(1)} mi`}
         {statusLabel && <span className="block text-[10px] opacity-90">{statusLabel}</span>}
@@ -163,25 +169,28 @@ export function WeekCalendar({
   return (
     <>
       {renderWeekActions?.(builtEvents, handleClick)}
-      <section aria-label="Training week" className="overflow-x-auto">
-        <div className="min-w-[560px] grid grid-cols-7 gap-px bg-border rounded-xl overflow-hidden border border-border">
+      <section aria-label="Training week">
+        <h2 className="mb-2 text-sm font-semibold text-textPrimary">Training week</h2>
+        <div className="grid gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-7">
           {days.map((day, i) => {
-            const isToday = toLocalIsoDate(day) === todayKey;
-            return (
-              <div key={`h-${toLocalIsoDate(day)}`} className={`p-2 text-center bg-card ${isToday ? "bg-primary/5" : ""}`}>
-                <div className="text-xs font-semibold text-textSecondary">{DAY_HEADERS[i]}</div>
-                <div className={`text-sm font-bold mt-0.5 ${isToday ? "text-primary" : "text-textPrimary"}`}>{day.getDate()}</div>
-              </div>
-            );
-          })}
-          {days.map((day) => {
             const dayKey = toLocalIsoDate(day);
             const isToday = dayKey === todayKey;
+            const dayEvents = builtEvents.filter((event) => toLocalIsoDate(event.date) === dayKey);
             return (
-              <div key={`b-${dayKey}`} className={`p-2 bg-card min-h-[100px] flex flex-col gap-1 ${isToday ? "bg-primary/5" : ""}`}>
-                {builtEvents.filter((event) => toLocalIsoDate(event.date) === dayKey).map((event) => (
-                  <EventPill key={calendarEventKey(event)} event={event} onClick={() => handleClick(event)} />
-                ))}
+              <div key={dayKey}
+                className={`grid min-w-0 grid-cols-[3.25rem_minmax(0,1fr)] gap-2 p-2 sm:flex sm:flex-col sm:gap-0 sm:p-0 ${isToday ? "bg-card/95" : "bg-card"}`}>
+                <time dateTime={dayKey} aria-current={isToday ? "date" : undefined}
+                  className="flex flex-col justify-center text-center sm:border-b sm:border-border sm:p-2">
+                  <span className="text-xs font-semibold text-textSecondary">{DAY_HEADERS[i]}</span>
+                  <span className={`mt-0.5 text-base font-bold sm:text-sm ${isToday ? "text-primary" : "text-textPrimary"}`}>{day.getDate()}</span>
+                </time>
+                <div className="flex min-w-0 flex-col justify-center gap-1 sm:min-h-[100px] sm:justify-start sm:p-2">
+                  {dayEvents.map((event) => (
+                    <EventPill key={calendarEventKey(event)} event={event}
+                      onClick={() => handleClick(event)} roomyOnPhone />
+                  ))}
+                  {dayEvents.length === 0 && <span className="py-1 text-sm text-textSecondary sm:sr-only">No sessions</span>}
+                </div>
               </div>
             );
           })}

@@ -36,6 +36,7 @@ interface ZoneBreakdownProps {
    *  restingHR / threshold pace) still matches, its buckets are used verbatim so the component renders
    *  without route points; otherwise the zones are computed from `points`. */
   cache?: ZoneBreakdownCache;
+  samplesLoading?: boolean;
 }
 
 function formatPaceRange(range: PaceZoneRange): string {
@@ -59,6 +60,7 @@ export function ZoneBreakdown({
   restingHR,
   thresholdPaceSecPerMile,
   cache,
+  samplesLoading = false,
 }: ZoneBreakdownProps) {
   // Prefer the cached buckets when their basis still matches the current
   // settings (so the component needs no route points); otherwise compute from
@@ -103,20 +105,26 @@ export function ZoneBreakdown({
     <div className="bg-card rounded-2xl border border-border p-5 space-y-5">
       <h2 className="text-sm font-semibold text-textPrimary">Zones</h2>
 
-      {hrZones.length > 0 && (
-        <div>
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="text-xs font-semibold text-textPrimary">
-              Heart Rate Zones
-            </h3>
+      <section aria-label="Heart Rate Zones">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <h3 className="text-xs font-semibold text-textPrimary">
+            Heart Rate Zones
+          </h3>
+          {hrZones.length > 0 && (
             <span className="text-[10px] text-textSecondary">
               max HR {Math.round(maxHR)} bpm, resting {Math.round(restingHR)} bpm,
               % of HR reserve
             </span>
-          </div>
-          <ZoneBar zones={hrZones} />
+          )}
         </div>
-      )}
+        {hrZones.length > 0 ? (
+          <ZoneBar zones={hrZones} />
+        ) : (
+          <p className="text-sm text-textSecondary">
+            {samplesLoading ? "Loading recorded heart-rate samples…" : "Time in heart-rate zones is unavailable for this run."}
+          </p>
+        )}
+      </section>
 
       <div>
         <div className="mb-2">

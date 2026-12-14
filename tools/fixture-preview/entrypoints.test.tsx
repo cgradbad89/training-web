@@ -111,9 +111,18 @@ it.each([1365, 390])("renders fixture entry points at %i px with exact Back and 
     expect(location.pathname).toBe(`/runs/${appleRunIds[0]}`);
     expect(rootNode.textContent).toContain("Apple Watch");
     expect(rootNode.textContent).toContain("4.00");
+    await click('[role="tab"]', "Performance");
+    const heartRateZones = () => rootNode.querySelector('[aria-label="Heart Rate Zones"]');
+    expect(heartRateZones()?.textContent).toContain("% of HR reserve");
+    expect(heartRateZones()?.textContent).not.toContain("unavailable");
+    expect(heartRateZones()?.textContent).toContain("20%");
     await act(async () => navigation.back());
     expect(location.pathname).toBe("/dashboard");
     expect(rootNode.querySelector(runLink)).toBeTruthy();
+    await visit(`/runs/${appleRunIds[1]}`);
+    await click('[role="tab"]', "Performance");
+    expect(heartRateZones()?.textContent).toContain("Time in heart-rate zones is unavailable");
+    await visit("/dashboard");
 
     await click('a[data-activity-return="week-runs"]');
     expect(location.pathname).toBe("/runs");
