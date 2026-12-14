@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import type { HealthWorkout } from "@/types/healthWorkout";
+import { restoreActivityReportPosition, type ActivityReportPosition } from "@/utils/reporting/activityReportReturn";
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
 import { X } from "lucide-react";
 import {
@@ -32,7 +33,8 @@ interface RouteTrendDrawerProps {
   runs: MatchedRunSummary[];
   members: HealthWorkout[];
   weightedPace: number | null;
-  onRunNavigate?: () => void;
+  returnPosition?: ActivityReportPosition;
+  onRunNavigate?: (runId: string, panel: HTMLElement | null) => void;
   onClose: () => void;
 }
 
@@ -62,13 +64,19 @@ export function RouteTrendDrawer({
   runs,
   members,
   weightedPace,
+  returnPosition,
   onRunNavigate,
   onClose,
 }: RouteTrendDrawerProps) {
   const windowRuns = useMemo(() => selectRouteTrendRuns(runs), [runs]);
   const direction = paceTrendDirection(windowRuns);
   const dialog = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   useActivityDialogFocus(true, dialog);
+  useEffect(() => {
+    if (returnPosition) restoreActivityReportPosition(returnPosition, closeButton.current);
+  }, [returnPosition]);
   const rankedIds = new Set(runs.map((run) => run.runId));
   const unpaced = members.filter((run) => !rankedIds.has(run.workoutId));
 
@@ -101,14 +109,15 @@ export function RouteTrendDrawer({
       ),
     [runs]
   );
-  const mostRecent = useMemo(
-    () =>
-      runs.reduce<MatchedRunSummary | null>(
-        (acc, r) => (acc == null || r.date > acc.date ? r : acc),
-        null
-      ),
-    [runs]
-  );
+  const mostRecent = members.reduce<HealthWorkout | null>((latest, run) => {
+    const start = run.startDate.getTime();
+    return Number.isFinite(start) && (!latest || start > latest.startDate.getTime()) ? run : latest;
+  }, null);
+  const recentPace = mostRecent ? runs.find((run) => run.runId === mostRecent.workoutId)?.paceSeconds : undefined;
+
+  function rememberRun(runId: string) {
+    onRunNavigate?.(runId, panel.current);
+  }
 
   const chartData = useMemo(
     () =>
@@ -159,6 +168,7 @@ export function RouteTrendDrawer({
             {best ? `Best pace: ${formatPace(best.paceSeconds)} /mi` : "Pace trend"}
           </span>
           <button
+            ref={closeButton}
             onClick={onClose}
             className="p-1.5 rounded-lg hover:bg-surface transition-colors text-textSecondary shrink-0"
             aria-label="Close"
@@ -167,7 +177,7 @@ export function RouteTrendDrawer({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+        <div ref={panel} data-activity-report-scroll className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
           {/* Trend chart */}
           {chartData.length >= 2 ? (
             <ResponsiveContainer width="100%" height={220}>
@@ -249,15 +259,17 @@ export function RouteTrendDrawer({
                 {best ? shortDateWithYear(best.date) : ""}
               </span>
             </div>
-            <div className="bg-surface rounded-xl p-3 flex flex-col gap-0.5">
+            <div aria-label="Most recent route run" className="bg-surface rounded-xl p-3 flex flex-col gap-0.5">
               <span className="text-[10px] text-textSecondary uppercase tracking-wide">
                 Most recent
               </span>
               <span className="text-sm font-bold text-textPrimary tabular-nums">
-                {mostRecent ? formatPace(mostRecent.paceSeconds) : "—"}
+                {recentPace === undefined ? "Pace unavailable" : formatPace(recentPace)}
               </span>
               <span className="text-[10px] text-textSecondary">
-                {mostRecent ? shortDateWithYear(mostRecent.date) : ""}
+                {mostRecent?.startDate.toLocaleString("en-US", {
+                  month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+                })}
               </span>
             </div>
             <div className="bg-surface rounded-xl p-3 flex flex-col gap-0.5">
@@ -283,7 +295,8 @@ export function RouteTrendDrawer({
             runs={runs}
             showRanks
             onClose={onClose}
-            onRunNavigate={onRunNavigate}
+            onRunNavigate={rememberRun}
+            returnKeyPrefix="route-trend-run:"
             title={`Matched runs with pace · ${distanceMiles.toFixed(1)} mi route`}
           />}
           {unpaced.length > 0 && (
@@ -291,7 +304,8 @@ export function RouteTrendDrawer({
               <h3 className="text-xs font-semibold text-textSecondary">Matched runs with pace unavailable</h3>
               {unpaced.map((run) => (
                 <Link key={run.workoutId} href={`/runs/${encodeURIComponent(run.workoutId)}`}
-                  prefetch={false} onNavigate={onRunNavigate}
+                  data-activity-return={`route-trend-run:${run.workoutId}`}
+                  prefetch={false} onNavigate={() => rememberRun(run.workoutId)}
                   className="rounded px-2 py-1 text-sm text-primary hover:underline">
                   {run.startDate.toLocaleDateString()} · {run.distanceMiles.toFixed(1)} mi · {activitySourceLabel(run)}
                 </Link>

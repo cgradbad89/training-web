@@ -16,7 +16,8 @@ export interface MatchedRunsListProps {
   /** Highlighted row + "This run" sub-label. */
   currentRunId?: string;
   onClose: () => void;
-  onRunNavigate?: () => void;
+  onRunNavigate?: (runId: string) => void;
+  returnKeyPrefix?: string;
   showRanks?: boolean;
   /** e.g. "Matched runs · 9.0 mi route" */
   title: string;
@@ -41,11 +42,13 @@ function Rows({
   runs,
   currentRunId,
   onNavigate,
+  returnKeyPrefix,
   showRanks = false,
 }: {
   runs: MatchedRunSummary[];
   currentRunId?: string;
   onNavigate: (runId: string) => void;
+  returnKeyPrefix?: string;
   showRanks?: boolean;
 }) {
   // Single shared load scale: cap = highest load among these matched runs (all
@@ -70,6 +73,7 @@ function Rows({
         return (
           <button
             key={r.runId}
+            data-activity-return={returnKeyPrefix ? `${returnKeyPrefix}${r.runId}` : undefined}
             onClick={() => onNavigate(r.runId)}
             className={`grid grid-cols-[1fr_auto_auto_auto] gap-3 items-center px-2 py-2.5 text-left border-b border-border last:border-b-0 transition-colors hover:bg-surface ${
               isCurrent ? "bg-primary/5" : ""
@@ -125,6 +129,7 @@ export function MatchedRunsList({
   currentRunId,
   onClose,
   onRunNavigate,
+  returnKeyPrefix,
   showRanks,
   title,
   variant = "overlay",
@@ -153,7 +158,7 @@ export function MatchedRunsList({
   }, [isOverlay]);
 
   function handleNavigate(runId: string) {
-    onRunNavigate?.();
+    onRunNavigate?.(runId);
     if (isOverlay) onClose();
     router.push(`/runs/${encodeURIComponent(runId)}`);
   }
@@ -168,6 +173,7 @@ export function MatchedRunsList({
           runs={runs}
           currentRunId={currentRunId}
           onNavigate={handleNavigate}
+          returnKeyPrefix={returnKeyPrefix}
           showRanks={showRanks}
         />
       </div>
@@ -205,7 +211,8 @@ export function MatchedRunsList({
             runs={runs}
             currentRunId={currentRunId}
             onNavigate={handleNavigate}
-          showRanks={showRanks}
+            returnKeyPrefix={returnKeyPrefix}
+            showRanks={showRanks}
           />
         </div>
       </div>

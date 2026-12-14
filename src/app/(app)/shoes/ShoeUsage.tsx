@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import Link from "next/link";
 import { formatShortDate } from "@/utils/dates";
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
@@ -50,8 +51,9 @@ export function ShoeUsage({ runs, source, assignments, onSource, onNavigate }: {
   source: string | null;
   assignments: Record<string, string | null>;
   onSource: (source: string | null) => void;
-  onNavigate: (runId: string) => void;
+  onNavigate: (runId: string, panel: HTMLElement | null) => void;
 }) {
+  const panel = useRef<HTMLUListElement>(null);
   const sources = [...new Set(runs.map(activitySourceLabel))].sort();
   const visible = source === null ? runs : runs.filter((run) => activitySourceLabel(run) === source);
   return (
@@ -72,11 +74,11 @@ export function ShoeUsage({ runs, source, assignments, onSource, onNavigate }: {
       {visible.length === 0 ? (
         <p className="mt-3 text-sm text-textSecondary">No runs match this usage selection.</p>
       ) : (
-        <ul className="mt-2 max-h-80 overflow-y-auto divide-y divide-border">
+        <ul ref={panel} data-activity-report-scroll className="mt-2 max-h-80 overflow-y-auto divide-y divide-border">
           {visible.map((run) => (
             <li key={run.workoutId}>
               <Link href={`/runs/${encodeURIComponent(run.workoutId)}`} prefetch={false}
-                data-activity-return={`shoe-usage-run:${run.workoutId}`} onNavigate={() => onNavigate(run.workoutId)}
+                data-activity-return={`shoe-usage-run:${run.workoutId}`} onNavigate={() => onNavigate(run.workoutId, panel.current)}
                 className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 rounded px-2 py-2 text-sm hover:bg-surface focus-visible:outline-2">
                 <span className="min-w-0 text-primary">{resolveActivityTitle({
                   customTitle: run.customTitle, activityType: run.displayType, distanceMiles: run.distanceMiles,

@@ -31,8 +31,12 @@ import {
 import { toMatchedRunSummaries } from "@/utils/routePerformance";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
-import { restoreActivityPosition } from "@/utils/reporting/activityWeek";
-import { readActivityReportReturn, rememberActivityReportReturn } from "@/utils/reporting/activityReportReturn";
+import {
+  readActivityReportReturn,
+  rememberActivityReportReturn,
+  restoreActivityReportPosition,
+  type ActivityReportPosition,
+} from "@/utils/reporting/activityReportReturn";
 import { reportableRoutePace, reportRoutes, type ReportedRoute } from "@/utils/reporting/routeReporting";
 
 import { CreatedRouteCanvas } from "@/components/CreatedRouteCanvas";
@@ -66,7 +70,9 @@ const RouteTrendDrawer = dynamic(
 
 type DistanceFilter = "all" | "<3" | "3-5" | "5-8" | "8-10" | "10+";
 type RoutesTab = "recorded" | "created";
-type RoutesScope = { year: string; filter: DistanceFilter; openSimilar?: string };
+type RoutePanelIntent = { kind: "map" | "trend"; id: string };
+type RoutesScope = { year: string; filter: DistanceFilter; openSimilar?: string; panel?: RoutePanelIntent };
+type SelectedRoutePanel = { id: string; returnPosition?: ActivityReportPosition };
 
 function paceLabel(seconds: number | null) {
   return seconds == null ? "—" : `${formatPace(seconds)} /mi`;
@@ -272,16 +278,24 @@ interface RouteDetailModalProps {
   uid: string;
   onClose: () => void;
   onUseAsTemplate: (points: RoutePoint[]) => void;
-  onOpenRun: (runId: string) => void;
+  onOpenRun: (runId: string, panel: HTMLElement | null) => void;
+  returnPosition?: ActivityReportPosition;
 }
 
-function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate, onOpenRun }: RouteDetailModalProps) {
+function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate, onOpenRun, returnPosition }: RouteDetailModalProps) {
   const run = cluster.representativeRun;
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
   const [routeLoading, setRouteLoading] = useState(true);
   const [routeError, setRouteError] = useState(false);
   const dialog = useRef<HTMLDivElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const restored = useRef(false);
   useActivityDialogFocus(true, dialog);
+  useEffect(() => {
+    if (!returnPosition || routeLoading || restored.current) return;
+    restored.current = true;
+    restoreActivityReportPosition(returnPosition, closeButton.current);
+  }, [returnPosition, routeLoading]);
 
   useEffect(() => {
     document.body.style.overflow = "hidden";
@@ -314,6 +328,7 @@ function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate, onOpenRun }:
     >
       <div
         ref={dialog}
+        data-activity-report-scroll
         role="dialog"
         aria-modal="true"
         aria-label="Route Detail"
@@ -327,6 +342,7 @@ function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate, onOpenRun }:
         {/* Header */}
         <div className="sticky top-0 bg-card border-b border-border p-4 flex items-center gap-3 z-10 rounded-t-2xl">
           <button
+            ref={closeButton}
             onClick={onClose}
             className="text-sm text-primary font-medium shrink-0"
           >
@@ -415,7 +431,8 @@ function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate, onOpenRun }:
               {cluster.allRuns.map((r) => (
                 <button
                   key={r.workoutId}
-                  onClick={() => onOpenRun(r.workoutId)}
+                  data-activity-return={`route-map-run:${r.workoutId}`}
+                  onClick={() => onOpenRun(r.workoutId, dialog.current)}
                   className="flex items-center justify-between py-2 px-3 rounded-lg hover:bg-surface transition-colors text-sm"
                 >
                   <span className="text-textPrimary">
@@ -468,8 +485,12 @@ export default function RoutesPage() {
   const [tab, setTab] = useState<RoutesTab>("recorded");
   const [year, setYear] = useState(saved?.scope.year ?? "all");
   const [filter, setFilter] = useState<DistanceFilter>(saved?.scope.filter ?? "all");
-  const [expandedId, setExpandedCluster] = useState<string | null>(null);
-  const [trendId, setTrendCluster] = useState<string | null>(null);
+  const [expandedPanel, setExpandedCluster] = useState<SelectedRoutePanel | null>(() =>
+    saved?.scope.panel?.kind === "map" ? { id: saved.scope.panel.id, returnPosition: saved.position } : null,
+  );
+  const [trendPanel, setTrendCluster] = useState<SelectedRoutePanel | null>(() =>
+    saved?.scope.panel?.kind === "trend" ? { id: saved.scope.panel.id, returnPosition: saved.position } : null,
+  );
   const [prepared, setPrepared] = useState<{ uid: string; runs: HealthWorkout[]; clusters: RouteCluster[] | null }>();
   const heading = useRef<HTMLHeadingElement>(null);
   const restored = useRef(false);
@@ -604,17 +625,19 @@ export default function RoutesPage() {
       matchesFilter(run.distanceMiles, filter)).map((run) => [run.workoutId, run]));
     return reportRoutes(clusters, eligible);
   }, [clusters, effectiveRuns, year, filter]);
-  const expandedCluster = filteredClusters.find((cluster) => cluster.id === expandedId);
-  const trendCluster = filteredClusters.find((cluster) => cluster.id === trendId);
+  const expandedCluster = filteredClusters.find((cluster) => cluster.id === expandedPanel?.id);
+  const trendCluster = filteredClusters.find((cluster) => cluster.id === trendPanel?.id);
   const count = filteredClusters.reduce((sum, cluster) => sum + cluster.allRuns.length, 0);
 
   useEffect(() => {
     if (!saved || restored.current || loading || clusteringLoading) return;
-    restored.current = restoreActivityPosition(saved.position, { fallback: heading.current });
-  }, [saved, loading, clusteringLoading]);
+    restored.current = true;
+    if ((expandedCluster && expandedPanel?.returnPosition) || (trendCluster && trendPanel?.returnPosition)) return;
+    restoreActivityReportPosition(saved.position, heading.current);
+  }, [saved, loading, clusteringLoading, expandedCluster, expandedPanel, trendCluster, trendPanel]);
 
-  function openRun(runId: string, focusKey: string, openSimilar?: string) {
-    rememberActivityReportReturn(uid, { year, filter, openSimilar }, focusKey);
+  function openRun(runId: string, focusKey: string, origin: Pick<RoutesScope, "openSimilar" | "panel">, scroller?: HTMLElement | null) {
+    rememberActivityReportReturn(uid, { year, filter, ...origin }, focusKey, scroller);
     router.push(`/runs/${encodeURIComponent(runId)}`);
   }
 
@@ -676,8 +699,8 @@ export default function RoutesPage() {
                 {filteredClusters.map((cluster) => (
                   <RouteCard key={cluster.id} cluster={cluster} maxHr={resolvedMaxHr} restingHr={resolvedRestingHr}
                     restoreSimilar={saved?.scope.openSimilar === cluster.id}
-                    onViewMap={() => setExpandedCluster(cluster.id)} onOpenTrend={() => setTrendCluster(cluster.id)}
-                    onOpenRun={(runId) => openRun(runId, `route-run:${runId}`, cluster.id)} />
+                    onViewMap={() => setExpandedCluster({ id: cluster.id })} onOpenTrend={() => setTrendCluster({ id: cluster.id })}
+                    onOpenRun={(runId) => openRun(runId, `route-run:${runId}`, { openSimilar: cluster.id })} />
                 ))}
               </div>
             </>
@@ -800,7 +823,10 @@ export default function RoutesPage() {
           )}
           members={trendCluster.allRuns}
           weightedPace={trendCluster.weightedPaceSeconds}
-          onRunNavigate={() => rememberActivityReportReturn(uid, { year, filter }, `route-trend:${trendCluster.id}`)}
+          returnPosition={trendPanel?.returnPosition}
+          onRunNavigate={(runId, scroller) => rememberActivityReportReturn(uid,
+            { year, filter, panel: { kind: "trend", id: trendCluster.id } },
+            `route-trend-run:${runId}`, scroller)}
           onClose={() => setTrendCluster(null)}
         />
       )}
@@ -812,9 +838,10 @@ export default function RoutesPage() {
           cluster={expandedCluster}
           uid={uid}
           onClose={() => setExpandedCluster(null)}
-          onOpenRun={(runId) => {
+          returnPosition={expandedPanel?.returnPosition}
+          onOpenRun={(runId, scroller) => {
+            openRun(runId, `route-map-run:${runId}`, { panel: { kind: "map", id: expandedCluster.id } }, scroller);
             setExpandedCluster(null);
-            openRun(runId, `route-map:${expandedCluster.id}`);
           }}
           onUseAsTemplate={(points) =>
             handleUseAsTemplate(points, expandedCluster.representativeRun)

@@ -8,8 +8,11 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ShoesSkeleton } from "./ShoesSkeleton";
 import { ShoeRotation, ShoeUsage } from "./ShoeUsage";
 import { shoeRotation } from "@/utils/reporting/shoeRotation";
-import { restoreActivityPosition } from "@/utils/reporting/activityWeek";
-import { readActivityReportReturn, rememberActivityReportReturn } from "@/utils/reporting/activityReportReturn";
+import {
+  readActivityReportReturn,
+  rememberActivityReportReturn,
+  restoreActivityReportPosition,
+} from "@/utils/reporting/activityReportReturn";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
@@ -1297,19 +1300,21 @@ export default function ShoesPage() {
     String(run.startDate.getFullYear()) === year);
   const rotation = shoeRotation(activities, assignments, now);
 
+  const usagePending = workoutsResolution === "loading" || overridesResolution === "loading";
   useEffect(() => {
-    if (loading || !saved || restored.current) return;
-    restored.current = restoreActivityPosition(saved.position, { fallback: returnFallback.current });
-  }, [loading, saved]);
+    if (loading || usagePending || !saved || restored.current) return;
+    restored.current = true;
+    restoreActivityReportPosition(saved.position, returnFallback.current);
+  }, [loading, saved, usagePending]);
 
   function toggleUsage(shoeId: string | null) {
     setUsage(usage?.shoeId === shoeId ? null : { shoeId });
     setUsageSource(null);
   }
 
-  function openUsageRun(runId: string) {
+  function openUsageRun(runId: string, panel: HTMLElement | null) {
     rememberActivityReportReturn(uid, { year, inventory, usage, source: usageSource },
-      `shoe-usage-run:${runId}`);
+      `shoe-usage-run:${runId}`, panel);
   }
 
   function shoeCard(shoe: RunningShoe) {

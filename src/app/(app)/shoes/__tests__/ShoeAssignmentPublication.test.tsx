@@ -7,7 +7,7 @@ import type { RunningShoe, RuleShoeAssignments } from "@/types/shoe";
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const h = vi.hoisted(() => ({
   uid: "A", epoch: 1, currentEpoch: 1, current: (epoch: number): boolean => h.currentEpoch === epoch,
-  overrides: {}, plans: [],
+  overrides: {}, plans: [], overridesResolution: "success" as "loading" | "success",
   workouts: [] as HealthWorkout[], shoes: [] as RunningShoe[], persisted: {} as Record<string, string | null>,
   save: vi.fn(), subscribe: vi.fn(), refresh: vi.fn(), autoSave: vi.fn(), change: vi.fn(),
   automatic: {} as RuleShoeAssignments,
@@ -32,7 +32,7 @@ vi.mock("next/link", () => ({
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({
   workouts: h.workouts, overrides: h.overrides, plans: h.plans, maxHr: 185, restingHr: 60,
-  workoutsLoading: false, workoutsHistoryComplete: true, workoutsResolution: "success", overridesResolution: "success", settingsResolution: "success", userSettings: null,
+  workoutsLoading: false, workoutsHistoryComplete: true, workoutsResolution: "success", overridesResolution: h.overridesResolution, settingsResolution: "success", userSettings: null,
   patchTrainingLoad: vi.fn(), patchOverrides: vi.fn(), refreshWorkouts: h.refresh,
 }) }));
 vi.mock("@/hooks/useEnrichTrainingLoads", () => ({ useEnrichTrainingLoads: vi.fn() }));
@@ -46,7 +46,7 @@ import { ShoeDataProvider } from "@/contexts/ShoeDataContext";
 import RunsPage from "../../runs/page";
 import ShoesPage from "../page";
 
-let container: HTMLDivElement;
+let container: HTMLElement;
 let root: Root;
 function deferred() {
   let resolve!: () => void;
@@ -71,6 +71,7 @@ async function rederive(surface: "runs" | "shoes") {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2026, 9, 5, 12));
   window.history.replaceState(null, "", "/");
+  h.overridesResolution = "success";
   h.uid = "A"; h.epoch = h.currentEpoch = 1;
   h.workouts = [{ workoutId: "run", isRunLike: true, hasRoute: false, activityType: "HKWorkoutActivityTypeRunning", displayType: "Outdoor Run", startDate: new Date(2026, 9, 5, 8), distanceMiles: 3, durationSeconds: 1800, avgPaceSecPerMile: 600, avgHeartRate: 140 } as HealthWorkout];
   h.shoes = ["A", "B"].map(id => ({ id, name: `Shoe ${id}`, brand: "", model: "", startMileageOffset: 0, isRetired: false, addedAt: "2026-01-01" }));
@@ -91,7 +92,10 @@ beforeEach(() => {
   h.autoSave.mockReset().mockResolvedValue({ count: 0, conflicts: [] });
   h.change.mockReset().mockResolvedValue({ count: 0, conflicts: [] });
   h.refresh.mockReset().mockResolvedValue(undefined);
-  container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
+  container = document.createElement("main");
+  container.className = "overflow-y-auto";
+  document.body.appendChild(container);
+  root = createRoot(container);
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -160,6 +164,57 @@ describe("persisted shoe assignment publication", () => {
     expect(container.querySelector('[data-shoe-id="B"]')).toBeTruthy();
     expect(h.save).not.toHaveBeenCalled();
     expect(h.persisted.null).toBeNull();
+  });
+
+  it("restores the source-filtered shoe row and both scroll positions after a delayed Back", async () => {
+    window.history.replaceState(null, "", "/shoes");
+    const fixture = h.workouts[0];
+    h.workouts = Array.from({ length: 40 }, (_, index) => ({
+      ...fixture, workoutId: `long-${index}`, startDate: new Date(2026, 9, 5 - index, 8),
+      sourceName: index % 4 === 0 ? "Synthetic import" : "Apple Watch",
+    }));
+    h.persisted = Object.fromEntries(h.workouts.map((run) => [run.workoutId, "A"]));
+    await render("shoes");
+    const card = () => shoeCard("Shoe A");
+    await act(async () => card().querySelector<HTMLButtonElement>('button[aria-label="Usage history for Shoe A"]')!.click());
+    const selectSource = card().querySelector<HTMLSelectElement>("select")!;
+    await act(async () => {
+      selectSource.value = "Apple Watch";
+      selectSource.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const row = () => card().querySelector<HTMLAnchorElement>('a[href="/runs/long-25"]')!;
+    const panel = () => card().querySelector<HTMLElement>("[data-activity-report-scroll]")!;
+    container.scrollTop = 360;
+    panel().scrollTop = 480;
+    await act(async () => row().click());
+    expect(window.location.pathname).toBe("/runs/long-25");
+
+    await act(async () => root.render(<div>Run detail</div>));
+    container.scrollTop = 0;
+    h.overridesResolution = "loading";
+    window.history.back();
+    await render("shoes");
+    expect(card().querySelector("[data-activity-report-scroll]")).toBeNull();
+    expect(container.scrollTop).toBe(0);
+
+    const reveal = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (this: HTMLElement) {
+      // Happy DOM does not lay out rows. Verify the inset at the reveal boundary using 32px fixture rows.
+      const list = this.closest<HTMLElement>("[data-activity-report-scroll]")!;
+      const rows = [...list.querySelectorAll("[data-activity-return]")];
+      const offset = rows.indexOf(this) * 32 - list.scrollTop;
+      expect(offset).toBeGreaterThanOrEqual(0);
+      expect(offset + 32).toBeLessThanOrEqual(240);
+      expect(container.scrollTop).toBe(360);
+    });
+    h.overridesResolution = "success";
+    await render("shoes");
+    expect(card().querySelector<HTMLSelectElement>("select")?.value).toBe("Apple Watch");
+    expect(panel().scrollTop).toBe(480);
+    expect(container.scrollTop).toBe(360);
+    expect(document.activeElement).toBe(row());
+    expect(reveal.mock.contexts).toContain(row());
+    expect(h.save).not.toHaveBeenCalled();
   });
 
   it("Runs keeps Shoe B canonical across six workout re-derivations", async () => {

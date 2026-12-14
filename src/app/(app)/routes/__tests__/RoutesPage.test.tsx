@@ -191,8 +191,11 @@ describe("Routes canonical metadata and geographic parity", () => {
     expect(window.location.pathname).toBe("/routes");
     expect(container.querySelector<HTMLSelectElement>("select")?.value).toBe("2026");
     expect(container.querySelector('button[aria-pressed="true"]')?.textContent).toBe("Recorded");
-    expect(document.activeElement?.getAttribute("data-activity-return")).toBe("route-map:old-anchor");
-    expect(h.gps).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('button[aria-pressed="true"].rounded-full')?.textContent).toBe("3–5mi");
+    const restored = container.querySelector('[aria-label="Route Detail"]');
+    expect(restored).toBeTruthy();
+    expect(document.activeElement).toBe(restored?.querySelector('[data-activity-return="route-map-run:unpaced"]'));
+    expect(h.gps).toHaveBeenCalledTimes(2); // This fixture replaces the shared cache with the raw lookup mock.
   });
 
   it("keeps Created routes reachable with no recorded candidates", async () => {

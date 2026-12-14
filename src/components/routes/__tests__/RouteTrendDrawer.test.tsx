@@ -50,3 +50,34 @@ it("shows scoped ranks and weighted pace while leaving unpaced runs navigable", 
     vi.unstubAllGlobals();
   }
 });
+
+it.each([
+  { laterUnpaced: true, expected: "Pace unavailable", date: "May 8", time: "10:30 AM" },
+  { laterUnpaced: false, expected: "10:20", date: "May 7", time: "6:30 PM" },
+])("uses the latest valid start instant (later unpaced: $laterUnpaced)", async ({ laterUnpaced, expected, date, time }) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const first = activity("fast", new Date(2026, 4, 7, 8, 1));
+  const later = activity("slow", new Date(2026, 4, 7, 18, 30));
+  const unpaced = activity("unpaced", new Date(2026, 4, 8, 10, 30));
+  const invalid = activity("invalid-date", new Date(NaN));
+  const runs = [
+    { runId: first.workoutId, date: "2026-05-07", paceSeconds: 480, distanceMiles: 4, load: null },
+    { runId: later.workoutId, date: "2026-05-07", paceSeconds: 620, distanceMiles: 4, load: null },
+  ];
+
+  try {
+    await act(async () => root.render(<RouteTrendDrawer distanceMiles={4} runs={runs}
+      members={[first, later, invalid, ...(laterUnpaced ? [unpaced] : [])]}
+      weightedPace={550} onClose={() => {}} />));
+    const recent = host.querySelector('[aria-label="Most recent route run"]')!;
+    expect(recent.textContent).toContain(expected);
+    expect(recent.textContent).toContain(date);
+    expect(recent.textContent).toContain(time);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
