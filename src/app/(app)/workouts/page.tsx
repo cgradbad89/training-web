@@ -416,15 +416,15 @@ function WorkoutRow({
     <div onClick={(event) => {
       event.currentTarget.querySelector("button")?.focus({ preventScroll: true });
       onClick();
-    }} className="flex items-center gap-3 rounded-lg px-4 py-3 text-left transition-colors hover:bg-surface">
+    }} className="grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-2 rounded-lg px-3 py-3 text-left transition-colors hover:bg-surface @min-[38rem]:flex @min-[38rem]:gap-3 @min-[38rem]:px-4">
       {/* Col 1: Date */}
-      <div className="flex flex-col items-center w-11 shrink-0 select-none">
+      <div className="col-start-1 row-start-1 row-span-2 flex w-8 shrink-0 select-none flex-col items-center @min-[38rem]:w-11">
         <span className="text-xs text-textSecondary leading-none">{dayAbbrev}</span>
         <span className="text-sm font-semibold leading-tight">{dayNum}</span>
       </div>
 
       {/* Col 2: Icon + Name */}
-      <div className="flex items-center gap-2 flex-1 min-w-0">
+      <div className="col-start-2 row-start-1 flex min-w-0 flex-1 items-center gap-2">
         <Icon size={16} className="text-textSecondary shrink-0" />
         <button type="button" data-activity-return={`workout:${workout.workoutId}`}
           onClick={(event) => {
@@ -432,7 +432,7 @@ function WorkoutRow({
             event.currentTarget.focus({ preventScroll: true });
             onClick();
           }}
-          className="truncate rounded text-left text-sm font-medium hover:underline focus-visible:outline-2">
+          className="min-w-0 truncate rounded text-left text-sm font-medium hover:underline focus-visible:outline-2">
           {resolveActivityTitle({
             customTitle: workout.customTitle,
             activityType: workout.displayType,
@@ -443,7 +443,7 @@ function WorkoutRow({
       </div>
 
       {/* Col 3: Type Badge */}
-      <div className="flex shrink-0 flex-col items-end gap-0.5">
+      <div className="col-start-2 row-start-2 flex min-w-0 shrink-0 flex-wrap items-center gap-1 @min-[38rem]:flex-col @min-[38rem]:items-end @min-[38rem]:gap-0.5">
         <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${badge.cls}`}>
           {badge.label}
         </span>
@@ -451,24 +451,24 @@ function WorkoutRow({
       </div>
 
       {/* Col 4: Duration */}
-      <div className="w-16 shrink-0 text-sm font-semibold tabular-nums text-right">
+      <div className="col-start-3 row-start-1 shrink-0 text-right text-sm font-semibold tabular-nums @min-[38rem]:w-16">
         {formatDuration(workout.durationSeconds)}
       </div>
 
       {/* Col 5: Calories — hidden on mobile */}
-      <div className="hidden md:block w-20 shrink-0 text-sm text-textSecondary tabular-nums text-right">
+      <div className="hidden @min-[38rem]:block w-20 shrink-0 text-sm text-textSecondary tabular-nums text-right">
         {workout.calories > 0
           ? `${Math.round(workout.calories).toLocaleString()} kcal`
           : "—"}
       </div>
 
       {/* Col 6: Heart Rate — hidden on mobile */}
-      <div className="hidden md:block w-20 shrink-0 text-sm text-textSecondary tabular-nums text-right">
+      <div className="hidden @min-[38rem]:block w-20 shrink-0 text-sm text-textSecondary tabular-nums text-right">
         {workout.avgHeartRate ? `${Math.round(workout.avgHeartRate)} bpm` : "—"}
       </div>
 
       {/* Col 7: Training Load — only when both inputs are present */}
-      <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+      <div className="col-start-3 row-start-2 shrink-0 justify-self-end" onClick={(e) => e.stopPropagation()}>
         {workout.avgHeartRate && workout.durationSeconds > 0 ? (
           <TrainingLoadBadge
             score={resolveDisplayLoad(workout, maxHr, restingHr)}
@@ -949,7 +949,7 @@ function Workouts() {
             )}
           </div>
         ) : (
-          <div>
+          <div className="@container">
             {groupedWeeks.map(([wk, workouts]) => (
               <WorkoutWeekGroup
                 key={wk}
