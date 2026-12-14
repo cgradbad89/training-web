@@ -13,6 +13,18 @@ const h = vi.hoisted(() => ({
   user: { uid: "u1", email: "owner@example.com", displayName: "Owner", emailVerified: false, getIdToken: vi.fn() },
 }));
 
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+vi.mock("next/link", () => ({
+  default: ({ href, className, children, "aria-current": current }: React.ComponentProps<"a">) => (
+    <a href={href} className={className} aria-current={current} onClick={(event) => {
+      event.preventDefault();
+      if (href) window.history.pushState(null, "", href);
+    }}>{children}</a>
+  ),
+}));
+
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({
     user: h.user,
@@ -55,6 +67,7 @@ async function flush() {
 }
 
 beforeEach(async () => {
+  window.history.replaceState(null, "", "/settings");
   h.saveUserSettings.mockReset().mockResolvedValue(undefined);
   h.recomputeAllTrainingLoad.mockReset();
   h.refreshSettings.mockReset().mockResolvedValue(undefined);
@@ -78,6 +91,64 @@ afterEach(() => {
   container.remove();
 });
 
+async function rerender() {
+  await act(async () => root.render(<SettingsPage />));
+  await flush();
+}
+
+async function selectSection(label: string) {
+  const link = [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Settings sections"] a')]
+    .find((item) => item.textContent === label)!;
+  await act(async () => link.click());
+  await rerender();
+}
+
+function changeInput(selector: string, value: string) {
+  const input = container.querySelector<HTMLInputElement>(selector)!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+describe("Settings sections", () => {
+  it("preserves the unsaved draft across section navigation and Back", async () => {
+    expect(container.querySelector("nav a[aria-current=page]")?.textContent).toBe("Integrations");
+    expect(container.querySelector("#max-heart-rate")?.closest("[hidden]")).toBeTruthy();
+    await selectSection("Athlete Profile");
+    await act(async () => changeInput("#max-heart-rate", "192"));
+    await selectSection("Preferences");
+    expect(container.querySelector("#display-name")?.closest("[hidden]")).toBeNull();
+    await selectSection("Data & Privacy");
+    expect(container.querySelector("nav a[aria-current=page]")?.textContent).toBe("Data & Privacy");
+    expect(container.querySelector('a[href="/runs"]')?.textContent).toBe("Run exports");
+    expect(container.querySelector('a[href="/workouts"]')?.textContent).toBe("Workout exports");
+    window.history.back();
+    await rerender();
+    expect(container.querySelector("nav a[aria-current=page]")?.textContent).toBe("Preferences");
+    await selectSection("Athlete Profile");
+    expect(container.querySelector<HTMLInputElement>("#max-heart-rate")?.value).toBe("192");
+    expect(h.saveUserSettings).not.toHaveBeenCalled();
+    expect(h.recomputeAllTrainingLoad).not.toHaveBeenCalled();
+  });
+
+  it("keeps the existing Training 265 mount and unsent code during tab changes", async () => {
+    vi.stubEnv("NEXT_PUBLIC_TRAINING_265_SETTINGS", "true");
+    const fetchInstallations = vi.fn(async () => Response.json({ installations: [] }));
+    vi.stubGlobal("fetch", fetchInstallations);
+    await rerender();
+    const code = container.querySelector<HTMLInputElement>("#training-265-code")!;
+    expect(code.closest("[hidden]")).toBeNull();
+    await act(async () => changeInput("#training-265-code", "Z9AB3M5N"));
+    await selectSection("Athlete Profile");
+    expect(code.closest("[hidden]")).toBeTruthy();
+    await selectSection("Integrations");
+    expect(container.querySelector("#training-265-code")).toBe(code);
+    expect(code.value).toBe("Z9AB3M5N");
+    expect(fetchInstallations).toHaveBeenCalledExactlyOnceWith("/api/training-265/installations",
+      expect.objectContaining({ method: "GET" }));
+    expect(h.saveUserSettings).not.toHaveBeenCalled();
+  });
+});
+
 describe("SettingsPage recompute concurrency", () => {
   it.each(["preview", "production"])("withholds a prediction-derived threshold while keeping manual pace entry editable in %s", async deployment => {
     vi.stubEnv("NEXT_PUBLIC_ENABLE_RACE_PERFORMANCE", deployment === "production" ? undefined : "true");
@@ -86,6 +157,7 @@ describe("SettingsPage recompute concurrency", () => {
     await act(async () => { root = createRoot(container); root.render(<SettingsPage />); });
     await flush();
     expect(container.textContent).toContain("A numerical threshold suggestion is withheld");
+    await selectSection("Athlete Profile");
     const threshold = container.querySelector<HTMLInputElement>("#threshold-pace")!;
     expect(threshold.disabled).toBe(false);
     expect(threshold.readOnly).toBe(false);
@@ -109,6 +181,7 @@ describe("SettingsPage recompute concurrency", () => {
       })
     );
 
+    await selectSection("Athlete Profile");
     const input = container.querySelector<HTMLInputElement>("#max-heart-rate")!;
     const setter = Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,

@@ -1,0 +1,107 @@
+# TW-UI-04 and combined 03A local acceptance
+
+Owner rev 1 and the immutable acceptance register control this candidate. The frozen HTML SHA-256 is `72ad9cc98ef0f3032c8b021337333ece78afc24b71b3949b7de3c150c5468121`. The register SHA-256 is `b67e50ec9f58cd06346a04e20312ae0d4b20ec73e19c282c5c65ea7efc574c43`. Verify the candidate SHA and tree using the accompanying revision record. The reviewed UI-03D parent is `aed18e1398ec10946a027fce4703ae6742532d08`, and the stack begins at local `origin/main` `b5ba46620abc18f78d308aac8f2ac9ca7ef81e97`.
+
+UI-04 adds the four Settings sections and places the existing controls under their relevant headings without remounting them on section changes. Preferences and athlete values retain their existing validation and Save behavior. The UI explains the existing effect of changing HR anchors. The Apple history link and existing Run and Workout exporters are available directly. Training 265 tests cover the original add, replace, refresh and revoke flows against its synthetic server, plus unsent code retention across Settings sections. The existing Garmin card visibility and one-time import gating are preserved.
+
+Coach suggestions can be edited before submission, including prefills arriving through the existing `q` URL. Stop response cancels the current request and leaves it possible to ask another question. A delayed result from a stopped request cannot replace a newer answer. The client still submits a question-only request. Settings and Coach share the same explanation of the automatic context categories, and the existing server allowlist remains authoritative. Tests use a mocked transport with generated questions. No synthetic payload was sent to a real service.
+
+## Reviewed stack and exact local verification
+
+| Increment | Prior exact independent local pass |
+|---|---|
+| [UI-01 foundations](TW-UI-01.md) | `e855adcb15515169e7b7e3c846dab10681d40a78` |
+| [UI-02A ordinary week](TW-UI-02A.md) | `970c430bbb271dbe391ca0bb1cafcea44ff535b3` |
+| [UI-02B Health](TW-UI-02B.md) | `ebc3277287e531dbec1a6409c0c916ecea5f83e7` |
+| [UI-02C shoes and routes](TW-UI-02C.md) | `a45313cdfb0fb4a9753146d6faea64bb98ee5cb3` |
+| [UI-03A calendar and plans](TW-UI-03A.md) | `965ac6e9c299d16d6bf5cccb5257a058a30e2fb6` |
+| [UI-03C Personal and Plan Insights](TW-UI-03C.md) | `7812d7587e0c646c834fef580a3cf3f4965d1603` |
+| [UI-03D Annual Insights](TW-UI-03D.md) | `aed18e1398ec10946a027fce4703ae6742532d08`, 36/36 independent tests at 01:45:22 UTC on December 14, 2026 |
+| UI-04 and combined stack | Independent exact re-review pending |
+
+- Production TypeScript, strict lint of the changed TypeScript files and repository lint passed. Repository lint reported zero errors and 95 existing warnings.
+- 620 focused user-flow and compatibility tests passed with 8 existing skips. The exact candidate includes five new Settings/Coach cases. The fixtures cover ordinary Apple/manual week membership, canceled and late Coach streams, same-route prefills, duplicate submits, Settings Back and unsent drafts, watch lifecycle, owner gating and outbound context filtering.
+- The credential-free webpack production build passed using offline Geist assets. The local default Turbopack font helper hit the outbound-network-denied environment's port restriction, and the exact GitHub Quality Gate remains pending.
+- The post-build application suite passed 5,546 tests with 96 existing skips. The application suite skipped gated emulators, live data and access checks that require outside services or authorization. All 74 offline synthetic Garmin worker tests passed. Build and test processes inherited outbound network denial.
+- [Preview isolation evidence and smallest future verification](TW-UI-04-preview-isolation.md). Independent review and device/visual acceptance remain pending.
+
+## Workflow traceability
+
+This accounts for 18 of 18 workflows. “Local” means the named test evidence covers the supported behavior. Provider-qualified, broader redesign, historical policy, hosted and physical acceptance remain open wherever noted.
+
+| Workflow | Local evidence | Remaining scope |
+|---|---|---|
+| 01 Weekly Dashboard | UI-02A, `OrdinaryTrainingWeek.integration`, Week Score and history characterization | Historical anchor/window policy and qualified provider readiness/recovery |
+| 02 Health | UI-02B, Health page and chart suites, `healthEvidence`, ring math | Source-date and history decisions, provider fields, cross-device visualization |
+| 03 Runs | UI-02A, ordinary-week list membership, existing export and manual workout regressions | Full consolidated filter and export parity and qualified optional load |
+| 04 Run Detail | UI-02A/C exact ID, corrections/source nav and lifecycle, existing detail tests | Qualified streams/dynamics, optional provider facts, comparative methods |
+| 05 Workouts | UI-02A weekly membership and modal, Workouts page regressions | Qualified Exercise Load and unrestricted comparative coverage |
+| 06 Shared Workout Detail | UI-02A canonical modal/detail parity and focus, workload evidence guards | Durable performed sets, self-evaluation, optional channel qualification |
+| 07 Shoes | UI-02C rotation, year membership, explicit no-shoe, history return | Owner visual/device walkthrough and separate provider gear integration |
+| 08 Routes | UI-02C scoped membership, weighted pace, exact recent run, Back, lazy maps | Live navigation/device and existing writer walkthrough |
+| 09 Running and Workout Plans | UI-03A plan tiles, exact calendars and existing editors | Broader editor interaction parity, owner approval for any new persistence |
+| 10 Goals | UI-03A existing running goal behavior and race links | New cross-training/long-run policy and historical comparisons |
+| 11 Training Calendar | UI-03A week/month/day membership and ambiguous fallback, Back | Browser/device visuals, provider evidence |
+| 12 Workout Session | UI-03A exact links and preserved follow-along/finish tests | UI-03B stable association and performed-set history, FA05 |
+| 13 Races | UI-03A existing outcome and planning links, history and race-confirmation suites | Qualified forecast/field evidence and live owner confirmation |
+| 14 Personal Insights | UI-03C default and exact report position, existing estimates kept behind their gates | Sport-qualified VO₂, historical comparability and provider measures |
+| 15 Plan Insights | UI-03C exceptions, raw match collision, coverage and exact return | Approved historical methods and qualified forecast policy |
+| 16 Annual Insights | UI-03D observed month/year totals, races and entry-point Back fixtures | Equivalent-period deltas, coverage, annual Health/performance/goal/strength histories |
+| 17 Settings and Training 265 | UI-04 Settings section, draft, owner gate and existing watch lifecycle tests | Physical pairing/replace/refresh/revoke, new effective-dated settings, unrelated management policy |
+| 18 AI Coach | UI-04 editable prefills, one submit, streaming and cancellation; API owner/egress tests | Hosted credential/egress verification and owner acceptance |
+
+## Numbered requirements
+
+This accounts for all 40 numbered entries. The register’s controlling wording and dispositions remain intact.
+
+| ID | Local evidence or preserved behavior | Open condition |
+|---|---|---|
+| FIN01 | UI-01, UI-02A Week Score and dashboard readiness parity | Historical window and version decision |
+| FIN02 | UI-01 source definitions, UI-02B Apple coverage, UI-03D gated comparisons | Comparable historical source cohorts and dates |
+| FIN03 | UI-02B wake-date goals, ring math and sleep coverage tests | Hosted/device walkthrough |
+| FIN04 | UI-02C exact trailing 28 dates and assigned denominator | Device/visual evidence |
+| FIN05 | UI-02C selected-year route/shoe parity, stable lifetime and creation paths | Device/visual evidence |
+| FIN06 | UI-01 synthetic date stays in fixtures, no activation through UI-04 | Effective-date, source ownership and approved reporting zone |
+| FIN07 | UI-02A/C and UI-03A/C/D ordinary/effective membership, ambiguous-assignment guards and original IDs | Unresolved historical associations and UI-03B execution identity |
+| FIN08 | UI-01 qualified fixture contracts and closed reader tests; no new eligible fields in the combined UI | Per-class, field, source and consumer qualification |
+| FR01 | UI-01/02A weekly calculation and inputs, current/past parity and future/readiness regression tests | Historical version and window policy |
+| FR02 | UI-01 nullable provider values and ratio isolation | Approved compatible provider window and measures |
+| FR03 | UI-01 characterization and UI-02A/C original native drift/details | Qualified timed/distance comparison, gaps and thresholds |
+| FR04 | UI-01 analytics parity; UI-03C existing HRR/pace; UI-04 manual anchors and current save path | Dated definition versions and measured seconds policy |
+| FR05 | UI-02B dated goals, zero/missing sleep and five Apple ring denominators | Device/source-day and historical provider qualification |
+| FR06 | UI-01 recorded positions/field-null contracts; existing detail lifecycle | Full qualified pause/irregular-position/metric interaction parity |
+| FR07 | UI-02B Apple facts; UI-03C dated cardio/estimate boundaries and return | Verified height, longer compatible history, qualified Fitness Age |
+| FR08 | UI-02C shoe selection, assignment, 28-day and year boundary fixtures | Visual and live owner-store walkthrough |
+| FR09 | UI-03C dated Apple estimate above three tabs with sport-specific value withheld | Running sport qualification and verified source cohorts |
+| FR10 | UI-01 independently nullable evidence and UI-02/03 unavailable states | Qualified provider status, range, historical observations and revisions |
+| FR11 | UI-01 closed summaries/stream capability; existing run recording details | Verified channel clocks, units and stream coverage at consumer boundary |
+| FR12 | UI-02C filtered route set, weighted pace, recency and exact return | Device/visual and live writer evidence |
+| FR13 | UI-02B independent sleep/awake/goal evidence and UI-03D scope | Source-day and metric-specific history policies, coverage and estimates |
+| FA01 | UI-01–04 scoped characterizations, selected-consumer corrections and existing cross-suite regression | Full cross-profile/source/edit parity and scope-dependent policy |
+| FA02 | UI-02A next-session IDs, load failure and week Back; UI-03A exact day/session calendar | Complete device walkthrough and provider recovery boundaries |
+| FA03 | UI-03C exact review rows, prior/current/session thresholds, separate mileage | Host/device verification and qualified time targets |
+| FA04 | UI-03D explicit observed calendar dates, source coverage, exact drill-through and unavailable comparison | Comparable periods, zone/leap mapping and adequate history |
+| FA05 | UI-02A/03A/03C truthful performed-history unavailable states and preserved current completion | UI-03B durable identity, performed logs, edits/reload/undo |
+| GM01 | UI-01 synthetic readiness contract preserves separate Week Score | Qualified readiness, factors and times |
+| GM02 | UI-01 synthetic independent measures and ratio | Approved original history, range and ratio windows |
+| GM03 | UI-01 synthetic load focus contract | Qualify provider classes and intervals |
+| GM04 | UI-01 synthetic independent dated status | Qualify original status transitions and gaps |
+| GM05 | UI-02B existing Apple readings, separate source provenance | Qualify nightly result, baseline and intra-night measures |
+| GM06 | UI-04 manual anchors and gated suggestion preservation | Qualified threshold fields and effective-dated owner consent |
+| GM07 | UI-02B measured Apple awake/sleep evidence | Qualified overnight HR, sleep stress and awakening evidence |
+| GM08 | UI-01 fixture-only independent recovery evidence | Qualified morning, recharge, drain and sparse observations |
+| GM09 | UI-01 fixture-only as-of Recovery Time fields | Qualified observations and staleness |
+| GM10 | UI-02B measured main sleep and independent dated goals | Qualified naps and current/next Sleep Need |
+| GM11 | UI-02A/03A existing recorded notes and no inferred sets | Separate owner evaluation persistence and scales |
+| GM12 | UI-01 qualified-detail contract; unsupported series withheld | Actual timed conditions and separate benefit qualification |
+| GM13 | UI-01 existing math characterization and distinct reporting contracts | Verified timer support, exact crossings and comparable durations |
+| GM14 | UI-01/03C preserves existing methods and gates unverified time | Dated zone versions and qualified classified/unclassified durations |
+
+## Additional contracts and rollback
+
+- Historical score/profile. Existing scores, fallback rules and the Settings save and recompute implementation remain the baseline. The presentation explains the current recompute behavior. An effective-dated profile or historical snapshot policy remains open.
+- Recorded evidence. Exact IDs, original measurements, corrections, exclusions, source names, measured zeros, unsupported observations, and legacy versus newly qualified methods retain their individual evidence rules. Tiered field and stream approval remains open.
+- Membership, adherence, and execution. Ordinary-week fixtures reconcile lists, details, calendar and allowed credits. The UI withholds ambiguous or unsupported claims. Durable performed sets, revisioned associations and any contested historical arithmetic remain separately gated.
+- Calendar and provider evidence. The Annual workout and race date scopes remain distinct. Calendar alignment and comparison coverage still require policy. Garmin admission, qualification, no-redispatch, owner isolation, Training 265 and Coach egress protections stay in their existing code paths.
+- Exact combined review, the GitHub Quality Gate, independently verified safe Preview, physical device, cross-browser and visual approval, and release approval remain pending. Current evidence uses synthetic user flows and local builds. It contains no owner-account session, service data, watched pairing or live visual verification.
+- Revert the single UI-04 commit to return to reviewed UI-03D. For the whole local stack, start from `b5ba4662` or revert only the redesign commits in reverse order after review. The candidate makes no database change. A future release rollback must preserve separately delivered backend commits, defer to protected-main delivery, and retest original IDs, membership, scores, route access and integration gates.

@@ -3,28 +3,23 @@
 import { useCallback, useEffect, useState, useRef } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useAuth } from '@/hooks/useAuth'
+import { CoachContextNotice } from '@/components/CoachContextNotice'
 import { BotMessageSquare, Send, Loader2, ChevronRight } from 'lucide-react'
 
 // ── Suggested questions ──────────────────────────────────────────────────────
 
 const SUGGESTED_QUESTIONS = [
-  'How am I tracking toward my race goal?',
-  'Where am I falling short on my training plan?',
-  'Should I increase my mileage this week?',
-  'What does my pace trend suggest about my fitness?',
+  'What distance is planned this week?',
+  'What is my race pace target?',
   'How can I improve my long run performance?',
-  'What should I focus on in the next 2 weeks?',
-  'How is my sleep affecting my running performance?',
-  'Is my resting heart rate suggesting I need more recovery?',
-  'How should my daily step count relate to my training load?',
-  'How does my current fitness compare to my race goal?',
+  'How should I compare easy and tempo runs?',
 ]
 
 export default function CoachPage() {
   const { user, sessionEpoch, isSessionCurrent } = useAuth()
   const pathname = usePathname()
   if (!user?.uid || pathname !== '/coach') return null
-  return <CoachChat
+  return <CoachPrompt
     key={`${user.uid}:${sessionEpoch}`}
     uid={user.uid}
     sessionEpoch={sessionEpoch}
@@ -32,17 +27,25 @@ export default function CoachPage() {
   />
 }
 
-function CoachChat({ uid, sessionEpoch, isSessionCurrent }: {
+type CoachSession = {
   uid: string
   sessionEpoch: number
   isSessionCurrent: (epoch: number) => boolean
-}) {
-  const prefilledQuestion = useSearchParams().get('q')
-  const [question, setQuestion] = useState(prefilledQuestion ?? '')
+}
+
+function CoachPrompt(session: CoachSession) {
+  const prefilledQuestion = useSearchParams().get('q') ?? ''
+  return <CoachChat key={prefilledQuestion} {...session} prefilledQuestion={prefilledQuestion} />
+}
+
+function CoachChat({ uid, sessionEpoch, isSessionCurrent, prefilledQuestion }: CoachSession & { prefilledQuestion: string }) {
+  const [question, setQuestion] = useState(prefilledQuestion)
   const [response, setResponse] = useState('')
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [hasAsked, setHasAsked] = useState(false)
+  const [cancelled, setCancelled] = useState(false)
+  const questionRef = useRef<HTMLTextAreaElement>(null)
   const responseRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
 
@@ -62,6 +65,7 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent }: {
     setAsking(true)
     setResponse('')
     setError(null)
+    setCancelled(false)
     setHasAsked(true)
 
     try {
@@ -108,13 +112,25 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent }: {
     } catch (err: unknown) {
       if (isCurrent()) setError(err instanceof Error ? err.message : 'Unknown error')
     } finally {
-      abortRef.current = null
-      if (isCurrent()) setAsking(false)
+      if (abortRef.current === controller) {
+        abortRef.current = null
+        if (isCurrent()) setAsking(false)
+      }
     }
   }, [uid, sessionEpoch, isSessionCurrent])
 
+  function cancelAsk() {
+    const controller = abortRef.current
+    if (!controller) return
+    abortRef.current = null
+    controller.abort()
+    setAsking(false)
+    setCancelled(true)
+    questionRef.current?.focus()
+  }
+
   return (
-    <div className="p-6 mx-auto">
+    <div className="mx-auto max-w-5xl">
 
       {/* Header */}
       <div className="flex items-center gap-3 mb-6">
@@ -124,8 +140,14 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent }: {
         </div>
         <div className="flex-1">
           <h1 className="text-2xl font-bold text-textPrimary">AI Coach</h1>
+          <p className="mt-1 text-sm text-textSecondary">Ask about planning, pacing or general training.</p>
         </div>
       </div>
+
+      <details className="mb-5 rounded-xl border border-border bg-card px-4 py-3">
+        <summary className="cursor-pointer text-sm font-semibold text-textPrimary">Included context</summary>
+        <div className="mt-3"><CoachContextNotice /></div>
+      </details>
 
       {/* Response */}
       {hasAsked && (
@@ -146,8 +168,9 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent }: {
               {response}
             </div>
           )}
+          {cancelled && <p role="status" className="text-sm text-textSecondary">Response stopped.</p>}
           {error && (
-            <p className="text-danger text-sm">{error}</p>
+            <p role="alert" className="text-danger text-sm">{error}</p>
           )}
         </div>
       )}
@@ -156,10 +179,12 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent }: {
       <div className="bg-card rounded-2xl border border-border p-3 mb-5
                       focus-within:ring-2 focus-within:ring-primary/20">
         <textarea
+          ref={questionRef}
+          aria-label="Question"
           value={question}
           onChange={e => setQuestion(e.target.value)}
           onKeyDown={e => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
               void handleAsk(question)
             }
@@ -169,25 +194,24 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent }: {
           className="w-full text-sm text-textPrimary bg-transparent resize-none
                      outline-none placeholder:text-textSecondary"
         />
-        <div className="flex items-center justify-between mt-2">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-textSecondary">
             Press Enter to send · Shift+Enter for new line
           </p>
-          <button
+          {asking ? <button type="button" onClick={cancelAsk}
+            className="min-h-11 rounded-xl border border-border px-3 text-sm font-semibold text-textPrimary focus-visible:outline-2">
+            Stop response
+          </button> : <button type="button"
             onClick={() => void handleAsk(question)}
             disabled={!question.trim() || asking}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl
-                       bg-primary text-white text-xs font-semibold
+                       min-h-11 bg-primary text-white text-sm font-semibold
                        hover:bg-primary/90 disabled:opacity-40
                        transition-colors"
           >
-            {asking ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Send className="w-3.5 h-3.5" />
-            )}
-            {asking ? 'Thinking…' : 'Ask'}
-          </button>
+            <Send className="w-3.5 h-3.5" />
+            Ask
+          </button>}
         </div>
       </div>
 
@@ -202,7 +226,11 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent }: {
             {SUGGESTED_QUESTIONS.map(q => (
               <button
                 key={q}
-                onClick={() => void handleAsk(q)}
+                type="button"
+                onClick={() => {
+                  setQuestion(q)
+                  questionRef.current?.focus()
+                }}
                 disabled={asking}
                 className="flex items-center gap-2 text-left p-3 rounded-xl
                            bg-surface border border-border text-sm
