@@ -16,6 +16,7 @@ import { useManualActivityActions } from "@/hooks/useManualActivityActions";
 import { StatBlock } from "@/components/ui/StatBlock";
 import { MetricBadge } from "@/components/ui/MetricBadge";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
+import { recordedRunMiles } from "@/utils/reporting/recordedRunMiles";
 import { RunDetailTabs } from "@/components/runs/RunDetailTabs";
 import { EfficiencyScoreBadge } from "@/components/runs/EfficiencyScoreBadge";
 import { WeatherTile } from "@/components/runs/WeatherTile";
@@ -1377,6 +1378,9 @@ export default function RunDetailPage() {
     return null;
   })();
 
+  const contributionMiles = recordedRunMiles(displayWorkout);
+  const originalMiles = recordedRunMiles(workout);
+
   return (
     <div className="mx-auto flex w-full max-w-[1100px] min-w-0 flex-col gap-4 py-2">
       {routeError && <p role="alert" className="rounded-xl border border-border p-3 text-sm text-textSecondary">Route details unavailable: {routeError} No partial route cache was saved.</p>}
@@ -1656,13 +1660,13 @@ export default function RunDetailPage() {
           <StatBlock
             label="Distance"
             value={
-              displayWorkout.distanceMiles > 0
-                ? displayWorkout.distanceMiles.toFixed(2)
+              contributionMiles !== null
+                ? contributionMiles.toFixed(2)
                 : "\u2014"
             }
-            unit={displayWorkout.distanceMiles > 0 ? "mi" : undefined}
-            sublabel={override?.distanceMilesOverride != null && workout.distanceMiles !== displayWorkout.distanceMiles
-              ? `Recorded ${workout.distanceMiles.toFixed(2)} mi`
+            unit={contributionMiles !== null ? "mi" : undefined}
+            sublabel={override?.distanceMilesOverride != null && originalMiles !== null && originalMiles !== contributionMiles
+              ? "Recorded " + originalMiles.toFixed(2) + " mi"
               : undefined}
           />
           <StatBlock
@@ -1884,6 +1888,27 @@ export default function RunDetailPage() {
       </div>
 
               )}
+
+              {displayWorkout.isRunLike && (predictionImpact || ctlImpact || currentEstimateImpact) && (
+                <details className="rounded-2xl border border-border bg-card p-4">
+                  <summary className="cursor-pointer text-sm font-semibold text-textPrimary">Model estimates</summary>
+                  <p className="mt-2 text-sm text-textSecondary">Model outputs for race performance and training load. Treat them as estimates.</p>
+                  <RunImpactSection
+                    currentEstimate={currentEstimateImpact}
+                    hrEnhancedEstimate={hrEnhancedImpact}
+                    prediction={
+                      predictionImpact && activeRace
+                        ? {
+                            impact: predictionImpact,
+                            raceName: activeRace.name,
+                            raceDateIso: activeRace.raceDate,
+                          }
+                        : null
+                    }
+                    ctl={ctlImpact}
+                  />
+                </details>
+              )}
             </>),
         performance: (<>
               <div className="grid grid-cols-2 gap-4 rounded-xl border border-border bg-card p-4 sm:grid-cols-4">
@@ -1960,52 +1985,35 @@ export default function RunDetailPage() {
                 <p className="mt-1 text-sm text-textSecondary">Device lap evidence is unavailable for this recording.</p>
               </section>
             </>),
-        comparisons: (<>
-      {/* ── Route Performance (renders only when matched to a ≥2-run group) ─ */}
-      {routePerformance && routeDistanceMiles != null && (
-        <RoutePerformanceSection
-          performance={routePerformance}
-          matchedRuns={matchedSummaries}
-          currentRunId={workoutId}
-          routeDistanceMiles={routeDistanceMiles}
-        />
-      )}
-
-      {displayWorkout.isRunLike && (
-        <section aria-label="Training contribution" className="rounded-2xl border border-border bg-card p-5">
-          <h2 className="text-sm font-semibold text-textPrimary">Training contribution</h2>
-          <p className="mt-1 text-sm text-textSecondary">
-            {isExcluded ? "Excluded from training totals." : (
-              <>
-                {displayWorkout.distanceMiles.toFixed(2)} mi in weekly mileage
-                {planMatchLabel && ` · ${planMatchLabel}`}
-              </>
+        comparisons: (
+          <>
+            {displayWorkout.isRunLike && (
+              <section aria-label="Training contribution" className="rounded-2xl border border-border bg-card p-5">
+                <h2 className="text-sm font-semibold text-textPrimary">Training contribution</h2>
+                <p className="mt-1 text-sm text-textSecondary">
+                  {isExcluded ? "Excluded from training totals." : (
+                    <>
+                      {contributionMiles === null ? "Recorded distance unavailable." : contributionMiles.toFixed(2) + " mi in weekly mileage"}
+                      {planMatchLabel && " · " + planMatchLabel}
+                    </>
+                  )}
+                </p>
+              </section>
             )}
-          </p>
-        </section>
-      )}
-
-      {displayWorkout.isRunLike && (predictionImpact || ctlImpact || currentEstimateImpact) && (
-        <details className="rounded-2xl border border-border bg-card p-4">
-          <summary className="cursor-pointer text-sm font-semibold text-textPrimary">Legacy estimates</summary>
-          <RunImpactSection
-            currentEstimate={currentEstimateImpact}
-            hrEnhancedEstimate={hrEnhancedImpact}
-            prediction={
-              predictionImpact && activeRace
-                ? {
-                    impact: predictionImpact,
-                    raceName: activeRace.name,
-                    raceDateIso: activeRace.raceDate,
-                  }
-                : null
-            }
-            ctl={ctlImpact}
-          />
-        </details>
-      )}
-
-            </>),
+            <section aria-label="Run Durability" className="rounded-2xl border border-border bg-card p-5">
+              <h2 className="text-sm font-semibold text-textPrimary">Run Durability</h2>
+              <p className="mt-1 text-sm text-textSecondary">Unavailable. This run has no qualified durability evidence.</p>
+            </section>
+            {routePerformance && routeDistanceMiles != null && (
+              <RoutePerformanceSection
+                performance={routePerformance}
+                matchedRuns={matchedSummaries}
+                currentRunId={workoutId}
+                routeDistanceMiles={routeDistanceMiles}
+              />
+            )}
+          </>
+        ),
       }} />
     </div>
   );

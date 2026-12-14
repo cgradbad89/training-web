@@ -3,10 +3,11 @@
 import { useId, useMemo, useState } from "react";
 import type { HealthWorkout } from "@/types/healthWorkout";
 import { formatPace, weekStart, toLocalIsoDate } from "@/utils";
+import { recordedRunMiles } from "@/utils/reporting/recordedRunMiles";
 import { observedRunningStats } from "@/utils/reporting/annualActivity";
 
 type Interval = "weekly" | "monthly" | "cumulative";
-type RecordedPeriod = { day: string; label: string; miles: number | null; pace: number | null };
+type RecordedPeriod = { day: string; label: string; miles: number | null; pace: number | null; incomplete: boolean };
 
 export function RunHistoryTrends({ runs }: { runs: HealthWorkout[] }) {
   const labelId = useId();
@@ -22,13 +23,22 @@ export function RunHistoryTrends({ runs }: { runs: HealthWorkout[] }) {
     }
     const ordered = [...groups.entries()].sort(([left], [right]) => left.localeCompare(right));
     const recorded: RecordedPeriod[] = [];
-    let cumulative = 0;
+    let cumulative: number | null = null;
+    let incomplete = false;
     for (const [day, workouts] of ordered) {
-      const observed = observedRunningStats(workouts);
-      cumulative += observed.miles ?? 0;
+      let miles: number | null = null;
+      let periodIncomplete = false;
+      for (const workout of workouts) {
+        const distance = recordedRunMiles(workout);
+        if (distance === null) periodIncomplete = true;
+        else miles = (miles ?? 0) + distance;
+      }
+      if (miles !== null) cumulative = (cumulative ?? 0) + miles;
+      incomplete = incomplete || periodIncomplete;
       recorded.push({
-        day, pace: observed.pace,
-        miles: interval === "cumulative" ? cumulative : observed.miles,
+        day, pace: observedRunningStats(workouts).pace,
+        miles: interval === "cumulative" ? cumulative : miles,
+        incomplete: interval === "cumulative" ? incomplete : periodIncomplete,
         label: new Date(day + "T12:00:00").toLocaleDateString("en-US", {
           month: "short", ...(interval === "weekly" ? { day: "numeric" } : { year: "numeric" }),
         }),
@@ -54,11 +64,12 @@ export function RunHistoryTrends({ runs }: { runs: HealthWorkout[] }) {
       <p className="mt-1 text-xs text-textSecondary">Recorded runs in the current selection. Pace is weighted within each period.</p>
       <div tabIndex={0} aria-label="Recorded mileage and pace by period" role="region" className="mt-3 max-h-60 overflow-auto">
         <ul className="divide-y divide-border" aria-label="Recorded periods">
-          {periods.map(({ day, label, miles, pace }) => (
+          {periods.map(({ day, label, miles, pace, incomplete }) => (
             <li key={day} className="grid grid-cols-[minmax(3.5rem,auto)_1fr_auto] items-center gap-2 py-2 text-xs sm:text-sm">
               <time dateTime={day} className="text-textSecondary">{label}</time>
               <span className="grid gap-1">
                 <span>{miles === null ? "Distance unavailable" : miles.toFixed(1) + " mi"}</span>
+                {miles !== null && incomplete && <span className="text-xs text-textSecondary">Incomplete distance coverage</span>}
                 <span aria-hidden className="h-1.5 rounded-full bg-surface">
                   {miles !== null && <span className="block h-full rounded-full bg-primary" style={{ width: (miles / maxMiles * 100) + "%" }} />}
                 </span>

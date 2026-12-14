@@ -46,7 +46,7 @@ function RankBadge({ rank, total }: { rank: number; total: number }) {
   if (rank === 1) {
     return (
       <span className="text-xs font-semibold bg-success/10 text-success border border-success/20 px-2.5 py-1 rounded-full shrink-0">
-        Fastest on this route
+        Fastest in this group
       </span>
     );
   }
@@ -92,15 +92,17 @@ export function RoutePerformanceSection({
   );
 
   return (
-    <div className="bg-card rounded-2xl border border-border p-5 flex flex-col gap-4">
-      {/* Meta row: route chip + rank badge */}
+    <section aria-label="Route rankings" className="bg-card rounded-2xl border border-border p-5 flex flex-col gap-4">
+      <h2 className="text-sm font-semibold text-textPrimary">Route rankings</h2>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-sm font-semibold bg-primary/10 text-primary px-2.5 py-0.5 rounded-full">
-          {routeDistanceMiles.toFixed(1)} mi route &middot;{" "}
+          Approx. {routeDistanceMiles.toFixed(1)} mi group &middot;{" "}
           {performance.matchedCount} matched runs
         </span>
         <RankBadge rank={performance.rank} total={performance.matchedCount} />
       </div>
+
+      <p className="text-xs text-textSecondary">Runs are grouped by approximate route similarity. Individual recorded distances can differ.</p>
 
       {/* Pace vs route average */}
       <div className="flex flex-col gap-1">
@@ -112,21 +114,21 @@ export function RoutePerformanceSection({
         </div>
         {deltaMode === "faster" && (
           <p className="text-sm font-medium text-success">
-            ▲ {deltaAbs}s/mi faster than your route average
+            ▲ {deltaAbs}s/mi faster than the group average
           </p>
         )}
         {deltaMode === "slower" && (
           <p className="text-sm font-medium text-danger">
-            ▼ {deltaAbs}s/mi slower than your route average
+            ▼ {deltaAbs}s/mi slower than the group average
           </p>
         )}
         {deltaMode === "even" && (
           <p className="text-sm font-medium text-textSecondary">
-            Right at your route average
+            Right at the group average
           </p>
         )}
         <p className="text-xs text-textSecondary">
-          Route average: {formatPace(performance.routeAvgPaceSeconds)} /mi
+          Group average: {formatPace(performance.routeAvgPaceSeconds)} /mi
           across {performance.matchedCount} matched runs
         </p>
       </div>
@@ -134,7 +136,7 @@ export function RoutePerformanceSection({
       {/* Best efforts */}
       <div>
         <h3 className="text-xs font-semibold text-textSecondary uppercase tracking-widest mb-2">
-          Best efforts on this route
+          Best efforts in this group
         </h3>
         <div className="flex flex-col">
           {performance.bestEfforts.map((effort, i) => {
@@ -183,9 +185,9 @@ export function RoutePerformanceSection({
           runs={flyoutRuns}
           currentRunId={currentRunId}
           onClose={() => setShowAllRuns(false)}
-          title={`Matched runs · ${routeDistanceMiles.toFixed(1)} mi route`}
+          title={"Matched runs · approx. " + routeDistanceMiles.toFixed(1) + " mi group"}
         />
       )}
-    </div>
+    </section>
   );
 }

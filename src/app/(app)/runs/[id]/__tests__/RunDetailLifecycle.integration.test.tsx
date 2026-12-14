@@ -98,7 +98,12 @@ describe("Run Detail operation ownership at page boundaries", () => {
     expect(container.querySelector('[role="tabpanel"]:not([hidden])')?.id).toBe(splits.getAttribute("aria-controls"));
     expect(container.textContent).toContain("Device lap evidence is unavailable for this recording.");
     await selectTab("Comparisons");
-    expect(container.textContent).toContain("Training contribution");
+    const comparisons = container.querySelector('[role="tabpanel"]:not([hidden])')!;
+    expect(comparisons.querySelector("h2")?.textContent).toBe("Training contribution");
+    expect(comparisons.textContent).toContain("Run Durability");
+    expect(comparisons.textContent).toContain("This run has no qualified durability evidence.");
+    expect(comparisons.textContent).not.toContain("Model estimates");
+    expect(comparisons.textContent).not.toContain("Current half-marathon estimate");
     expect(h.routeRead).toHaveBeenCalledOnce();
   });
   it.each(["preview", "production"])("restores the current-estimate impact card, with no legacy prediction or hydration, under the gate in %s", async deployment => {
@@ -106,7 +111,10 @@ describe("Run Detail operation ownership at page boundaries", () => {
     vi.stubEnv("NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV", deployment);
     h.fetchRaces.mockResolvedValue([{ id: "target", name: "Half", raceDate: "2027-03-20", raceDistance: "halfMarathon", isActive: true }]);
     await render();
-    await selectTab("Comparisons");
+    const estimates = container.querySelector('details:has(summary)')!;
+    expect(estimates.querySelector("summary")?.textContent).toBe("Model estimates");
+    expect(estimates.hasAttribute("open")).toBe(false);
+    expect(estimates.textContent).toContain("Model outputs");
     expect(h.hydrate).not.toHaveBeenCalled();
     expect(h.impact).not.toHaveBeenCalled();
     expect(container.textContent).not.toContain("Numerical estimate unavailable");
@@ -127,7 +135,6 @@ describe("Run Detail operation ownership at page boundaries", () => {
         workouts: fixture.workouts.map(w => w.workoutId === "cur-3-1" ? { ...w, workoutId: "synthetic-run" } : w) };
       h.fetchRaces.mockResolvedValue([]);
       await render();
-      await selectTab("Comparisons");
       const text = container.textContent ?? "";
       expect(text).toContain("Current half-marathon estimate");
       expect(container.querySelector('[data-testid="impact-with"]')?.textContent).toBe("~2:11");
@@ -145,7 +152,6 @@ describe("Run Detail operation ownership at page boundaries", () => {
     vi.stubEnv("NEXT_PUBLIC_ENABLE_RACE_PERFORMANCE", "false");
     h.fetchRaces.mockResolvedValue([{ id: "target", name: "Half", raceDate: "2027-03-20", raceDistance: "halfMarathon", isActive: true }]);
     await render();
-    await selectTab("Comparisons");
     expect(h.hydrate).toHaveBeenCalled();
     expect(h.impact).toHaveBeenCalled();
     expect(container.textContent).not.toContain("Numerical estimate unavailable");

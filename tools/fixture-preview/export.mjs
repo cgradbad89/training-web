@@ -84,8 +84,11 @@ import OriginalPage from "@/app/(app)/workout/[planId]/[weekIndex]/[weekday]/[[.
 export default function Page() { return <OriginalPage />; }
 export const dynamicParams = false;
 export function generateStaticParams() {
-  return [[], ["0"]].map((sessionIndex) =>
-    ({ planId: workoutPlanId, weekIndex: "0", weekday: "1", sessionIndex }));
+  return [
+    { weekday: "1", sessionIndex: [] },
+    { weekday: "1", sessionIndex: ["0"] },
+    { weekday: "7", sessionIndex: ["0"] },
+  ].map((session) => ({ planId: workoutPlanId, weekIndex: "0", ...session }));
 }\n`);
   const result = spawnSync(process.execPath, [join(root, "node_modules/next/dist/bin/next"), "build", project, "--webpack"], {
     cwd: project, env: environment, stdio: "inherit",

@@ -50,6 +50,25 @@ export function generateRecords(now = new Date()) {
     sourceName: "Manual", startDate, endDate: new Date(+monday + 6_000_000).toISOString(),
     updatedAt: startDate, durationSeconds: 2400, calories: 0, isRunLike: false,
   });
+  const appleStrength = shift(monday, -3);
+  add("healthWorkouts/fixture-apple-strength", {
+    workoutId: "fixture-apple-strength", activityType: "traditionalStrengthTraining",
+    displayType: "Strength Training", sourceProvider: "apple", sourceName: "Apple Watch",
+    sourceBundle: "com.apple.health", startDate: appleStrength.toISOString(),
+    endDate: new Date(+appleStrength + 2_700_000).toISOString(), syncedAt: appleStrength.toISOString(),
+    durationSeconds: 2700, avgHeartRate: 111, calories: 205, isRunLike: false,
+  });
+  add("goals/fixture-monthly-mileage", {
+    label: today.toLocaleDateString("en-US", { month: "long" }) + " distance", metric: "distance", target: 24,
+    startDate: day(new Date(today.getFullYear(), today.getMonth(), 1)),
+    endDate: day(new Date(today.getFullYear(), today.getMonth() + 1, 0)),
+    isActive: true, createdAt: appleStrength, updatedAt: appleStrength,
+  });
+  add("goals/fixture-weekly-runs", {
+    label: "Weekly consistency", metric: "count", target: 3,
+    startDate: day(monday), endDate: day(shift(monday, 6)),
+    isActive: true, createdAt: appleStrength, updatedAt: appleStrength,
+  });
   add("halfMarathonRaces/fixture-harbor-race", {
     name: "Fixture Harbor Half", raceDate: day(shift(today, 36)), raceDistance: "halfMarathon",
     isActive: true, createdAt: runs[2], linkedPlanId: planId,
@@ -79,6 +98,15 @@ export function generateRecords(now = new Date()) {
       { id: "fixture-strength-entry", weekIndex: 0, weekday: 1, dayOfWeek: 0, type: "workout",
         category: "strength", label: "Fixture strength plan session", duration_mins: 40, completed: true,
         completedAt: startDate, matchedWorkoutId: manualActivityId },
+      { id: "fixture-lower-body", weekIndex: 0, weekday: 7, dayOfWeek: 6, type: "workout",
+        category: "strength", label: "Lower body", completed: false, exercises: [
+          { id: "fixture-warmup", kind: "section", title: "Warm-up" },
+          { id: "fixture-squat", kind: "exercise", name: "Bodyweight squat", sets: 1, reps: 12, weight_lbs: 0 },
+          { id: "fixture-main-set", kind: "section", title: "Main set" },
+          { id: "fixture-goblet", kind: "exercise", name: "Goblet squat", sets: 3, reps: 10, weight_lbs: 25 },
+          { id: "fixture-row", kind: "exercise", name: "Dumbbell row", sets: 3, reps: 10, weight_lbs: 25 },
+          { id: "fixture-bridge", kind: "exercise", name: "Glute bridge", sets: 3, reps: 10, weight_lbs: 0 },
+        ] },
     ] }],
   });
   const allDays = (value: number) => ({ mon: value, tue: value, wed: value, thu: value, fri: value, sat: value, sun: value });

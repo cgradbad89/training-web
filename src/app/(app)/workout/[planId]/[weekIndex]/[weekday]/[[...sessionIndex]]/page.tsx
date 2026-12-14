@@ -326,19 +326,24 @@ export default function WorkoutDetailPage() {
             {exLog?.sets.map((setLog, setIdx) => (
               <div
                 key={setIdx}
-                className={`flex items-center gap-3 p-3 rounded-xl border transition-colors ${
+                role="group"
+                aria-label={"Set " + (setIdx + 1)}
+                className={`grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 p-2 rounded-xl border transition-colors sm:flex sm:gap-3 sm:p-3 ${
                   setLog.done
                     ? "bg-success/5 border-success/20"
                     : "bg-surface border-border"
                 }`}
               >
                 <button
+                  type="button"
+                  aria-label={"Set " + (setIdx + 1) + " complete"}
+                  aria-pressed={setLog.done}
                   onClick={() =>
                     updateSetLog(currentExIdx, setIdx, {
                       done: !setLog.done,
                     })
                   }
-                  className="shrink-0"
+                  className="grid size-11 shrink-0 place-items-center rounded-lg"
                 >
                   {setLog.done ? (
                     <CheckCircle className="w-5 h-5 text-success" />
@@ -349,7 +354,7 @@ export default function WorkoutDetailPage() {
                 <span className="text-sm font-semibold text-textPrimary w-12 shrink-0">
                   Set {setIdx + 1}
                 </span>
-                <div className="flex items-center gap-2 flex-1">
+                <div className="col-span-2 grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[minmax(0,5rem)_auto_minmax(0,6rem)_auto] sm:justify-start">
                   <input
                     type="number"
                     aria-label={`Set ${setIdx + 1} reps`}
@@ -359,7 +364,7 @@ export default function WorkoutDetailPage() {
                         reps: parseInt(e.target.value, 10) || 0,
                       })
                     }
-                    className="w-16 text-sm text-center border border-border rounded-lg px-2 py-1.5 bg-card text-textPrimary"
+                    className="min-h-11 w-full min-w-0 rounded-lg border border-border bg-card px-1 text-center text-sm text-textPrimary"
                     min={0}
                   />
                   <span className="text-xs text-textSecondary">reps</span>
@@ -372,7 +377,7 @@ export default function WorkoutDetailPage() {
                         weight: parseFloat(e.target.value) || 0,
                       })
                     }
-                    className="w-20 text-sm text-center border border-border rounded-lg px-2 py-1.5 bg-card text-textPrimary"
+                    className="min-h-11 w-full min-w-0 rounded-lg border border-border bg-card px-1 text-center text-sm text-textPrimary"
                     min={0}
                     step={2.5}
                   />
