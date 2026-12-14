@@ -48,6 +48,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const isHealthRoute =
     pathname === "/health" || pathname.startsWith("/health/");
 
+  const isAnnualRoute = pathname === "/annual-insights";
+  const backgroundTrainingActive = !isHealthRoute && !isAnnualRoute;
+
   const appShell = (
     <div className="flex flex-col min-h-screen">
       <HubBanner />
@@ -81,14 +84,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             isSessionCurrent={isSessionCurrent}
             healthActive={isHealthRoute}
           >
-            {!isHealthRoute && (
+            {backgroundTrainingActive && (
               <>
                 <AutoMatchRunner />
                 <PRComputerRunner />
                 <WeatherBackfillRunner />
               </>
             )}
-            <ShoeDataProvider key={`${user.uid}:${sessionEpoch}`} uid={user.uid} active={!isHealthRoute} sessionEpoch={sessionEpoch} isSessionCurrent={isSessionCurrent}>
+            <ShoeDataProvider key={`${user.uid}:${sessionEpoch}`} uid={user.uid} active={backgroundTrainingActive} sessionEpoch={sessionEpoch} isSessionCurrent={isSessionCurrent}>
               {appShell}
             </ShoeDataProvider>
           </HealthDataProvider>

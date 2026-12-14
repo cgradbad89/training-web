@@ -106,6 +106,16 @@ describe("authenticated app layout training-data scope", () => {
     expect(container.querySelector('[data-testid="pr-computer-runner"]')).toBeNull();
   });
 
+  it("loads shared records on Annual Insights without starting the background writers", () => {
+    renderAt("/annual-insights");
+
+    expect(container.querySelector('[data-testid="app-data-provider"]')?.getAttribute("data-active")).toBe("true");
+    expect(container.querySelector('[data-testid="auto-match-runner"]')).toBeNull();
+    expect(container.querySelector('[data-testid="pr-computer-runner"]')).toBeNull();
+    expect(container.querySelector('[data-testid="weather-backfill-runner"]')).toBeNull();
+    expect(container.querySelector('nav a[href="/annual-insights"]')?.textContent).toBe("Annual Insights");
+  });
+
   it("keeps the provider and both runners on Dashboard", () => {
     renderAt("/dashboard");
 
