@@ -225,6 +225,7 @@ it("opens the actual run from the selected week, preserves corrected and origina
   expect(host.textContent).toContain("Recorded 4.75 mi");
   expect(host.textContent).toContain("Apple Watch");
   expect(host.textContent).toContain("No shoe selected");
+  await click(button("Comparisons"));
   expect(host.querySelector('[aria-label="Training contribution"]')?.textContent).toContain("5.00 mi in weekly mileage");
   expect(host.querySelector('[aria-label="Training contribution"]')?.textContent).toContain("Matched plan session");
   host.scrollTop = 0;
@@ -395,7 +396,7 @@ it("withholds a zero-elapsed future score even when the existing scorer would di
 
   window.history.replaceState(null, "", "/dashboard?week=2026-12-14");
   await showCurrentPage();
-  expect(host.querySelector("h1")?.textContent).toBe("Next Week");
+  expect(host.querySelector("#dashboard-week")?.textContent).toBe("Next Week");
   expect(scoreCard()?.textContent).toContain("Week Score will be available when this week starts.");
   expect(scoreNumber()).toBeUndefined();
   expect(button("How is this calculated?")).toBeUndefined();

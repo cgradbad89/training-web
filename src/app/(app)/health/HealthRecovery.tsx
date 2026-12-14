@@ -31,13 +31,11 @@ export function HealthRecovery({ date, earliest, latest, records, readStatus, da
   const goal = goals ? resolveGoalForDate(goals, "sleep_total_hours", date) : undefined;
   const historyStart = [earliest, shiftDate(date, -6)].sort().at(-1) ?? date;
   const history = eachDate(historyStart, date);
-  const observations = [
+  const sleep = [
     ["Sleep duration", quantity(record?.sleep_total_hours, "h", 1)],
     ["Awake time", quantity(record?.sleep_awake_mins, "min", 0)],
     ["Bedtime", recordedSleepTime(record?.sleep_start) ?? "Unavailable"],
     ["Wake time", recordedSleepTime(record?.sleep_end) ?? "Unavailable"],
-    ["Resting heart rate", quantity(record?.resting_hr || undefined, "bpm", 0)],
-    ["Nightly HRV", "Unavailable"],
     ["Sleep stages", "Unavailable"],
   ];
   return (
@@ -75,8 +73,26 @@ export function HealthRecovery({ date, earliest, latest, records, readStatus, da
                   : "No health record for this wake date."}
           </p>
         )}
-        <dl className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-          {observations.map(([label, value]) => (
+      </div>
+
+      <section aria-labelledby="recovery-status" className={panel}>
+        <h2 id="recovery-status" className="text-base font-semibold text-textPrimary">Recovery status</h2>
+        <dl className="mt-3 grid grid-cols-2 gap-3">
+          <div className="rounded-xl bg-surface p-3">
+            <dt className="text-xs text-textSecondary">Resting heart rate</dt>
+            <dd className="mt-1 font-semibold">{quantity(record?.resting_hr || undefined, "bpm", 0)}</dd>
+          </div>
+          <div className="rounded-xl bg-surface p-3">
+            <dt className="text-xs text-textSecondary">Nightly HRV</dt>
+            <dd className="mt-1 font-semibold">Unavailable</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="sleep-analysis" className={panel}>
+        <h2 id="sleep-analysis" className="text-base font-semibold text-textPrimary">Sleep analysis</h2>
+        <dl className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+          {sleep.map(([label, value]) => (
             <div key={label} className="rounded-xl bg-surface p-3">
               <dt className="text-xs text-textSecondary">{label}</dt>
               <dd className="mt-1 break-words font-semibold text-textPrimary">{value}</dd>
@@ -86,7 +102,7 @@ export function HealthRecovery({ date, earliest, latest, records, readStatus, da
         <p className="mt-3 text-sm text-textSecondary">
           {goal === undefined ? "Sleep goal unavailable" : `Sleep goal for this wake date · ${goal} h`}
         </p>
-      </div>
+      </section>
 
       <div className={panel}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">

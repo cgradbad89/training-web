@@ -659,7 +659,7 @@ function HealthTabsBar({
   onChange: (t: HealthTab) => void;
 }) {
   return (
-    <div className="inline-flex items-center gap-1 bg-surface rounded-xl p-1">
+    <div className="flex w-fit max-w-full flex-wrap items-center gap-1 rounded-xl bg-surface p-1">
       {HEALTH_TABS.map((t) => {
         const active = t.value === value;
         return (
@@ -668,7 +668,7 @@ function HealthTabsBar({
             type="button"
             onClick={() => onChange(t.value)}
             aria-pressed={active}
-            className={`text-sm px-4 h-8 rounded-lg font-semibold transition-colors ${
+            className={`h-9 rounded-lg px-2 text-sm font-semibold transition-colors sm:px-4 ${
               active
                 ? "bg-primary text-white"
                 : "text-textSecondary hover:text-textPrimary"
@@ -2013,7 +2013,7 @@ function HealthPageContent() {
   }
 
   return (
-    <div className="mx-auto max-w-[1300px] p-3 sm:p-5">
+    <div className="mx-auto w-full min-w-0 max-w-[1300px] sm:p-2">
       {/* Header */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>

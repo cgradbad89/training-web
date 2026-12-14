@@ -63,6 +63,10 @@ const points: RoutePoint[] = Array.from({ length: 20 }, (_, index) => ({
 let root: Root;
 let container: HTMLDivElement;
 async function render() { await act(async () => { root.render(<RunDetailPage />); }); }
+function tab(name: string) {
+  return [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent === name)!;
+}
+async function selectTab(name: string) { await act(async () => tab(name).click()); }
 beforeEach(() => {
   h.path = "/runs/synthetic-run"; h.epoch = 1; h.currentEpoch = 1;
   h.sessionGuard.mockImplementation((epoch: number) => epoch === h.currentEpoch);
@@ -78,11 +82,31 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe("Run Detail operation ownership at page boundaries", () => {
+  it("exposes four keyboard-accessible views and keeps exact record evidence in its panel", async () => {
+    await render();
+    const overview = tab("Overview");
+    const performance = tab("Performance");
+    const splits = tab("Splits & Laps");
+    expect(overview.getAttribute("aria-selected")).toBe("true");
+    expect(container.textContent).toContain("Show route map");
+    overview.focus();
+    await act(async () => overview.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+    expect(document.activeElement).toBe(performance);
+    expect(performance.getAttribute("aria-selected")).toBe("true");
+    expect(container.textContent).not.toContain("Show route map");
+    await selectTab("Splits & Laps");
+    expect(container.querySelector('[role="tabpanel"]:not([hidden])')?.id).toBe(splits.getAttribute("aria-controls"));
+    expect(container.textContent).toContain("Device lap evidence is unavailable for this recording.");
+    await selectTab("Comparisons");
+    expect(container.textContent).toContain("Training contribution");
+    expect(h.routeRead).toHaveBeenCalledOnce();
+  });
   it.each(["preview", "production"])("restores the current-estimate impact card, with no legacy prediction or hydration, under the gate in %s", async deployment => {
     vi.stubEnv("NEXT_PUBLIC_ENABLE_RACE_PERFORMANCE", deployment === "production" ? undefined : "true");
     vi.stubEnv("NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV", deployment);
     h.fetchRaces.mockResolvedValue([{ id: "target", name: "Half", raceDate: "2027-03-20", raceDistance: "halfMarathon", isActive: true }]);
     await render();
+    await selectTab("Comparisons");
     expect(h.hydrate).not.toHaveBeenCalled();
     expect(h.impact).not.toHaveBeenCalled();
     expect(container.textContent).not.toContain("Numerical estimate unavailable");
@@ -103,6 +127,7 @@ describe("Run Detail operation ownership at page boundaries", () => {
         workouts: fixture.workouts.map(w => w.workoutId === "cur-3-1" ? { ...w, workoutId: "synthetic-run" } : w) };
       h.fetchRaces.mockResolvedValue([]);
       await render();
+      await selectTab("Comparisons");
       const text = container.textContent ?? "";
       expect(text).toContain("Current half-marathon estimate");
       expect(container.querySelector('[data-testid="impact-with"]')?.textContent).toBe("~2:11");
@@ -120,6 +145,7 @@ describe("Run Detail operation ownership at page boundaries", () => {
     vi.stubEnv("NEXT_PUBLIC_ENABLE_RACE_PERFORMANCE", "false");
     h.fetchRaces.mockResolvedValue([{ id: "target", name: "Half", raceDate: "2027-03-20", raceDistance: "halfMarathon", isActive: true }]);
     await render();
+    await selectTab("Comparisons");
     expect(h.hydrate).toHaveBeenCalled();
     expect(h.impact).toHaveBeenCalled();
     expect(container.textContent).not.toContain("Numerical estimate unavailable");

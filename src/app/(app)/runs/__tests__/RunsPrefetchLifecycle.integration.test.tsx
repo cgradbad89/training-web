@@ -82,7 +82,7 @@ afterEach(() => {
 describe("Runs page without automatic full-route prefetch", () => {
   it("renders runs without invoking prefetch on load or beyond the former 500ms delay", async () => {
     await mount();
-    expect(container.querySelector("main")?.textContent).toContain("9 runs · 36.0 miles");
+    expect(container.querySelector('[aria-label="Recorded runs"]')?.textContent).toContain("9 runs · 36.0 miles");
     expectNoPrefetch();
     await waitPastPrefetch();
     expectNoPrefetch();
@@ -94,15 +94,15 @@ describe("Runs page without automatic full-route prefetch", () => {
     // The list's existing sort is newest first; it has no user-selectable sort.
     h.workouts = [h.workouts[8], ...h.workouts.slice(0, 8)];
     await mount();
-    const rows = container.querySelectorAll("main div.group.cursor-pointer");
+    const rows = container.querySelectorAll('[aria-label="Recorded runs"] div.group.cursor-pointer');
     expect(rows).toHaveLength(9);
     expect(rows[0].querySelector("div.select-none span:last-child")?.textContent).toBe("14");
     await click("1–2.9 mi");
     expect(container.textContent).toContain("No runs match your filters");
     await click("3–4.9 mi");
-    expect(container.querySelectorAll("main div.group.cursor-pointer")).toHaveLength(9);
+    expect(container.querySelectorAll('[aria-label="Recorded runs"] div.group.cursor-pointer')).toHaveLength(9);
     await click("PRs only");
-    expect(container.querySelectorAll("main div.group.cursor-pointer")).toHaveLength(0);
+    expect(container.querySelectorAll('[aria-label="Recorded runs"] div.group.cursor-pointer')).toHaveLength(0);
     await act(async () => {
       window.dispatchEvent(new Event("scroll"));
       container.dispatchEvent(new Event("scroll", { bubbles: true }));
@@ -137,7 +137,7 @@ describe("Runs page without automatic full-route prefetch", () => {
 
   it("preserves run navigation and explicit shared route acquisition/reuse", async () => {
     await mount();
-    await act(async () => container.querySelector<HTMLDivElement>("main div.group.cursor-pointer")!.click());
+    await act(async () => container.querySelector<HTMLDivElement>('[aria-label="Recorded runs"] div.group.cursor-pointer')!.click());
     expect(h.push).toHaveBeenCalledWith("/runs/synthetic-0");
     expectNoPrefetch();
     const points = [{ index: 0, lat: 38, lng: -77 }] as RoutePoint[];
@@ -179,13 +179,13 @@ describe("Garmin mirror review on Runs", () => {
     expect(reviewLinks().map(link => link.textContent)).toEqual([
       expect.stringContaining("Review run 1"), expect.stringContaining("Review run 2"),
     ]);
-    expect(container.querySelector("main")?.textContent).toContain("2 runs · 8.0 miles");
+    expect(container.querySelector('[aria-label="Recorded runs"]')?.textContent).toContain("2 runs · 8.0 miles");
     expect(h.exclude).not.toHaveBeenCalled();
 
     h.overrides = { replacement: { isExcluded: true } as WorkoutOverride };
     await mount();
     expect(container.textContent).not.toContain("Possible Garmin duplicates");
-    expect(container.querySelector("main")?.textContent).toContain("1 run · 4.0 miles");
+    expect(container.querySelector('[aria-label="Recorded runs"]')?.textContent).toContain("1 run · 4.0 miles");
     expect(h.exclude).not.toHaveBeenCalled();
   });
 
@@ -210,7 +210,7 @@ describe("Garmin mirror review on Runs", () => {
     expect(refresh.disabled).toBe(false);
     expect(reviewLinks().map(link => link.getAttribute("href"))).toEqual(["/runs/synthetic-0", "/runs/new-copy"]);
     expect(container.textContent).toContain("Recorded average heart rate differs");
-    expect(container.querySelector("main")?.textContent).toContain("2 runs · 8.0 miles");
+    expect(container.querySelector('[aria-label="Recorded runs"]')?.textContent).toContain("2 runs · 8.0 miles");
     expect(h.exclude).not.toHaveBeenCalled();
   });
 
@@ -230,7 +230,7 @@ describe("Garmin mirror review on Runs", () => {
     await mount();
     expect(h.restore).toHaveBeenCalledWith("synthetic-owner", "replacement");
     expect(reviewLinks()).toHaveLength(2);
-    expect(container.querySelector("main")?.textContent).toContain("2 runs · 9.0 miles");
+    expect(container.querySelector('[aria-label="Recorded runs"]')?.textContent).toContain("2 runs · 9.0 miles");
     expect(h.exclude).not.toHaveBeenCalled();
   });
 });

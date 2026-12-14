@@ -50,6 +50,10 @@ export function generateRecords(now = new Date()) {
     sourceName: "Manual", startDate, endDate: new Date(+monday + 6_000_000).toISOString(),
     updatedAt: startDate, durationSeconds: 2400, calories: 0, isRunLike: false,
   });
+  add("halfMarathonRaces/fixture-harbor-race", {
+    name: "Fixture Harbor Half", raceDate: day(shift(today, 36)), raceDistance: "halfMarathon",
+    isActive: true, createdAt: runs[2], linkedPlanId: planId,
+  });
   add("settings/prefs", {
     uid: fixtureUid, displayName: "Generated reviewer", email: fixtureEmail,
     maxHeartRate: 185, restingHeartRate: 59, defaultTargetPaceSecPerMile: 565,
@@ -90,11 +94,15 @@ export function generateRecords(now = new Date()) {
   }
   for (let offset = 0; offset < 35; offset += 1) {
     const wake = shift(today, -offset);
+    wake.setHours(6, 45);
+    const bedtime = shift(wake, -1);
+    bedtime.setHours(23, 20);
     add(`healthMetrics/${day(wake)}`, {
       date: day(wake), resting_hr: 58 + offset % 3, steps: 8200 + 100 * (offset % 4),
       exercise_mins: 32, move_calories: 580, stand_hours: 11,
       sleep_total_hours: offset === 2 ? 0 : offset === 3 ? undefined : 7 + offset % 4 / 4,
       sleep_awake_mins: offset === 2 ? 0 : offset === 3 ? undefined : 24,
+      ...(offset < 2 ? { sleep_start: bedtime.toISOString(), sleep_end: wake.toISOString() } : {}),
       ...(offset % 7 === 0 ? { vo2_max: 46, weight_lbs: 164 + offset / 10 } : {}),
     });
   }

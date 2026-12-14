@@ -9,6 +9,7 @@ import DashboardPage from "../page";
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
+  fetchHealth: vi.fn(),
   plans: [] as (RunningPlan | WorkoutPlan)[],
   plansResolution: "success",
   workouts: [] as HealthWorkout[],
@@ -35,7 +36,7 @@ vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({
   plansResolution: mocks.plansResolution, settingsLoading: false,
   patchOverrides: vi.fn(), refreshWorkouts: vi.fn(),
 }) }));
-vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRange: async () => [] }));
+vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRange: mocks.fetchHealth }));
 vi.mock("@/services/healthGoals", () => ({ fetchHealthGoals: async () => [] }));
 vi.mock("@/utils/routeCache", () => ({ getRoutePoints: async () => [] }));
 vi.mock("@/utils/mileSplitsCache", () => ({ getMileSplits: async () => [] }));
@@ -77,13 +78,14 @@ async function selectHistoricalWeek() {
   await renderDashboard();
   await click(previousWeek);
   await click(previousWeek);
-  expect(container.querySelector("h1")?.textContent).toBe(historicalTitle);
+  expect(container.querySelector("#dashboard-week")?.textContent).toBe(historicalTitle);
 }
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 11, 4, 12));
   mocks.push.mockReset();
+  mocks.fetchHealth.mockReset().mockResolvedValue([]);
   mocks.plans = [];
   mocks.plansResolution = "success";
   mocks.workouts = [
@@ -137,7 +139,7 @@ describe("Dashboard Run Detail return", () => {
     await act(async () => root.render(null));
     vi.setSystemTime(new Date(2026, 11, 7, 12));
     await renderDashboard();
-    expect(container.querySelector("h1")?.textContent).toBe(historicalTitle);
+    expect(container.querySelector("#dashboard-week")?.textContent).toBe(historicalTitle);
     expect(container.querySelector(historicalRun)?.textContent).toContain("4.00 mi");
     expect(document.activeElement).toBe(container.querySelector(selector));
     expect(container.querySelector('a[href="/runs/current-run"]')).toBeNull();
@@ -177,7 +179,7 @@ describe("Dashboard Run Detail return", () => {
       } }, "");
     }
     await renderDashboard();
-    expect(container.querySelector("h1")?.textContent).toBe("This Week");
+    expect(container.querySelector("#dashboard-week")?.textContent).toBe("This Week");
   });
 
   it("retains the selected week and opener after returning on mobile", async () => {
@@ -187,7 +189,7 @@ describe("Dashboard Run Detail return", () => {
     expect(window.history.state.dashboardRunReturn.weekStart).toBe("2026-11-16");
     await act(async () => root.render(null));
     await renderDashboard();
-    expect(container.querySelector("h1")?.textContent).toBe(historicalTitle);
+    expect(container.querySelector("#dashboard-week")?.textContent).toBe(historicalTitle);
     expect(document.activeElement).toBe(container.querySelector(historicalRun));
   });
 
@@ -229,6 +231,9 @@ describe("Dashboard Run Detail return", () => {
       await act(async () => root.render(null));
       mocks.plans = [];
       mocks.plansResolution = "loading";
+      let finishRecovery: () => void = () => {};
+      const recovery = new Promise<[]>(resolve => { finishRecovery = () => resolve([]); });
+      mocks.fetchHealth.mockImplementation((_uid, from) => from === "2026-11-16" ? recovery : Promise.resolve([]));
       container.scrollTop = 0;
       document.documentElement.scrollTop = 0;
       await renderDashboard();
@@ -236,7 +241,8 @@ describe("Dashboard Run Detail return", () => {
       const heading = container.querySelector("h1")!;
       const showFallback = vi.fn();
       Object.defineProperty(heading, "scrollIntoView", { value: showFallback });
-      expect(heading.textContent).toBe(historicalTitle);
+      expect(heading.getAttribute("aria-describedby")).toBe("dashboard-week");
+      expect(container.querySelector("#dashboard-week")?.textContent).toBe(historicalTitle);
       expect(container.querySelector(exactWorkout)).toBeNull();
       expect(container.scrollTop).toBe(0);
       expect(document.documentElement.scrollTop).toBe(0);
@@ -245,6 +251,9 @@ describe("Dashboard Run Detail return", () => {
       mocks.plansResolution = resolution;
       mocks.plans = originAvailable ? [plan] : [];
       await renderDashboard();
+      expect(container.scrollTop).toBe(0);
+      expect(document.activeElement).toBe(document.body);
+      await act(async () => finishRecovery());
       expect(container.scrollTop).toBe(480);
       expect(document.documentElement.scrollTop).toBe(originAvailable ? 720 : 0);
       expect(document.activeElement).toBe(originAvailable ? container.querySelector(exactWorkout) : heading);
@@ -257,6 +266,6 @@ describe("Dashboard Run Detail return", () => {
     await click(historicalRun);
     await click(previousWeek);
     expect(window.history.state).toEqual(existingHistory);
-    expect(container.querySelector("h1")?.textContent).toBe("11/09 - 11/15");
+    expect(container.querySelector("#dashboard-week")?.textContent).toBe("11/09 - 11/15");
   });
 });

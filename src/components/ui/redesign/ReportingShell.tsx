@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { MoreHorizontal } from "lucide-react";
+import { Activity, MoreHorizontal } from "lucide-react";
 import {
   NAV_ITEMS,
   PRIMARY_MOBILE_ITEMS,
@@ -23,7 +23,8 @@ type NavigationProps = {
 };
 
 function isCurrent(pathname: string, item: NavItem) {
-  return pathname === item.href || pathname.startsWith(item.href + "/");
+  return pathname === item.href || pathname.startsWith(item.href + "/")
+    || (item.href === "/plans" && pathname.startsWith("/workout/"));
 }
 
 /** Link injection lets the owning layout keep its existing router and instrumentation. */
@@ -49,13 +50,14 @@ function NavigationItems({
   });
 }
 
-function DesktopNavigation(props: NavigationProps) {
+function DesktopNavigation({ profile, ...props }: NavigationProps & { profile?: ReactNode }) {
   return (
     <aside className={styles.rail}>
-      <div className={styles.brand}>Training Web</div>
+      <div className={styles.brand}><Activity size={21} aria-hidden="true" /> Training Web</div>
       <nav aria-label="Primary">
         <ul><NavigationItems {...props} items={NAV_ITEMS} /></ul>
       </nav>
+      {profile && <footer className={styles.profile}>{profile}</footer>}
     </aside>
   );
 }
@@ -66,6 +68,8 @@ function MobileNavigation({ pathname, renderLink }: NavigationProps) {
   if (openPathname !== null && !more) setOpenPathname(null);
 
   const activeInMore = SECONDARY_MOBILE_ITEMS.some((item) => isCurrent(pathname, item));
+  const primaryItems = PRIMARY_MOBILE_ITEMS.map((item) =>
+    item.href === "/dashboard" ? { ...item, label: "Dashboard" } : item);
   const closeMore = () => setOpenPathname(null);
 
   useEffect(() => {
@@ -83,7 +87,7 @@ function MobileNavigation({ pathname, renderLink }: NavigationProps) {
     <>
       <nav className={styles.mobile} aria-label="Primary">
         <ul>
-          <NavigationItems pathname={pathname} renderLink={renderLink} items={PRIMARY_MOBILE_ITEMS} />
+          <NavigationItems pathname={pathname} renderLink={renderLink} items={primaryItems} />
           <li>
             <button type="button" aria-haspopup="dialog" aria-expanded={more} data-active={activeInMore}
               onClick={() => setOpenPathname(pathname)}>
@@ -103,13 +107,15 @@ function MobileNavigation({ pathname, renderLink }: NavigationProps) {
 
 export function ReportingShell({
   appearance = "system",
+  application = false,
+  profile,
   toolbar,
   children,
   ...navigation
-}: NavigationProps & { appearance?: Appearance; toolbar?: ReactNode; children: ReactNode }) {
+}: NavigationProps & { appearance?: Appearance; application?: boolean; profile?: ReactNode; toolbar?: ReactNode; children: ReactNode }) {
   return (
-    <div className={styles.surface} data-appearance={appearance}>
-      <DesktopNavigation {...navigation} />
+    <div className={styles.surface} data-appearance={appearance} data-application={application || undefined}>
+      <DesktopNavigation {...navigation} profile={profile} />
       <div className={styles.body}>
         {toolbar && <div className={styles.toolbar}>{toolbar}</div>}
         <main className={styles.container}>{children}</main>

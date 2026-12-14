@@ -193,7 +193,15 @@ function AnnualInsights() {
       </ReportingSection>
 
       <ReportingSection title="Year-over-year comparison">
-        <p>Comparison unavailable. Comparable calendar dates and workout coverage have yet to be verified.</p>
+        <p className="mb-3 text-sm text-textSecondary">Comparison unavailable. Comparable calendar dates and workout coverage have yet to be verified.</p>
+        <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          <Metric label="Metric">Running mileage</Metric>
+          <Metric label="Selected period" evidence={completed && activityReady ? completed.start + " to " + completed.end : undefined}>
+            {activityReady && completed ? distance(running.miles) : "Unavailable"}
+          </Metric>
+          <Metric label="Prior comparable period">Unavailable</Metric>
+          <Metric label="Change">Unavailable</Metric>
+        </dl>
       </ReportingSection>
 
       {monthly.length > 0 && <ReportingSection title="Monthly mileage" description="Select a month to see the same recordings used in its totals.">

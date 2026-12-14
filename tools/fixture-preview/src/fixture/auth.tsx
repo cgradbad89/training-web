@@ -70,9 +70,15 @@ export function HubBanner() {
   const { end } = useAuthContext();
   const router = useRouter();
   return (
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card p-3 text-sm">
-      <p><strong>Generated data · Read only</strong><br />Garmin, Training 265, Coach requests, Hub links, maps and weather are unavailable.</p>
-      <button className="rounded-lg border border-border px-3 py-2 font-semibold"
+    <header className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border bg-card px-3 py-1 text-xs">
+      <div className="min-w-0">
+        <strong>Generated data · Read only</strong>
+        <details className="text-textSecondary">
+          <summary>Review limits</summary>
+          <p>Garmin, Training 265, Coach requests, Hub links, maps and weather are unavailable.</p>
+        </details>
+      </div>
+      <button className="min-h-11 rounded-lg border border-border px-2 py-1 font-semibold"
         onClick={() => { end(); router.replace("/login"); }}>
         End synthetic session
       </button>

@@ -38,19 +38,15 @@ import { weekStart, weekEnd } from "@/utils/dates";
 import { selectWeekNonRuns } from "@/utils/weekActivitySummary";
 import { parseActivityWeek } from "@/utils/reporting/activityWeek";
 import { ActivityWeekScope } from "@/components/ui/redesign/weekly/ActivityWeekScope";
-import { weeklyAvgDenominator } from "@/utils/weeklyAvgDenominator";
 import { useCurrentLocalYear, useRollingSelectedYear } from "@/hooks/useCurrentLocalYear";
 import { type HealthWorkout } from "@/types/healthWorkout";
 import { WorkoutDetailModal } from "@/components/WorkoutDetailModal";
 import { AddActivityButton } from "@/components/manualActivity/AddActivityButton";
-import { ManualSourceBadge } from "@/components/manualActivity/ManualSourceBadge";
 import { MiniCalendar, toLocalIsoDateForCalendar } from "@/components/MiniCalendar";
 import { ExportModal } from "@/components/ExportModal";
-import { TrainingLoadBadge } from "@/components/ui/TrainingLoadBadge";
+import { activitySourceLabel } from "@/utils/reporting/activitySource";
+import { ActivitySourceSelect } from "@/components/ui/redesign/ActivitySourceSelect";
 import {
-  resolveDisplayLoad,
-  MIN_RUN_MILES_FOR_AVG,
-  MIN_WORKOUT_SECONDS_FOR_AVG,
   getActivityContext,
   isHiitLikeActivity,
   isMindfulActivity,
@@ -174,6 +170,32 @@ function weekKey(date: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+function WorkoutTimeByActivity({ workouts }: { workouts: HealthWorkout[] }) {
+  const totals = new Map<string, number>();
+  for (const workout of workouts) {
+    if (!Number.isFinite(workout.durationSeconds) || workout.durationSeconds <= 0) continue;
+    const type = getTypeBadge(workout).label;
+    totals.set(type, (totals.get(type) ?? 0) + workout.durationSeconds);
+  }
+  const ordered = [...totals].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]));
+  const max = ordered[0]?.[1] ?? 1;
+  return (
+    <section className="mb-5 rounded-2xl border border-border bg-card p-4">
+      <h2 className="font-semibold text-textPrimary">Time by activity</h2>
+      {ordered.length === 0 ? <p className="mt-2 text-sm text-textSecondary">Recorded durations unavailable.</p> : (
+        <ul className="mt-2 grid gap-2">
+          {ordered.map(([type, duration]) => <li key={type} className="text-sm">
+            <div className="flex min-w-0 justify-between gap-2"><span>{type}</span><span>{formatDuration(duration)}</span></div>
+            <div aria-hidden className="mt-1 h-1.5 rounded-full bg-surface">
+              <div style={{ width: (duration / max * 100) + "%" }} className="h-full rounded-full bg-violet-600" />
+            </div>
+          </li>)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 // ─── Year Summary Stats ───────────────────────────────────────────────────────
 
 /** Tile shape matches the runs page summary tile exactly — label / value /
@@ -202,30 +224,13 @@ function SummaryTile({
   );
 }
 
-function YearSummary({
-  workouts,
-  year,
-  summaryTitle,
-  singleWeek,
-  maxHr,
-  restingHr,
-}: {
-  workouts: HealthWorkout[];
-  year: number;
-  /** Title rendered at the top of the card — matches the runs page's
-   *  "<Year> Summary" label so the sidebar cards read consistently. */
-  summaryTitle: string;
-  singleWeek: boolean;
-  maxHr: number;
-  restingHr: number;
-}) {
-  // Monday-anchored weeks touched (shared with the Runs page).
-  const elapsed = singleWeek ? 1 : weeklyAvgDenominator(year, null, new Date());
+function YearSummary({ workouts, summaryTitle }: { workouts: HealthWorkout[]; summaryTitle: string }) {
   const count = workouts.length;
+  const totalDuration = workouts.reduce((total, workout) => total + workout.durationSeconds, 0);
 
   const avgDurationSec =
     count > 0
-      ? workouts.reduce((s, w) => s + w.durationSeconds, 0) / count
+      ? totalDuration / count
       : 0;
 
   const calorieWorkouts = workouts.filter((w) => w.calories > 0);
@@ -237,41 +242,6 @@ function YearSummary({
         )
       : null;
 
-  // Exclude short/aborted activities from the per-session avg so warmups
-  // and restarts don't drag the mean down. Per-workout badges still render
-  // for these in the list.
-  const loadScores = workouts
-    .filter((w) =>
-      w.isRunLike
-        ? w.distanceMiles >= MIN_RUN_MILES_FOR_AVG
-        : w.durationSeconds >= MIN_WORKOUT_SECONDS_FOR_AVG
-    )
-    .map((w) => resolveDisplayLoad(w, maxHr, restingHr))
-    .filter((s): s is number => s !== null);
-  const avgLoadPerSession =
-    loadScores.length > 0
-      ? Math.round(loadScores.reduce((s, v) => s + v, 0) / loadScores.length)
-      : null;
-
-  // Weekly avg total load — sum of ALL non-null per-session loads across the
-  // displayed workouts, divided by elapsed weeks in the selected year. We
-  // include shorter sessions in the SUM because they're part of the week's
-  // total training stress even if they're excluded from the per-session
-  // mean above. Denominator is calendar-weeks-elapsed (year-only — this
-  // page has no month filter), matching the runs-page convention.
-  const totalLoad = workouts
-    .map((w) => resolveDisplayLoad(w, maxHr, restingHr))
-    .filter((s): s is number => s !== null)
-    .reduce((a, b) => a + b, 0);
-  const avgWeeklyLoad =
-    totalLoad > 0 && elapsed > 0 ? Math.round(totalLoad / elapsed) : null;
-
-  const avgLoadPerSessionStr =
-    avgLoadPerSession != null ? String(avgLoadPerSession) : "—";
-  const avgWeeklyLoadStr =
-    avgWeeklyLoad != null ? String(avgWeeklyLoad) : "—";
-  const avgLoadValue = `${avgLoadPerSessionStr} / ${avgWeeklyLoadStr}`;
-
   const tiles: { label: string; value: string; subtext?: string }[] = [
     { label: "Total Workouts", value: String(count) },
     {
@@ -282,14 +252,13 @@ function YearSummary({
           : "—",
     },
     {
-      label: "Avg Calories",
+      label: "Avg recorded calories",
       value:
         avgCalories !== null ? `${avgCalories.toLocaleString()} kcal` : "—",
     },
     {
-      label: "Avg Training Load",
-      value: avgLoadValue,
-      subtext: "per session / weekly avg",
+      label: "Total duration",
+      value: count > 0 ? formatDuration(totalDuration) : "—",
     },
   ];
 
@@ -396,13 +365,9 @@ function YearNavigator({
 
 function WorkoutRow({
   workout,
-  maxHr,
-  restingHr,
   onClick,
 }: {
   workout: HealthWorkout;
-  maxHr: number;
-  restingHr: number;
   onClick: () => void;
 }) {
   const localDate = getLocalDate(workout);
@@ -447,7 +412,7 @@ function WorkoutRow({
         <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${badge.cls}`}>
           {badge.label}
         </span>
-        <ManualSourceBadge workout={workout} />
+        <span className="text-xs text-textSecondary">{activitySourceLabel(workout)}</span>
       </div>
 
       {/* Col 4: Duration */}
@@ -467,22 +432,6 @@ function WorkoutRow({
         {workout.avgHeartRate ? `${Math.round(workout.avgHeartRate)} bpm` : "—"}
       </div>
 
-      {/* Col 7: Training Load — only when both inputs are present */}
-      <div className="col-start-3 row-start-2 shrink-0 justify-self-end" onClick={(e) => e.stopPropagation()}>
-        {workout.avgHeartRate && workout.durationSeconds > 0 ? (
-          <TrainingLoadBadge
-            score={resolveDisplayLoad(workout, maxHr, restingHr)}
-            avgHeartRate={workout.avgHeartRate}
-            activityType={workout.activityType}
-            maxHr={maxHr}
-            restingHr={restingHr}
-            durationSeconds={workout.durationSeconds}
-            trainingLoadMethod={workout.trainingLoadMethod}
-          />
-        ) : (
-          <span className="text-xs text-textSecondary w-12 inline-block text-right">—</span>
-        )}
-      </div>
     </div>
   );
 }
@@ -492,15 +441,11 @@ function WorkoutRow({
 function WorkoutWeekGroup({
   wKey,
   workouts,
-  maxHr,
-  restingHr,
   onSelect,
   innerRef,
 }: {
   wKey: string;
   workouts: HealthWorkout[];
-  maxHr: number;
-  restingHr: number;
   onSelect: (w: HealthWorkout) => void;
   /** Ref the parent uses to scrollIntoView when a calendar day is clicked. */
   innerRef?: (el: HTMLDivElement | null) => void;
@@ -509,28 +454,17 @@ function WorkoutWeekGroup({
   const weekLabel = wStart.toLocaleDateString("en-US", { month: "short", day: "numeric" });
   const totalSecs = workouts.reduce((s, w) => s + w.durationSeconds, 0);
 
-  // Per-week summary additions — match the runs page header pattern: avg HR
-  // across sessions with a valid HR, total load (sum of computeTrainingLoad
-  // scores, nulls dropped). Each segment is skipped if no qualifying
-  // sessions contributed to it.
   const hrVals = workouts
     .map((w) => w.avgHeartRate)
     .filter((v): v is number => typeof v === "number" && v > 0 && isFinite(v));
   const avgHR =
     hrVals.length > 0 ? hrVals.reduce((a, b) => a + b, 0) / hrVals.length : null;
 
-  const loadScores = workouts
-    .map((w) => resolveDisplayLoad(w, maxHr, restingHr))
-    .filter((s): s is number => s != null);
-  const totalLoad =
-    loadScores.length > 0 ? loadScores.reduce((a, b) => a + b, 0) : null;
-
   const summaryParts = [
     `${workouts.length} ${workouts.length === 1 ? "workout" : "workouts"}`,
     formatDuration(totalSecs),
   ];
   if (avgHR != null) summaryParts.push(`avg ${Math.round(avgHR)}bpm`);
-  if (totalLoad != null) summaryParts.push(`load ${Math.round(totalLoad)}`);
 
   return (
     <div ref={innerRef} className="mb-6">
@@ -546,8 +480,6 @@ function WorkoutWeekGroup({
         <WorkoutRow
           key={w.workoutId}
           workout={w}
-          maxHr={maxHr}
-          restingHr={restingHr}
           onClick={() => onSelect(w)}
         />
       ))}
@@ -639,6 +571,8 @@ function Workouts() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [selectedWorkout, setSelectedWorkout] = useState<HealthWorkout | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>("all");
+  const [month, setMonth] = useState("");
+  const [source, setSource] = useState("");
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [dismissedPairKeys, setDismissedPairKeys] = useState<Set<string>>(
     new Set()
@@ -759,9 +693,13 @@ function Workouts() {
     [sourceWorkouts, selectedYear, requestedWeek]
   );
 
+  const monthWorkouts = useMemo(() => requestedWeek || !month ? yearWorkouts :
+    yearWorkouts.filter((workout) => String(getLocalDate(workout).getMonth() + 1) === month),
+  [requestedWeek, month, yearWorkouts]);
   const filteredWorkouts = useMemo(
-    () => yearWorkouts.filter((w) => matchesCategoryTab(activeTab, w)),
-    [yearWorkouts, activeTab]
+    () => monthWorkouts.filter((workout) => matchesCategoryTab(activeTab, workout) &&
+      (!source || activitySourceLabel(workout) === source)),
+    [monthWorkouts, activeTab, source]
   );
 
   const groupedWeeks = useMemo(() => {
@@ -809,11 +747,11 @@ function Workouts() {
   const activeTabLabel = TABS.find((t) => t.key === activeTab)?.label ?? "All";
 
   return (
-    <div className="flex flex-col lg:flex-row gap-6 p-4 lg:p-6 min-h-full">
+    <div className="flex flex-col lg:flex-row gap-5 min-h-full">
       {/* ── Left Sidebar ────────────────────────────────────── */}
       <aside className="w-full lg:w-64 shrink-0 flex flex-col gap-5">
         <div className="flex items-center justify-between">
-          <h1 className="text-lg font-bold text-textPrimary">Workouts</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Workouts</h1>
           <div className="flex items-center gap-1">
             <AddActivityButton
               defaultKind="other"
@@ -822,6 +760,8 @@ function Workouts() {
                 if (!workout.isRunLike) {
                   setSelectedYear(getLocalDate(workout).getFullYear());
                   setActiveTab("all");
+                  setMonth("");
+                  setSource("");
                 }
               }}
             />
@@ -851,7 +791,17 @@ function Workouts() {
             selected={selectedYear}
             onChange={setSelectedYear}
           />
+          <label className="grid gap-1 text-xs font-semibold text-textSecondary">
+            Month
+            <select value={month} onChange={(event) => setMonth(event.target.value)} className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-textPrimary">
+              <option value="">All months</option>
+              {Array.from({ length: 12 }, (_, index) => <option key={index} value={index + 1}>
+                {new Date(selectedYear, index, 1).toLocaleDateString("en-US", { month: "long" })}
+              </option>)}
+            </select>
+          </label>
           </>}
+          <ActivitySourceSelect activities={monthWorkouts} value={source} onChange={setSource} />
           <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
             Type
           </p>
@@ -861,11 +811,7 @@ function Workouts() {
         {/* Summary tile — already filter-aware (Prompt 5 + Prompt C). */}
         <YearSummary
           workouts={filteredWorkouts}
-          year={selectedYear}
-          summaryTitle={requestedWeek ? "Weekly summary" : `${selectedYear} Summary`}
-          singleWeek={requestedWeek !== null}
-          maxHr={maxHr}
-          restingHr={restingHr}
+          summaryTitle={requestedWeek ? "Weekly summary" : month ? new Date(selectedYear, Number(month) - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" }) : String(selectedYear)}
         />
 
         {/* Calendar — hidden on mobile, matches the runs page placement.
@@ -881,12 +827,12 @@ function Workouts() {
             formatValue={(v) => String(v)}
             formatTooltip={(v) => `${v} ${v === 1 ? "workout" : "workouts"}`}
             onDayClick={scrollToWeek}
-            lockedMonth={null}
+            lockedMonth={month ? Number(month) - 1 : null}
           />
         </div>}
 
         {/* Excluded recordings stay outside the effective weekly export. */}
-        {!(requestedWeek && activeTab === "excluded") && <button
+        {activeTab !== "excluded" && <button
           onClick={() => setIsExportModalOpen(true)}
           className="w-full flex items-center justify-center gap-2 py-2.5 bg-surface border border-border text-textPrimary text-sm font-semibold rounded-xl hover:bg-surface/80 transition-colors"
         >
@@ -896,7 +842,7 @@ function Workouts() {
       </aside>
 
       {/* ── Right Main Area ──────────────────────────────────── */}
-      <main className="flex-1 min-w-0">
+      <section className="flex-1 min-w-0">
         {/* Duplicate suggestion banners — moved into the main column so
             they sit directly above the list they affect. */}
         {suggestionPairs.length > 0 && (
@@ -935,6 +881,7 @@ function Workouts() {
           </div>
         )}
 
+        {filteredWorkouts.length > 0 && <WorkoutTimeByActivity workouts={filteredWorkouts} />}
         {/* Workout list grouped by week */}
         {filteredWorkouts.length === 0 ? (
           <div className="mt-4">
@@ -955,8 +902,6 @@ function Workouts() {
                 key={wk}
                 wKey={wk}
                 workouts={workouts}
-                maxHr={maxHr}
-                restingHr={restingHr}
                 onSelect={setSelectedWorkout}
                 innerRef={(el) => {
                   weekRefs.current[wk] = el;
@@ -965,7 +910,7 @@ function Workouts() {
             ))}
           </div>
         )}
-      </main>
+      </section>
 
       {selectedWorkout && uid && (
         <WorkoutDetailModal
@@ -985,7 +930,7 @@ function Workouts() {
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
         type="workouts"
-        data={requestedWeek && activeTab !== "excluded" ? filteredWorkouts : allWorkouts}
+        data={filteredWorkouts}
         week={requestedWeek && activeTab !== "excluded" ? weekParam ?? undefined : undefined}
         uid={uid}
         maxHr={maxHr}

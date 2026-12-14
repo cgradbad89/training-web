@@ -25,8 +25,6 @@ import {
   excludeWorkout,
   restoreWorkout,
 } from "@/services/workoutOverrides";
-import { TrainingLoadBadge } from "@/components/ui/TrainingLoadBadge";
-import { resolveDisplayLoad } from "@/utils/trainingLoad";
 import { fetchHRStream, type HRStreamSample } from "@/services/hrStream";
 import dynamic from "next/dynamic";
 import { WORKOUT_CATEGORY_HK_TYPES } from "@/types/plan";
@@ -54,8 +52,6 @@ export function WorkoutDetailModal({
   workout: workoutProp,
   override,
   userId,
-  maxHr,
-  restingHr,
   onClose,
   onExcludeChange,
 }: WorkoutDetailModalProps) {
@@ -281,23 +277,9 @@ export function WorkoutDetailModal({
               </p>
             </div>
 
-            {/* Training Load */}
             <div className="bg-surface rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-2">
-                <span className="text-xs text-textSecondary uppercase tracking-widest font-semibold">
-                  Training Load
-                </span>
-              </div>
-              <TrainingLoadBadge
-                score={resolveDisplayLoad(workout, maxHr, restingHr)}
-                avgHeartRate={workout.avgHeartRate}
-                activityType={workout.activityType}
-                maxHr={maxHr}
-                restingHr={restingHr}
-                durationSeconds={workout.durationSeconds}
-                trainingLoadMethod={workout.trainingLoadMethod}
-                size="large"
-              />
+              <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-textSecondary">Exercise Load</p>
+              <p className="text-sm font-medium text-textPrimary">Unavailable for this recording</p>
             </div>
 
             {/* Source */}

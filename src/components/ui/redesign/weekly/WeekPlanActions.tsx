@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { formatWeekRange, toLocalIsoDate, weekEnd } from "@/utils/dates";
 import { formatMiles, formatPace } from "@/utils/pace";
 import { formatHrTarget, resolveHrTarget } from "@/utils/hrTarget";
@@ -59,12 +60,13 @@ function Prescription({ event, plan }: { event: ScheduledEvent; plan: RunningPla
 }
 
 /** The calendar supplies the same events and detail opener used by its pills. */
-export function WeekPlanActions({ events, plans, week, today, onOpen }: {
+export function WeekPlanActions({ events, plans, week, today, onOpen, recovery }: {
   events: CalendarEvent[];
   plans: (RunningPlan | WorkoutPlan)[];
   week: Date;
   today: string;
   onOpen: (event: CalendarEvent) => void;
+  recovery?: ReactNode;
 }) {
   const from = toLocalIsoDate(week);
   const to = toLocalIsoDate(weekEnd(week));
@@ -112,7 +114,8 @@ export function WeekPlanActions({ events, plans, week, today, onOpen }: {
           </p>
         )}
       </div>
-      <div className="min-w-0 rounded-2xl border border-border bg-card p-5 shadow-sm">
+      {recovery}
+      <div className={`min-w-0 rounded-2xl border border-border bg-card p-5 shadow-sm ${recovery ? "lg:col-span-2" : ""}`}>
         <h2 className="text-base font-semibold text-textPrimary">Sessions to review</h2>
         {exceptions.length === 0 ? (
           <p className="mt-2 text-sm text-textSecondary">No missed or partial sessions this week.</p>

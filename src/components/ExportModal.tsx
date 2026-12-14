@@ -24,11 +24,11 @@ interface ExportModalProps {
 }
 
 const OPTIONS: { value: TimeRange; label: string }[] = [
+  { value: "all_time", label: "Current selection" },
   { value: "30_days", label: "Last 30 Days" },
   { value: "90_days", label: "Last 90 Days" },
   { value: "6_months", label: "Last 6 Months" },
   { value: "ytd", label: "Year to Date" },
-  { value: "all_time", label: "All Time" },
 ];
 
 export function ExportModal({
@@ -41,7 +41,7 @@ export function ExportModal({
   maxHr,
   restingHr,
 }: ExportModalProps) {
-  const [selectedRange, setSelectedRange] = useState<TimeRange>("30_days");
+  const [selectedRange, setSelectedRange] = useState<TimeRange>("all_time");
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [totalToProcess, setTotalToProcess] = useState(0);
@@ -53,7 +53,7 @@ export function ExportModal({
     } else {
       document.body.style.overflow = "";
       // Reset state when closed
-      setSelectedRange("30_days");
+      setSelectedRange("all_time");
       setIsExporting(false);
       setProgress(0);
       setTotalToProcess(0);
@@ -75,7 +75,7 @@ export function ExportModal({
       const filename = `${type}_export_${week ?? selectedRange}.csv`;
 
       if (type === "workouts") {
-        const csv = generateWorkoutsCsv(filteredData, maxHr, restingHr);
+        const csv = generateWorkoutsCsv(filteredData, maxHr, restingHr, false);
         downloadCsv(filename, csv);
       } else {
         if (!uid) throw new Error("User not authenticated");
@@ -90,7 +90,7 @@ export function ExportModal({
           }
         );
 
-        const csv = generateRunsCsv(filteredData, splitsMap, maxHr, restingHr);
+        const csv = generateRunsCsv(filteredData, splitsMap, maxHr, restingHr, false);
         downloadCsv(filename, csv);
       }
       onClose();
@@ -133,7 +133,7 @@ export function ExportModal({
             </p>
           ) : <>
             <p className="text-sm text-textSecondary">
-              Select a time frame to export your data as a CSV file.
+              Export the current selection or choose a shorter time frame.
             </p>
             <div className="space-y-2">
               {OPTIONS.map((opt) => (
@@ -165,7 +165,7 @@ export function ExportModal({
               <div className="flex items-start gap-2 mt-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
                 <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
                 <p className="text-xs text-amber-800 dark:text-amber-200">
-                  Exporting all time runs may take a moment to fetch pace and heart rate splits.
+                  Fetching pace and heart rate splits for the selected runs may take a moment.
                 </p>
               </div>
             )}

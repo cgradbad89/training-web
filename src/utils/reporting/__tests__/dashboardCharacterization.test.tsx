@@ -135,7 +135,8 @@ it("counts through-today prescriptions, persisted completion, and only eligible 
   await render();
   await act(async () => findButton("How is this calculated?")!.click());
   expect(container.textContent).toContain("2.0 / 2.0 mi");
-  expect(container.textContent).toContain("40 / 7 load");
+  expect(container.textContent).toContain("Compared with the existing 28-day baseline · 35/35 pts");
+  expect(container.textContent).not.toContain("40 / 7 load");
   expect(container.textContent).toContain("1 / 1 sessions");
 });
 

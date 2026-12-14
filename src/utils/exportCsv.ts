@@ -46,7 +46,8 @@ function escapeCsvField(field: string | number | null | undefined): string {
 export function generateWorkoutsCsv(
   workouts: HealthWorkout[],
   maxHr: number,
-  restingHr: number
+  restingHr: number,
+  includeLegacyLoad = true
 ): string {
   const headers = [
     "Date",
@@ -59,7 +60,7 @@ export function generateWorkoutsCsv(
   ];
 
   const rows = workouts.map((w) => {
-    const load = resolveDisplayLoad(w, maxHr, restingHr);
+    const load = includeLegacyLoad ? resolveDisplayLoad(w, maxHr, restingHr) : null;
     return [
       w.startDate.toISOString(),
       w.displayType,
@@ -83,7 +84,8 @@ export function generateRunsCsv(
   runs: HealthWorkout[],
   splitsMap: Record<string, MileSplit[]>,
   maxHr: number,
-  restingHr: number
+  restingHr: number,
+  includeLegacyLoad = true
 ): string {
   let maxSplitsCount = 0;
   runs.forEach((run) => {
@@ -113,7 +115,7 @@ export function generateRunsCsv(
   const headers = [...baseHeaders, ...splitHeaders];
 
   const rows = runs.map((run) => {
-    const load = resolveDisplayLoad(run, maxHr, restingHr);
+    const load = includeLegacyLoad ? resolveDisplayLoad(run, maxHr, restingHr) : null;
     const splits = splitsMap[run.workoutId] || [];
     
     const splitColumns: string[] = [];

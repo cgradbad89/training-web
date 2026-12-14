@@ -64,7 +64,7 @@ function RunsSkeleton(): React.JSX.Element {
       </aside>
 
       {/* Right-hand run list */}
-      <main className="flex-1 min-w-0">
+      <section className="flex-1 min-w-0">
         <div className="flex items-center justify-end mb-4">
           <Skeleton className="h-4 w-32 rounded" />
         </div>
@@ -73,7 +73,7 @@ function RunsSkeleton(): React.JSX.Element {
             <RunRowSkeleton key={i} />
           ))}
         </div>
-      </main>
+      </section>
     </div>
   );
 }

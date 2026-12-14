@@ -61,13 +61,13 @@ function WorkoutsSkeleton(): React.JSX.Element {
       </aside>
 
       {/* Right-hand workout list */}
-      <main className="flex-1 min-w-0">
+      <section className="flex-1 min-w-0">
         <div className="bg-card rounded-2xl border border-border divide-y divide-border">
           {Array.from({ length: 8 }).map((_, i) => (
             <WorkoutRowSkeleton key={i} />
           ))}
         </div>
-      </main>
+      </section>
     </div>
   );
 }

@@ -50,6 +50,33 @@ This accounts for 18 of 18 workflows. “Local” means the named test evidence 
 | 17 Settings and Training 265 | UI-04 Settings section, draft, owner gate and existing watch lifecycle tests | Physical pairing/replace/refresh/revoke, new effective-dated settings, unrelated management policy |
 | 18 AI Coach | UI-04 editable prefills, one submit, streaming and cancellation; API owner/egress tests | Hosted credential/egress verification and owner acceptance |
 
+## 03A design fidelity verification
+
+The fidelity revision compares the approved Apple scenario with the reviewed generated fixture at 390, 768 and 1440 CSS pixels. The prototype and the application use different generated histories, so compare interaction, placement, source labels and states. The screenshots are local review evidence. The sole previous device report and GitHub Quality Gate 49336189103 apply to the earlier revision b577a6988a93c59ccd1b222e07be93ff0f7fbaac.
+
+| Workflow | Difference addressed or preserved | Remaining acceptance |
+|---|---|---|
+| 01 Weekly Dashboard | Four-card Week Score, goal race, run distance and workout row, then next session and Training & Recovery. Keeps dated week and five historical Apple rings. | Qualified provider load and recovery measures, historical/policy gates from the prior register. |
+| 02 Health | Keeps four approved tabs and wake-date/goal/sleep logic. Recovery status and Sleep analysis now have distinct sections that reflow. | Apple history lacks nightly HRV and stages. Provider-specific recovery and timelines need evidence. |
+| 03 Runs | Uses recorded source and date/distance/PR filters, shared totals, export, weekly/monthly/cumulative mileage and weighted period pace. Detail Back restores the filtered list. | Qualified Garmin fields, planned-purpose/treadmill classification and broader ranges require independent evidence or implementation. |
+| 04 Run Detail | Persistent exact-record header and four accessible tabs. Route display is explicit, app splits and device laps are distinct, and factual contribution has its own section. | Garmin channels, verified device laps and qualified running dynamics remain unavailable. The existing gated estimates remain accessible as a legacy disclosure. |
+| 05 Workouts | Month, source and category filters share list, summary, calendar, duration distribution and export membership. | Optional Garmin Exercise Load and TE need qualification. |
+| 06 Shared Workout Detail | Existing accessible modal and actions retained. Recording source remains visible and unsupported Exercise Load is explicit. | Verified intra-session evidence, durable sets and category-specific expanded designs remain open. |
+| 07 Shoes | Shared reporting shell plus existing rotation, exact assignment/usage and return. | Additional prototype shoe history and wear visualization remain open where the cohort or accepted policy is incomplete. |
+| 08 Routes | Existing weighted filtered summaries, lazy maps and exact Back. Comparable-route table drops the historical load badge. | Live map and on-device behavior are outside this fixture. |
+| 09 Running and Workout Plans | Shared Plans & Goals route and existing active plan tiles, scheduling and editor links. | Effects of edits, copying and other owner writes are covered separately from the read-only visual fixture. |
+| 10 Goals | Existing Goals view and linked race data preserve current semantics. | Habit/strength/long-run goal policies and richer goal cards remain open. |
+| 11 Training Calendar | Existing day/week/month projection, exact planned/actual entries and return. | Provider weekday/marker evidence remains open. |
+| 12 Workout Session | Existing exact planned detail, focus restoration, logged status and duration-only generated session. | Prototype exercise-rich walkthrough and durable actual sets require FA05 and UI-03B. |
+| 13 Races | Generated upcoming linked goal traverses the actual Races route. | Signed-in provider evidence, verified historical results and qualified readiness remain gated. |
+| 14 Personal Insights | Shared navigation and existing gated forecast, dated Apple cardio fitness and three insight views. | Apple Health field is not a verified running-only VO₂ max. Workout progression needs sufficient comparable set evidence. |
+| 15 Plan Insights | Existing scope and readiness rules, with generated linked running plan and race for review. | Historical coverage, conflicting matches and unsupported comparisons remain guarded. |
+| 16 Annual Insights | Existing date/source-scoped records, and four comparison fields with explicit unavailable prior/change. | Calendar, coverage and leap alignment decisions still gate equivalent-year comparisons and annual provider trends. |
+| 17 Settings and Training 265 | Existing Settings sections, generated-session boundaries and Apple history remain reachable in shared navigation. | Real pairing/refresh/revoke, proposal for effective-dated settings and the production phone sign-in issue remain open. |
+| 18 AI Coach | Existing editor, synthetic denial and unchanged disclosure and request flow. | No authenticated live chat or external context transfer was exercised in the fixture. |
+
+The existing 40 requirement rows below retain their open conditions. The changed presentation directly exercises FIN01, FIN03, FIN05, FIN07, FR01, FR05, FR06, FR08, FR11–FR13 and FA01–FA04. The Garmin, comparable-history and performed-set entries retain the original qualification gates. The current fixture leaves CSV column names and ordering stable and omits legacy load values from interactive Runs and Workouts downloads.
+
 ## Numbered requirements
 
 This accounts for all 40 numbered entries. The register’s controlling wording and dispositions remain intact.

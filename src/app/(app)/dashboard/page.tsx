@@ -14,11 +14,14 @@ import {
   Circle,
   ChevronDown,
   RefreshCw,
+  ArrowUpRight,
+  Flag,
+  Footprints,
 } from "lucide-react";
 
+import type { Race } from "@/types/race";
+import { reportingDateCount } from "@/utils/reporting/presentation";
 import { WeekNavigator } from "@/components/layout/WeekNavigator";
-import { MetricBadge } from "@/components/ui/MetricBadge";
-import { TrainingLoadBadge } from "@/components/ui/TrainingLoadBadge";
 import { DashboardSkeleton } from "./DashboardSkeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { WeekCalendar } from "@/components/WeekCalendar";
@@ -51,17 +54,12 @@ import {
 } from "@/lib/ringMath";
 import type { HealthGoalDoc, RingMetric } from "@/types/healthGoal";
 
-import { trainingLoadLevel } from "@/utils/metrics";
 import {
   resolveDisplayLoad,
   MIN_RUN_MILES_FOR_AVG,
   MIN_WORKOUT_SECONDS_FOR_AVG,
 } from "@/utils/trainingLoad";
-import {
-  buildDailyLoadMap,
-  rollingLoad,
-  loadStatus,
-} from "@/utils/trainingLoadSeries";
+import { buildDailyLoadMap, rollingLoad } from "@/utils/trainingLoadSeries";
 import {
   formatPace,
   formatDuration,
@@ -174,235 +172,151 @@ function StatItem({ label, value }: StatItemProps) {
 
 // ─── Weekly Stats Sections ────────────────────────────────────────────────────
 
-function StatWithSubtext({
-  label,
-  value,
-  subtext,
-}: {
-  label: string;
-  value: React.ReactNode;
-  subtext: string | null;
-}) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      <span className="text-xs text-textSecondary">{label}</span>
-      <div className="text-2xl font-bold text-textPrimary tabular-nums leading-tight">
-        {value}
-      </div>
-      {subtext && (
-        <span className="text-xs text-textSecondary">{subtext}</span>
-      )}
-    </div>
-  );
-}
-
 interface SectionStatsProps {
   workouts: HealthWorkout[];
   weekStart: Date;
   weekEnd: Date;
 }
 
-function RunningStatsCard({
-  workouts,
-  weekStart,
-  weekEnd,
-  plannedMiles,
-  maxHr,
-  restingHr,
-}: SectionStatsProps & {
-  plannedMiles: number;
-  maxHr: number;
-  restingHr: number;
-}) {
+function averageSessionHr(workouts: HealthWorkout[]): number | null {
+  const values = workouts.map((workout) => workout.avgHeartRate)
+    .filter((value): value is number => typeof value === "number" && value > 0);
+  return values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null;
+}
+
+function RunningStatsCard({ workouts, weekStart, weekEnd }: SectionStatsProps) {
   const runs = selectWeekRuns(workouts, weekStart, weekEnd);
-  const totalMiles = sumRunMiles(runs);
-  const totalMovingTime = runs.reduce((s, w) => s + w.durationSeconds, 0);
-  const avgPaceSecPerMile = totalMiles > 0 ? totalMovingTime / totalMiles : 0;
-
-  // Planned / Actual coloring carried over from the (now-removed) Plan
-  // Progress row:
-  //   * Green when actual ≥ planned − 1 (within 1 mile of plan or ahead).
-  //   * Default text otherwise, or when there's no plan.
-  //   * "—" when the user hasn't run yet this week.
-  const hasActual = totalMiles > 0;
-  const hasPlan = plannedMiles > 0;
-  const actualColor =
-    hasActual && hasPlan && totalMiles >= plannedMiles - 1
-      ? "text-success"
-      : "text-textPrimary";
-
-  const hrValues = runs
-    .map((r) => r.avgHeartRate)
-    .filter((v): v is number => typeof v === "number" && v > 0);
-  const avgHR =
-    hrValues.length > 0
-      ? Math.round(hrValues.reduce((s, v) => s + v, 0) / hrValues.length)
-      : null;
-
-  // Drop short/aborted activities from the load aggregates (badges on
-  // individual runs are unaffected — only the totals/avgs are filtered).
-  const loadScores = runs
-    .filter((r) => r.distanceMiles >= MIN_RUN_MILES_FOR_AVG)
-    .map((r) => resolveDisplayLoad(r, maxHr, restingHr))
-    .filter((s): s is number => s !== null);
-  const totalRunLoad =
-    loadScores.length > 0 ? loadScores.reduce((s, v) => s + v, 0) : null;
-  const avgRunLoad =
-    loadScores.length > 0
-      ? Math.round(loadScores.reduce((s, v) => s + v, 0) / loadScores.length)
-      : null;
-
+  const miles = sumRunMiles(runs);
+  const pace = miles > 0 ? runs.reduce((sum, run) => sum + run.durationSeconds, 0) / miles : 0;
+  const avgHr = averageSessionHr(runs);
   return (
     <Card>
-      <CardTitle>Running</CardTitle>
-      {/* 6-tile grid: Planned + Actual absorbed from the old Plan Progress
-          row, followed by the original Running tiles. Breakpoint ladder
-          keeps the row readable: 2-up on phones → 3-up on tablets →
-          6-up on lg+. */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-        <StatItem
-          label="Planned"
-          value={
-            <span className="text-textPrimary">
-              {hasPlan ? `${plannedMiles.toFixed(1)} mi` : "— mi"}
-            </span>
-          }
-        />
-        <StatItem
-          label="Actual"
-          value={
-            <span className={actualColor}>
-              {hasActual ? `${totalMiles.toFixed(1)} mi` : "—"}
-            </span>
-          }
-        />
+      <CardTitle>Running trends</CardTitle>
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         <StatItem label="Runs" value={runs.length} />
-        <StatItem
-          label="Avg Pace"
-          value={
-            avgPaceSecPerMile > 0 ? `${formatPace(avgPaceSecPerMile)} /mi` : "—"
-          }
-        />
-        <StatItem
-          label="Avg HR"
-          value={avgHR != null ? `${avgHR} bpm` : "—"}
-        />
-        <StatWithSubtext
-          label="Run load"
-          value={
-            totalRunLoad != null
-              ? Math.round(totalRunLoad).toLocaleString()
-              : "—"
-          }
-          subtext={
-            avgRunLoad != null
-              ? `${avgRunLoad.toLocaleString()} avg / run`
-              : null
-          }
-        />
+        <StatItem label="Average pace" value={pace > 0 ? `${formatPace(pace)} /mi` : "—"} />
+        <StatItem label="Average HR" value={avgHr == null ? "—" : `${avgHr} bpm`} />
       </div>
     </Card>
   );
 }
 
-function WorkoutsStatsCard({
-  workouts,
-  weekStart,
-  weekEnd,
-  sessionsPlanned,
-  sessionsCompleted,
-  maxHr,
-  restingHr,
-}: SectionStatsProps & {
-  sessionsPlanned: number;
-  sessionsCompleted: number;
-  maxHr: number;
-  restingHr: number;
-}) {
+function WorkoutsStatsCard({ workouts, weekStart, weekEnd }: SectionStatsProps) {
   const weekWorkouts = selectWeekNonRuns(workouts, weekStart, weekEnd);
-
-  const qualifying = weekWorkouts.filter(
-    (w) => w.durationSeconds >= MIN_WORKOUT_SECONDS_FOR_AVG
-  );
-  const avgDurationSec =
-    qualifying.length > 0
-      ? qualifying.reduce((s, w) => s + w.durationSeconds, 0) /
-        qualifying.length
-      : 0;
-
-  const hrValues = weekWorkouts
-    .map((w) => w.avgHeartRate)
-    .filter((v): v is number => typeof v === "number" && v > 0);
-  const avgHR =
-    hrValues.length > 0
-      ? Math.round(hrValues.reduce((s, v) => s + v, 0) / hrValues.length)
-      : null;
-
-  const loadScores = qualifying
-    .map((w) => resolveDisplayLoad(w, maxHr, restingHr))
-    .filter((s): s is number => s !== null);
-  const totalWorkoutLoad =
-    loadScores.length > 0 ? loadScores.reduce((s, v) => s + v, 0) : null;
-  const avgWorkoutLoad =
-    loadScores.length > 0
-      ? Math.round(loadScores.reduce((s, v) => s + v, 0) / loadScores.length)
-      : null;
-
-  // Conditional formatting on Actual workouts vs the plan:
-  //   * Green   when met or exceeded the plan
-  //   * Yellow  when exactly 1 session short
-  //   * Red     when more than 1 session short
-  //   * Default when there's no plan to compare against
-  const sessionDiff = sessionsCompleted - sessionsPlanned;
-  let actualColor = "text-textPrimary";
-  if (sessionsPlanned > 0) {
-    if (sessionDiff >= 0) actualColor = "text-success";
-    else if (sessionDiff === -1) actualColor = "text-warning";
-    else actualColor = "text-danger";
-  }
-
+  const qualifying = weekWorkouts.filter((workout) => workout.durationSeconds >= MIN_WORKOUT_SECONDS_FOR_AVG);
+  const avgSeconds = qualifying.length
+    ? qualifying.reduce((sum, workout) => sum + workout.durationSeconds, 0) / qualifying.length : null;
+  const avgHr = averageSessionHr(weekWorkouts);
   return (
     <Card>
-      <CardTitle>Workouts</CardTitle>
-      {/* 5-tile grid: Planned + Actual (vs the active workout plan)
-          followed by the original Workouts tiles. Same responsive ladder
-          as the Running row above: 2-up on phones → 3-up on tablets →
-          5-up on lg+. */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-        <StatItem
-          label="Planned"
-          value={
-            <span className="text-textPrimary">
-              {sessionsPlanned > 0 ? `${sessionsPlanned} sessions` : "—"}
-            </span>
-          }
-        />
-        <StatItem
-          label="Actual workouts"
-          value={<span className={actualColor}>{sessionsCompleted}</span>}
-        />
-        <StatItem
-          label="Avg Duration"
-          value={avgDurationSec > 0 ? formatDuration(avgDurationSec) : "—"}
-        />
-        <StatItem
-          label="Avg HR"
-          value={avgHR != null ? `${avgHR} bpm` : "—"}
-        />
-        <StatWithSubtext
-          label="Workout load"
-          value={
-            totalWorkoutLoad != null
-              ? Math.round(totalWorkoutLoad).toLocaleString()
-              : "—"
-          }
-          subtext={
-            avgWorkoutLoad != null
-              ? `${avgWorkoutLoad.toLocaleString()} avg / session`
-              : null
-          }
-        />
+      <CardTitle>Workout trends</CardTitle>
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+        <StatItem label="Workouts" value={weekWorkouts.length} />
+        <StatItem label="Average duration" value={avgSeconds == null ? "—" : formatDuration(avgSeconds)} />
+        <StatItem label="Average HR" value={avgHr == null ? "—" : `${avgHr} bpm`} />
       </div>
+    </Card>
+  );
+}
+
+function WeeklyTarget({ title, value, target, unit, footnote, purple = false }: {
+  title: string;
+  value: number | null;
+  target: number;
+  unit: string;
+  footnote?: string;
+  purple?: boolean;
+}) {
+  const progress = value === null || target <= 0 ? null : Math.min(value / target * 100, 100);
+  const Icon = purple ? Dumbbell : Footprints;
+  return (
+    <Card className="min-w-0 !p-3 sm:!p-4">
+      <div className="flex items-start justify-between gap-1">
+        <h2 className="font-semibold text-textPrimary">{title}</h2>
+        <Icon className={purple ? "h-5 w-5 shrink-0 text-violet-600 dark:text-violet-400" : "h-5 w-5 shrink-0 text-primary"} aria-hidden />
+      </div>
+      <p className="mt-3 text-xl font-bold tabular-nums sm:text-3xl">
+        {value === null ? "—" : purple ? value : formatMiles(value)}
+      </p>
+      <p className="text-xs text-textSecondary">
+        {value === null ? "Unavailable" : target > 0 ? "/ " + (purple ? target : formatMiles(target)) + " " + unit : "No target scheduled"}
+      </p>
+      {progress !== null && <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface" aria-hidden>
+        <div style={{ width: progress + "%" }} className={purple ? "h-full rounded-full bg-violet-600" : "h-full rounded-full bg-primary"} />
+      </div>}
+      {footnote && <p className="mt-2 text-xs text-textSecondary">{footnote}</p>}
+    </Card>
+  );
+}
+
+function GoalRace({ race, today, pending }: { race?: Race; today: string; pending: boolean }) {
+  const days = race ? reportingDateCount({ start: today, end: race.raceDate }) : null;
+  return (
+    <Link href={race ? "/races#race-" + encodeURIComponent(race.id) : "/races"}
+      className="flex min-w-0 flex-col gap-2 rounded-2xl bg-linear-to-br from-[#1c51c6] to-[#2867e6] p-3 text-white shadow-sm hover:brightness-105 sm:p-4">
+      <span className="flex items-center gap-1.5 text-sm font-semibold">
+        <Flag className="h-4 w-4 shrink-0" aria-hidden /> Goal race <ArrowUpRight className="ml-auto h-4 w-4 shrink-0" aria-hidden />
+      </span>
+      <strong className="mt-1 wrap-break-word text-base leading-tight sm:text-xl">
+        {race?.name ?? (pending ? "Loading race goals" : "View race goals")}
+      </strong>
+      {race && days !== null && <>
+        <span className="text-sm"><strong className="tabular-nums sm:text-xl">{days - 1}</strong> days to go</span>
+        <time dateTime={race.raceDate} className="text-xs text-white/90">
+          {new Date(race.raceDate + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+        </time>
+      </>}
+    </Link>
+  );
+}
+
+function WeekRecovery({ records, from, through, future, status }: {
+  records: HealthMetric[];
+  from: string;
+  through: string;
+  future: boolean;
+  status: "loading" | "ready" | "error";
+}) {
+  const dates = eachDate(from, through);
+  const rows = dates.map((date) => {
+    const record = records.find((entry) => entry.date === date);
+    const sleep = record?.sleep_total_hours;
+    const resting = record?.resting_hr;
+    return { date,
+      sleep: typeof sleep === "number" && Number.isFinite(sleep) && sleep >= 0 ? sleep : null,
+      resting: typeof resting === "number" && Number.isFinite(resting) && resting > 0 ? resting : null,
+    };
+  });
+  const sleep = rows.flatMap((row) => row.sleep == null ? [] : [row.sleep]);
+  const resting = rows.flatMap((row) => row.resting == null ? [] : [row.resting]);
+  return (
+    <Card className="h-full">
+      <CardTitle>Training &amp; Recovery</CardTitle>
+      {future ? <p className="text-sm text-textSecondary">Recovery is unavailable for a future week.</p>
+        : status !== "ready" ? <p className="text-sm text-textSecondary" role="status">
+            {status === "loading" ? "Loading recovery observations…" : "Recovery observations are unavailable."}
+          </p>
+        : <>
+          <div className="grid grid-cols-2 gap-3">
+            <StatItem label="Average sleep" value={sleep.length ? `${(sleep.reduce((sum, value) => sum + value, 0) / sleep.length).toFixed(1)} h` : "Unavailable"} />
+            <StatItem label="Average resting HR" value={resting.length ? `${Math.round(resting.reduce((sum, value) => sum + value, 0) / resting.length)} bpm` : "Unavailable"} />
+          </div>
+          <p className="mt-2 text-xs text-textSecondary">{sleep.length}/{dates.length} measured nights · {resting.length}/{dates.length} measured resting HR days</p>
+          {(sleep.length > 0 || resting.length > 0) && (
+            <details className="mt-3 border-t border-border pt-2">
+              <summary className="cursor-pointer text-sm font-medium text-primary">Daily recovery observations</summary>
+              <table className="mt-2 w-full text-left text-xs">
+                <caption className="sr-only">Recorded sleep and resting heart rate by date</caption>
+                <thead><tr><th scope="col">Date</th><th scope="col">Sleep (h)</th><th scope="col">Resting HR (bpm)</th></tr></thead>
+                <tbody>{rows.map((row) => <tr key={row.date}>
+                  <th scope="row" className="py-1 font-normal">{parseIsoDate(row.date).toLocaleDateString("en-US", { weekday: "short", day: "numeric" })}</th>
+                  <td>{row.sleep?.toFixed(1) ?? "—"}</td><td>{row.resting ?? "—"}</td>
+                </tr>)}</tbody>
+              </table>
+            </details>
+          )}
+        </>}
+      {!future && <Link href={`/health?tab=recovery&date=${through}`} className="mt-3 inline-block text-sm font-semibold text-primary hover:underline">Health Recovery</Link>}
     </Card>
   );
 }
@@ -412,16 +326,12 @@ function WorkoutsStatsCard({
 interface ThisWeekRunsCardProps {
   workouts: HealthWorkout[];
   weekStart: Date;
-  maxHr: number;
-  restingHr: number;
   onRunDetailNavigate: (focusKey?: string) => void;
 }
 
 function ThisWeekRunsCard({
   workouts,
   weekStart,
-  maxHr,
-  restingHr,
   onRunDetailNavigate,
 }: ThisWeekRunsCardProps) {
   const runs = selectWeekRuns(workouts, weekStart, getWeekEnd(weekStart));
@@ -465,17 +375,6 @@ function ThisWeekRunsCard({
                   <span className="text-sm text-textSecondary tabular-nums">
                     {run.avgHeartRate ? `${Math.round(run.avgHeartRate)} bpm` : "—"}
                   </span>
-                  <div>
-                    <TrainingLoadBadge
-                      score={resolveDisplayLoad(run, maxHr, restingHr)}
-                      avgHeartRate={run.avgHeartRate}
-                      activityType={run.activityType}
-                      maxHr={maxHr}
-                      restingHr={restingHr}
-                      durationSeconds={run.durationSeconds}
-                      trainingLoadMethod={run.trainingLoadMethod}
-                    />
-                  </div>
                 </Link>
               );
             })}
@@ -509,8 +408,6 @@ interface WorkoutSummaryCardProps {
   workouts: HealthWorkout[];
   weekStart: Date;
   weekEnd: Date;
-  maxHr: number;
-  restingHr: number;
   onSelect: (w: HealthWorkout) => void;
   onListNavigate: () => void;
 }
@@ -519,8 +416,6 @@ function WorkoutSummaryCard({
   workouts,
   weekStart,
   weekEnd,
-  restingHr,
-  maxHr,
   onSelect,
   onListNavigate,
 }: WorkoutSummaryCardProps) {
@@ -572,15 +467,7 @@ function WorkoutSummaryCard({
                       </>
                     )}
                     {w.avgHeartRate && w.durationSeconds > 0 && (
-                      <TrainingLoadBadge
-                        score={resolveDisplayLoad(w, maxHr, restingHr)}
-                        avgHeartRate={w.avgHeartRate}
-                        activityType={w.activityType}
-                        maxHr={maxHr}
-                        restingHr={restingHr}
-                        durationSeconds={w.durationSeconds}
-                        trainingLoadMethod={w.trainingLoadMethod}
-                      />
+                      <span>{Math.round(w.avgHeartRate)} bpm</span>
                     )}
                   </div>
                 </button>
@@ -1184,7 +1071,7 @@ function HealthHeroTile({
       <div className="flex justify-center">
         <ActivityRings
           rings={rings}
-          size={220}
+          size={156}
           showLegend
           onRingClick={onMetricClick}
         />
@@ -1192,179 +1079,6 @@ function HealthHeroTile({
     </Card>
   );
 }
-
-// ─── Training Load ────────────────────────────────────────────────────────────
-
-interface TrainingLoadCardProps {
-  workouts: HealthWorkout[];
-  weekStart: Date;
-  weekEnd: Date;
-}
-
-function TrainingLoadCard({ workouts, weekStart, weekEnd }: TrainingLoadCardProps) {
-  const now = new Date();
-
-  const runs = workouts.filter((w) => w.isRunLike);
-
-  const cutoff30 = new Date(now);
-  cutoff30.setDate(now.getDate() - 30);
-
-  // Acute = sum of miles for runs in the current Mon–Sun week (week-aligned,
-  // matching the Running KPI row's "Actual" tile above).
-  const acute = runs
-    .filter((w) => isInWeek(w, weekStart, weekEnd))
-    .reduce((s, w) => s + w.distanceMiles, 0);
-
-  const last30Miles = runs
-    .filter((w) => getWorkoutLocalDate(w) >= cutoff30)
-    .reduce((s, w) => s + w.distanceMiles, 0);
-  const chronic = last30Miles / (30 / 7);
-
-  const ratio = chronic > 0 ? acute / chronic : 0;
-  const loadLevel = chronic > 0 ? trainingLoadLevel(ratio) : null;
-
-  const daysOfData = runs.length === 0
-    ? 0
-    : Math.round(
-        (now.getTime() - Math.min(...runs.map((w) => getWorkoutLocalDate(w).getTime()))) /
-          (1000 * 60 * 60 * 24)
-      );
-
-  const loadBadge = (level: ReturnType<typeof trainingLoadLevel>) => {
-    const map: Record<
-      ReturnType<typeof trainingLoadLevel>,
-      { label: string; level: "good" | "ok" | "low" | "neutral" }
-    > = {
-      stable:     { label: "Stable",    level: "good"    },
-      building:   { label: "Building",  level: "ok"      },
-      aggressive: { label: "High Load", level: "low"     },
-      deload:     { label: "Recovery",  level: "neutral" },
-    };
-    return map[level];
-  };
-
-  return (
-    <Card>
-      <CardTitle>Mileage Training Load</CardTitle>
-
-      <div className="grid grid-cols-2 gap-4 mb-4">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-textSecondary">This week</span>
-          <span className="text-2xl font-bold text-textPrimary tabular-nums">
-            {acute.toFixed(1)}
-            <span className="text-sm font-normal text-textSecondary"> mi</span>
-          </span>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-textSecondary">4-Week Avg/Wk</span>
-          <span className="text-2xl font-bold text-textPrimary tabular-nums">
-            {chronic.toFixed(1)}
-            <span className="text-sm font-normal text-textSecondary"> mi</span>
-          </span>
-        </div>
-      </div>
-
-      {daysOfData < 30 ? (
-        <p className="text-xs text-textSecondary">
-          Building baseline ({daysOfData} days of data)
-        </p>
-      ) : loadLevel ? (
-        <MetricBadge
-          label="Status"
-          value={loadBadge(loadLevel).label}
-          level={loadBadge(loadLevel).level}
-        />
-      ) : (
-        <p className="text-xs text-textSecondary">No run data yet</p>
-      )}
-    </Card>
-  );
-}
-
-// ─── Load Score Training Load ─────────────────────────────────────────────────
-
-interface LoadScoreTrainingLoadCardProps {
-  workouts: HealthWorkout[];
-  weekStart: Date;
-  weekEnd: Date;
-  maxHr: number;
-  restingHr: number;
-}
-
-function LoadScoreTrainingLoadCard({
-  workouts,
-  weekStart,
-  weekEnd,
-  maxHr,
-  restingHr,
-}: LoadScoreTrainingLoadCardProps) {
-  const now = new Date();
-
-  // Acute = sum of load scores for all activities in the current Mon–Sun week.
-  // Direct filter (not rollingLoad) so the window matches isInWeek exactly,
-  // consistent with the Running and Workout KPI rows above.
-  const acute = useMemo(() => {
-    let total = 0;
-    for (const w of workouts) {
-      if (!isInWeek(w, weekStart, weekEnd)) continue;
-      const load = resolveDisplayLoad(w, maxHr, restingHr);
-      if (load == null) continue;
-      total += load;
-    }
-    return total;
-  }, [workouts, weekStart, weekEnd, maxHr, restingHr]);
-
-  // Chronic = rolling 28-day total / 4 = avg per week. Kept rolling (not
-  // week-aligned) so it represents the user's established baseline capacity.
-  const dailyMap = useMemo(
-    () => buildDailyLoadMap(workouts, maxHr, restingHr),
-    [workouts, maxHr, restingHr]
-  );
-  const chronicTotal = rollingLoad(dailyMap, now, 28);  // 28-day total
-  const chronicWeekly = chronicTotal / 4;               // avg per week over 28d
-
-  const hasAcute = acute > 0;
-  const hasChronic = chronicWeekly > 0;
-
-  const status = loadStatus(acute, chronicWeekly);
-
-  return (
-    <Card>
-      <CardTitle>Load Score Training Load</CardTitle>
-
-      <div className="grid grid-cols-2 gap-4 mb-4">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-textSecondary">This Week</span>
-          <span className="text-2xl font-bold text-textPrimary tabular-nums">
-            {hasAcute ? Math.round(acute).toLocaleString() : "—"}
-            {hasAcute && (
-              <span className="text-sm font-normal text-textSecondary"> score</span>
-            )}
-          </span>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-textSecondary">28-Day Avg/Wk</span>
-          <span className="text-2xl font-bold text-textPrimary tabular-nums">
-            {hasChronic ? Math.round(chronicWeekly).toLocaleString() : "—"}
-            {hasChronic && (
-              <span className="text-sm font-normal text-textSecondary"> score</span>
-            )}
-          </span>
-        </div>
-      </div>
-
-      {status ? (
-        <MetricBadge label="Status" value={status.label} level={status.level} />
-      ) : (
-        <p className="text-xs text-textSecondary">
-          No HR-bearing activity in the window
-        </p>
-      )}
-    </Card>
-  );
-}
-
-// ─── Week Score Card ─────────────────────────────────────────────────────────
 
 /** Format a breakdown component's actual/target pair for the explainer. */
 function fmtWeekScoreValue(c: WeekScoreComponent): string {
@@ -1375,7 +1089,7 @@ function fmtWeekScoreValue(c: WeekScoreComponent): string {
   }
   if (c.unit === "mi") return `${c.actual.toFixed(1)} / ${c.target.toFixed(1)} mi`;
   if (c.unit === "sessions") return `${c.actual} / ${c.target} sessions`;
-  return `${Math.round(c.actual)} / ${Math.round(c.target)} load`;
+  return "Compared with the existing 28-day baseline";
 }
 
 /** Loading placeholder for the Week Score card — mirrors the loaded layout
@@ -1436,62 +1150,29 @@ function WeekScoreCard({ score }: { score: WeekScoreDisplay }) {
   const breakdown = buildWeekScoreBreakdown(score.input);
 
   return (
-    <Card>
-      <div className="flex items-center gap-6">
-        {/* Left — ring gauge */}
-        <WeekScoreRing result={result} />
-
-        {/* Right — label + sub-score bars */}
-        <div className="flex-1 min-w-0 flex flex-col gap-3">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-widest text-textSecondary mb-1">
-              Week Score
-            </p>
-            <p
-              className="font-medium leading-tight"
-              style={{ fontSize: 22, color: result.color }}
-            >
-              {result.label}
-            </p>
-            <p className="text-xs text-textSecondary mt-0.5">
-              {result.descriptionLine}
-            </p>
-            {/* Pro-rating basis — e.g. "vs plan through Wed". */}
-            <p className="text-[11px] text-textSecondary mt-0.5">
-              {result.basisLine}
-            </p>
-          </div>
-
-          <div className="h-px bg-border" />
-
-          <div className="flex flex-col gap-2">
-            <WeekScoreBar label="Run miles"     points={result.runScore}     max={40} />
-            <WeekScoreBar label="Training load" points={result.loadScore}    max={35} />
-            <WeekScoreBar label="Workouts"      points={result.workoutScore} max={25} />
-          </div>
-        </div>
+    <Card className="h-full !p-3 sm:!p-4">
+      <div className="flex items-center justify-between gap-1">
+        <h2 className="font-semibold text-textPrimary">Week Score</h2>
+        <button type="button" onClick={() => setShowBreakdown((value) => !value)} aria-expanded={showBreakdown}
+          aria-label="How is this calculated?" className="grid size-9 shrink-0 place-items-center rounded-lg text-textSecondary hover:bg-surface">
+          <ChevronDown className={showBreakdown ? "size-4 rotate-180" : "size-4"} aria-hidden />
+          <span className="sr-only">How is this calculated?</span>
+        </button>
       </div>
-
-      {/* Explainer — additive, collapsed by default (card is unchanged until
-          opened). Each component reconciles to the displayed total. */}
-      <button
-        type="button"
-        onClick={() => setShowBreakdown((v) => !v)}
-        aria-expanded={showBreakdown}
-        className="mt-3 flex items-center gap-1 text-xs text-textSecondary hover:text-textPrimary transition-colors"
-      >
-        <ChevronDown
-          className={`w-3.5 h-3.5 transition-transform ${showBreakdown ? "rotate-180" : ""}`}
-        />
-        How is this calculated?
-      </button>
+      <WeekScoreRing result={result} />
+      <p className="font-semibold leading-tight text-textPrimary">{result.label}</p>
+      <p className="mt-1 text-xs text-textSecondary">{result.basisLine}</p>
 
       {showBreakdown && (
-        <div className="mt-2 border-t border-border pt-3 flex flex-col gap-2">
+        <div className="mt-2 flex flex-col gap-2 border-t border-border pt-3">
+          <p className="text-xs text-textSecondary">{result.descriptionLine}</p>
+          <WeekScoreBar label="Run miles" points={result.runScore} max={40} />
+          <WeekScoreBar label="HR effort" points={result.loadScore} max={35} />
+          <WeekScoreBar label="Workouts" points={result.workoutScore} max={25} />
           {breakdown.components.map((c) => (
             <div key={c.key} className="flex flex-col gap-0.5">
               <div className="flex items-baseline justify-between gap-2 text-xs">
-                <span className="text-textPrimary font-medium">{c.label}</span>
+                <span className="text-textPrimary font-medium">{c.key === "load" ? "HR effort" : c.label}</span>
                 <span className="tabular-nums text-textSecondary">
                   {fmtWeekScoreValue(c)} ·{" "}
                   <span className="text-textPrimary font-semibold">
@@ -1519,7 +1200,7 @@ function WeekScoreRing({ result }: { result: WeekScoreResult }) {
   const CIRC = 2 * Math.PI * RADIUS;
   const filled = (result.total / 100) * CIRC;
   return (
-    <svg viewBox="0 0 130 130" width="110" height="110" className="shrink-0">
+    <svg viewBox="0 0 130 130" width="74" height="74" className="my-1 shrink-0 text-primary sm:size-20" aria-label={result.total + " out of 100"}>
       <circle
         cx={65}
         cy={65}
@@ -1533,7 +1214,7 @@ function WeekScoreRing({ result }: { result: WeekScoreResult }) {
         cy={65}
         r={RADIUS}
         fill="none"
-        stroke={result.color}
+        stroke="currentColor"
         strokeWidth={11}
         strokeLinecap="round"
         strokeDasharray={`${filled} ${CIRC}`}
@@ -1545,7 +1226,7 @@ function WeekScoreRing({ result }: { result: WeekScoreResult }) {
         textAnchor="middle"
         fontSize={26}
         fontWeight={500}
-        fill="var(--color-text-primary)"
+        className="fill-textPrimary"
       >
         {result.total}
       </text>
@@ -1554,7 +1235,7 @@ function WeekScoreRing({ result }: { result: WeekScoreResult }) {
         y={76}
         textAnchor="middle"
         fontSize={11}
-        fill="var(--color-text-secondary)"
+        className="fill-textSecondary"
       >
         /100
       </text>
@@ -1672,6 +1353,8 @@ export default function DashboardPage() {
     workouts,
     overrides,
     plans,
+    races,
+    racesResolution,
     maxHr,
     restingHr,
     workoutsLoading,
@@ -1695,6 +1378,7 @@ export default function DashboardPage() {
   );
 
   const [weekMetrics, setWeekMetrics] = useState<HealthMetric[]>([]);
+  const [weekHealthResult, setWeekHealthResult] = useState<{ scope: string; status: "ready" | "error" } | null>(null);
   const [todayMetric, setTodayMetric] = useState<HealthMetric | null>(null);
   const [ringGoals, setRingGoals] = useState<HealthGoalDoc[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -1720,12 +1404,17 @@ export default function DashboardPage() {
     if (loading || restoredPosition.current) return;
     const saved = dashboardReturn();
     if (saved?.weekStart !== weekFromIso || !saved.position) return;
+    const fromPlannedWorkout = saved.position.focusKey?.startsWith("workout-plan:");
+    // These cards sit ahead of the workout control and can still change the
+    // document height after the plan rows are already mounted.
+    if (fromPlannedWorkout && (returnTargetsPending || settingsResolution === "loading" ||
+      racesResolution === "loading" || (uid && weekHealthResult?.scope !== weekFromIso))) return;
     const fallback = weekHeading.current;
     restoredPosition.current = restoreActivityPosition(saved.position, {
       waitForFocus: returnTargetsPending,
       fallback,
     });
-    if (restoredPosition.current && saved.position.focusKey?.startsWith("workout-plan:")) {
+    if (restoredPosition.current && fromPlannedWorkout) {
       if (fallback && document.activeElement === fallback) {
         // Browser history can reapply its saved document offset after focus restoration.
         window.requestAnimationFrame(() => {
@@ -1736,7 +1425,7 @@ export default function DashboardPage() {
         document.scrollingElement.scrollTop = saved.documentScrollTop;
       }
     }
-  }, [loading, weekFromIso, returnTargetsPending, plansLoaded]);
+  }, [loading, weekFromIso, returnTargetsPending, plansLoaded, uid, settingsResolution, racesResolution, weekHealthResult]);
 
   // Active running / workout plan for the selected week's cards — derived from
   // the shared plans list (previously set inside a local fetchPlans effect).
@@ -1816,11 +1505,17 @@ export default function DashboardPage() {
     let cancelled = false;
     fetchHealthMetricsRange(uid, weekFromIso, weekToIso)
       .then((m) => {
-        if (!cancelled && isSessionCurrent(sessionEpoch)) setWeekMetrics(m);
+        if (!cancelled && isSessionCurrent(sessionEpoch)) {
+          setWeekMetrics(m);
+          setWeekHealthResult({ scope: weekFromIso, status: "ready" });
+        }
       })
       .catch((err) => {
         console.error("[fetchHealthMetricsRange]", err);
-        if (!cancelled && isSessionCurrent(sessionEpoch)) setWeekMetrics([]);
+        if (!cancelled && isSessionCurrent(sessionEpoch)) {
+          setWeekMetrics([]);
+          setWeekHealthResult({ scope: weekFromIso, status: "error" });
+        }
       });
     return () => {
       cancelled = true;
@@ -1993,42 +1688,44 @@ export default function DashboardPage() {
     pageTitle = `${formatStr(selectedWeekStart)} - ${formatStr(endOfWeek)}`;
   }
 
+  const today = toIsoDate(new Date());
+  const goalRace = racesResolution === "success" ? races?.filter((race) => race.isActive &&
+    reportingDateCount({ start: today, end: race.raceDate }) !== null)
+    .sort((left, right) => left.raceDate.localeCompare(right.raceDate))[0] : undefined;
+  const planWeek = activePlan?.weeks[planWeekIndexFor(activePlan.startDate, selectedWeekStart)];
+  const activityReady = weekFromIso <= today && workoutsResolution !== "error"
+    && !returnTargetsPending && overridesResolution !== "error";
+  const recovery = (
+    <WeekRecovery records={weekMetrics} from={weekFromIso} through={today < weekToIso ? today : weekToIso}
+      future={weekFromIso > today} status={weekHealthResult?.scope === weekFromIso ? weekHealthResult.status : "loading"} />
+  );
+
   return (
-    <div className="flex flex-col gap-5 p-4 lg:p-5 max-w-[1300px] mx-auto">
-      {/* Page title */}
-      <div className="flex items-center justify-between">
-        <h1 ref={weekHeading} tabIndex={-1} className="text-2xl font-bold text-textPrimary">{pageTitle}</h1>
+    <div className="flex min-w-0 flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 ref={weekHeading} tabIndex={-1} aria-describedby="dashboard-week" className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Weekly Dashboard</h1>
         <div className="flex items-center gap-1">
           <AddActivityButton defaultKind="outdoor_run" />
-          <button
-            onClick={handleManualRefresh}
-            disabled={isRefreshing}
-            className="p-2 rounded-xl hover:bg-surface text-textSecondary
-                       transition-colors disabled:opacity-50"
-            title="Refresh workouts"
-          >
-            <RefreshCw
-              className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`}
-            />
+          <button onClick={handleManualRefresh} disabled={isRefreshing} aria-label="Refresh workouts" title="Refresh workouts"
+            className="min-h-11 min-w-11 rounded-xl p-2 text-textSecondary hover:bg-card disabled:opacity-50">
+            <RefreshCw className={isRefreshing ? "mx-auto h-4 w-4 animate-spin" : "mx-auto h-4 w-4"} />
           </button>
         </div>
       </div>
+      <div className="w-fit rounded-xl border border-border bg-card px-2">
+        <span id="dashboard-week" className="sr-only">{pageTitle}</span>
+        <WeekNavigator weekStart={selectedWeekStart} onChange={changeSelectedWeek} disableFuture={false} showTodayReset />
+      </div>
 
-      {/* Row 1: Week Navigator — allow past & future navigation; "Today" pill
-          auto-appears when not on the current week. */}
-      <WeekNavigator
-        weekStart={selectedWeekStart}
-        onChange={changeSelectedWeek}
-        disableFuture={false}
-        showTodayReset
-      />
-
-      {/* Row 2: Week Score — single-glance summary of run/load/workout
-          adherence for the selected week. (The standalone Plan Progress
-          row was folded into the Running row's first two tiles below.) */}
-      <section aria-label="Week Score" aria-live="polite">
-        <WeekScoreCard score={weekScore} />
-      </section>
+      <div className="grid min-w-0 grid-cols-2 items-stretch gap-2.5 lg:grid-cols-4 lg:gap-4">
+        <section aria-label="Week Score" aria-live="polite">
+          <WeekScoreCard score={weekScore} />
+        </section>
+        <GoalRace race={goalRace} today={today} pending={racesResolution === "loading"} />
+        <WeeklyTarget title="Run distance" value={activityReady ? actualMiles : null} target={plannedMiles} unit="mi"
+          footnote={activePlan ? activePlan.name + (planWeek ? " · Week " + planWeek.weekNumber : "") : undefined} />
+        <WeeklyTarget title="Workouts" value={activityReady && plansLoaded ? sessionsCompleted : null} target={sessionsPlanned} unit="planned" purple />
+      </div>
 
       <WeekCalendar
         plans={calendarPlans}
@@ -2039,100 +1736,36 @@ export default function DashboardPage() {
         onRunDetailNavigate={rememberWeekReturn}
         onSessionNavigate={rememberWeekReturn}
         weekStart={selectedWeekStart}
-        renderWeekActions={plansLoaded ? (events, onOpen) => (
+        renderWeekActions={(events, onOpen) => plansLoaded ? (
           <WeekPlanActions events={events} plans={calendarPlans} week={selectedWeekStart}
-            today={toIsoDate(new Date())} onOpen={onOpen} />
-        ) : undefined}
+            today={today} onOpen={onOpen} recovery={recovery} />
+        ) : recovery}
       />
 
-      {/* Row 4: Health — single hero rings tile (full-size ActivityRings +
-          5-metric legend) with a Today/Week toggle. Week mode respects the
-          selected week; Today mode uses the live day's doc. */}
-      <HealthHeroTile
-        todayMetric={todayMetric}
-        weekMetrics={weekMetrics}
-        ringGoals={ringGoals}
-        weekStart={selectedWeekStart}
-        weekEnd={selectedWeekEnd}
-        onMetricClick={goToHealthTrend}
-      />
+      <Card>
+        <CardTitle>Activity load</CardTitle>
+        <p className="text-sm text-textSecondary">Garmin Exercise Load is unavailable in this view.</p>
+      </Card>
+      {activityReady && (
+        <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+          <RunningStatsCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} />
+          <WorkoutsStatsCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} />
+        </div>
+      )}
 
-      {/* Row 5: Training Load row — Mileage + Load Score side-by-side */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <TrainingLoadCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} />
-        <LoadScoreTrainingLoadCard
-          workouts={activeWorkouts}
-          weekStart={selectedWeekStart}
-          weekEnd={selectedWeekEnd}
-          maxHr={maxHr}
-          restingHr={restingHr}
-        />
+      <div className="grid min-w-0 items-stretch gap-4 lg:grid-cols-2">
+        <PlanProgressCard activePlan={activePlan} workouts={activeWorkouts} overrides={overrides}
+          weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} onRunDetailNavigate={rememberWeekReturn} />
+        <ThisWeekRunsCard workouts={activeWorkouts} weekStart={selectedWeekStart}
+          onRunDetailNavigate={rememberWeekReturn} />
+        <WorkoutPlanProgressCard activeWorkoutPlan={activeWorkoutPlan} weekStart={selectedWeekStart}
+          onSessionNavigate={rememberWeekReturn} />
+        <WorkoutSummaryCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd}
+          onSelect={setSelectedWorkout} onListNavigate={() => rememberWeekReturn("week-workouts")} />
       </div>
 
-      {/* Row 6: Running KPIs — Planned + Actual miles (absorbed from the
-          removed Plan Progress row) followed by Runs / Avg Pace / Avg HR /
-          Run Load. */}
-      <RunningStatsCard
-        workouts={activeWorkouts}
-        weekStart={selectedWeekStart}
-        weekEnd={selectedWeekEnd}
-        plannedMiles={plannedMiles}
-        maxHr={maxHr}
-        restingHr={restingHr}
-      />
-
-      {/* Row 7: Running row — Running Plan tile (left) + This Week's Runs
-          tile (right). items-stretch + h-full on each card so the pair
-          shares a common height (matches the tallest sibling). */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
-        <PlanProgressCard
-          activePlan={activePlan}
-          workouts={activeWorkouts}
-          overrides={overrides}
-          weekStart={selectedWeekStart}
-          weekEnd={selectedWeekEnd}
-          onRunDetailNavigate={rememberWeekReturn}
-        />
-        <ThisWeekRunsCard
-          workouts={activeWorkouts}
-          weekStart={selectedWeekStart}
-          maxHr={maxHr}
-          restingHr={restingHr}
-          onRunDetailNavigate={rememberWeekReturn}
-        />
-      </div>
-
-      {/* Row 8: Workout KPIs — Planned + Actual workouts (from the active
-          workout plan) followed by Avg Dur / Avg HR / Workout Load. */}
-      <WorkoutsStatsCard
-        workouts={activeWorkouts}
-        weekStart={selectedWeekStart}
-        weekEnd={selectedWeekEnd}
-        sessionsPlanned={sessionsPlanned}
-        sessionsCompleted={sessionsCompleted}
-        maxHr={maxHr}
-        restingHr={restingHr}
-      />
-
-      {/* Row 9: Workout row — Workout Plan tile (left) + This Week's
-          Workouts tile (right). Same responsive + items-stretch + h-full
-          pattern as the Running row above. */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
-        <WorkoutPlanProgressCard
-          activeWorkoutPlan={activeWorkoutPlan}
-          weekStart={selectedWeekStart}
-          onSessionNavigate={rememberWeekReturn}
-        />
-        <WorkoutSummaryCard
-          workouts={activeWorkouts}
-          weekStart={selectedWeekStart}
-          weekEnd={selectedWeekEnd}
-          maxHr={maxHr}
-          restingHr={restingHr}
-          onSelect={setSelectedWorkout}
-          onListNavigate={() => rememberWeekReturn("week-workouts")}
-        />
-      </div>
+      <HealthHeroTile todayMetric={todayMetric} weekMetrics={weekMetrics} ringGoals={ringGoals}
+        weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} onMetricClick={goToHealthTrend} />
 
       {selectedWorkout && uid && (
         <WorkoutDetailModal
