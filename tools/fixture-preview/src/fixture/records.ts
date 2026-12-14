@@ -1,0 +1,102 @@
+export const fixtureUid = "tw-generated-reviewer";
+export const fixtureEmail = "reviewer@training-web-fixture.invalid";
+export const appleRunIds = ["fixture-apple-river-a", "fixture-apple-river-b", "fixture-apple-river-c"] as const;
+export const manualActivityId = "fixture-manual-strength";
+export const fixtureWorkoutIds = [...appleRunIds, manualActivityId];
+export const planId = "fixture-running-plan";
+export const workoutPlanId = "fixture-strength-plan";
+export const unavailable = "This action is unavailable in the generated-data review.";
+
+function shift(date: Date, days: number) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, 9);
+}
+
+function day(date: Date) {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((part) => String(part).padStart(2, "0")).join("-");
+}
+
+export function generateRecords(now = new Date()) {
+  const today = shift(now, 0);
+  const monday = shift(today, -((today.getDay() + 6) % 7));
+  const root = `users/${fixtureUid}`;
+  const records = new Map<string, Record<string, unknown>>();
+  function add(path: string, fields: Record<string, unknown>) {
+    records.set(`${root}/${path}`, fields);
+  }
+
+  const runs = appleRunIds.map((id, index) => {
+    const date = shift(monday, -7 * index);
+    const distanceMiles = 4 + index * 0.5;
+    const durationSeconds = 2240 + index * 210;
+    const startDate = date.toISOString();
+    add(`healthWorkouts/${id}`, {
+      workoutId: id, activityType: "running", displayType: "Outdoor Run", isRunLike: true,
+      sourceProvider: "apple", sourceName: "Apple Watch", sourceBundle: "com.apple.health",
+      startDate, endDate: new Date(+date + durationSeconds * 1000).toISOString(),
+      syncedAt: startDate, durationSeconds, distanceMiles, distanceMeters: distanceMiles * 1609.344,
+      avgPaceSecPerMile: durationSeconds / distanceMiles, avgHeartRate: 142 + index,
+      calories: 375, elevationGainM: 26, hasRoute: true, routeComplete: true,
+      routeClusterId: "fixture-river-loop", trainingLoadV2: 37 + index,
+      trainingLoadMethod: "avg-hr-fallback", trainingLoadBasisComplete: true,
+      bestEfforts: {}, prBadges: [],
+    });
+    return startDate;
+  });
+  const startDate = new Date(+monday + 3_600_000).toISOString();
+  add(`healthWorkouts/${manualActivityId}`, {
+    workoutId: manualActivityId, activityType: "traditionalStrengthTraining",
+    entrySource: "manual", customTitle: "Fixture strength session", displayType: "Strength Training",
+    sourceName: "Manual", startDate, endDate: new Date(+monday + 6_000_000).toISOString(),
+    updatedAt: startDate, durationSeconds: 2400, calories: 0, isRunLike: false,
+  });
+  add("settings/prefs", {
+    uid: fixtureUid, displayName: "Generated reviewer", email: fixtureEmail,
+    maxHeartRate: 185, restingHeartRate: 59, defaultTargetPaceSecPerMile: 565,
+  });
+  add("shoes/fixture-river-shoes", {
+    id: "fixture-river-shoes", name: "Fixture Daily Trainer", brand: "Fixture",
+    model: "Daily Trainer", purchaseDate: day(shift(today, -45)), retired: false,
+    maxMiles: 400, startingMiles: 0,
+  });
+  add("shoeAssignments/manual", { assignments: { [appleRunIds[0]]: "fixture-river-shoes" } });
+  add(`plans/${planId}`, {
+    id: planId, type: "running", name: "Fixture base week", status: "active",
+    startDate: day(monday), createdAt: runs[2], updatedAt: runs[0],
+    weeks: [{ weekNumber: 1, entries: [
+      { id: "fixture-monday-easy", weekIndex: 0, weekday: 1, dayOfWeek: 0, distanceMiles: 4, workoutType: "easy" },
+      { id: "fixture-friday-easy", weekIndex: 0, weekday: 5, dayOfWeek: 4, distanceMiles: 4, workoutType: "easy" },
+    ] }],
+  });
+  add(`plans/${workoutPlanId}`, {
+    id: workoutPlanId, planType: "workout", name: "Fixture strength week", status: "active",
+    startDate: day(monday), createdAt: runs[2], updatedAt: runs[0],
+    weeks: [{ weekNumber: 1, entries: [
+      { id: "fixture-strength-entry", weekIndex: 0, weekday: 1, dayOfWeek: 0, type: "workout",
+        category: "strength", label: "Fixture strength plan session", duration_mins: 40, completed: true,
+        completedAt: startDate, matchedWorkoutId: manualActivityId },
+    ] }],
+  });
+  const allDays = (value: number) => ({ mon: value, tue: value, wed: value, thu: value, fri: value, sat: value, sun: value });
+  for (const [name, offset, sleep] of [["previous", -34, 7], ["recent", -12, 8]] as const) {
+    const date = shift(today, offset);
+    add(`healthGoals/fixture-${name}-goal`, {
+      effectiveFrom: day(date), createdAt: +date,
+      metrics: {
+        sleep_total_hours: allDays(sleep), move_calories: allDays(500), stand_hours: allDays(10),
+        exercise_mins: allDays(30), steps: allDays(8000),
+      },
+    });
+  }
+  for (let offset = 0; offset < 35; offset += 1) {
+    const wake = shift(today, -offset);
+    add(`healthMetrics/${day(wake)}`, {
+      date: day(wake), resting_hr: 58 + offset % 3, steps: 8200 + 100 * (offset % 4),
+      exercise_mins: 32, move_calories: 580, stand_hours: 11,
+      sleep_total_hours: offset === 2 ? 0 : offset === 3 ? undefined : 7 + offset % 4 / 4,
+      sleep_awake_mins: offset === 2 ? 0 : offset === 3 ? undefined : 24,
+      ...(offset % 7 === 0 ? { vo2_max: 46, weight_lbs: 164 + offset / 10 } : {}),
+    });
+  }
+  return records;
+}
