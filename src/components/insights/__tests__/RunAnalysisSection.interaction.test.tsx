@@ -110,7 +110,7 @@ function clickButton(prefix: string) {
 /** Rows inside the drill-down table. */
 function tableRows(): HTMLElement[] {
   return Array.from(
-    container.querySelectorAll<HTMLElement>("div.cursor-pointer")
+    container.querySelectorAll<HTMLElement>('button[data-activity-return]')
   );
 }
 
@@ -264,4 +264,24 @@ describe("RunAnalysisSection — click-to-expand runs table", () => {
     expect(push).toHaveBeenCalledTimes(1);
     expect(push.mock.calls[0][0]).toMatch(/^\/runs\/w\d+$/);
   });
+});
+
+it("restores the exact selected range, metric and recorded row without showing legacy load", () => {
+  const run = weeklyRuns(1, { workoutId: "recorded/run", date: daysAgo(1).toISOString() })[0];
+  const bucket = new Date(run.date);
+  bucket.setDate(bucket.getDate() - (bucket.getDay() + 6) % 7);
+  const bucketStartDate = `${bucket.getFullYear()}-${String(bucket.getMonth() + 1).padStart(2, "0")}-${String(bucket.getDate()).padStart(2, "0")}`;
+  const focusKey = "insight-analysis-run:recorded/run";
+  const onRunNavigate = vi.fn();
+  const selection = { metrics: ["cadence" as const], window: "3m" as const, minMiles: 2, maxMiles: 6, bucketStartDate };
+  const workouts = [run, ...weeklyRuns(5).slice(2)];
+  act(() => root.render(<RunAnalysisSection workouts={workouts} maxHr={MAX} restingHr={REST}
+    showLegacyLoad={false} initialReturn={{ selection, position: { scrollTop: 0, focusKey } }} onRunNavigate={onRunNavigate} />));
+  const control = tableRows()[0];
+  expect(document.activeElement).toBe(control);
+  expect(findButton("Cadence")?.getAttribute("aria-pressed")).toBe("true");
+  expect(container.textContent).not.toContain("Load");
+  act(() => control.click());
+  expect(onRunNavigate).toHaveBeenCalledWith(selection, focusKey);
+  expect(push).toHaveBeenCalledWith("/runs/recorded%2Frun");
 });

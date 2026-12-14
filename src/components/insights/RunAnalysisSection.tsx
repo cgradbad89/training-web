@@ -21,6 +21,7 @@ import {
 } from "@/lib/runAnalysisTrend";
 import { RunBucketTable } from "@/components/insights/RunBucketTable";
 import { useIsDesktop } from "@/hooks/useMediaQuery";
+import { restoreActivityReportPosition, type ActivityReportPosition } from "@/utils/reporting/activityReportReturn";
 
 // ── Metric selector (multi-select, capped at 2). "Run Analysis" merges the old
 //    Pace by Distance + Efficiency Trend into one chart; selecting a SECOND
@@ -266,31 +267,46 @@ function ChartTooltip({ active, payload, metrics }: ChartTooltipProps) {
   );
 }
 
+export interface RunAnalysisSelection {
+  metrics: RunAnalysisMetric[];
+  window: TrendWindow;
+  minMiles: number;
+  maxMiles: number;
+  bucketStartDate: string;
+}
+
 interface RunAnalysisSectionProps {
   workouts: RunAnalysisWorkout[];
   restingHr: number;
   maxHr: number;
+  showLegacyLoad?: boolean;
+  initialReturn?: { selection: RunAnalysisSelection; position: ActivityReportPosition };
+  sourcePending?: boolean;
+  onRunNavigate?: (selection: RunAnalysisSelection, focusKey: string) => void;
 }
 
 export function RunAnalysisSection({
   workouts,
   restingHr,
-  maxHr,
+  maxHr, showLegacyLoad = true, initialReturn, sourcePending = false, onRunNavigate,
 }: RunAnalysisSectionProps): React.JSX.Element {
   // ── State (ALL hooks before any early return — React #310 guard) ──
   // Click ORDER is the slot assignment: [0] is primary (left axis), [1] is
   // secondary (right axis). Never empty, never longer than MAX_SELECTED_METRICS.
   const [selectedMetrics, setSelectedMetrics] = React.useState<
     RunAnalysisMetric[]
-  >(["pace"]);
-  const [window, setWindow] = React.useState<TrendWindow>("3m");
-  const [minMiles, setMinMiles] = React.useState(3);
-  const [maxMiles, setMaxMiles] = React.useState(5);
+  >(initialReturn?.selection.metrics ?? ["pace"]);
+  const [window, setWindow] = React.useState<TrendWindow>(initialReturn?.selection.window ?? "3m");
+  const [minMiles, setMinMiles] = React.useState(initialReturn?.selection.minMiles ?? 3);
+  const [maxMiles, setMaxMiles] = React.useState(initialReturn?.selection.maxMiles ?? 5);
   // Clicked bucket (by its local YYYY-MM-DD period start) + table visibility.
   const [selectedBucketStartDate, setSelectedBucketStartDate] = React.useState<
     string | null
-  >(null);
-  const [showTable, setShowTable] = React.useState(false);
+  >(initialReturn?.selection.bucketStartDate ?? null);
+  const [showTable, setShowTable] = React.useState(Boolean(initialReturn));
+  const heading = React.useRef<HTMLHeadingElement>(null);
+  const restored = React.useRef(false);
+  const lastFilters = React.useRef({ selectedMetrics, window, minMiles, maxMiles });
 
   // Recharts renders ticks as raw SVG <text>, so the breakpoint has to reach it
   // as a prop — a Tailwind responsive class cannot target them.
@@ -336,14 +352,25 @@ export function RunAnalysisSection({
   // A bucket selected under the OLD filters may not exist under the new ones, so
   // any filter change clears the selection and closes the table — stale rows must
   // never survive a filter change. Keyed on every filter input, so a future filter
-  // control can't forget to reset. (On mount this writes the values they already
-  // hold, so React bails out without an extra render.) selectedMetrics is compared
+  // control can't forget to reset. The first render keeps a saved selection.
+  // selectedMetrics is compared
   // by REFERENCE, which is exactly right: toggleMetric returns the previous array
   // unchanged on a no-op, so a rejected click doesn't clear the selection.
   React.useEffect(() => {
+    const prior = lastFilters.current;
+    if (prior.selectedMetrics === selectedMetrics && prior.window === window &&
+        prior.minMiles === minMiles && prior.maxMiles === maxMiles) return;
+    lastFilters.current = { selectedMetrics, window, minMiles, maxMiles };
+    restored.current = true;
     setSelectedBucketStartDate(null);
     setShowTable(false);
   }, [selectedMetrics, window, minMiles, maxMiles]);
+
+  React.useEffect(() => {
+    if (sourcePending || !initialReturn || restored.current) return;
+    restored.current = true;
+    restoreActivityReportPosition(initialReturn.position, heading.current);
+  }, [sourcePending, initialReturn]);
 
   // Gated on showTable so the bucket isn't re-filtered on every render while the
   // table is hidden. Derives from selectedBucketStartDate, so clicking a DIFFERENT
@@ -480,7 +507,7 @@ export function RunAnalysisSection({
 
   return (
     <div className="bg-card rounded-2xl shadow-sm border border-border p-5">
-      <h2 className="text-lg font-bold text-textPrimary">Run Analysis</h2>
+      <h2 ref={heading} tabIndex={-1} className="text-lg font-bold text-textPrimary">Run Analysis</h2>
       <p className="text-xs text-textSecondary mt-1 mb-4">
         Trend up to two metrics over time for runs whose total distance falls
         within the selected range
@@ -490,7 +517,7 @@ export function RunAnalysisSection({
           own line's color, which is what makes a separate chart legend
           unnecessary. */}
       <div className="flex flex-wrap gap-2 mb-4">
-        {METRIC_OPTIONS.map((opt) => {
+        {METRIC_OPTIONS.filter((metric) => showLegacyLoad || metric.value !== "load").map((opt) => {
           const slot = selectedMetrics.indexOf(opt.value);
           const active = slot >= 0;
           // At the cap an unselected pill's click is already a no-op in
@@ -758,6 +785,10 @@ export function RunAnalysisSection({
               runCount={bucketRuns.length}
               restingHr={restingHr}
               maxHr={maxHr}
+              showLegacyLoad={showLegacyLoad}
+              onRunNavigate={(focusKey) => onRunNavigate?.({
+                metrics: selectedMetrics, window, minMiles, maxMiles, bucketStartDate: selectedBucketStartDate,
+              }, focusKey)}
             />
           )}
         </>

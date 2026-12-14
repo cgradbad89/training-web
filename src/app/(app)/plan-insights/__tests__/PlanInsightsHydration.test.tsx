@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HealthWorkout } from "@/types/healthWorkout";
 import type { Race } from "@/types/race";
+import type { PlannedRunEntry, RunningPlan } from "@/types/plan";
 import type { UserSettings } from "@/types/userSettings";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -17,6 +18,15 @@ const h = vi.hoisted(() => ({
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { uid: "u1" }, sessionEpoch: h.sessionEpoch, isSessionCurrent: h.isSessionCurrent }) }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => null, useRouter: () => ({ push: vi.fn() }), usePathname: () => h.pathname }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
+vi.mock("next/link", () => ({
+  default: ({ href, onNavigate, children, className, "data-activity-return": returnKey }: React.ComponentProps<"a"> & {
+    onNavigate?: () => void; "data-activity-return"?: string;
+  }) => <a href={href} className={className} data-activity-return={returnKey} onClick={(event) => {
+    event.preventDefault();
+    onNavigate?.();
+    if (href) window.history.pushState(null, "", href);
+  }}>{children}</a>,
+}));
 vi.mock("@/services/healthWorkouts", () => ({ fetchHealthWorkouts: h.workouts, fetchHealthWorkoutsInRange: vi.fn() }));
 vi.mock("@/services/plans", () => ({ fetchPlans: h.plans }));
 vi.mock("@/services/races", () => ({ fetchRaces: h.races }));
@@ -68,6 +78,7 @@ async function mount() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  window.history.replaceState(null, "", "/plan-insights");
   h.isSessionCurrent.mockImplementation(epoch => epoch === h.sessionEpoch);
   h.pathname = "/plan-insights";
   h.workouts.mockResolvedValue([run()]); h.plans.mockResolvedValue([]);
@@ -290,5 +301,83 @@ describe("Plan Insights demand-gated fast-finish hydration", () => {
     h.pathname = "/personal-insights";
     await mount();
     expect(h.hydrate).not.toHaveBeenCalled();
+  });
+});
+
+describe("Plan Insights session review entry point", () => {
+  function fixtures() {
+    const entry = (id: string, weekIndex: number, weekday: number, extra: Partial<PlannedRunEntry> = {}): PlannedRunEntry => ({
+      id, weekIndex, weekday, dayOfWeek: weekday - 1, runType: "outdoor",
+      description: id, distanceMiles: 5, targetHeartRate: 135, targetPaceSecondsPerMile: 600, ...extra,
+    });
+    const plan: RunningPlan = {
+      id: "linked", name: "October plan", status: "active", isActive: true,
+      startDate: "2026-10-12", createdAt: "", updatedAt: "",
+      weeks: [{ weekNumber: 1, entries: [
+        entry("Within grace", 0, 1), entry("Past partial", 0, 3), entry("Past missed", 0, 5),
+      ] }, { weekNumber: 2, entries: [
+        entry("Current HR", 1, 1), entry("Pending workout", 1, 3), entry("Scheduled long", 1, 6, { runType: "longRun" }),
+      ] }],
+    };
+    const recorded = (id: string, date: string, miles: number, seconds: number, hr: number): HealthWorkout => ({
+      ...run(), workoutId: id, startDate: new Date(date + "T12:00:00Z"),
+      distanceMiles: miles, durationSeconds: seconds, avgPaceSecPerMile: seconds / miles,
+      avgHeartRate: hr, sourceName: "Synthetic Apple Watch",
+    });
+    h.plans.mockResolvedValue([plan]);
+    h.races.mockResolvedValue([
+      race({ id: "default", name: "Other race" }),
+      race({ id: "report", name: "Review race", raceDate: "2026-11-01", linkedPlanId: plan.id, isActive: false }),
+    ]);
+    h.workouts.mockResolvedValue([
+      recorded("grace", "2026-10-12", 5, 3000, 137),
+      recorded("prior/run", "2026-10-14", 4, 2520, 138),
+      recorded("current", "2026-10-19", 5, 3000, 138),
+      recorded("excluded", "2026-10-16", 5, 3000, 150),
+    ]);
+    h.overrides.mockResolvedValue({
+      excluded: { workoutId: "excluded", isExcluded: true, updatedAt: "2026-10-17T12:00:00Z" },
+    });
+  }
+
+  it("shows exact current and earlier exceptions, selects the row, and restores its recording link on Back", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-21T16:00:00Z"));
+    fixtures();
+    await mount();
+    const picker = () => container.querySelector<HTMLSelectElement>("#race-picker")!;
+    await act(async () => {
+      picker().value = "report";
+      picker().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const review = () => container.querySelector<HTMLElement>('[aria-labelledby="sessions-to-review"]')!;
+    expect(review().textContent).toContain("Current HR");
+    expect(review().textContent).toContain("Avg 138");
+    expect(review().textContent).toContain("Pending today");
+    expect(review().textContent).toContain("Scheduled long");
+    expect(review().textContent).not.toContain("Within grace");
+    const earlier = review().querySelector("details")!;
+    expect(earlier.open).toBe(false);
+    expect(earlier.textContent).toContain("Past partial");
+    expect(earlier.textContent).toContain("Slower than target pace");
+    expect(earlier.textContent).toContain("Past missed");
+    expect(earlier.textContent).not.toContain("excluded");
+    await act(async () => { earlier.open = true; earlier.dispatchEvent(new Event("toggle", { bubbles: true })); });
+    const prior = Array.from(earlier.querySelectorAll("button")).find((button) => button.textContent?.includes("Past partial"))!;
+    await act(async () => prior.click());
+    const row = () => container.querySelector<HTMLElement>('[data-activity-return="plan-session:0:Past partial"]')!;
+    const link = () => row().querySelector<HTMLAnchorElement>("a")!;
+    expect(document.activeElement).toBe(row());
+    expect(link().getAttribute("href")).toBe("/runs/prior%2Frun");
+    expect(link().textContent).toContain("Synthetic Apple Watch");
+    await act(async () => link().click());
+    expect(window.location.pathname).toBe("/runs/prior%2Frun");
+    await act(async () => root.render(<div>Synthetic Run Detail</div>));
+    window.history.back();
+    await act(async () => root.render(<AppDataProvider uid="u1"><Page /></AppDataProvider>));
+    await flush();
+    expect(picker().value).toBe("report");
+    expect(review().querySelector("details")?.open).toBe(true);
+    expect(document.activeElement).toBe(link());
   });
 });

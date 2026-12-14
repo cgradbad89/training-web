@@ -21,6 +21,7 @@ import {
   statusForRunEntry,
   type RunEntryStatus,
 } from "@/utils/planMatching";
+import { evaluateHrTarget, resolveHrTarget, type HrTargetResult } from "@/utils/hrTarget";
 import { parseLocalDate } from "@/utils/dates";
 import { parsePaceString } from "@/utils/pace";
 
@@ -32,6 +33,14 @@ import { parsePaceString } from "@/utils/pace";
 export type ActualVsPlannedStatus = RunEntryStatus | "rest";
 
 export interface ActualVsPlannedRow {
+  key: string;
+  date: Date;
+  label: string;
+  longRun: boolean;
+  conflictingEntryId: boolean;
+  workoutId: string | null;
+  workoutStart: Date | null;
+  hrResult: HrTargetResult | null;
   weekday: string; // "Mon".."Sun"
   dateLabel: string; // e.g. "Apr 7"
   runType: string; // raw PlannedRunEntry.runType ("" when absent)
@@ -44,6 +53,8 @@ export interface ActualVsPlannedRow {
 }
 
 export interface ActualVsPlannedWeek {
+  start: Date;
+  end: Date;
   weekIndex: number; // 0-based index into plan.weeks (toggle key)
   weekLabel: string; // "Week 9"
   dateRangeLabel: string; // "Apr 6–12"
@@ -213,10 +224,16 @@ export function paceDelta(
 export function buildActualVsPlannedWeeks(
   plan: RunningPlan,
   runs: HealthWorkout[],
-  now: Date = new Date()
+  now: Date = new Date(),
+  reportEnd: Date | null = null,
 ): ActualVsPlannedWeek[] {
   const matchMap = matchPlanToActual(plan, runs);
   const planStart = parseLocalDate(plan.startDate);
+  const asOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const entryCounts = new Map<string, number>();
+  for (const week of plan.weeks) {
+    for (const entry of week.entries) entryCounts.set(entry.id, (entryCounts.get(entry.id) ?? 0) + 1);
+  }
 
   return plan.weeks.map((week, idx) => {
     // Week Mon→Sun range — mirrors buildPlanAdherence's weekNumber-based math.
@@ -225,14 +242,26 @@ export function buildActualVsPlannedWeeks(
     const we = new Date(ws);
     we.setDate(ws.getDate() + 6);
 
-    const rows: ActualVsPlannedRow[] = week.entries.map((entry) => {
+    const rows: ActualVsPlannedRow[] = week.entries.map((entry, index) => {
       const weekday = WEEKDAY_LABELS[entry.weekday - 1] ?? "";
-      const dateLabel = formatMonthDay(entryDate(planStart, entry));
+      const date = entryDate(planStart, entry);
+      const dateLabel = formatMonthDay(date);
       const runType = entry.runType ?? "";
+      const conflictingEntryId = entryCounts.get(entry.id) !== 1;
+      const identity = {
+        key: conflictingEntryId ? `${entry.id}:${index}` : entry.id,
+        date, label: entry.description?.trim() || (entry.runType ? RUN_TYPE_LABELS[entry.runType] : "Run"),
+        longRun: entry.workoutType === "long" || entry.runType === "longRun",
+        conflictingEntryId,
+      };
 
       // Rest entries are never matched — render muted, no planned/actual values.
       if (entry.runType === "rest") {
         return {
+          ...identity,
+          workoutId: null,
+          workoutStart: null,
+          hrResult: null,
           weekday,
           dateLabel,
           runType,
@@ -245,10 +274,16 @@ export function buildActualVsPlannedWeeks(
         };
       }
 
-      const status = statusForRunEntry(plan, entry, matchMap, now);
-      const activity = matchMap.get(entry.id)?.activity ?? null;
+      const outsideReport = date > asOfDay || (reportEnd !== null && date > reportEnd);
+      const status = outsideReport ? "upcoming" : statusForRunEntry(plan, entry, matchMap, now);
+      const activity = conflictingEntryId || outsideReport ? null : matchMap.get(entry.id)?.activity ?? null;
+      const target = resolveHrTarget(entry);
 
       return {
+        ...identity,
+        workoutId: activity?.workoutId ?? null,
+        workoutStart: activity?.startDate ?? null,
+        hrResult: target && activity ? evaluateHrTarget(target, activity.avgHeartRate) : null,
         weekday,
         dateLabel,
         runType,
@@ -271,6 +306,7 @@ export function buildActualVsPlannedWeeks(
     );
 
     return {
+      start: ws, end: we,
       weekIndex: idx,
       weekLabel: `Week ${week.weekNumber}`,
       dateRangeLabel: formatDateRange(ws, we),

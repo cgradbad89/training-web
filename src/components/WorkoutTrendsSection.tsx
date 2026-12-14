@@ -1,23 +1,10 @@
 "use client";
 
-/**
- * Workout Trends section for the Personal Insights page (Phase 3).
- *
- * Renders three charts derived from cross-training data:
- *   A. Workout frequency by week (purple = strength-like, teal = pilates)
- *   B. Weight progression by exercise (one chart per exercise)
- *   C. Total weekly workout volume (sets × reps × weight)
- *
- * Plans come from AppDataContext, the same shared source already mounted for
- * Personal Insights. This section performs no independent Firestore reads.
- */
-
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo } from "react";
+import Link from "next/link";
 import {
   BarChart,
   Bar,
-  LineChart,
-  Line,
   XAxis,
   YAxis,
   Tooltip,
@@ -28,13 +15,12 @@ import {
 import { Dumbbell } from "lucide-react";
 
 import { type HealthWorkout } from "@/types/healthWorkout";
-import { type Plan, isWorkoutPlan, isExerciseItem } from "@/types/plan";
-import { useAppData } from "@/contexts/AppDataContext";
 import {
   isPilatesActivity,
   isStrengthLikeActivity,
-} from "@/services/autoMatch";
-import { weekStart as getWeekStart } from "@/utils/dates";
+} from "@/utils/workoutPlanMatching";
+import { toLocalIsoDate, weekStart as getWeekStart } from "@/utils/dates";
+import { activityWeekHref } from "@/utils/reporting/activityWeek";
 
 // ─── Card / section helpers (mirror PersonalInsightsPage styling) ───────────
 
@@ -70,11 +56,12 @@ interface FrequencyDatum {
   weekStart: number; // ms epoch — sort key
   workout: number;
   pilates: number;
+  durationSeconds: number;
+  durationCount: number;
 }
 
 function buildFrequencyData(workouts: HealthWorkout[]): FrequencyDatum[] {
   const today = new Date();
-  today.setHours(0, 0, 0, 0);
 
   // 8 weeks back, anchored on the Monday of the current week
   const buckets: FrequencyDatum[] = [];
@@ -89,11 +76,13 @@ function buildFrequencyData(workouts: HealthWorkout[]): FrequencyDatum[] {
       weekStart: ws.getTime(),
       workout: 0,
       pilates: 0,
+      durationSeconds: 0,
+      durationCount: 0,
     });
   }
 
   for (const w of workouts) {
-    if (w.isRunLike) continue;
+    if (w.isRunLike || w.startDate > today) continue;
     const ws = getWeekStart(w.startDate).getTime();
     const bucket = buckets.find((b) => b.weekStart === ws);
     if (!bucket) continue;
@@ -102,152 +91,13 @@ function buildFrequencyData(workouts: HealthWorkout[]): FrequencyDatum[] {
     } else if (isStrengthLikeActivity(w)) {
       bucket.workout += 1;
     }
-  }
-  return buckets;
-}
-
-// ─── Weight progression data ───────────────────────────────────────────────
-
-interface ExerciseDataPoint {
-  /** ms epoch */
-  date: number;
-  dateLabel: string;
-  weight: number;
-}
-
-interface ExerciseProgression {
-  name: string;
-  points: ExerciseDataPoint[];
-}
-
-/**
- * Walk every completed Workout plan session and pull out exercise data
- * grouped by exercise name (case-insensitive). Each data point is the
- * average weight across all sets recorded for that exercise on that day.
- */
-function buildExerciseProgressions(
-  plans: Plan[]
-): ExerciseProgression[] {
-  const byName = new Map<string, ExerciseDataPoint[]>();
-
-  for (const plan of plans) {
-    if (!isWorkoutPlan(plan)) continue;
-    for (const week of plan.weeks) {
-      for (const entry of week.entries) {
-        if (entry.type !== "workout") continue;
-        if (entry.completed !== true) continue;
-        if (!entry.exercises || entry.exercises.length === 0) continue;
-        const completedDate = entry.completedAt
-          ? new Date(entry.completedAt)
-          : null;
-        if (!completedDate || isNaN(completedDate.getTime())) continue;
-
-        for (const item of entry.exercises) {
-          if (!isExerciseItem(item)) continue;
-          if (!item.name.trim()) continue;
-          if (item.weight_lbs <= 0) continue;
-          const key = item.name.trim().toLowerCase();
-          const list = byName.get(key) ?? [];
-          list.push({
-            date: completedDate.getTime(),
-            dateLabel: completedDate.toLocaleDateString("en-US", {
-              month: "short",
-              day: "numeric",
-            }),
-            weight: item.weight_lbs,
-          });
-          byName.set(key, list);
-        }
-      }
-    }
-  }
-
-  // Convert to sorted progressions, only keeping exercises with ≥2 points.
-  const progressions: ExerciseProgression[] = [];
-  for (const [key, points] of byName.entries()) {
-    if (points.length < 2) continue;
-    points.sort((a, b) => a.date - b.date);
-    // Restore the original-cased name from the first matching plan entry.
-    const displayName = findOriginalExerciseName(key, plans) ?? key;
-    progressions.push({ name: displayName, points });
-  }
-  // Sort by data point count descending — more frequently trained first
-  progressions.sort((a, b) => b.points.length - a.points.length);
-  return progressions;
-}
-
-function findOriginalExerciseName(
-  lowercaseKey: string,
-  plans: Plan[]
-): string | null {
-  for (const plan of plans) {
-    if (!isWorkoutPlan(plan)) continue;
-    for (const week of plan.weeks) {
-      for (const entry of week.entries) {
-        if (entry.type !== "workout") continue;
-        for (const item of entry.exercises ?? []) {
-          if (!isExerciseItem(item)) continue;
-          if (item.name.trim().toLowerCase() === lowercaseKey) {
-            return item.name.trim();
-          }
-        }
-      }
-    }
-  }
-  return null;
-}
-
-// ─── Volume trend data ──────────────────────────────────────────────────────
-
-interface VolumeDatum {
-  label: string;
-  weekStart: number;
-  volume: number;
-}
-
-function buildVolumeTrend(plans: Plan[]): VolumeDatum[] {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const buckets: VolumeDatum[] = [];
-  for (let i = 7; i >= 0; i--) {
-    const ws = getWeekStart(today);
-    ws.setDate(ws.getDate() - i * 7);
-    buckets.push({
-      label: ws.toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-      }),
-      weekStart: ws.getTime(),
-      volume: 0,
-    });
-  }
-
-  for (const plan of plans) {
-    if (!isWorkoutPlan(plan)) continue;
-    for (const week of plan.weeks) {
-      for (const entry of week.entries) {
-        if (entry.type !== "workout") continue;
-        if (entry.completed !== true) continue;
-        if (!entry.completedAt) continue;
-        const d = new Date(entry.completedAt);
-        if (isNaN(d.getTime())) continue;
-        const ws = getWeekStart(d).getTime();
-        const bucket = buckets.find((b) => b.weekStart === ws);
-        if (!bucket) continue;
-
-        for (const item of entry.exercises ?? []) {
-          if (!isExerciseItem(item)) continue;
-          if (item.weight_lbs <= 0) continue;
-          bucket.volume += item.sets * item.reps * item.weight_lbs;
-        }
-      }
+    if (Number.isFinite(w.durationSeconds) && w.durationSeconds > 0) {
+      bucket.durationSeconds += w.durationSeconds;
+      bucket.durationCount += 1;
     }
   }
   return buckets;
 }
-
-// ─── Tooltips ──────────────────────────────────────────────────────────────
 
 function FrequencyTooltip({
   active,
@@ -270,83 +120,20 @@ function FrequencyTooltip({
   );
 }
 
-function WeightTooltip({
-  active,
-  payload,
-}: {
-  active?: boolean;
-  payload?: { payload: ExerciseDataPoint }[];
-}) {
-  if (!active || !payload?.length) return null;
-  const d = payload[0].payload;
-  return (
-    <div className="bg-card border border-border rounded-lg px-3 py-2 shadow-md text-sm">
-      <p className="font-medium text-textPrimary">{d.weight} lbs</p>
-      <p className="text-textSecondary">{d.dateLabel}</p>
-    </div>
-  );
-}
-
-function VolumeTooltip({
-  active,
-  payload,
-  label,
-}: {
-  active?: boolean;
-  payload?: { value: number }[];
-  label?: string;
-}) {
-  if (!active || !payload?.length) return null;
-  const v = payload[0].value;
-  return (
-    <div className="bg-card border border-border rounded-lg px-3 py-2 shadow-md text-sm">
-      <p className="font-medium text-textPrimary">
-        {v.toLocaleString()} lbs total volume
-      </p>
-      <p className="text-textSecondary">Week of {label}</p>
-    </div>
-  );
-}
-
-// ─── Component ──────────────────────────────────────────────────────────────
-
-interface WorkoutTrendsSectionProps {
+export interface WorkoutTrendsSectionProps {
   workouts: HealthWorkout[];
+  completeHistory?: boolean;
+  activityReady?: boolean;
+  onWeekNavigate?: (focusKey: string) => void;
+  onWeekListReady?: () => void;
 }
 
 export function WorkoutTrendsSection({
-  workouts,
+  workouts, completeHistory = false, activityReady = true, onWeekNavigate, onWeekListReady,
 }: WorkoutTrendsSectionProps) {
-  const { plans, plansLoading, plansResolution } = useAppData();
-
-  const frequencyData = useMemo(
-    () => buildFrequencyData(workouts),
-    [workouts]
-  );
-  const hasFrequencyData = frequencyData.some(
-    (d) => d.workout > 0 || d.pilates > 0
-  );
-
-  const exerciseProgressions = useMemo(
-    () => buildExerciseProgressions(plans),
-    [plans]
-  );
-
-  const volumeData = useMemo(() => buildVolumeTrend(plans), [plans]);
-  const volumeWeeksWithData = volumeData.filter((d) => d.volume > 0).length;
-  const hasVolumeData = volumeWeeksWithData >= 2;
-
-  // Tight Y-axis domain for volume — clamped to dataMin / dataMax with padding
-  const volumeNonZero = volumeData.filter((d) => d.volume > 0);
-  const minVolume = volumeNonZero.length
-    ? Math.min(...volumeNonZero.map((d) => d.volume))
-    : 0;
-  const maxVolume = volumeNonZero.length
-    ? Math.max(...volumeNonZero.map((d) => d.volume))
-    : 0;
-  const volumePad = Math.max(100, Math.round((maxVolume - minVolume) * 0.1));
-  const volumeDomainMin = Math.max(0, Math.floor((minVolume - volumePad) / 100) * 100);
-  const volumeDomainMax = Math.ceil((maxVolume + volumePad) / 100) * 100;
+  const frequencyData = useMemo(() => buildFrequencyData(workouts), [workouts]);
+  const recordedWeeks = frequencyData.filter((week) => week.workout > 0 || week.pilates > 0);
+  useEffect(() => { onWeekListReady?.(); }, [onWeekListReady, frequencyData, activityReady]);
 
   return (
     <>
@@ -357,7 +144,9 @@ export function WorkoutTrendsSection({
         <h3 className="text-sm font-semibold text-textPrimary mb-3">
           Workout Frequency
         </h3>
-        {hasFrequencyData ? (
+        {!activityReady ? (
+          <p className="text-sm text-textSecondary">Workout recordings or corrections are unavailable.</p>
+        ) : recordedWeeks.length > 0 ? (
           <ResponsiveContainer width="100%" height={220}>
             <BarChart
               data={frequencyData}
@@ -402,139 +191,38 @@ export function WorkoutTrendsSection({
           </ResponsiveContainer>
         ) : (
           <p className="text-sm text-textSecondary text-center py-6">
-            No non-running workouts logged in the last 8 weeks.
+            {completeHistory ? "No non-running workouts logged in the last 8 weeks." : "No workouts in the loaded history for these weeks."}
           </p>
         )}
       </Card>
 
-      {/* ── B. Weight Progression by Exercise ───────────────────── */}
-      <Card>
-        <h3 className="text-sm font-semibold text-textPrimary mb-3">
-          Weight Progression by Exercise
-        </h3>
-        {plansLoading || plansResolution === "loading" ? (
-          <p className="text-sm text-textSecondary text-center py-6">
-            Loading…
-          </p>
-        ) : plansResolution === "error" ? (
-          <p className="text-sm text-danger text-center py-6" role="alert">
-            Workout-plan trends are unavailable because plans could not be loaded.
-          </p>
-        ) : exerciseProgressions.length === 0 ? (
-          <p className="text-sm text-textSecondary text-center py-6">
-            Complete workout sessions to see weight progression
-          </p>
-        ) : (
-          <div className="flex flex-col gap-6">
-            {exerciseProgressions.map((ex) => {
-              const weights = ex.points.map((p) => p.weight);
-              const minW = Math.min(...weights);
-              const maxW = Math.max(...weights);
-              const pad = Math.max(5, Math.round((maxW - minW) * 0.15));
-              const domainMin = Math.max(0, Math.floor((minW - pad) / 5) * 5);
-              const domainMax = Math.ceil((maxW + pad) / 5) * 5;
+      {activityReady && recordedWeeks.length > 0 && (
+        <Card>
+          <h3 className="mb-2 text-sm font-semibold text-textPrimary">Recorded weeks</h3>
+          {!completeHistory && <p className="text-xs text-textSecondary">Based on loaded workout history.</p>}
+          <ul className="divide-y divide-border">
+            {[...recordedWeeks].reverse().map((week) => {
+              const date = new Date(week.weekStart);
+              const focusKey = `insight-workouts:${toLocalIsoDate(date)}`;
+              const total = week.workout + week.pilates;
               return (
-                <div key={ex.name}>
-                  <p className="text-xs font-semibold text-textPrimary mb-2">
-                    {ex.name}
-                  </p>
-                  <ResponsiveContainer width="100%" height={220}>
-                    <LineChart
-                      data={ex.points}
-                      margin={{ top: 4, right: 8, bottom: 0, left: 8 }}
-                    >
-                      <CartesianGrid
-                        strokeDasharray="3 3"
-                        vertical={false}
-                        stroke="var(--color-border)"
-                      />
-                      <XAxis
-                        dataKey="dateLabel"
-                        tick={{ fontSize: 10 }}
-                        axisLine={false}
-                        tickLine={false}
-                      />
-                      <YAxis
-                        domain={[domainMin, domainMax]}
-                        tick={{ fontSize: 10 }}
-                        axisLine={false}
-                        tickLine={false}
-                        width={52}
-                        tickFormatter={(v: number) => `${v}`}
-                      />
-                      <Tooltip content={<WeightTooltip />} />
-                      <Line
-                        type="monotone"
-                        dataKey="weight"
-                        stroke="var(--color-chart-secondary)"
-                        strokeWidth={2}
-                        dot={{ r: 4, fill: 'var(--color-chart-secondary)', strokeWidth: 0 }}
-                        activeDot={{ r: 6 }}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
+                <li key={week.weekStart} className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2 text-sm">
+                  <Link href={activityWeekHref("/workouts", date)} prefetch={false}
+                    data-activity-return={focusKey} onNavigate={() => onWeekNavigate?.(focusKey)}
+                    className="font-medium text-primary hover:underline">Week of {week.label}</Link>
+                  <span className="text-textSecondary">
+                    {total} {total === 1 ? "workout" : "workouts"} · {week.durationCount > 0
+                      ? `${Math.round(week.durationSeconds / 60)} min recorded (${week.durationCount}/${total})` : "duration unavailable"}
+                  </span>
+                </li>
               );
             })}
-          </div>
-        )}
-      </Card>
-
-      {/* ── C. Workout Volume Trend ──────────────────────────────── */}
+          </ul>
+        </Card>
+      )}
       <Card>
-        <h3 className="text-sm font-semibold text-textPrimary mb-3">
-          Weekly Workout Volume (lbs)
-        </h3>
-        {plansLoading || plansResolution === "loading" ? (
-          <p className="text-sm text-textSecondary text-center py-6">
-            Loading…
-          </p>
-        ) : plansResolution === "error" ? (
-          <p className="text-sm text-danger text-center py-6" role="alert">
-            Workout-plan trends are unavailable because plans could not be loaded.
-          </p>
-        ) : hasVolumeData ? (
-          <ResponsiveContainer width="100%" height={220}>
-            <LineChart
-              data={volumeData}
-              margin={{ top: 4, right: 8, bottom: 0, left: 8 }}
-            >
-              <CartesianGrid
-                strokeDasharray="3 3"
-                vertical={false}
-                stroke="var(--color-border)"
-              />
-              <XAxis
-                dataKey="label"
-                tick={{ fontSize: 10 }}
-                axisLine={false}
-                tickLine={false}
-              />
-              <YAxis
-                domain={[volumeDomainMin, volumeDomainMax]}
-                tick={{ fontSize: 10 }}
-                axisLine={false}
-                tickLine={false}
-                width={52}
-                tickFormatter={(v: number) => v.toLocaleString()}
-              />
-              <Tooltip content={<VolumeTooltip />} cursor={{ strokeDasharray: "3 3" }} />
-              <Line
-                type="monotone"
-                dataKey="volume"
-                stroke="var(--color-chart-secondary)"
-                strokeWidth={2}
-                dot={{ r: 4, fill: 'var(--color-chart-secondary)', strokeWidth: 0 }}
-                activeDot={{ r: 6 }}
-                connectNulls
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        ) : (
-          <p className="text-sm text-textSecondary text-center py-6">
-            Complete at least 2 weeks of workouts to see volume trends
-          </p>
-        )}
+        <h3 className="mb-2 text-sm font-semibold text-textPrimary">Performed strength trends</h3>
+        <p className="text-sm text-textSecondary">Weight progression and workout volume are unavailable without verified performed sets, reps, and weights.</p>
       </Card>
     </>
   );

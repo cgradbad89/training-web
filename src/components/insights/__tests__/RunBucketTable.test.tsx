@@ -75,7 +75,7 @@ function render(runs: RunAnalysisWorkout[], allWorkouts = runs) {
 /** The rendered data rows (the header row has no click handler / cursor class). */
 function rows(): HTMLElement[] {
   return Array.from(
-    container.querySelectorAll<HTMLElement>("div.cursor-pointer")
+    container.querySelectorAll<HTMLElement>('button[data-activity-return]')
   );
 }
 

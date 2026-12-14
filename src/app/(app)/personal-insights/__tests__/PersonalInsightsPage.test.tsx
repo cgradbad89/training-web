@@ -14,10 +14,11 @@ const h = vi.hoisted(() => ({
   replace: vi.fn(),
   push: vi.fn(),
   aggregationCalls: [] as unknown[][],
+  physiologyRequested: [] as boolean[],
   aggregatedStats: {
     loading: false,
     data: {
-      vo2History: [],
+      vo2History: [] as { date: string; value: number }[],
       hrZoneDistribution: null,
       personalRecordsByYear: { prs: [], specificPrs: [] },
       paceTrends: [],
@@ -66,8 +67,11 @@ vi.mock("@/hooks/useAuth", () => ({
 }));
 
 vi.mock("@/hooks/usePhysiologyEvidence", () => ({
-  usePhysiologyEvidence: () => ({ vo2: { state: "not_requested", entries: undefined, docsRead: 0 },
-    streams: { state: "not_requested", summaries: undefined, report: null, eligible: 0, withStream: 0 } }),
+  usePhysiologyEvidence: ({ enabled }: { enabled: boolean }) => {
+    h.physiologyRequested.push(enabled);
+    return { vo2: { state: "not_requested", entries: undefined, docsRead: 0 },
+      streams: { state: "not_requested", summaries: undefined, report: null, eligible: 0, withStream: 0 } };
+  },
 }));
 
 vi.mock("@/contexts/AppDataContext", () => ({
@@ -140,7 +144,10 @@ beforeEach(() => {
   h.replace.mockClear();
   h.push.mockClear();
   h.aggregationCalls.length = 0;
+  h.physiologyRequested.length = 0;
   h.aggregatedStats.loading = false;
+  h.aggregatedStats.data.vo2History = [];
+  window.history.replaceState(null, "", "/personal-insights");
   h.appData.workoutsLoading = false;
   h.appData.workouts = [];
   h.appData.overrides = {};
@@ -199,15 +206,12 @@ describe("PersonalInsightsPage tabs", () => {
     expect(container.querySelector("[data-testid='current-fitness-table']")).toBeNull();
     expect(h.riegelCalls).toBe(0);
   });
-  it("defaults to the Fitness & Load tab when no ?tab= param is present", () => {
+  it("defaults to Race Readiness with a shared cardio evidence summary", () => {
     mount();
-    // Fitness content is shown…
-    expect(hasText("Cardio Fitness (VO₂ max)")).toBe(true);
-    expect(hasText("Training Load")).toBe(true);
-    // …and the other tabs' content is fully unmounted.
-    expect(hasText("Predicted Race Times")).toBe(false);
-    expect(hasText("Personal Records by Year")).toBe(false);
-    // Defaulting must NOT rewrite the URL.
+    expect(hasText("Predicted Race Times")).toBe(true);
+    expect(hasText("Personal Records by Year")).toBe(true);
+    expect(hasText("Running VO₂ max unavailable")).toBe(true);
+    expect(hasText("Cardio Fitness (VO₂ max)")).toBe(false);
     expect(h.replace).not.toHaveBeenCalled();
   });
 
@@ -239,6 +243,7 @@ describe("PersonalInsightsPage tabs", () => {
   });
 
   it("runs Fitness preprocessing only when the Fitness tab is mounted", () => {
+    h.searchParams = new URLSearchParams("tab=fitness");
     mount();
     expect(h.aggregationCalls.at(-1)?.at(-1)).toEqual({
       enabled: true,
@@ -247,7 +252,7 @@ describe("PersonalInsightsPage tabs", () => {
       overrides: {},
     });
     expect(h.loadScanCalls).toBeGreaterThan(0);
-    expect(h.titleMapCalls).toBeGreaterThan(0);
+    expect(h.titleMapCalls).toBe(0);
     expect(h.riegelCalls).toBe(0);
   });
 
@@ -278,6 +283,7 @@ describe("PersonalInsightsPage tabs", () => {
   });
 
   it("keeps existing tab content rendered during a background refresh", () => {
+    h.searchParams = new URLSearchParams("tab=fitness");
     mount();
     expect(hasText("Cardio Fitness (VO₂ max)")).toBe(true);
 
@@ -288,18 +294,19 @@ describe("PersonalInsightsPage tabs", () => {
     });
 
     expect(hasText("Cardio Fitness (VO₂ max)")).toBe(true);
-    expect(hasText("Training Load")).toBe(true);
+    expect(hasText("Historical Training Web fitness curve")).toBe(true);
   });
 
-  it("falls back to Fitness & Load when ?tab= is an invalid value", () => {
+  it("falls back to Race Readiness when ?tab= is an invalid value", () => {
     h.searchParams = new URLSearchParams("tab=bogus");
     mount();
-    expect(hasText("Cardio Fitness (VO₂ max)")).toBe(true);
+    expect(hasText("Predicted Race Times")).toBe(true);
     expect(h.replace).not.toHaveBeenCalled();
   });
 
   it("writes the URL via the integrated History API when a tab is clicked", () => {
     const replaceState = vi.spyOn(window.history, "replaceState");
+    h.searchParams = new URLSearchParams("tab=fitness");
     mount();
     // The three tab buttons are the segmented pill group rendered by
     // InsightsTabsBar — find them by their labels.
@@ -321,6 +328,7 @@ describe("PersonalInsightsPage tabs", () => {
   });
 
   it("disables aggregation without running another tab's preprocessing when switching to Workout Trends", () => {
+    h.searchParams = new URLSearchParams("tab=fitness");
     mount();
     const loadCalls = h.loadScanCalls;
     const titleCalls = h.titleMapCalls;
@@ -343,4 +351,40 @@ describe("PersonalInsightsPage tabs", () => {
     expect(h.titleMapCalls).toBe(titleCalls);
     expect(h.riegelCalls).toBe(0);
   });
+});
+
+it.each(["fitness", "performance", "workouts"])("labels dated Apple evidence separately from unavailable running VO₂ on %s", tab => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-10-21T18:00:00Z"));
+  h.searchParams = new URLSearchParams(`tab=${tab}`);
+  h.aggregatedStats.data.vo2History = [
+    { date: "2026-09-15", value: 44 },
+    { date: "2026-10-23", value: 52 },
+    { date: "2026-10-19", value: 150 },
+  ];
+  mount();
+  const evidence = container.querySelector('[aria-label="Cardio fitness evidence"]')?.textContent;
+  expect(evidence).toContain("Running VO₂ max unavailable");
+  expect(evidence).toContain("Apple Health cardio fitness · 44.0 mL/kg/min · 2026-09-15");
+  expect(evidence).toContain("36 days ago");
+  expect(evidence).not.toContain("52.0");
+  expect(evidence).not.toContain("150.0");
+});
+
+it("keeps the default Race Readiness route free of optional physiology reads until requested", () => {
+  vi.stubEnv("NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV", "production");
+  mount();
+  expect(h.physiologyRequested).not.toContain(true);
+  const include = [...container.querySelectorAll("button")].find((button) => button.textContent === "Include recorded physiology");
+  expect(include).toBeTruthy();
+  act(() => include!.click());
+  expect(h.physiologyRequested.at(-1)).toBe(true);
+});
+
+it("preserves access through the existing explicit Race Readiness deep link", () => {
+  vi.stubEnv("NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV", "production");
+  h.searchParams = new URLSearchParams("tab=performance");
+  mount();
+  expect(h.physiologyRequested.at(-1)).toBe(true);
+  expect(container.textContent).not.toContain("Include recorded physiology");
 });
