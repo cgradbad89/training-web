@@ -23,6 +23,9 @@ import {
 } from "@/utils/planDateEdit";
 import { withPersistedOverride } from "@/types/workoutOverride";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
+import { parseLocalDate } from "@/utils/dates";
+import { readActivityReportReturn } from "@/utils/reporting/activityReportReturn";
+import type { CalendarReturn, CalendarReturnScope } from "@/utils/reporting/trainingCalendar";
 import { selectRuns } from "@/utils/runSelection";
 import {
   type Plan,
@@ -84,6 +87,8 @@ function SidebarPlanItem({
   onSelect: () => void;
 }) {
   const isLegacy = isLegacyPilatesPlan(plan);
+  const start = parseLocalDate(plan.startDate);
+  const hasDate = Number.isFinite(start.getTime());
   const Icon = isWorkoutPlan(plan) || isLegacy ? Dumbbell : Footprints;
   const typeLabel = isWorkoutPlan(plan)
     ? "Workout"
@@ -92,11 +97,14 @@ function SidebarPlanItem({
       : "Running";
   return (
     <button
+      type="button"
       onClick={onSelect}
-      className={`w-full text-left px-4 py-3 flex items-center gap-2 transition-colors ${
+      aria-pressed={isSelected}
+      className={`w-full rounded-xl border text-left px-3 py-3 flex items-center gap-3 transition-colors ${
         isSelected
-          ? "bg-primary/10 text-primary"
-          : "text-textPrimary hover:bg-surface"
+          ? "border-primary/50 bg-primary/10 text-primary"
+          : plan.status === "active" ? "border-success/30 bg-success/5 text-textPrimary hover:bg-surface"
+            : "border-border bg-card text-textPrimary hover:bg-surface"
       }`}
     >
       <Icon className="w-4 h-4 shrink-0 text-textSecondary" />
@@ -108,12 +116,12 @@ function SidebarPlanItem({
             <span className="ml-1.5 text-warning">Template</span>
           )}
         </div>
+        {hasDate && <div className="mt-1 text-xs text-textSecondary">
+          Starts {start.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+        </div>}
       </div>
       {plan.status === "active" && (
-        <span
-          className="w-2 h-2 rounded-full bg-success shrink-0"
-          title="Active"
-        />
+        <span className="shrink-0 text-[10px] font-semibold text-success">Active</span>
       )}
       {plan.status === "completed" && (
         <Check className="w-3.5 h-3.5 shrink-0 text-textSecondary" aria-label="Completed" />
@@ -169,8 +177,8 @@ function PlanGroup({
           const bucket = groups[key];
           if (bucket.length === 0) return null;
           return (
-            <div key={key}>
-              <p className="px-4 pt-1.5 pb-1 text-[9px] font-semibold uppercase tracking-wider text-textSecondary/70">
+            <div key={key} className="grid gap-1.5 px-3 pb-2">
+              <p className="px-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-textSecondary">
                 {label}
               </p>
               {bucket.map((plan) => (
@@ -241,10 +249,14 @@ export default function PlansPage() {
     plansLoading,
     plansResolution,
     workouts: rawWorkouts,
+    workoutsResolution,
+    workoutsLoading,
     overrides,
+    overridesResolution,
     maxHr,
     restingHr,
     races,
+    racesResolution,
     refreshPlans,
     patchPlan,
     patchOverrides,
@@ -265,9 +277,12 @@ export default function PlansPage() {
   const [selectedWeekIndex, setSelectedWeekIndex] = useState(0);
   const [saving, setSaving] = useState(false);
   const [mobileView, setMobileView] = useState<"list" | "detail">("list");
-  const [pageView, setPageView] = useState<"plans" | "calendar" | "goals">(
-    "plans"
-  );
+  const [calendarReturn, setCalendarReturn] = useState<CalendarReturn | undefined>(() =>
+    readActivityReportReturn<CalendarReturnScope>("/plans", user?.uid ?? null));
+  const [pageView, setPageView] = useState<"plans" | "calendar" | "goals">(calendarReturn ? "calendar" : "plans");
+  const [fromCalendar, setFromCalendar] = useState(false);
+  const recordings = workoutsLoading || workoutsResolution === "loading" || overridesResolution === "loading"
+    ? "loading" : workoutsResolution === "error" || overridesResolution === "error" ? "error" : "ready";
   const [editSession, setEditSession] = useState({
     planId: null as string | null,
     isEditing: false,
@@ -597,7 +612,7 @@ export default function PlansPage() {
 
   // ── Render ────────────────────────────────────────────────────────────────
 
-  if (loading && plans.length === 0) {
+  if (loading && plans.length === 0 && pageView !== "calendar") {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
@@ -605,7 +620,7 @@ export default function PlansPage() {
     );
   }
 
-  if (plansResolution === "error" && plans.length === 0) {
+  if (plansResolution === "error" && plans.length === 0 && pageView !== "calendar") {
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-3">
         <p className="text-sm text-danger" role="alert">
@@ -629,9 +644,15 @@ export default function PlansPage() {
         {(["plans", "calendar", "goals"] as const).map((v) => (
           <button
             key={v}
+            type="button"
+            aria-pressed={pageView === v}
             onClick={() => {
               if (pageView === v) return;
-              runWithEditGuard(() => setPageView(v));
+              runWithEditGuard(() => {
+                if (v === "calendar" && fromCalendar) setFromCalendar(false);
+                else if (!fromCalendar) setCalendarReturn(undefined);
+                setPageView(v);
+              });
             }}
             className={`px-4 py-1.5 rounded-full text-sm font-medium transition-colors capitalize ${
               pageView === v
@@ -642,14 +663,23 @@ export default function PlansPage() {
             {v === "plans" ? "Plans" : v === "calendar" ? "Calendar" : "Goals"}
           </button>
         ))}
+        {fromCalendar && pageView === "plans" && (
+          <button type="button" className="ml-auto text-xs font-medium text-primary" onClick={() =>
+            runWithEditGuard(() => {
+              setFromCalendar(false);
+              setPageView("calendar");
+            })}>Back to Calendar</button>
+        )}
       </div>
 
-      {plansResolution === "error" && plans.length > 0 && (
+      {plansResolution === "error" && (plans.length > 0 || pageView === "calendar") && (
         <div
           className="px-4 py-2 border-b border-danger/20 bg-danger/5 text-xs text-danger"
           role="alert"
         >
-          Plans could not be refreshed. Your last loaded plans are still shown.
+          {plans.length > 0
+            ? "Plans could not be refreshed. Your last loaded plans are still shown."
+            : "Planned sessions could not be loaded."}
         </div>
       )}
 
@@ -660,6 +690,19 @@ export default function PlansPage() {
               isRunningPlan(p) || isWorkoutPlan(p)
           )}
           actualWorkouts={activities}
+          races={races}
+          recordings={recordings}
+          pending={loading || racesResolution === "loading"}
+          racesUnavailable={racesResolution === "error"}
+          initialReturn={calendarReturn}
+          onOpenPlan={(planId, weekIndex, origin) => {
+            setCalendarReturn(origin);
+            setFromCalendar(true);
+            setSelectedPlanId(planId);
+            setSelectedWeekIndex(weekIndex);
+            setMobileView("detail");
+            setPageView("plans");
+          }}
           userId={user?.uid ?? null}
           overrides={overrides}
           maxHr={maxHr}

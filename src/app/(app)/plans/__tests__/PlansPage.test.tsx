@@ -5,6 +5,8 @@ import { type HealthWorkout } from "@/types/healthWorkout";
 import { type WorkoutOverride } from "@/types/workoutOverride";
 import { type RunningPlan, type Plan } from "@/types/plan";
 import { type Race } from "@/types/race";
+import { rememberActivityReportReturn } from "@/utils/reporting/activityReportReturn";
+import type { CalendarReturnScope } from "@/utils/reporting/trainingCalendar";
 
 // React 19 requires this flag for act() to flush effects/microtasks in tests.
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -35,6 +37,7 @@ const h = vi.hoisted(() => ({
   patchPlan: vi.fn(),
   patchOverrides: vi.fn(),
   calendarViewProps: [] as unknown[],
+  goalInputs: [] as HealthWorkout[][],
   useAppDataReturn: {
     plans: [] as Plan[],
     plansLoading: false,
@@ -120,7 +123,7 @@ vi.mock("@/components/CalendarView", () => ({
 }));
 
 vi.mock("@/components/GoalsTab", () => ({
-  GoalsTab: () => null,
+  GoalsTab: ({ runs }: { runs: HealthWorkout[] }) => { h.goalInputs.push(runs); return null; },
 }));
 
 vi.mock("@/components/ConfirmDialog", () => ({
@@ -253,6 +256,8 @@ function buttonWithText(text: string): HTMLButtonElement | undefined {
 }
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "/plans");
+  h.goalInputs.length = 0;
   h.refreshPlans.mockClear();
   h.patchPlan.mockClear();
   h.patchOverrides.mockClear();
@@ -634,5 +639,38 @@ describe("Plans Calendar wiring", () => {
     expect(props).toMatchObject({ userId: "u1", maxHr: 177, restingHr: 62 });
     props.onWorkoutExcludeChange("effective", { ...props.overrides.effective, isExcluded: true });
     expect(h.patchOverrides).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Calendar and goal entry points", () => {
+  it("restores the calendar tab and exact day context, then opens the selected plan without writes", async () => {
+    const scope: CalendarReturnScope = { view: "month", anchor: "2026-09-12", category: "running", day: "2026-09-12" };
+    const key = "calendar-day:planned-running-sept1-long-run";
+    rememberActivityReportReturn("u1", scope, key);
+    await mount();
+    const props = h.calendarViewProps.at(-1) as React.ComponentProps<typeof import("@/components/CalendarView").CalendarView>;
+    expect(props.initialReturn).toMatchObject({ scope, position: { focusKey: key } });
+    expect(buttonWithText("Calendar")?.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => props.onOpenPlan?.("sept1", 0, props.initialReturn!));
+    expect(container.querySelector('[data-testid="plan-name"]')?.textContent).toContain("Half Marathon");
+    await act(async () => buttonWithText("Back to Calendar")?.click());
+    expect(h.calendarViewProps.at(-1)).toMatchObject({ initialReturn: { scope, position: { focusKey: key } } });
+    expect(h.updatePlan).not.toHaveBeenCalled();
+  });
+
+  it("keeps running goals scoped to effective runs and passes a recorded correction through", async () => {
+    h.useAppDataReturn.workouts = [
+      buildWorkout({ workoutId: "run" }),
+      buildWorkout({ workoutId: "excluded" }),
+      buildWorkout({ workoutId: "bike", isRunLike: false, activityType: "cycling" }),
+    ];
+    h.useAppDataReturn.overrides = {
+      run: { ...buildOverride("run", false), distanceMilesOverride: 4 },
+      excluded: buildOverride("excluded", true),
+    };
+    await mount();
+    await act(async () => buttonWithText("Goals")?.click());
+    expect(h.goalInputs.at(-1)?.map(({ workoutId, distanceMiles }) => [workoutId, distanceMiles])).toEqual([["run", 4]]);
+    expect(h.updatePlan).not.toHaveBeenCalled();
   });
 });

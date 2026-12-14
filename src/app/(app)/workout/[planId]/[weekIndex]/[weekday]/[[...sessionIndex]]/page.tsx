@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, CheckCircle, Circle, ChevronLeft, ChevronRight, Play } from "lucide-react";
 
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
@@ -60,6 +60,7 @@ function initLogs(exercises: PlanExercise[]): ExerciseLog[] {
 
 export default function WorkoutDetailPage() {
   const params = useParams();
+  const requestedEntryId = useSearchParams()?.get("entry") ?? null;
   const router = useRouter();
   const { user } = useAuth();
   const uid = user?.uid ?? null;
@@ -89,6 +90,7 @@ export default function WorkoutDetailPage() {
   const [logs, setLogs] = useState<ExerciseLog[]>([]);
   const [finishing, setFinishing] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [finishError, setFinishError] = useState(false);
 
   useEffect(() => {
     if (!uid || !planId) return;
@@ -117,8 +119,9 @@ export default function WorkoutDetailPage() {
       (e) => e.weekday === weekday && e.type === "workout"
     );
   })();
-  const session: PlannedWorkoutEntry | null =
-    sessionsOnDay[sessionIndex] ?? sessionsOnDay[0] ?? null;
+  const session: PlannedWorkoutEntry | null = requestedEntryId === null
+    ? sessionsOnDay[sessionIndex] ?? sessionsOnDay[0] ?? null
+    : sessionsOnDay.find((entry) => entry.id === requestedEntryId) ?? null;
 
   // All items in the session (exercises + section headers).
   // Normalize legacy items that lack the `kind` discriminator.
@@ -189,6 +192,7 @@ export default function WorkoutDetailPage() {
   async function handleFinish() {
     if (!uid || !plan || !session) return;
     setFinishing(true);
+    setFinishError(false);
     try {
       const updatedWeeks = plan.weeks.map((w, wi) => {
         if (wi !== weekIndex) return w;
@@ -209,6 +213,7 @@ export default function WorkoutDetailPage() {
       setTimeout(() => router.back(), 2000);
     } catch (err) {
       console.error("[WorkoutDetail] finish failed:", err);
+      setFinishError(true);
     } finally {
       setFinishing(false);
     }
@@ -305,7 +310,7 @@ export default function WorkoutDetailPage() {
             )}
             <h2 className="text-xl font-bold text-textPrimary">{ex.name}</h2>
             <p className="text-sm text-textSecondary mt-1">
-              {ex.sets} sets × {ex.reps} reps
+              Prescribed: {ex.sets} sets × {ex.reps} reps
               {ex.weight_lbs > 0 && ` @ ${ex.weight_lbs} lbs`}
             </p>
             {ex.notes?.trim() && (
@@ -315,6 +320,7 @@ export default function WorkoutDetailPage() {
             )}
           </div>
 
+          <p className="text-xs text-textSecondary">Set entries are for this follow-along session only. Finish Workout records session completion.</p>
           {/* Set rows */}
           <div className="flex flex-col gap-2">
             {exLog?.sets.map((setLog, setIdx) => (
@@ -346,6 +352,7 @@ export default function WorkoutDetailPage() {
                 <div className="flex items-center gap-2 flex-1">
                   <input
                     type="number"
+                    aria-label={`Set ${setIdx + 1} reps`}
                     value={setLog.reps}
                     onChange={(e) =>
                       updateSetLog(currentExIdx, setIdx, {
@@ -358,6 +365,7 @@ export default function WorkoutDetailPage() {
                   <span className="text-xs text-textSecondary">reps</span>
                   <input
                     type="number"
+                    aria-label={`Set ${setIdx + 1} weight in pounds`}
                     value={setLog.weight}
                     onChange={(e) =>
                       updateSetLog(currentExIdx, setIdx, {
@@ -375,6 +383,7 @@ export default function WorkoutDetailPage() {
           </div>
         </div>
 
+        {finishError && <p role="alert" className="text-sm text-danger">Could not finish updating this session. Try again.</p>}
         {/* Navigation */}
         <div className="flex items-center justify-between gap-3">
           <button

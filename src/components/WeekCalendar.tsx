@@ -42,7 +42,13 @@ function addDays(date: Date, n: number): Date {
 
 const DAY_HEADERS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-export function EventPill({ event, onClick }: { event: CalendarEvent; onClick: () => void }) {
+export function EventPill({ event, onClick, returnKey, statusLabel, compactLabel }: {
+  event: CalendarEvent;
+  onClick: () => void;
+  returnKey?: string;
+  statusLabel?: string;
+  compactLabel?: string;
+}) {
   const actual = event.kind === "actual-run" || event.kind === "actual-workout";
   const time = actual ? event.activity.startDate.toLocaleTimeString("en-US", {
     hour: "numeric", minute: "2-digit",
@@ -54,6 +60,10 @@ export function EventPill({ event, onClick }: { event: CalendarEvent; onClick: (
         ? "missed"
         : "upcoming"
     : null;
+  const compactStatus = statusLabel === "Additional activity" ? "Extra"
+    : statusLabel === "Matched run" || statusLabel === "Matched workout" ? "Full"
+    : statusLabel === "Partial match" ? "Part"
+    : statusLabel === "Upcoming" ? "Plan" : statusLabel?.split(" · ")[0];
   return (
     <button
       type="button"
@@ -61,16 +71,22 @@ export function EventPill({ event, onClick }: { event: CalendarEvent; onClick: (
         e.currentTarget.focus({ preventScroll: true });
         onClick();
       }}
-      data-activity-return={calendarEventKey(event)}
+      data-activity-return={returnKey ?? calendarEventKey(event)}
+      title={statusLabel ? `${event.label} · ${statusLabel}` : undefined}
+      aria-label={compactLabel ? `${event.label}, ${statusLabel}` : undefined}
       className={`w-full text-left rounded px-1.5 py-0.5 text-xs truncate leading-tight flex items-center gap-1 ${eventPillClass(event)} ${event.kind === "planned-workout" && event.completed ? "opacity-60" : ""}`}
     >
-      {event.kind === "planned-running" && <RunStatusIcon status={event.status} size={12} />}
-      {workoutStatus && <RunStatusIcon status={workoutStatus} size={12} />}
-      {event.kind === "actual-run" && <Footprints aria-label="Actual run" size={12} className="shrink-0" />}
-      {event.kind === "actual-workout" && <Dumbbell aria-label="Actual workout" size={12} className="shrink-0" />}
-      <span className="truncate">
+      {!statusLabel && event.kind === "planned-running" && <RunStatusIcon status={event.status} size={12} />}
+      {!statusLabel && workoutStatus && <RunStatusIcon status={workoutStatus} size={12} />}
+      {event.kind === "actual-run" && <Footprints aria-label="Actual run" size={12} className={compactLabel ? "hidden shrink-0 sm:block" : "shrink-0"} />}
+      {event.kind === "actual-workout" && <Dumbbell aria-label="Actual workout" size={12} className={compactLabel ? "hidden shrink-0 sm:block" : "shrink-0"} />}
+      {compactLabel && <span className="w-full truncate text-center text-[10px] leading-tight sm:hidden">
+        {compactLabel}<span className="block opacity-90">{compactStatus}</span>
+      </span>}
+      <span className={compactLabel ? "hidden truncate sm:block" : "truncate"}>
         {actual && `${time} · `}{event.label}
         {event.kind === "planned-running" && event.distanceMiles != null && ` · ${event.distanceMiles.toFixed(1)} mi`}
+        {statusLabel && <span className="block text-[10px] opacity-90">{statusLabel}</span>}
       </span>
     </button>
   );

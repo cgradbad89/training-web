@@ -8,6 +8,7 @@ import type { HealthWorkout } from "@/types/healthWorkout";
 
 const h = vi.hoisted(() => ({
   races: [] as Race[],
+  racesLoading: false,
   workouts: [] as HealthWorkout[],
   plans: [{ id: "p1", name: "Half Plan", planType: "running" }],
   patchRaces: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock("@/contexts/AppDataContext", () => ({
     races: h.races,
     workouts: h.workouts,
     plans: h.plans,
-    racesLoading: false,
+    racesLoading: h.racesLoading,
     workoutsLoading: false,
     plansLoading: false,
     patchRaces: h.patchRaces,
@@ -137,6 +138,8 @@ async function mount() {
 }
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "/races");
+  h.racesLoading = false;
   vi.stubEnv("NEXT_PUBLIC_ENABLE_RACE_PERFORMANCE", "false");
   vi.stubEnv("NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV", "preview");
   h.saveRaceConfirmation.mockReset();
@@ -344,5 +347,20 @@ describe("RacesPage shared race freshness", () => {
     expect(h.patchRaces).not.toHaveBeenCalled();
     expect(h.races[0].name).toBe("Autumn Half");
     expect(container.textContent).toContain("Could not save this race.");
+  });
+});
+
+describe("Race calendar drill-through", () => {
+  it("waits for race data and focuses the exact calendar-linked race", async () => {
+    h.races = [baseRace(), baseRace({ id: "r#2", name: "Second race", raceDate: "2026-11-01" })];
+    h.racesLoading = true;
+    window.history.replaceState(null, "", "/races#race-r%232");
+    await mount();
+    expect(document.getElementById("race-r#2")).toBeNull();
+    h.racesLoading = false;
+    await act(async () => root.render(<RacesPage />));
+    expect(document.activeElement).toBe(document.getElementById("race-r#2"));
+    expect(document.activeElement?.textContent).toContain("Second race");
+    expect(h.patchRaces).not.toHaveBeenCalled();
   });
 });

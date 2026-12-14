@@ -1,83 +1,67 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Flag } from "lucide-react";
 import { isRunningPlan, type RunningPlan, type WorkoutPlan, type PlannedRunEntry } from "@/types/plan";
 import type { HealthWorkout } from "@/types/healthWorkout";
+import type { Race } from "@/types/race";
 import type { WorkoutOverride } from "@/types/workoutOverride";
-import type { RunEntryStatus } from "@/utils/planMatching";
-import { buildCalendarEvents, type CalendarEvent } from "@/utils/planCalendar";
-import { weekStart, toLocalIsoDate } from "@/utils/dates";
-import { WeekCalendar, EventPill, calendarEventKey } from "@/components/WeekCalendar";
+import type { PlannedRunningCalendarEvent } from "@/utils/planCalendar";
+import { parseLocalDate, weekStart, toLocalIsoDate } from "@/utils/dates";
+import { activityReturnPosition } from "@/utils/reporting/activityWeek";
+import {
+  rememberActivityReportReturn,
+  restoreActivityReportPosition,
+  type ActivityReportPosition,
+} from "@/utils/reporting/activityReportReturn";
+import {
+  CALENDAR_CATEGORIES,
+  calendarStatusLabel,
+  trainingCalendarItems,
+  type CalendarCategory,
+  type CalendarItem,
+  type CalendarReturn,
+  type CalendarReturnScope,
+} from "@/utils/reporting/trainingCalendar";
+import { EventPill, calendarEventKey } from "@/components/WeekCalendar";
 import { RunActivityModal } from "@/components/runs/RunActivityModal";
 import { WorkoutDetailModal } from "@/components/WorkoutDetailModal";
 import { CalendarDayDetailModal } from "@/components/CalendarDayDetailModal";
 
+const NO_WORKOUTS: HealthWorkout[] = [];
+const NO_RACES: Race[] = [];
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const COMPACT_CATEGORY: Record<Exclude<CalendarCategory, "all">, string> = {
+  running: "Run", strength: "Lift", orangetheory: "OTF", cycling: "Ride",
+  pilates: "Pil.", yoga: "Yoga", hiit: "HIIT", other: "Other", race: "Race",
+};
+
 function addDays(date: Date, n: number): Date {
-  const result = new Date(date);
-  result.setDate(result.getDate() + n);
-  return result;
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + n);
 }
 
-function monthStart(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), 1);
+function itemKey(item: CalendarItem) {
+  return item.kind === "race" ? `race:${item.race.id}` : calendarEventKey(item.event);
 }
 
-const DAY_HEADERS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-function MonthGrid({
-  events, month, onEventClick, onMore,
-}: {
-  events: CalendarEvent[];
-  month: Date;
-  onEventClick: (event: CalendarEvent) => void;
-  onMore: (date: Date, events: CalendarEvent[]) => void;
-}) {
-  const todayKey = toLocalIsoDate(new Date());
-  const first = weekStart(month);
-  const cells = Array.from({ length: 42 }, (_, index) => addDays(first, index));
-  return (
-    <div className="overflow-y-auto flex-1">
-      <div className="grid grid-cols-7 gap-px bg-border rounded-xl overflow-hidden border border-border">
-        {DAY_HEADERS.map((header) => (
-          <div key={header} className="p-2 text-center bg-card">
-            <span className="text-xs font-semibold text-textSecondary">{header}</span>
-          </div>
-        ))}
-        {cells.map((day) => {
-          const key = toLocalIsoDate(day);
-          const inMonth = day.getMonth() === month.getMonth();
-          const isToday = key === todayKey;
-          const dayEvents = events.filter((event) => toLocalIsoDate(event.date) === key);
-          const overflow = dayEvents.length - 3;
-          return (
-            <div key={key} className={`p-1.5 bg-card min-h-[72px] ${isToday ? "bg-primary/5" : ""}`}>
-              <div className={`text-xs font-semibold mb-1 w-5 h-5 flex items-center justify-center rounded-full ${
-                isToday ? "bg-primary text-white" : inMonth ? "text-textPrimary" : "text-textSecondary/30"
-              }`}>{day.getDate()}</div>
-              <div className="flex flex-col gap-0.5">
-                {dayEvents.slice(0, 3).map((event) => (
-                  <EventPill key={calendarEventKey(event)} event={event} onClick={() => onEventClick(event)} />
-                ))}
-                {overflow > 0 && (
-                  <button type="button" className="text-[10px] text-textSecondary pl-1 text-left hover:text-textPrimary"
-                    onClick={() => onMore(day, dayEvents)}>
-                    +{overflow} more
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
+function itemFocusKey(item: CalendarItem, inDay: boolean) {
+  return `calendar-${inDay ? "day" : "grid"}:${itemKey(item)}`;
 }
+
+type LocalDetail =
+  | { kind: "workout"; activity: HealthWorkout }
+  | { kind: "run"; event: PlannedRunningCalendarEvent; entry: PlannedRunEntry; origin: string };
 
 interface CalendarViewProps {
   plans: (RunningPlan | WorkoutPlan)[];
   actualWorkouts?: HealthWorkout[];
+  races?: Race[];
+  recordings?: "ready" | "loading" | "error";
+  pending?: boolean;
+  racesUnavailable?: boolean;
+  onOpenPlan?: (planId: string, weekIndex: number, origin: CalendarReturn) => void;
+  initialReturn?: CalendarReturn;
   userId: string | null;
   overrides: Record<string, WorkoutOverride>;
   maxHr: number;
@@ -86,96 +70,264 @@ interface CalendarViewProps {
 }
 
 export function CalendarView({
-  plans, actualWorkouts = [], userId, overrides, maxHr, restingHr, onWorkoutExcludeChange,
+  plans, actualWorkouts = NO_WORKOUTS, races = NO_RACES, recordings = "ready",
+  pending = false, racesUnavailable = false, initialReturn, userId, overrides, maxHr, restingHr,
+  onWorkoutExcludeChange, onOpenPlan,
 }: CalendarViewProps) {
   const router = useRouter();
-  const [calView, setCalView] = useState<"week" | "month">("week");
-  const [currentMonday, setCurrentMonday] = useState(() => weekStart(new Date()));
-  const [currentMonth, setCurrentMonth] = useState(() => monthStart(new Date()));
-  const [dayDetail, setDayDetail] = useState<{ date: Date; events: CalendarEvent[] } | null>(null);
-  const [selectedWorkout, setSelectedWorkout] = useState<HealthWorkout | null>(null);
-  const [selectedSession, setSelectedSession] = useState<{
-    entry: PlannedRunEntry; matchedRun: HealthWorkout | null;
-    status: RunEntryStatus; date: Date;
-  } | null>(null);
-
-  // The Plans page supplies already-effective workouts. Keep one shared event array.
-  const events = useMemo(
-    () => buildCalendarEvents(plans, actualWorkouts, undefined, { includeActualOnly: true }),
-    [plans, actualWorkouts]
-  );
-  const periodLabel = calView === "week"
-    ? `${currentMonday.toLocaleDateString("en-US", { month: "short", day: "numeric" })} – ${addDays(currentMonday, 6).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
-    : currentMonth.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-
-  function handleEventClick(event: CalendarEvent) {
-    if (event.kind === "actual-run") {
-      router.push(`/runs/${event.activity.workoutId}`);
-      return;
-    }
-    if (event.kind === "actual-workout") {
-      setSelectedWorkout(event.activity);
-      return;
-    }
-    if (event.kind === "planned-workout") {
-      router.push(`/workout/${event.planId}/${event.weekIndex}/${event.weekday}/${event.sessionIndex}`);
-      return;
-    }
-    const plan = plans.find((candidate) => candidate.id === event.planId);
-    if (!plan || !isRunningPlan(plan)) return;
-    const entry = plan.weeks.flatMap((week) => week.entries).find((candidate) => candidate.id === event.entryId);
-    if (entry) setSelectedSession({
-      entry, matchedRun: event.activity, status: event.status, date: event.date,
+  const [view, setView] = useState<CalendarReturnScope["view"]>(initialReturn?.scope.view ?? "week");
+  const [anchor, setAnchor] = useState(() => initialReturn ? parseLocalDate(initialReturn.scope.anchor) : new Date());
+  const [category, setCategory] = useState<CalendarCategory>(initialReturn?.scope.category ?? "all");
+  const [day, setDay] = useState(initialReturn?.scope.day);
+  const [dayTrigger, setDayTrigger] = useState(() => initialReturn?.scope.dayTrigger);
+  const [detail, setDetail] = useState<LocalDetail | null>(null);
+  const [returnPosition, setReturnPosition] = useState<ActivityReportPosition | undefined>(() =>
+    initialReturn && {
+      ...initialReturn.position,
+      panelScrollTop: initialReturn.position.panelScrollTop ?? initialReturn.scope.dayScrollTop,
     });
+  const heading = useRef<HTMLHeadingElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const dayPanel = useRef<HTMLDivElement>(null);
+
+  const events = useMemo(() => trainingCalendarItems(plans, actualWorkouts, races), [plans, actualWorkouts, races]);
+  const byDay = useMemo(() => {
+    const groups = new Map<string, CalendarItem[]>();
+    for (const item of events) {
+      if (category !== "all" && item.category !== category) continue;
+      const date = toLocalIsoDate(item.date);
+      const bucket = groups.get(date) ?? [];
+      bucket.push(item);
+      groups.set(date, bucket);
+    }
+    return groups;
+  }, [events, category]);
+
+  const month = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+  const first = weekStart(view === "week" ? anchor : month);
+  const monthDays = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0).getDate();
+  const cellCount = view === "week" ? 7 : Math.ceil(((month.getDay() + 6) % 7 + monthDays) / 7) * 7;
+  const today = toLocalIsoDate(new Date());
+  const canRestore = !pending && recordings !== "loading";
+  const last = addDays(first, 6);
+  const dayLabel = (date: Date) => date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const periodLabel = view === "week"
+    ? `${dayLabel(first)} – ${dayLabel(last)}, ${last.getFullYear()}`
+    : month.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+
+  useEffect(() => {
+    if (grid.current && initialReturn?.scope.gridScrollTop !== undefined) {
+      grid.current.scrollTop = initialReturn.scope.gridScrollTop;
+    }
+  }, [initialReturn]);
+  useEffect(() => {
+    if (canRestore && returnPosition && !day && !detail) {
+      restoreActivityReportPosition(returnPosition, heading.current);
+    }
+  }, [canRestore, returnPosition, day, detail]);
+
+  function positionAt(focusKey: string): ActivityReportPosition {
+    return { ...activityReturnPosition(), focusKey, panelScrollTop: (day ? dayPanel : grid).current?.scrollTop };
+  }
+
+  function currentScope(): CalendarReturnScope {
+    return {
+      view, anchor: toLocalIsoDate(anchor), category, day, dayTrigger,
+      gridScrollTop: grid.current?.scrollTop,
+      dayScrollTop: day ? dayPanel.current?.scrollTop ?? returnPosition?.panelScrollTop : undefined,
+    };
+  }
+
+  function remember(focusKey: string) {
+    rememberActivityReportReturn(userId, currentScope(), focusKey, (day ? dayPanel : grid).current);
+  }
+
+  function navigate(href: string, focusKey: string) {
+    remember(focusKey);
+    router.push(href);
+  }
+
+  function changePeriod(offset: number) {
+    setReturnPosition(undefined);
+    setAnchor(view === "week" ? addDays(anchor, 7 * offset)
+      : new Date(anchor.getFullYear(), anchor.getMonth() + offset, 1));
+  }
+
+  function openDay(date: string, trigger: string) {
+    setReturnPosition(undefined);
+    setDayTrigger(trigger);
+    setAnchor(parseLocalDate(date));
+    setDay(date);
+  }
+
+  function closeDay() {
+    setReturnPosition({
+      ...positionAt(dayTrigger ?? `calendar-date:${day}`),
+      panelScrollTop: grid.current?.scrollTop,
+    });
+    setDay(undefined);
+  }
+
+  function openRecording(activity: HealthWorkout, origin: string) {
+    setReturnPosition(positionAt(origin));
+    setDetail({ kind: "workout", activity });
+  }
+
+  function openItem(item: CalendarItem, origin: string) {
+    if (item.kind === "race") {
+      navigate(`/races#race-${encodeURIComponent(item.race.id)}`, origin);
+      return;
+    }
+    const event = item.event;
+    if (event.kind === "actual-run") {
+      navigate(`/runs/${encodeURIComponent(event.activity.workoutId)}`, origin);
+    } else if (event.kind === "actual-workout") {
+      openRecording(event.activity, origin);
+    } else if (event.kind === "planned-workout") {
+      navigate(`/workout/${encodeURIComponent(event.planId)}/${event.weekIndex}/${event.weekday}/${event.sessionIndex}?entry=${encodeURIComponent(event.entryId)}`, origin);
+    } else {
+      const plan = plans.find((candidate) => candidate.id === event.planId);
+      const entry = plan && isRunningPlan(plan)
+        ? plan.weeks.flatMap((week) => week.entries).find((candidate) =>
+          candidate.id === event.entryId && candidate.weekIndex === event.weekIndex && candidate.weekday === event.weekday)
+        : undefined;
+      if (!entry) return;
+      setReturnPosition(positionAt(origin));
+      setDetail({ kind: "run", event, entry, origin });
+    }
+  }
+
+  function renderItem(item: CalendarItem, inDay: boolean) {
+    const key = itemFocusKey(item, inDay);
+    if (item.kind === "race") {
+      return (
+        <button key={key} type="button" data-activity-return={key} title={item.race.name}
+          aria-label={`Race: ${item.race.name}`} onClick={() => openItem(item, key)}
+          className="w-full rounded bg-warning/10 px-1 py-1 text-left text-xs font-medium text-textPrimary">
+          <Flag size={10} aria-hidden="true" className="mr-0.5 inline" />
+          {inDay ? item.race.name : <><span className="sm:hidden">Race</span><span className="hidden sm:inline">{item.race.name}</span></>}
+        </button>
+      );
+    }
+    const event = item.event;
+    const status = calendarStatusLabel(event, today, recordings !== "ready");
+    const planned = event.kind === "planned-workout" || event.kind === "planned-running";
+    const associatedWorkout = event.kind === "planned-workout" ? event.activity : undefined;
+    return (
+      <div key={key} className="min-w-0">
+        <EventPill event={event} returnKey={key} onClick={() => openItem(item, key)}
+          statusLabel={status}
+          compactLabel={inDay ? undefined : COMPACT_CATEGORY[item.category]} />
+        {inDay && planned && onOpenPlan && (
+          <button type="button" data-activity-return={`${key}:plan`}
+            onClick={() => onOpenPlan(event.planId, event.weekIndex, {
+              scope: currentScope(), position: positionAt(`${key}:plan`),
+            })}
+            className="px-2 py-1 text-xs font-medium text-primary hover:underline">
+            View {event.planName}
+          </button>
+        )}
+        {inDay && associatedWorkout && (
+          <button type="button" data-activity-return={`${key}:recording`}
+            onClick={() => openRecording(associatedWorkout, `${key}:recording`)}
+            className="px-2 py-1 text-xs font-medium text-primary hover:underline">
+            View recording
+          </button>
+        )}
+      </div>
+    );
   }
 
   return (
     <>
-      <div className="flex flex-col flex-1 overflow-hidden p-4 gap-4">
-        <div className="flex justify-between items-center shrink-0">
-          <div className="flex gap-2">
-            {(["week", "month"] as const).map((view) => (
-              <button key={view} type="button" onClick={() => setCalView(view)}
-                className={`px-4 py-1.5 rounded-full text-sm font-medium transition-colors capitalize ${
-                  calView === view ? "bg-primary text-white" : "text-textSecondary hover:text-textPrimary"
-                }`}>{view}</button>
+      <section aria-labelledby="training-calendar" className="flex min-h-0 flex-1 flex-col gap-3 bg-card p-3 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 ref={heading} id="training-calendar" tabIndex={-1} className="text-base font-semibold text-textPrimary">Training Calendar</h2>
+          <div className="flex gap-1 rounded-lg border border-border p-1" aria-label="Calendar view">
+            {(["week", "month"] as const).map((choice) => (
+              <button key={choice} type="button" aria-pressed={view === choice} onClick={() => {
+                setReturnPosition(undefined);
+                setView(choice);
+              }} className={`rounded-md px-2.5 py-1 text-sm capitalize ${view === choice ? "bg-primary/10 text-primary" : "text-textSecondary"}`}>
+                {choice}
+              </button>
             ))}
           </div>
-          <div className="flex items-center gap-2">
-            <button type="button" aria-label="Previous calendar period" onClick={() => {
-              if (calView === "week") setCurrentMonday((date) => addDays(date, -7));
-              else setCurrentMonth((date) => new Date(date.getFullYear(), date.getMonth() - 1, 1));
-            }} className="p-1.5 rounded-lg hover:bg-surface text-textSecondary hover:text-textPrimary">
-              <ChevronLeft className="w-4 h-4" />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1 rounded-lg border border-border">
+            <button type="button" aria-label="Previous calendar period" onClick={() => changePeriod(-1)} className="p-2 text-textSecondary">
+              <ChevronLeft size={16} />
             </button>
-            <span className="text-sm font-medium text-textPrimary min-w-[160px] text-center">{periodLabel}</span>
-            <button type="button" aria-label="Next calendar period" onClick={() => {
-              if (calView === "week") setCurrentMonday((date) => addDays(date, 7));
-              else setCurrentMonth((date) => new Date(date.getFullYear(), date.getMonth() + 1, 1));
-            }} className="p-1.5 rounded-lg hover:bg-surface text-textSecondary hover:text-textPrimary">
-              <ChevronRight className="w-4 h-4" />
+            <span className="text-center text-xs font-medium text-textPrimary sm:text-sm" aria-live="polite">{periodLabel}</span>
+            <button type="button" aria-label="Next calendar period" onClick={() => changePeriod(1)} className="p-2 text-textSecondary">
+              <ChevronRight size={16} />
             </button>
           </div>
+          <label className="text-xs text-textSecondary">
+            <span className="sr-only">Calendar category</span>
+            <select value={category} onChange={(event) => {
+              setReturnPosition(undefined);
+              setCategory(event.currentTarget.value as CalendarCategory);
+            }} className="rounded-lg border border-border bg-card px-2 py-1.5 text-textPrimary">
+              {Object.entries(CALENDAR_CATEGORIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
         </div>
-        {calView === "week" ? (
-          <WeekCalendar plans={plans} actualRuns={actualWorkouts} prebuiltEvents={events}
-            weekStart={currentMonday} onEventClick={handleEventClick} />
-        ) : (
-          <MonthGrid events={events} month={currentMonth} onEventClick={handleEventClick}
-            onMore={(date, dayEvents) => setDayDetail({ date, events: dayEvents })} />
-        )}
-      </div>
-      {dayDetail && <CalendarDayDetailModal date={dayDetail.date} events={dayDetail.events}
-        onClose={() => setDayDetail(null)} onEventClick={handleEventClick} />}
-      {selectedSession && <RunActivityModal isOpen onClose={() => setSelectedSession(null)}
-        plannedEntry={selectedSession.entry} matchedRun={selectedSession.matchedRun}
-        status={selectedSession.status} sessionDate={selectedSession.date} />}
-      {selectedWorkout && userId && <WorkoutDetailModal workout={selectedWorkout}
-        override={overrides[selectedWorkout.workoutId] ?? null} userId={userId}
-        maxHr={maxHr} restingHr={restingHr} onClose={() => setSelectedWorkout(null)}
+        {recordings === "loading" && <p role="status" className="text-xs text-textSecondary">Loading workout recordings…</p>}
+        {recordings === "error" && <p role="status" className="text-xs text-textSecondary">Workout recordings or corrections could not be loaded.</p>}
+        {racesUnavailable && <p role="status" className="text-xs text-textSecondary">Race dates could not be loaded.</p>}
+        <div ref={grid} data-activity-report-scroll className="min-h-0 overflow-y-auto rounded-xl border border-border p-1.5 sm:p-3">
+          <div className="grid grid-cols-7 gap-1 sm:gap-2">
+            {DAYS.map((label) => <div key={label} className="py-1 text-center text-[10px] font-medium text-textSecondary">{label}</div>)}
+            {Array.from({ length: cellCount }, (_, index) => {
+              const date = addDays(first, index);
+              const key = toLocalIsoDate(date);
+              const dateLabel = date.toLocaleDateString("en-US", { dateStyle: "full" });
+              const items = byDay.get(key) ?? [];
+              const remaining = view === "month" ? items.length - 3 : 0;
+              const dayKey = `calendar-date:${key}`;
+              const moreKey = `calendar-more:${key}`;
+              const inPeriod = view === "week" || date.getMonth() === month.getMonth();
+              if (!inPeriod) return <div key={key} aria-hidden="true" />;
+              return (
+                <div key={key} data-calendar-date={key} className={`min-w-0 min-h-16 rounded-lg border px-0.5 pb-1 sm:min-h-24 sm:p-1.5 ${key === today ? "border-primary/60 bg-primary/5" : "border-border bg-surface/50"}`}>
+                  <button type="button" data-activity-return={dayKey} aria-label={`View ${dateLabel}`}
+                    aria-current={key === today ? "date" : undefined} onClick={() => openDay(key, dayKey)}
+                    className="w-full rounded px-0.5 py-1 text-xs font-semibold text-textPrimary sm:text-left">
+                    {date.getDate()}
+                  </button>
+                  <div className="flex flex-col gap-0.5">
+                    {(view === "month" ? items.slice(0, 3) : items).map((item) => renderItem(item, false))}
+                    {remaining > 0 && (
+                      <button type="button" data-activity-return={moreKey} title={`${remaining} more on ${dateLabel}`}
+                        onClick={() => openDay(key, moreKey)} className="text-[10px] text-primary hover:underline">
+                        +{remaining} more
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+      {day && !detail && (
+        <CalendarDayDetailModal date={parseLocalDate(day)} onClose={closeDay} panelRef={dayPanel}
+          returnPosition={canRestore ? returnPosition : undefined}>
+          {byDay.get(day)?.map((item) => renderItem(item, true)) ??
+            <p className="text-sm text-textSecondary">{canRestore ? "No events in this selection." : "Loading calendar events…"}</p>}
+        </CalendarDayDetailModal>
+      )}
+      {detail?.kind === "run" && <RunActivityModal isOpen onClose={() => setDetail(null)} plannedEntry={detail.entry}
+        matchedRun={detail.event.activity} status={detail.event.status} sessionDate={detail.event.date}
+        onRunDetailNavigate={() => remember(detail.origin)} />}
+      {detail?.kind === "workout" && userId && <WorkoutDetailModal workout={detail.activity}
+        override={overrides[detail.activity.workoutId] ?? null} userId={userId}
+        maxHr={maxHr} restingHr={restingHr} onClose={() => setDetail(null)}
         onExcludeChange={(workoutId, persisted) => {
           onWorkoutExcludeChange(workoutId, persisted);
-          setSelectedWorkout(null);
+          setDetail(null);
         }} />}
     </>
   );

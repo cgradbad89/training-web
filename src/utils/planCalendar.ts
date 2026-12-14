@@ -37,6 +37,7 @@ export interface PlannedWorkoutCalendarEvent extends PlannedCalendarEventBase {
   kind: "planned-workout";
   planType: "workout";
   category?: WorkoutCategory;
+  activity?: HealthWorkout;
 }
 
 export interface ActualRunCalendarEvent {
@@ -62,6 +63,7 @@ export type CalendarEvent =
 
 export interface BuildCalendarEventsOptions {
   includeActualOnly?: boolean;
+  includeWorkoutRecordings?: boolean;
   /** Display window for a week view. Plan matching still uses the full input. */
   actualWeek?: { start: Date; end: Date };
 }
@@ -161,5 +163,21 @@ export function buildCalendarEvents(
     return a.date.getTime() - b.date.getTime() ||
       a.activity.workoutId.localeCompare(b.activity.workoutId);
   });
-  return [...events, ...actualEvents];
+  if (!options.includeWorkoutRecordings) return [...events, ...actualEvents];
+
+  // The existing resolver keys by entry ID. Only offer a recording link when
+  // that ID and its associated recording each describe one scheduled session.
+  const recordingClaims = new Map<string, number>();
+  for (const event of events) {
+    if (event.kind !== "planned-workout") continue;
+    const id = workoutAssociations.matchedByEntryId.get(event.entryId)?.workoutId;
+    if (id) recordingClaims.set(id, (recordingClaims.get(id) ?? 0) + 1);
+  }
+  const plannedEvents = events.map((event) => {
+    if (event.kind !== "planned-workout") return event;
+    const activity = workoutAssociations.matchedByEntryId.get(event.entryId);
+    return event.completed && activity && recordingClaims.get(activity.workoutId) === 1
+      ? { ...event, activity } : event;
+  });
+  return [...plannedEvents, ...actualEvents];
 }

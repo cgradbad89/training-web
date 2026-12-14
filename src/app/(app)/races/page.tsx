@@ -336,7 +336,8 @@ function RaceCard({
   const distLabel = RACE_DISTANCE_LABELS[race.raceDistance];
 
   return (
-    <div className="bg-card rounded-2xl border border-border shadow-[0_4px_8px_rgba(0,0,0,0.06)] p-5 flex flex-col gap-4">
+    <div id={`race-${race.id}`} tabIndex={-1}
+      className="scroll-mt-4 rounded-2xl border border-border bg-card p-5 shadow-[0_4px_8px_rgba(0,0,0,0.06)] flex flex-col gap-4">
       {/* Top row */}
       <div className="flex items-start justify-between gap-2">
         <h3 className="text-lg font-semibold text-textPrimary leading-snug">
@@ -972,6 +973,17 @@ export default function RacesPage() {
   const ownerProduction = isOwnerRaceConfirmationProductionEnabled();
   const confirmationEnabled = isRaceConfirmationEnabled() && (!ownerProduction || isAuthorizedTrainingUser(user?.email, user?.emailVerified));
   const mounted = useRef(true);
+  const focusedRace = useRef<string | null>(null);
+  useEffect(() => {
+    if (racesLoading || workoutsLoading || plansLoading) return;
+    const match = races.find((race) => window.location.hash === `#race-${encodeURIComponent(race.id)}`);
+    if (!match || focusedRace.current === match.id) return;
+    const card = document.getElementById(`race-${match.id}`);
+    if (!card) return;
+    focusedRace.current = match.id;
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "nearest" });
+  }, [plansLoading, races, racesLoading, workoutsLoading]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [confirmation, setConfirmation] = useState<{
     race: Race; workout: HealthWorkout | null; override: WorkoutOverride | null;
