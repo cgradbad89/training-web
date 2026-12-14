@@ -28,6 +28,7 @@ const ZONE_COLORS = [
 
 interface ZoneBreakdownProps {
   points: RoutePoint[];
+  hasRoute: boolean;
   maxHR: number;
   /** Resting HR; with maxHR it defines the HR-reserve zone cuts. */
   restingHR: number;
@@ -56,6 +57,7 @@ function formatPaceRange(range: PaceZoneRange): string {
 
 export function ZoneBreakdown({
   points,
+  hasRoute,
   maxHR,
   restingHR,
   thresholdPaceSecPerMile,
@@ -72,34 +74,6 @@ export function ZoneBreakdown({
     }
     return computeHrZonesFromPoints(points, anchors);
   }, [cache, points, maxHR, restingHR]);
-
-  const paceZones = useMemo(() => {
-    const threshold = thresholdPaceSecPerMile ?? null;
-    if (cache && cache.thresholdPaceSecPerMile === threshold) {
-      return cache.paceZones;
-    }
-    return computePaceZonesFromPoints(points, threshold);
-  }, [cache, points, thresholdPaceSecPerMile]);
-
-  const hasThresholdPace =
-    thresholdPaceSecPerMile != null &&
-    isFinite(thresholdPaceSecPerMile) &&
-    thresholdPaceSecPerMile > 0;
-
-  const paceRanges = useMemo(
-    () =>
-      hasThresholdPace
-        ? paceZoneRanges(thresholdPaceSecPerMile)
-        : [],
-    [hasThresholdPace, thresholdPaceSecPerMile]
-  );
-
-  const paceZoneBuckets: DisplayZone[] = paceZones.map((zone) => ({
-    zone: zone.zone,
-    label: `Z${zone.zone} ${zone.label}`,
-    seconds: zone.secondsInZone,
-    pct: zone.percent,
-  }));
 
   return (
     <div className="bg-card rounded-2xl border border-border p-5 space-y-5">
@@ -126,59 +100,94 @@ export function ZoneBreakdown({
         )}
       </section>
 
-      <div>
-        <div className="mb-2">
-          <h3 className="text-xs font-semibold text-textPrimary inline-flex items-center">
-            <span>Pace Zones</span>
-            {hasThresholdPace && (
-              <InfoTooltip
-                ariaLabel="About Pace Zones"
-                widthPx={320}
-                content={
-                  <div>
-                    <p className="mb-2">
-                      Based on your threshold pace of{" "}
-                      {formatPace(thresholdPaceSecPerMile)} /mi:
-                    </p>
-                    <ul className="space-y-1">
-                      {paceRanges.map((range) => (
-                        <li key={range.zone} className="flex gap-1">
-                          <span className="font-medium text-textPrimary">
-                            {range.label}:
-                          </span>
-                          <span>{formatPaceRange(range)}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                }
-              />
-            )}
-          </h3>
-          {hasThresholdPace ? (
-            <p className="text-[11px] text-textSecondary mt-1">
-              Pace zones based on your threshold pace (
-              {formatPace(thresholdPaceSecPerMile)} /mi).
-            </p>
-          ) : (
-            <p className="text-[11px] text-textSecondary mt-1">
-              Set your threshold pace to see pace zones.{" "}
-              <Link href="/settings" className="text-primary hover:underline">
-                Open settings
-              </Link>
-            </p>
-          )}
-        </div>
-
-        {hasThresholdPace && paceZoneBuckets.length > 0 ? (
-          <ZoneBar zones={paceZoneBuckets} />
-        ) : hasThresholdPace ? (
-          <p className="text-sm text-textSecondary">
-            Pace zone data is unavailable for this run.
-          </p>
-        ) : null}
-      </div>
+      {hasRoute && (points.length > 1 || cache) && (
+        <PaceZones points={points} thresholdPaceSecPerMile={thresholdPaceSecPerMile} cache={cache} />
+      )}
     </div>
+  );
+}
+
+function PaceZones({ points, thresholdPaceSecPerMile, cache }: Pick<
+  ZoneBreakdownProps, "points" | "thresholdPaceSecPerMile" | "cache"
+>) {
+  const paceZones = useMemo(() => {
+    const threshold = thresholdPaceSecPerMile ?? null;
+    if (cache && cache.thresholdPaceSecPerMile === threshold) {
+      return cache.paceZones;
+    }
+    return computePaceZonesFromPoints(points, threshold);
+  }, [cache, points, thresholdPaceSecPerMile]);
+
+  const hasThresholdPace =
+    thresholdPaceSecPerMile != null &&
+    isFinite(thresholdPaceSecPerMile) &&
+    thresholdPaceSecPerMile > 0;
+
+  const paceRanges = useMemo(
+    () => hasThresholdPace ? paceZoneRanges(thresholdPaceSecPerMile) : [],
+    [hasThresholdPace, thresholdPaceSecPerMile]
+  );
+
+  const paceZoneBuckets: DisplayZone[] = paceZones.map((zone) => ({
+    zone: zone.zone,
+    label: `Z${zone.zone} ${zone.label}`,
+    seconds: zone.secondsInZone,
+    pct: zone.percent,
+  }));
+
+  return (
+    <section aria-label="Pace Zones">
+      <div className="mb-2">
+        <h3 className="text-xs font-semibold text-textPrimary inline-flex items-center">
+          <span>Pace Zones</span>
+          {hasThresholdPace && (
+            <InfoTooltip
+              ariaLabel="About Pace Zones"
+              widthPx={320}
+              content={
+                <div>
+                  <p className="mb-2">
+                    Based on your threshold pace of{" "}
+                    {formatPace(thresholdPaceSecPerMile)} /mi:
+                  </p>
+                  <ul className="space-y-1">
+                    {paceRanges.map((range) => (
+                      <li key={range.zone} className="flex gap-1">
+                        <span className="font-medium text-textPrimary">
+                          {range.label}:
+                        </span>
+                        <span>{formatPaceRange(range)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              }
+            />
+          )}
+        </h3>
+        {hasThresholdPace ? (
+          <p className="text-[11px] text-textSecondary mt-1">
+            Pace zones based on your threshold pace (
+            {formatPace(thresholdPaceSecPerMile)} /mi).
+          </p>
+        ) : (
+          <p className="text-[11px] text-textSecondary mt-1">
+            Set your threshold pace to see pace zones.{" "}
+            <Link href="/settings" className="text-primary hover:underline">
+              Open settings
+            </Link>
+          </p>
+        )}
+      </div>
+
+      {hasThresholdPace && paceZoneBuckets.length > 0 ? (
+        <ZoneBar zones={paceZoneBuckets} />
+      ) : hasThresholdPace ? (
+        <p className="text-sm text-textSecondary">
+          Pace zone data is unavailable for this run.
+        </p>
+      ) : null}
+    </section>
   );
 }
 

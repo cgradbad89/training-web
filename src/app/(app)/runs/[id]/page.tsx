@@ -1935,6 +1935,7 @@ export default function RunDetailPage() {
               </div>
       <ZoneBreakdown
         points={routePoints}
+        hasRoute={effectiveHasRoute}
         maxHR={resolvedMaxHR}
         restingHR={resolvedRestingHR}
         thresholdPaceSecPerMile={userSettings?.thresholdPaceSecPerMile}
