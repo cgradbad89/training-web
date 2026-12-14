@@ -125,11 +125,33 @@ export function buildCalendarEvents(
   if (!options.includeActualOnly) return events;
 
   const workoutAssociations = resolveCalendarWorkoutAssociations(activeWorkoutPlans, actualWorkouts);
-  const matchedWorkoutIds = actualWeek ? new Set(events.flatMap((event) => {
-    if (event.kind !== "planned-workout" || !inActualWeek(event.date)) return [];
-    const workout = workoutAssociations.matchedByEntryId.get(event.entryId);
-    return workout ? [workout.workoutId] : [];
-  })) : workoutAssociations.matchedWorkoutIds;
+  let plannedEvents = events;
+  let matchedWorkoutIds = workoutAssociations.matchedWorkoutIds;
+  if (options.includeWorkoutRecordings) {
+    const entryCounts = new Map<string, number>();
+    for (const event of events) {
+      if (event.kind === "planned-workout") {
+        entryCounts.set(event.entryId, (entryCounts.get(event.entryId) ?? 0) + 1);
+      }
+    }
+
+    // Only hide an actual row when one visible session has its recording link.
+    // Count across the full plan input before checking the selected week.
+    matchedWorkoutIds = new Set<string>();
+    plannedEvents = events.map((event) => {
+      if (event.kind !== "planned-workout" || !event.completed || entryCounts.get(event.entryId) !== 1) return event;
+      const activity = workoutAssociations.matchedByEntryId.get(event.entryId);
+      if (!activity || workoutAssociations.recordingClaimCounts.get(activity.workoutId) !== 1) return event;
+      if (inActualWeek(event.date)) matchedWorkoutIds.add(activity.workoutId);
+      return { ...event, activity };
+    });
+  } else if (actualWeek) {
+    matchedWorkoutIds = new Set(events.flatMap((event) => {
+      if (event.kind !== "planned-workout" || !inActualWeek(event.date)) return [];
+      const workout = workoutAssociations.matchedByEntryId.get(event.entryId);
+      return workout ? [workout.workoutId] : [];
+    }));
+  }
   const emitted = new Set<string>();
   const actualEvents: (ActualRunCalendarEvent | ActualWorkoutCalendarEvent)[] = [];
   for (const workout of actualWorkouts) {
@@ -162,22 +184,6 @@ export function buildCalendarEvents(
   actualEvents.sort((a, b) => {
     return a.date.getTime() - b.date.getTime() ||
       a.activity.workoutId.localeCompare(b.activity.workoutId);
-  });
-  if (!options.includeWorkoutRecordings) return [...events, ...actualEvents];
-
-  // The existing resolver keys by entry ID. Only offer a recording link when
-  // that ID and its associated recording each describe one scheduled session.
-  const recordingClaims = new Map<string, number>();
-  for (const event of events) {
-    if (event.kind !== "planned-workout") continue;
-    const id = workoutAssociations.matchedByEntryId.get(event.entryId)?.workoutId;
-    if (id) recordingClaims.set(id, (recordingClaims.get(id) ?? 0) + 1);
-  }
-  const plannedEvents = events.map((event) => {
-    if (event.kind !== "planned-workout") return event;
-    const activity = workoutAssociations.matchedByEntryId.get(event.entryId);
-    return event.completed && activity && recordingClaims.get(activity.workoutId) === 1
-      ? { ...event, activity } : event;
   });
   return [...plannedEvents, ...actualEvents];
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Flag } from "lucide-react";
 import { isRunningPlan, type RunningPlan, type WorkoutPlan, type PlannedRunEntry } from "@/types/plan";
@@ -88,6 +88,7 @@ export function CalendarView({
     });
   const heading = useRef<HTMLHeadingElement>(null);
   const grid = useRef<HTMLDivElement>(null);
+  const pendingGridScroll = useRef(initialReturn?.scope.gridScrollTop);
   const dayPanel = useRef<HTMLDivElement>(null);
 
   const events = useMemo(() => trainingCalendarItems(plans, actualWorkouts, races), [plans, actualWorkouts, races]);
@@ -115,11 +116,14 @@ export function CalendarView({
     ? `${dayLabel(first)} – ${dayLabel(last)}, ${last.getFullYear()}`
     : month.toLocaleDateString("en-US", { month: "long", year: "numeric" });
 
-  useEffect(() => {
-    if (grid.current && initialReturn?.scope.gridScrollTop !== undefined) {
-      grid.current.scrollTop = initialReturn.scope.gridScrollTop;
-    }
-  }, [initialReturn]);
+  // An empty grid can clamp the saved offset while its rows are still loading.
+  // Restore its layout before the day dialog restores the inner row and focus.
+  useLayoutEffect(() => {
+    if (!canRestore || !grid.current || pendingGridScroll.current === undefined) return;
+    const scrollTop = pendingGridScroll.current;
+    pendingGridScroll.current = undefined;
+    grid.current.scrollTop = scrollTop;
+  }, [canRestore]);
   useEffect(() => {
     if (canRestore && returnPosition && !day && !detail) {
       restoreActivityReportPosition(returnPosition, heading.current);
@@ -147,20 +151,30 @@ export function CalendarView({
     router.push(href);
   }
 
-  function changePeriod(offset: number) {
+  function clearPendingReturn() {
+    pendingGridScroll.current = undefined;
     setReturnPosition(undefined);
+  }
+
+  function clearPendingReturnOnScroll() {
+    if (!canRestore && !day && returnPosition) clearPendingReturn();
+  }
+
+  function changePeriod(offset: number) {
+    clearPendingReturn();
     setAnchor(view === "week" ? addDays(anchor, 7 * offset)
       : new Date(anchor.getFullYear(), anchor.getMonth() + offset, 1));
   }
 
   function openDay(date: string, trigger: string) {
-    setReturnPosition(undefined);
+    clearPendingReturn();
     setDayTrigger(trigger);
     setAnchor(parseLocalDate(date));
     setDay(date);
   }
 
   function closeDay() {
+    pendingGridScroll.current = undefined;
     setReturnPosition({
       ...positionAt(dayTrigger ?? `calendar-date:${day}`),
       panelScrollTop: grid.current?.scrollTop,
@@ -169,6 +183,7 @@ export function CalendarView({
   }
 
   function openRecording(activity: HealthWorkout, origin: string) {
+    pendingGridScroll.current = undefined;
     setReturnPosition(positionAt(origin));
     setDetail({ kind: "workout", activity });
   }
@@ -192,6 +207,7 @@ export function CalendarView({
           candidate.id === event.entryId && candidate.weekIndex === event.weekIndex && candidate.weekday === event.weekday)
         : undefined;
       if (!entry) return;
+      pendingGridScroll.current = undefined;
       setReturnPosition(positionAt(origin));
       setDetail({ kind: "run", event, entry, origin });
     }
@@ -246,7 +262,8 @@ export function CalendarView({
           <div className="flex gap-1 rounded-lg border border-border p-1" aria-label="Calendar view">
             {(["week", "month"] as const).map((choice) => (
               <button key={choice} type="button" aria-pressed={view === choice} onClick={() => {
-                setReturnPosition(undefined);
+                if (choice === view) return;
+                clearPendingReturn();
                 setView(choice);
               }} className={`rounded-md px-2.5 py-1 text-sm capitalize ${view === choice ? "bg-primary/10 text-primary" : "text-textSecondary"}`}>
                 {choice}
@@ -267,7 +284,7 @@ export function CalendarView({
           <label className="text-xs text-textSecondary">
             <span className="sr-only">Calendar category</span>
             <select value={category} onChange={(event) => {
-              setReturnPosition(undefined);
+              clearPendingReturn();
               setCategory(event.currentTarget.value as CalendarCategory);
             }} className="rounded-lg border border-border bg-card px-2 py-1.5 text-textPrimary">
               {Object.entries(CALENDAR_CATEGORIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -277,7 +294,9 @@ export function CalendarView({
         {recordings === "loading" && <p role="status" className="text-xs text-textSecondary">Loading workout recordings…</p>}
         {recordings === "error" && <p role="status" className="text-xs text-textSecondary">Workout recordings or corrections could not be loaded.</p>}
         {racesUnavailable && <p role="status" className="text-xs text-textSecondary">Race dates could not be loaded.</p>}
-        <div ref={grid} data-activity-report-scroll className="min-h-0 overflow-y-auto rounded-xl border border-border p-1.5 sm:p-3">
+        <div ref={grid} data-activity-report-scroll
+          onWheel={clearPendingReturnOnScroll} onTouchMove={clearPendingReturnOnScroll}
+          className="min-h-0 overflow-y-auto rounded-xl border border-border p-1.5 sm:p-3">
           <div className="grid grid-cols-7 gap-1 sm:gap-2">
             {DAYS.map((label) => <div key={label} className="py-1 text-center text-[10px] font-medium text-textSecondary">{label}</div>)}
             {Array.from({ length: cellCount }, (_, index) => {

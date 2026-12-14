@@ -6,7 +6,7 @@ import type { HealthWorkout } from "@/types/healthWorkout";
 import type { RunningPlan, WorkoutPlan, PlannedWorkoutEntry } from "@/types/plan";
 import type { Race } from "@/types/race";
 import { readActivityReportReturn } from "@/utils/reporting/activityReportReturn";
-import type { CalendarReturnScope } from "@/utils/reporting/trainingCalendar";
+import type { CalendarReturn, CalendarReturnScope } from "@/utils/reporting/trainingCalendar";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const h = vi.hoisted(() => ({ push: vi.fn(), workoutModalProps: vi.fn() }));
@@ -54,6 +54,31 @@ function session(id: string, extra: Partial<PlannedWorkoutEntry> = {}): PlannedW
 const race: Race = {
   id: "local#race", name: "River 10K", raceDate: "2026-10-12", raceDistance: "10K", createdAt: "", isActive: false,
 };
+// Happy DOM has no layout engine. Clamp to the scrollable extent of the
+// rendered fixture so the regression fails when restoration runs too early.
+function clampCalendarScroll() {
+  const offsets = new WeakMap<HTMLElement, number>();
+  const height = (element: HTMLElement) => element.closest('[role="dialog"]') ? 90 : 180;
+  const contentHeight = (element: HTMLElement) => {
+    const rows = element.querySelectorAll('[data-activity-return^="calendar-day:"]').length;
+    const gridRows = element.querySelectorAll('[data-activity-return^="calendar-grid:"]').length;
+    return element.closest('[role="dialog"]') ? 30 + rows * 36 : 210 + gridRows * 40;
+  };
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return height(this);
+  });
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return contentHeight(this);
+  });
+  vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation(function (this: HTMLElement, offset: number) {
+    offsets.set(this, Math.min(Math.max(0, offset), Math.max(0, this.scrollHeight - this.clientHeight)));
+  });
+  vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(function (this: HTMLElement) {
+    return offsets.get(this) ?? 0;
+  });
+}
+const calendarGrid = () => container.querySelector<HTMLElement>("section [data-activity-report-scroll]")!;
+const dayPanel = () => container.querySelector<HTMLElement>('[role="dialog"] [data-activity-report-scroll]')!;
 function clickButton(text: string) {
   const button = Array.from(container.querySelectorAll("button")).find((candidate) => candidate.textContent?.includes(text));
   expect(button).toBeTruthy();
@@ -70,6 +95,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount()); container?.remove();
   h.push.mockReset(); h.workoutModalProps.mockReset();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -154,9 +180,10 @@ describe("Training calendar report", () => {
   });
 
   it("returns to the filtered month, overflow day and exact second-session row after delayed inputs", () => {
+    clampCalendarScroll();
     const plan = workoutPlan([
       session("One"), session("Two & mobility"), session("Three"), session("Four"),
-      session("HIIT", { category: "hiit" }),
+      session("Five"), session("Six"), session("Seven"), session("HIIT", { category: "hiit" }),
     ]);
     h.push.mockImplementation((href: string) => window.history.pushState(null, "", href));
     renderCalendar({ plans: [plan], races: [race] });
@@ -164,23 +191,29 @@ describe("Training calendar report", () => {
     chooseCategory("strength");
     clickKey("calendar-more:2026-10-12");
     const key = "calendar-day:planned-workout-workout/plan-Two & mobility";
-    const panel = () => container.querySelector<HTMLElement>('[role="dialog"] [data-activity-report-scroll]')!;
-    panel().scrollTop = 146;
+    calendarGrid().scrollTop = 138;
+    dayPanel().scrollTop = 146;
+    expect(calendarGrid().scrollTop).toBe(138);
+    expect(dayPanel().scrollTop).toBe(146);
     clickKey(key);
     expect(h.push).toHaveBeenCalledWith("/workout/workout%2Fplan/0/1/1?entry=Two%20%26%20mobility");
     act(() => root.render(<div>Workout session</div>));
     window.history.back();
     const saved = readActivityReportReturn<CalendarReturnScope>("/plans", "u1");
-    expect(saved?.scope).toMatchObject({ view: "month", day: "2026-10-12", category: "strength" });
+    expect(saved?.scope).toMatchObject({ view: "month", day: "2026-10-12", category: "strength", gridScrollTop: 138 });
     renderCalendar({ initialReturn: saved, pending: true, recordings: "loading" });
     expect(container.querySelector('[aria-label="Close day details"]')).toBe(document.activeElement);
     expect(container.querySelector(`[data-activity-return="${key}"]`)).toBeNull();
+    expect(calendarGrid().scrollHeight - calendarGrid().clientHeight).toBe(30);
+    expect(calendarGrid().scrollTop).toBe(0);
+    expect(dayPanel().scrollTop).toBe(0);
     renderCalendar({ initialReturn: saved, plans: [plan], races: [race] });
     expect(container.querySelector("select")?.value).toBe("strength");
     expect(container.querySelector('[aria-pressed="true"]')?.textContent).toBe("month");
     expect(document.activeElement).toBe(container.querySelector(`[data-activity-return="${key}"]`));
-    expect(panel().scrollTop).toBe(146);
-    expect(panel().textContent).not.toContain("HIIT");
+    expect(calendarGrid().scrollTop).toBe(138);
+    expect(dayPanel().scrollTop).toBe(146);
+    expect(dayPanel().textContent).not.toContain("HIIT");
   });
 
   it("links a race on its exact local date in the no-plan calendar", () => {
@@ -189,5 +222,76 @@ describe("Training calendar report", () => {
     expect(container.querySelectorAll('[data-activity-return*="grid:race:"]')).toHaveLength(1);
     clickKey("calendar-grid:race:local#race");
     expect(h.push).toHaveBeenCalledWith("/races#race-local%23race");
+  });
+});
+
+
+describe("Training calendar returns and ambiguous workouts", () => {
+  const saved: CalendarReturn = {
+    scope: { view: "month", anchor: "2026-10-12", day: "2026-10-12", category: "strength", gridScrollTop: 138 },
+    position: { scrollTop: 0, focusKey: "calendar-day:planned-workout-workout/plan-Removed", panelScrollTop: 146 },
+  };
+
+  it("clamps a missing-row return against the final grid and keeps the day Close control focused", () => {
+    clampCalendarScroll();
+    renderCalendar({ initialReturn: saved, pending: true });
+    expect(calendarGrid().scrollTop).toBe(0);
+    const plan = workoutPlan([session("Replacement")]);
+    renderCalendar({ initialReturn: saved, plans: [plan] });
+    expect(calendarGrid().scrollTop).toBe(calendarGrid().scrollHeight - calendarGrid().clientHeight);
+    expect(calendarGrid().scrollTop).toBe(70);
+    expect(dayPanel().scrollTop).toBe(0);
+    expect(document.activeElement).toBe(container.querySelector('[aria-label="Close day details"]'));
+  });
+
+  it("discards the deferred offset when the user dismisses the day and chooses another category", () => {
+    clampCalendarScroll();
+    renderCalendar({ initialReturn: saved, pending: true });
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Close day details"]')!.click());
+    chooseCategory("all");
+    const plan = workoutPlan([session("A"), session("B"), session("C")]);
+    calendarGrid().scrollTop = 20;
+    renderCalendar({ initialReturn: saved, plans: [plan] });
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(container.querySelector("select")?.value).toBe("all");
+    expect(calendarGrid().scrollTop).toBe(20);
+  });
+
+  it("keeps an intentional grid scroll when data arrives during an inline return", () => {
+    clampCalendarScroll();
+    const inlineReturn = {
+      scope: { ...saved.scope, day: undefined },
+      position: { ...saved.position, focusKey: "calendar-grid:planned-workout-workout/plan-One" },
+    };
+    renderCalendar({ initialReturn: inlineReturn, pending: true });
+    act(() => calendarGrid().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 20 })));
+    calendarGrid().scrollTop = 20;
+    renderCalendar({ initialReturn: inlineReturn, plans: [workoutPlan([session("One"), session("Two"), session("Three")])] });
+    expect(calendarGrid().scrollTop).toBe(20);
+    expect(document.activeElement).not.toBe(container.querySelector('[data-activity-return="calendar-grid:planned-workout-workout/plan-One"]'));
+  });
+
+  it("shows the one ambiguous recording on its actual day in week, month and day detail", () => {
+    const plan = workoutPlan([
+      session("Monday", { completed: true, matchedWorkoutId: "shared" }),
+      session("Tuesday", { weekday: 2, completed: true, matchedWorkoutId: "shared" }),
+    ]);
+    const recorded = { ...workout("shared", false), startDate: new Date(2026, 9, 14, 23, 15) };
+    renderCalendar({ plans: [plan], actualWorkouts: [recorded] });
+    const actualGridKey = '[data-activity-return="calendar-grid:actual-workout-shared"]';
+    const matches = () => container.querySelectorAll(actualGridKey);
+    expect(matches()).toHaveLength(1);
+    expect(matches()[0].closest('[data-calendar-date]')?.getAttribute('data-calendar-date')).toBe("2026-10-14");
+    clickButton("month");
+    expect(matches()).toHaveLength(1);
+    clickKey("calendar-date:2026-10-12");
+    expect(dayPanel().textContent).toContain("Completed · recording unavailable");
+    expect(dayPanel().textContent).not.toContain("View recording");
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Close day details"]')!.click());
+    clickKey("calendar-date:2026-10-14");
+    const actualDayKey = "calendar-day:actual-workout-shared";
+    expect(dayPanel().querySelectorAll(`[data-activity-return="${actualDayKey}"]`)).toHaveLength(1);
+    clickKey(actualDayKey);
+    expect(h.workoutModalProps).toHaveBeenCalledWith(expect.objectContaining({ workout: recorded }));
   });
 });
