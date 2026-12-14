@@ -16,6 +16,8 @@ export interface MatchedRunsListProps {
   /** Highlighted row + "This run" sub-label. */
   currentRunId?: string;
   onClose: () => void;
+  onRunNavigate?: () => void;
+  showRanks?: boolean;
   /** e.g. "Matched runs · 9.0 mi route" */
   title: string;
   /**
@@ -39,10 +41,12 @@ function Rows({
   runs,
   currentRunId,
   onNavigate,
+  showRanks = false,
 }: {
   runs: MatchedRunSummary[];
   currentRunId?: string;
   onNavigate: (runId: string) => void;
+  showRanks?: boolean;
 }) {
   // Single shared load scale: cap = highest load among these matched runs (all
   // runs). 0 when none have a load → intensity skipped (chips render as before).
@@ -61,7 +65,7 @@ function Rows({
         ))}
       </div>
 
-      {runs.map((r) => {
+      {runs.map((r, index) => {
         const isCurrent = currentRunId != null && r.runId === currentRunId;
         return (
           <button
@@ -79,7 +83,7 @@ function Rows({
                     : "text-textPrimary"
                 }`}
               >
-                {formatListDate(r.date)}
+                {showRanks && `#${index + 1} · `}{formatListDate(r.date)}
               </span>
               {isCurrent && (
                 <span className="text-[10px] font-semibold text-primary uppercase tracking-wide">
@@ -120,6 +124,8 @@ export function MatchedRunsList({
   runs,
   currentRunId,
   onClose,
+  onRunNavigate,
+  showRanks,
   title,
   variant = "overlay",
 }: MatchedRunsListProps) {
@@ -147,8 +153,9 @@ export function MatchedRunsList({
   }, [isOverlay]);
 
   function handleNavigate(runId: string) {
+    onRunNavigate?.();
     if (isOverlay) onClose();
-    router.push(`/runs/${runId}`);
+    router.push(`/runs/${encodeURIComponent(runId)}`);
   }
 
   if (!isOverlay) {
@@ -161,6 +168,7 @@ export function MatchedRunsList({
           runs={runs}
           currentRunId={currentRunId}
           onNavigate={handleNavigate}
+          showRanks={showRanks}
         />
       </div>
     );
@@ -197,6 +205,7 @@ export function MatchedRunsList({
             runs={runs}
             currentRunId={currentRunId}
             onNavigate={handleNavigate}
+          showRanks={showRanks}
           />
         </div>
       </div>

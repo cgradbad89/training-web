@@ -1,7 +1,7 @@
 "use client";
 
 import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { ChevronDown, ChevronUp, Map as MapIcon, Plus, Trash2 } from "lucide-react";
@@ -29,9 +29,15 @@ import {
   type RouteCluster,
 } from "@/utils/routeClustering";
 import { toMatchedRunSummaries } from "@/utils/routePerformance";
+import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
+import { activitySourceLabel } from "@/utils/reporting/activitySource";
+import { restoreActivityPosition } from "@/utils/reporting/activityWeek";
+import { readActivityReportReturn, rememberActivityReportReturn } from "@/utils/reporting/activityReportReturn";
+import { reportableRoutePace, reportRoutes, type ReportedRoute } from "@/utils/reporting/routeReporting";
 
 import { CreatedRouteCanvas } from "@/components/CreatedRouteCanvas";
 import { CreatedRouteDetailModal } from "@/components/CreatedRouteDetailModal";
+import { keepActivityDialogFocus, useActivityDialogFocus } from "@/components/ui/redesign/weekly/useActivityDialogFocus";
 import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
 
 const RunMap = dynamic(() => import("@/components/RunMap"), { ssr: false });
@@ -59,6 +65,12 @@ const RouteTrendDrawer = dynamic(
 // ─── Distance Filter ─────────────────────────────────────────────────────────
 
 type DistanceFilter = "all" | "<3" | "3-5" | "5-8" | "8-10" | "10+";
+type RoutesTab = "recorded" | "created";
+type RoutesScope = { year: string; filter: DistanceFilter; openSimilar?: string };
+
+function paceLabel(seconds: number | null) {
+  return seconds == null ? "—" : `${formatPace(seconds)} /mi`;
+}
 
 const FILTERS: { key: DistanceFilter; label: string }[] = [
   { key: "all", label: "All" },
@@ -98,11 +110,13 @@ function formatShortDate(d: Date): string {
 // ─── Route Card ──────────────────────────────────────────────────────────────
 
 interface RouteCardProps {
-  cluster: RouteCluster;
+  cluster: ReportedRoute;
   maxHr: number;
   restingHr: number;
   onViewMap: () => void;
   onOpenTrend: () => void;
+  onOpenRun: (runId: string) => void;
+  restoreSimilar: boolean;
 }
 
 function RouteCard({
@@ -111,27 +125,30 @@ function RouteCard({
   restingHr,
   onViewMap,
   onOpenTrend,
+  onOpenRun,
+  restoreSimilar,
 }: RouteCardProps) {
-  const router = useRouter();
-  const [showSimilar, setShowSimilar] = useState(false);
+  const [showSimilar, setShowSimilar] = useState(restoreSimilar);
   const run = cluster.representativeRun;
   const otherRuns = cluster.allRuns.slice(1);
 
   // In-memory rows for the sparkline (already-loaded workouts — no new reads).
   const matchedSummaries = useMemo(
-    () => toMatchedRunSummaries(cluster.allRuns, maxHr, restingHr),
+    () => toMatchedRunSummaries(cluster.allRuns.filter((member) => reportableRoutePace(member) !== null), maxHr, restingHr),
     [cluster, maxHr, restingHr]
   );
 
   return (
-    <div className="bg-card rounded-2xl border border-border overflow-hidden shadow-sm">
+    <div data-route-group={cluster.id} className="bg-card rounded-2xl border border-border overflow-hidden shadow-sm">
       <div className="h-48 bg-surface border-b border-border flex flex-col items-center justify-center gap-3 p-4">
         <MapIcon className="w-8 h-8 text-textSecondary" aria-hidden="true" />
         <p className="text-xs text-textSecondary">Open the map to view this route</p>
         <button
           type="button"
+          data-activity-return={`route-map:${cluster.id}`}
           onClick={(e) => {
             e.stopPropagation();
+            e.currentTarget.focus({ preventScroll: true });
             onViewMap();
           }}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-white text-sm font-semibold hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors"
@@ -147,32 +164,42 @@ function RouteCard({
           <span className="text-sm font-semibold bg-primary/10 text-primary px-2.5 py-0.5 rounded-full">
             {cluster.distanceMiles.toFixed(1)} mi
           </span>
-          <span className="text-xs text-textSecondary ml-auto">
-            {cluster.allRuns.length}{" "}
-            {cluster.allRuns.length === 1 ? "run" : "runs"}
+          <span className="ml-auto text-xs text-textSecondary">
+            {cluster.allRuns.length} {cluster.allRuns.length === 1 ? "run" : "runs"} · {cluster.totalMiles.toFixed(1)} mi total
           </span>
         </div>
+        <button type="button" data-activity-return={`route-trend:${cluster.id}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            event.currentTarget.focus({ preventScroll: true });
+            onOpenTrend();
+          }}
+          className="self-start rounded text-sm font-semibold text-primary hover:underline">
+          View pace trend and runs
+        </button>
 
         {/* Row 2: stats */}
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <div className="flex flex-col">
             <span className="text-[10px] text-textSecondary uppercase tracking-wide">
               Best Pace
             </span>
             <span className="text-sm font-semibold text-textPrimary tabular-nums">
-              {run.avgPaceSecPerMile
-                ? `${formatPace(run.avgPaceSecPerMile)} /mi`
-                : "\u2014"}
+              {paceLabel(reportableRoutePace(run))}
             </span>
           </div>
           <div className="flex flex-col">
             <span className="text-[10px] text-textSecondary uppercase tracking-wide">
-              Avg HR
+              Weighted pace
             </span>
             <span className="text-sm font-semibold text-textPrimary tabular-nums">
-              {run.avgHeartRate
-                ? `${Math.round(run.avgHeartRate)} bpm`
-                : "\u2014"}
+              {paceLabel(cluster.weightedPaceSeconds)}
+            </span>
+          </div>
+          <div className="flex flex-col">
+            <span className="text-[10px] uppercase tracking-wide text-textSecondary">Best run HR</span>
+            <span className="text-sm font-semibold tabular-nums text-textPrimary">
+              {run.avgHeartRate ? `${Math.round(run.avgHeartRate)} bpm` : "—"}
             </span>
           </div>
           <div className="flex flex-col">
@@ -180,13 +207,16 @@ function RouteCard({
               Last Run
             </span>
             <span className="text-sm font-semibold text-textPrimary">
-              {formatShortDate(run.startDate)}
+              {formatShortDate(cluster.lastRun.startDate)}
             </span>
           </div>
         </div>
 
         {/* Pace trend sparkline (renders only with ≥3 runs in window) */}
         <RouteTrendSparkline runs={matchedSummaries} />
+        {cluster.pacedCount < cluster.allRuns.length && (
+          <p className="text-xs text-textSecondary">Pace available for {cluster.pacedCount} of {cluster.allRuns.length} runs.</p>
+        )}
 
         {/* Similar runs */}
         {otherRuns.length > 0 && (
@@ -211,19 +241,18 @@ function RouteCard({
                 {otherRuns.map((r) => (
                   <button
                     key={r.workoutId}
+                    data-activity-return={`route-run:${r.workoutId}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      router.push(`/runs/${r.workoutId}`);
+                      onOpenRun(r.workoutId);
                     }}
                     className="flex items-center justify-between text-xs py-1 hover:bg-surface rounded px-1 transition-colors"
                   >
                     <span className="text-textPrimary">
-                      {formatShortDate(r.startDate)}
+                      {formatShortDate(r.startDate)} · {activitySourceLabel(r)}
                     </span>
                     <span className="text-textSecondary tabular-nums">
-                      {r.avgPaceSecPerMile
-                        ? `${formatPace(r.avgPaceSecPerMile)} /mi`
-                        : "\u2014"}
+                      {paceLabel(reportableRoutePace(r))}
                     </span>
                   </button>
                 ))}
@@ -239,18 +268,20 @@ function RouteCard({
 // ─── Route Detail Modal ──────────────────────────────────────────────────────
 
 interface RouteDetailModalProps {
-  cluster: RouteCluster;
+  cluster: ReportedRoute;
   uid: string;
   onClose: () => void;
   onUseAsTemplate: (points: RoutePoint[]) => void;
+  onOpenRun: (runId: string) => void;
 }
 
-function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate }: RouteDetailModalProps) {
-  const router = useRouter();
+function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate, onOpenRun }: RouteDetailModalProps) {
   const run = cluster.representativeRun;
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
   const [routeLoading, setRouteLoading] = useState(true);
   const [routeError, setRouteError] = useState(false);
+  const dialog = useRef<HTMLDivElement>(null);
+  useActivityDialogFocus(true, dialog);
 
   useEffect(() => {
     document.body.style.overflow = "hidden";
@@ -276,19 +307,20 @@ function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate }: RouteDetai
     day: "numeric",
   });
 
-  const otherRuns = cluster.allRuns.filter(
-    (r) => r.workoutId !== run.workoutId
-  );
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       onClick={onClose}
     >
       <div
+        ref={dialog}
         role="dialog"
         aria-modal="true"
         aria-label="Route Detail"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onClose();
+          else keepActivityDialogFocus(event);
+        }}
         className="bg-card rounded-2xl border border-border w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -350,9 +382,7 @@ function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate }: RouteDetai
               Best Pace
             </span>
             <span className="text-sm font-bold text-textPrimary tabular-nums">
-              {run.avgPaceSecPerMile
-                ? `${formatPace(run.avgPaceSecPerMile)} /mi`
-                : "\u2014"}
+              {paceLabel(reportableRoutePace(run))}
             </span>
           </div>
           <div className="flex flex-col">
@@ -375,20 +405,17 @@ function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate }: RouteDetai
           </div>
         </div>
 
-        {/* Other runs */}
-        {otherRuns.length > 0 && (
+        {/* Every member of this filtered route */}
+        {cluster.allRuns.length > 0 && (
           <div className="p-4">
             <h3 className="text-xs font-semibold text-textSecondary uppercase tracking-widest mb-3">
-              Other runs on this route
+              Runs on this route
             </h3>
             <div className="flex flex-col gap-2">
-              {otherRuns.map((r) => (
+              {cluster.allRuns.map((r) => (
                 <button
                   key={r.workoutId}
-                  onClick={() => {
-                    onClose();
-                    router.push(`/runs/${r.workoutId}`);
-                  }}
+                  onClick={() => onOpenRun(r.workoutId)}
                   className="flex items-center justify-between py-2 px-3 rounded-lg hover:bg-surface transition-colors text-sm"
                 >
                   <span className="text-textPrimary">
@@ -396,13 +423,10 @@ function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate }: RouteDetai
                       weekday: "short",
                       month: "short",
                       day: "numeric",
-                    })}
+                    })} · {activitySourceLabel(r)}
                   </span>
                   <span className="text-textSecondary tabular-nums">
-                    {r.distanceMiles.toFixed(2)} mi &middot;{" "}
-                    {r.avgPaceSecPerMile
-                      ? `${formatPace(r.avgPaceSecPerMile)} /mi`
-                      : "\u2014"}
+                    {r.distanceMiles.toFixed(2)} mi · {paceLabel(reportableRoutePace(r))}
                   </span>
                 </button>
               ))}
@@ -419,11 +443,15 @@ function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate }: RouteDetai
 export default function RoutesPage() {
   const { user } = useAuth();
   const uid = user?.uid ?? null;
+  const router = useRouter();
+  const [saved] = useState(() => readActivityReportReturn<RoutesScope>("/routes", uid));
 
   const {
     workouts: rawWorkouts,
     workoutsLoading,
     workoutsResolution,
+    overrides,
+    overridesResolution,
     settingsResolution,
     maxHr: resolvedMaxHr,
     restingHr: resolvedRestingHr,
@@ -434,16 +462,17 @@ export default function RoutesPage() {
     () => rawWorkouts.slice(0, 500).filter((w) => w.isRunLike && w.hasRoute),
     [rawWorkouts]
   );
-  const loading = workoutsLoading || settingsResolution === "loading";
-  const sourcesReady = workoutsResolution === "success" && settingsResolution === "success";
-  const [filter, setFilter] = useState<DistanceFilter>("all");
-  const [expandedCluster, setExpandedCluster] = useState<RouteCluster | null>(
-    null
-  );
-  /** Cluster whose pace-trend drawer is open (card-body click). */
-  const [trendCluster, setTrendCluster] = useState<RouteCluster | null>(null);
-  const [clusters, setClusters] = useState<RouteCluster[]>([]);
-  const [clusteringLoading, setClusteringLoading] = useState(false);
+  const loading = workoutsLoading || settingsResolution === "loading" || overridesResolution === "loading";
+  const sourcesReady = workoutsResolution === "success" && settingsResolution === "success" &&
+    overridesResolution === "success";
+  const [tab, setTab] = useState<RoutesTab>("recorded");
+  const [year, setYear] = useState(saved?.scope.year ?? "all");
+  const [filter, setFilter] = useState<DistanceFilter>(saved?.scope.filter ?? "all");
+  const [expandedId, setExpandedCluster] = useState<string | null>(null);
+  const [trendId, setTrendCluster] = useState<string | null>(null);
+  const [prepared, setPrepared] = useState<{ uid: string; runs: HealthWorkout[]; clusters: RouteCluster[] | null }>();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const restored = useRef(false);
   const [createdRoutes, setCreatedRoutes] = useState<CreatedRoute[]>([]);
   const [showDrawModal, setShowDrawModal] = useState(false);
   const [editingRoute, setEditingRoute] = useState<CreatedRoute | null>(null);
@@ -459,14 +488,11 @@ export default function RoutesPage() {
   useEffect(() => {
     if (!uid || !sourcesReady || runs.length === 0) return;
     let cancelled = false;
-    setClusteringLoading(true);
     clusterRoutesGeographic(runs, uid)
       .then((result) => {
-        if (cancelled) return;
-        setClusters(result);
-        setClusteringLoading(false);
+        if (!cancelled) setPrepared({ uid, runs, clusters: result });
       })
-      .catch(() => { if (!cancelled) setClusteringLoading(false); });
+      .catch(() => { if (!cancelled) setPrepared({ uid, runs, clusters: null }); });
     return () => { cancelled = true; };
   }, [runs, uid, sourcesReady]);
 
@@ -551,6 +577,7 @@ export default function RoutesPage() {
 
     // Close the detail modal and open the draw modal with template
     setExpandedCluster(null);
+    setTab("created");
     setTemplateInitial({
       name: `Route from ${dateLabel}`,
       waypoints: downsampled,
@@ -564,86 +591,101 @@ export default function RoutesPage() {
     setDeleteRouteConfirm(null);
   };
 
-  const filteredClusters = useMemo(
-    () =>
-      clusters.filter((c) => matchesFilter(c.distanceMiles, filter)),
-    [clusters, filter]
-  );
+  const currentPreparation = prepared && prepared.uid === uid && prepared.runs === runs ? prepared : undefined;
+  const clusters = currentPreparation?.clusters ?? null;
+  const clusteringLoading = sourcesReady && runs.length > 0 && !currentPreparation;
+  const effectiveRuns = useMemo(() => selectEffectiveWorkouts(runs, overrides), [runs, overrides]);
+  const years = [...new Set([...effectiveRuns.map((run) => run.startDate.getFullYear()), Number(year)])]
+    .filter((value) => Number.isInteger(value) && value > 0).sort((a, b) => b - a);
+  const filteredClusters = useMemo(() => {
+    if (!clusters) return [];
+    const eligible = new Map(effectiveRuns.filter((run) =>
+      (year === "all" || String(run.startDate.getFullYear()) === year) &&
+      matchesFilter(run.distanceMiles, filter)).map((run) => [run.workoutId, run]));
+    return reportRoutes(clusters, eligible);
+  }, [clusters, effectiveRuns, year, filter]);
+  const expandedCluster = filteredClusters.find((cluster) => cluster.id === expandedId);
+  const trendCluster = filteredClusters.find((cluster) => cluster.id === trendId);
+  const count = filteredClusters.reduce((sum, cluster) => sum + cluster.allRuns.length, 0);
 
-  if (loading) {
-    return <RoutesSkeleton />;
+  useEffect(() => {
+    if (!saved || restored.current || loading || clusteringLoading) return;
+    restored.current = restoreActivityPosition(saved.position, { fallback: heading.current });
+  }, [saved, loading, clusteringLoading]);
+
+  function openRun(runId: string, focusKey: string, openSimilar?: string) {
+    rememberActivityReportReturn(uid, { year, filter, openSimilar }, focusKey);
+    router.push(`/runs/${encodeURIComponent(runId)}`);
   }
 
-  if (!sourcesReady) {
-    return <EmptyState title="Routes unavailable" description="Workout metadata or settings could not be loaded." />;
-  }
-
-  if (runs.length === 0) {
-    return (
-      <div className="p-4 lg:p-6">
-        <EmptyState
-          title="No route data yet"
-          description="Sync GPS Routes from the iOS app Settings to see your run routes here."
-        />
-      </div>
-    );
-  }
+  if (loading && tab === "recorded") return <RoutesSkeleton />;
 
   return (
     <div className="p-4 lg:p-6 flex flex-col gap-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-bold text-textPrimary">Routes</h1>
-        <span className="text-sm text-textSecondary">
-          {clusters.length} {clusters.length === 1 ? "route" : "routes"}{" "}
-          &middot; {runs.length} runs
-        </span>
-      </div>
-
-      {/* Filter tabs */}
-      <div className="flex gap-2 flex-wrap">
-        {FILTERS.map(({ key, label }) => (
-          <button
-            key={key}
-            onClick={() => setFilter(key)}
-            className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
-              filter === key
-                ? "bg-primary text-white"
-                : "text-textSecondary hover:text-textPrimary hover:bg-surface"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {/* Clustering indicator */}
-      {clusteringLoading && (
-        <p className="text-xs text-textSecondary">
-          Grouping routes by location…
-        </p>
-      )}
-
-      {/* Route cards grid */}
-      {filteredClusters.length === 0 && !clusteringLoading ? (
-        <EmptyState title="No routes in this distance range" />
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredClusters.map((cluster) => (
-            <RouteCard
-              key={cluster.id}
-              cluster={cluster}
-              maxHr={resolvedMaxHr}
-              restingHr={resolvedRestingHr}
-              onViewMap={() => setExpandedCluster(cluster)}
-              onOpenTrend={() => setTrendCluster(cluster)}
-            />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 ref={heading} tabIndex={-1} className="text-xl font-bold text-textPrimary">Routes</h1>
+        <div className="flex gap-2" aria-label="Route views">
+          {(["recorded", "created"] as const).map((view) => (
+            <button key={view} type="button" aria-pressed={tab === view}
+              onClick={() => setTab(view)}
+              className={`rounded-lg px-3 py-2 text-sm font-semibold ${tab === view ? "bg-primary text-white" : "bg-surface text-textPrimary"}`}>
+              {view === "recorded" ? "Recorded" : "Created"}
+            </button>
           ))}
         </div>
+      </div>
+
+      {tab === "recorded" && (
+        <section aria-label="Recorded routes" className="grid gap-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <label className="grid gap-1 text-sm text-textSecondary">
+              Recorded year
+              <select value={year} onChange={(event) => setYear(event.currentTarget.value)}
+                className="rounded-lg border border-border bg-card px-3 py-2 text-textPrimary">
+                <option value="all">All years</option>
+                {years.map((value) => <option key={value} value={value}>{value}</option>)}
+              </select>
+            </label>
+            {sourcesReady && !clusteringLoading && (
+              <p aria-label="Filtered route totals" className="text-sm text-textSecondary">
+                {filteredClusters.length} {filteredClusters.length === 1 ? "route" : "routes"} · {count} {count === 1 ? "run" : "runs"}
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2" aria-label="Route distance">
+            {FILTERS.map(({ key, label }) => (
+              <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}
+                className={`rounded-full px-3 py-1.5 text-xs font-semibold ${filter === key ? "bg-primary text-white" : "text-textSecondary hover:bg-surface"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {rawWorkouts.length >= 500 && (
+            <p className="text-xs text-textSecondary">This report uses the newest 500 workout candidates. Older runs may be outside its coverage.</p>
+          )}
+          {!sourcesReady || currentPreparation?.clusters === null ? (
+            <EmptyState title="Routes unavailable" description="Workout metadata, corrections, settings or route starts could not be loaded." />
+          ) : clusteringLoading ? (
+            <p role="status" className="text-xs text-textSecondary">Grouping routes by location…</p>
+          ) : filteredClusters.length === 0 ? (
+            <EmptyState title="No recorded routes in this selection" />
+          ) : (
+            <>
+              <p className="text-xs text-textSecondary">Similar runs grouped by start location and recorded distance.</p>
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+                {filteredClusters.map((cluster) => (
+                  <RouteCard key={cluster.id} cluster={cluster} maxHr={resolvedMaxHr} restingHr={resolvedRestingHr}
+                    restoreSimilar={saved?.scope.openSimilar === cluster.id}
+                    onViewMap={() => setExpandedCluster(cluster.id)} onOpenTrend={() => setTrendCluster(cluster.id)}
+                    onOpenRun={(runId) => openRun(runId, `route-run:${runId}`, cluster.id)} />
+                ))}
+              </div>
+            </>
+          )}
+        </section>
       )}
 
-      {/* Created Routes */}
-      <div className="mt-10">
+      {tab === "created" && <section aria-label="Created routes">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-bold text-textPrimary">
             Created Routes
@@ -712,7 +754,7 @@ export default function RoutesPage() {
             ))}
           </div>
         )}
-      </div>
+      </section>}
 
       {/* Route Draw Modal — create mode */}
       {showDrawModal && !editingRoute && !templateInitial && (
@@ -748,24 +790,32 @@ export default function RoutesPage() {
       )}
 
       {/* Pace-trend drawer (card-body click) */}
-      {trendCluster && (
+      {tab === "recorded" && trendCluster && (
         <RouteTrendDrawer
           distanceMiles={trendCluster.distanceMiles}
           runs={toMatchedRunSummaries(
-            trendCluster.allRuns,
+            trendCluster.allRuns.filter((run) => reportableRoutePace(run) !== null),
             resolvedMaxHr,
             resolvedRestingHr
           )}
+          members={trendCluster.allRuns}
+          weightedPace={trendCluster.weightedPaceSeconds}
+          onRunNavigate={() => rememberActivityReportReturn(uid, { year, filter }, `route-trend:${trendCluster.id}`)}
           onClose={() => setTrendCluster(null)}
         />
       )}
 
       {/* Expanded route modal */}
-      {expandedCluster && uid && (
+      {tab === "recorded" && expandedCluster && uid && (
         <RouteDetailModal
+          key={expandedCluster.representativeRun.workoutId}
           cluster={expandedCluster}
           uid={uid}
           onClose={() => setExpandedCluster(null)}
+          onOpenRun={(runId) => {
+            setExpandedCluster(null);
+            openRun(runId, `route-map:${expandedCluster.id}`);
+          }}
           onUseAsTemplate={(points) =>
             handleUseAsTemplate(points, expandedCluster.representativeRun)
           }

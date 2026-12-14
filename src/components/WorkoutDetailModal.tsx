@@ -1,5 +1,6 @@
 "use client";
 
+import { activitySourceLabel } from "@/utils/reporting/activitySource";
 import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -308,7 +309,7 @@ export function WorkoutDetailModal({
                 </span>
               </div>
               <p className="text-sm font-medium text-textPrimary">
-                {workout.sourceName || "Source unavailable"}
+                {activitySourceLabel(workout)}
               </p>
               <p className="text-xs text-textSecondary mt-0.5 truncate">
                 {workout.activityType.replace(/_/g, " ")}

@@ -17,7 +17,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }) }));
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({
   workouts: h.workouts, workoutsLoading: false, workoutsResolution: "success",
-  settingsResolution: "success", maxHr: 185, restingHr: 60,
+  overrides: {}, overridesResolution: "success", settingsResolution: "success", maxHr: 185, restingHr: 60,
 }) }));
 vi.mock("firebase/firestore", () => ({
   collection: (_db: unknown, path: string) => path,
@@ -231,6 +231,8 @@ describe("Routes manual map acquisition", () => {
     const created: CreatedRoute = { id: "created", name: "Custom loop", waypoints: [{ lat: 38, lng: -77 }], distanceMiles: 3, createdAt: new Date(), updatedAt: new Date() };
     h.created.mockResolvedValue([created]);
     await mount();
+    expect(container.querySelector('[data-testid="created-preview"]')).toBeNull();
+    await click("Created");
     expect(container.querySelector('[data-testid="created-preview"]')).not.toBeNull();
     await act(async () => container.querySelector<HTMLElement>('[data-testid="created-preview"]')!.click());
     await click("Edit created route"); await click("Save route");

@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import Link from "next/link";
+import type { HealthWorkout } from "@/types/healthWorkout";
+import { activitySourceLabel } from "@/utils/reporting/activitySource";
 import { X } from "lucide-react";
 import {
   LineChart,
@@ -12,6 +15,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 
+import { keepActivityDialogFocus, useActivityDialogFocus } from "@/components/ui/redesign/weekly/useActivityDialogFocus";
 import { MatchedRunsList } from "@/components/MatchedRunsList";
 import { type MatchedRunSummary } from "@/utils/routePerformance";
 import {
@@ -26,6 +30,9 @@ interface RouteTrendDrawerProps {
   distanceMiles: number;
   /** ALL matched runs in the group (the drawer windows them itself). */
   runs: MatchedRunSummary[];
+  members: HealthWorkout[];
+  weightedPace: number | null;
+  onRunNavigate?: () => void;
   onClose: () => void;
 }
 
@@ -53,10 +60,17 @@ function shortDateWithYear(iso: string): string {
 export function RouteTrendDrawer({
   distanceMiles,
   runs,
+  members,
+  weightedPace,
+  onRunNavigate,
   onClose,
 }: RouteTrendDrawerProps) {
   const windowRuns = useMemo(() => selectRouteTrendRuns(runs), [runs]);
   const direction = paceTrendDirection(windowRuns);
+  const dialog = useRef<HTMLDivElement>(null);
+  useActivityDialogFocus(true, dialog);
+  const rankedIds = new Set(runs.map((run) => run.runId));
+  const unpaced = members.filter((run) => !rankedIds.has(run.workoutId));
 
   // Escape closes.
   useEffect(() => {
@@ -118,10 +132,6 @@ export function RouteTrendDrawer({
   // ~5 evenly spaced x ticks: show every (k+1)th label.
   const tickInterval = Math.max(0, Math.ceil(chartData.length / 5) - 1);
 
-  const listRuns = useMemo(
-    () => [...runs].sort((a, b) => b.date.localeCompare(a.date)),
-    [runs]
-  );
 
   return (
     <div className="fixed inset-0 z-50">
@@ -133,8 +143,11 @@ export function RouteTrendDrawer({
       />
       {/* Bottom sheet (< lg) / right panel (≥ lg) */}
       <div
+        ref={dialog}
         role="dialog"
+        aria-modal="true"
         aria-label="Route pace trend"
+        onKeyDown={keepActivityDialogFocus}
         className="absolute inset-x-0 bottom-0 h-[70vh] rounded-t-2xl border-t border-border bg-card shadow-xl flex flex-col lg:inset-x-auto lg:right-0 lg:top-0 lg:bottom-0 lg:h-auto lg:w-[400px] lg:rounded-none lg:border-t-0 lg:border-l"
       >
         {/* Header */}
@@ -255,18 +268,36 @@ export function RouteTrendDrawer({
                 {windowRuns.length}
               </span>
               <span className="text-[10px] text-textSecondary">
-                of {runs.length} matched
+                of {members.length} matched
               </span>
             </div>
           </div>
 
+          <p className="text-sm text-textSecondary">
+            Weighted pace {weightedPace === null ? "unavailable" : `${formatPace(weightedPace)} /mi`}
+            {runs.length < members.length && ` · Pace for ${runs.length} of ${members.length} runs`}
+          </p>
           {/* Shared matched-runs list, inline */}
-          <MatchedRunsList
+          {runs.length > 0 && <MatchedRunsList
             variant="inline"
-            runs={listRuns}
+            runs={runs}
+            showRanks
             onClose={onClose}
-            title={`Matched runs · ${distanceMiles.toFixed(1)} mi route`}
-          />
+            onRunNavigate={onRunNavigate}
+            title={`Matched runs with pace · ${distanceMiles.toFixed(1)} mi route`}
+          />}
+          {unpaced.length > 0 && (
+            <div className="grid gap-2">
+              <h3 className="text-xs font-semibold text-textSecondary">Matched runs with pace unavailable</h3>
+              {unpaced.map((run) => (
+                <Link key={run.workoutId} href={`/runs/${encodeURIComponent(run.workoutId)}`}
+                  prefetch={false} onNavigate={onRunNavigate}
+                  className="rounded px-2 py-1 text-sm text-primary hover:underline">
+                  {run.startDate.toLocaleDateString()} · {run.distanceMiles.toFixed(1)} mi · {activitySourceLabel(run)}
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

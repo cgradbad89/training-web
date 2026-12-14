@@ -16,6 +16,19 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { uid: h.uid }, sessionEpoch: h.epoch, isSessionCurrent: h.current }) }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ push: vi.fn() }), usePathname: () => "/runs" }));
+vi.mock("next/link", () => ({
+  default: ({ href, onNavigate, children, className, "data-activity-return": returnKey }: {
+    href: string; onNavigate?: () => void; children: React.ReactNode; className?: string; "data-activity-return"?: string;
+  }) => (
+    <a href={href} className={className} data-activity-return={returnKey} onClick={(event) => {
+      event.preventDefault();
+      onNavigate?.();
+      window.history.pushState(null, "", href);
+    }}>
+      {children}
+    </a>
+  ),
+}));
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({
   workouts: h.workouts, overrides: h.overrides, plans: h.plans, maxHr: 185, restingHr: 60,
@@ -57,6 +70,7 @@ async function rederive(surface: "runs" | "shoes") {
 }
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2026, 9, 5, 12));
+  window.history.replaceState(null, "", "/");
   h.uid = "A"; h.epoch = h.currentEpoch = 1;
   h.workouts = [{ workoutId: "run", isRunLike: true, hasRoute: false, activityType: "HKWorkoutActivityTypeRunning", displayType: "Outdoor Run", startDate: new Date(2026, 9, 5, 8), distanceMiles: 3, durationSeconds: 1800, avgPaceSecPerMile: 600, avgHeartRate: 140 } as HealthWorkout];
   h.shoes = ["A", "B"].map(id => ({ id, name: `Shoe ${id}`, brand: "", model: "", startMileageOffset: 0, isRetired: false, addedAt: "2026-01-01" }));
@@ -82,6 +96,72 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("persisted shoe assignment publication", () => {
+  it("keeps shoe lifetime and replacement independent of usage year and preserves explicit no-shoe history", async () => {
+    window.history.replaceState(null, "", "/shoes");
+    h.shoes[0] = { ...h.shoes[0], startMileageOffset: 10, retirementMileageTarget: 200 };
+    h.shoes[1] = { ...h.shoes[1], isRetired: true };
+    const fixture = h.workouts[0];
+    const on = (day: number) => new Date(2026, 8, day, 8);
+    h.workouts = [
+      { ...fixture, workoutId: "one", sourceName: "Apple Watch", distanceMiles: 3 },
+      { ...fixture, workoutId: "boundary", sourceName: "Apple Watch", startDate: on(8), distanceMiles: 4 },
+      { ...fixture, workoutId: "outside", sourceName: "Apple Watch", startDate: on(7), distanceMiles: 50 },
+      { ...fixture, workoutId: "old", sourceName: "Apple Watch", startDate: new Date(2025, 6, 2), distanceMiles: 7 },
+      { ...fixture, workoutId: "null", entrySource: "manual", startDate: on(10), distanceMiles: 2 },
+      { ...fixture, workoutId: "retired", sourceName: "Apple Watch", startDate: on(12), distanceMiles: 1 },
+      { ...fixture, workoutId: "unknown", sourceName: "Apple Watch", distanceMiles: 0, startDate: on(11) },
+      { ...fixture, workoutId: "future", distanceMiles: 20, startDate: new Date(2026, 9, 6) },
+    ];
+    h.persisted = { one: "A", boundary: "A", outside: "A", old: "A", null: null, retired: "B" };
+    await render("shoes");
+    const rotation = container.querySelector('[aria-label="Shoe rotation"]')!;
+    expect(rotation.textContent).toContain("2026-09-08 through 2026-10-05");
+    expect(rotation.textContent).toContain("Share of 8.0 assigned mi");
+    expect(rotation.textContent).toContain("Shoe A7.0 mi · 88%");
+    expect(rotation.textContent).toContain("Unassigned · 2.0 mi of 10.0 mi");
+    const initial = cardText("Shoe A");
+    expect(initial).toContain("74.0 mi");
+    expect(initial).toContain("2026 usage · 57.0 mi · 3 runs");
+
+    const year = container.querySelector<HTMLSelectElement>("select")!;
+    await act(async () => { year.value = "2025"; year.dispatchEvent(new Event("change", { bubbles: true })); });
+    const current = cardText("Shoe A");
+    expect(current).toContain("74.0 mi");
+    expect(current).toContain("2025 usage · 7.0 mi · 1 run");
+    const projection = (text: string) => text.match(/~\d+ mi left · ~[^]+?at current pace/)?.[0];
+    expect(projection(initial)).toBeTruthy();
+    expect(projection(current)).toBe(projection(initial));
+    const historyButton = shoeCard("Shoe A").querySelector<HTMLButtonElement>('button[aria-label="Usage history for Shoe A"]')!;
+    await act(async () => historyButton.click());
+    const origin = shoeCard("Shoe A").querySelector<HTMLAnchorElement>('a[href="/runs/old"]');
+    expect(origin?.textContent).toContain("Apple Watch");
+    expect(shoeCard("Shoe A").querySelector('a[href="/runs/one"]')).toBeNull();
+    await act(async () => origin!.click());
+    expect(window.location.pathname).toBe("/runs/old");
+    await act(async () => root.render(<div>Run detail</div>));
+    window.history.back();
+    await render("shoes");
+    expect(window.location.pathname).toBe("/shoes");
+    const returnedYear = container.querySelector<HTMLSelectElement>("select")!;
+    expect(returnedYear.value).toBe("2025");
+    expect(document.activeElement).toBe(shoeCard("Shoe A").querySelector('a[href="/runs/old"]'));
+
+    await act(async () => { returnedYear.value = "2026"; returnedYear.dispatchEvent(new Event("change", { bubbles: true })); });
+    await click("Unassigned runs in 2026 · 2");
+    const unassigned = container.querySelector('[aria-label="Unassigned shoe history"]')!;
+    expect(unassigned.querySelector('a[href="/runs/null"]')?.textContent).toContain("Manual Entry · No shoe selected");
+    const source = unassigned.querySelector<HTMLSelectElement>("select")!;
+    await act(async () => { source.value = "Manual Entry"; source.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(unassigned.querySelector('a[href="/runs/future"]')).toBeNull();
+    expect(unassigned.querySelector('a[href="/runs/unknown"]')).toBeNull();
+    expect(unassigned.querySelector('a[href="/runs/null"]')).toBeTruthy();
+    await click("Retired");
+    expect(container.querySelector('[data-shoe-id="A"]')).toBeNull();
+    expect(container.querySelector('[data-shoe-id="B"]')).toBeTruthy();
+    expect(h.save).not.toHaveBeenCalled();
+    expect(h.persisted.null).toBeNull();
+  });
+
   it("Runs keeps Shoe B canonical across six workout re-derivations", async () => {
     await render("runs"); expect(runShoe()).toBe("Shoe A");
     await click("Shoe A"); await click("Shoe B");

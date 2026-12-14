@@ -19,6 +19,7 @@ import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { TrainingLoadBadge } from "@/components/ui/TrainingLoadBadge";
 import { EfficiencyScoreBadge } from "@/components/runs/EfficiencyScoreBadge";
 import { WeatherTile } from "@/components/runs/WeatherTile";
+import { activitySourceLabel } from "@/utils/reporting/activitySource";
 import { RoutePerformanceSection } from "@/components/runs/RoutePerformanceSection";
 import { RunImpactSection } from "@/components/runs/RunImpactSection";
 import { useAuth } from "@/hooks/useAuth";
@@ -1399,6 +1400,11 @@ export default function RunDetailPage() {
             &middot; {dateDisplay}
           </h1>
           <ManualSourceBadge workout={displayWorkout} />
+          {!isManual && (
+            <span className="truncate rounded-full bg-surface px-2 py-0.5 text-xs text-textSecondary">
+              {activitySourceLabel(displayWorkout)}
+            </span>
+          )}
           {hasOverrides && (
             <span className="text-[10px] bg-warning/15 text-warning px-2 py-0.5 rounded-full font-semibold shrink-0">
               Edited

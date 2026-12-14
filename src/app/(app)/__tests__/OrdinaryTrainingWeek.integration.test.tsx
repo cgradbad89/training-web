@@ -91,7 +91,7 @@ vi.mock("@/services/healthWorkouts", async (load) => ({
   fetchHealthWorkout: state.getWorkout,
   fetchHealthWorkoutsInRange: async (_: string, start: Date, end?: Date) =>
     state.workouts.filter((row) => row.startDate >= start && (!end || row.startDate < end)),
-  backfillRouteClusterIds: vi.fn(), computeAndStoreBestEfforts: vi.fn(), checkBestEffortsRouteGrowth: async () => false,
+  backfillRouteClusterIds: vi.fn(async () => {}), computeAndStoreBestEfforts: vi.fn(), checkBestEffortsRouteGrowth: async () => false,
 }));
 vi.mock("@/services/hrStream", () => ({ fetchHRStream: state.hrStream }));
 vi.mock("@/services/userSettings", () => ({ fetchUserSettings: async () => null }));
@@ -223,6 +223,7 @@ it("opens the actual run from the selected week, preserves corrected and origina
   await showCurrentPage();
   expect(window.location.pathname).toBe("/runs/apple-corrected");
   expect(host.textContent).toContain("Recorded 4.75 mi");
+  expect(host.textContent).toContain("Apple Watch");
   expect(host.textContent).toContain("No shoe selected");
   expect(host.querySelector('[aria-label="Training contribution"]')?.textContent).toContain("5.00 mi in weekly mileage");
   expect(host.querySelector('[aria-label="Training contribution"]')?.textContent).toContain("Matched plan session");
@@ -272,6 +273,7 @@ it("opens the same actual strength recording from its calendar match and the wee
   const calendarWorkout = byKey("planned-workout-strength-plan-strength-entry");
   await click(calendarWorkout);
   expect(dialog()?.textContent).toContain("41:00");
+  expect(dialog()?.textContent).toContain("Apple Watch");
   expect(dialog()?.textContent).toContain("A verified exercise log is unavailable");
   const facts = dialog()?.textContent;
   await act(async () => { dialog()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
