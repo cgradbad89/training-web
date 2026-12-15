@@ -200,13 +200,18 @@ describe("Routes canonical metadata and geographic parity", () => {
 
   it("keeps Created routes reachable with no recorded candidates", async () => {
     h.workouts.mockResolvedValue([]);
-    h.created.mockResolvedValue([{ id: "named", name: "Saved loop", waypoints: [], distanceMiles: 4,
+    h.created.mockResolvedValue([{ id: "named", name: "Saved loop",
+      waypoints: [{ lat: 0, lng: 0 }, { lat: 0, lng: 0.029 }, { lat: 0, lng: 0 }], distanceMiles: 4,
       createdAt: new Date(), updatedAt: new Date() } satisfies CreatedRoute]);
     await mount();
     expect(container.textContent).toContain("No recorded routes");
     expect(container.textContent).not.toContain("Saved loop");
     await click("Created");
     expect(container.textContent).toContain("Saved loop");
+    expect(container.textContent).toContain("4.00 mi");
+    expect(h.save).not.toHaveBeenCalled();
+    expect(h.update).not.toHaveBeenCalled();
+    expect(h.delete).not.toHaveBeenCalled();
     expect(h.start).not.toHaveBeenCalled();
     expect(h.gps).not.toHaveBeenCalled();
   });

@@ -33,7 +33,7 @@ import {
   Copy,
   CalendarPlus,
 } from "lucide-react";
-import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
+import { usePlanNavigation } from "@/contexts/PlanNavigationContext";
 import { usePlanDraftEdit } from "@/hooks/usePlanDraftEdit";
 
 import {
@@ -755,7 +755,7 @@ export function CrossTrainingPlanDetail({
   } = usePlanDraftEdit({ plan, onSave: onUpdate, onEditSessionChange });
 
   const { showNavWarning, confirmNav, cancelNav } =
-    useUnsavedChanges(isDirty);
+    usePlanNavigation(isDirty, isSavingDraft);
   // ── Draft editing + view-mode completion writes ──────────────────────────
 
   function entriesForWeek(weekIndex: number): PlannedWorkoutEntry[] {

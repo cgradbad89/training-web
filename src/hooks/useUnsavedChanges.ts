@@ -1,11 +1,12 @@
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useLayoutEffect, useEffect, useState, useCallback, useRef } from "react";
 
 /**
  * Warns the user when they try to navigate away while in edit mode.
  *
  * - Adds a `beforeunload` listener when `isDirty` is true (protects against
  *   browser close / hard refresh).
- * - Intercepts `history.pushState` to catch in-app navigation (sidebar links,
+ * - Plan editors guard shell Links before the framework transition.
+ * - Other existing callers intercept `history.pushState` to catch in-app navigation (sidebar links,
  *   router.push calls) and surface a confirmation dialog.
  *
  * Returns state and handlers so the caller can render a ConfirmDialog:
@@ -15,7 +16,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
  *   guardNavigation – wrap an explicit navigation call (e.g. router.back())
  *                     so it also triggers the dialog when dirty
  */
-export function useUnsavedChanges(isDirty: boolean): {
+export function useUnsavedChanges(isDirty: boolean, { interceptHistory = true } = {}): {
   showNavWarning: boolean;
   confirmNav: () => void;
   cancelNav: () => void;
@@ -27,7 +28,7 @@ export function useUnsavedChanges(isDirty: boolean): {
   // Keep a ref so guardNavigation always reads the latest isDirty value without
   // needing to be in the dependency array.
   const isDirtyRef = useRef(isDirty);
-  useEffect(() => {
+  useLayoutEffect(() => {
     isDirtyRef.current = isDirty;
   }, [isDirty]);
 
@@ -41,12 +42,12 @@ export function useUnsavedChanges(isDirty: boolean): {
     return () => window.removeEventListener("beforeunload", handler);
   }, [isDirty]);
 
-  // 2. Intercept in-app navigation via history.pushState.
+  // 2. Retain the existing history behavior for non-plan consumers.
   //    Next.js App Router calls pushState as part of client-side navigation
   //    (sidebar Links, router.push). We capture the pending call and show the
   //    dialog instead of allowing the navigation to proceed immediately.
   useEffect(() => {
-    if (!isDirty) return;
+    if (!interceptHistory || !isDirty) return;
 
     const orig = window.history.pushState.bind(window.history);
 
@@ -70,7 +71,7 @@ export function useUnsavedChanges(isDirty: boolean): {
       window.history.pushState = orig;
       pendingNavRef.current = null;
     };
-  }, [isDirty]);
+  }, [isDirty, interceptHistory]);
 
   const confirmNav = useCallback(() => {
     const pending = pendingNavRef.current;

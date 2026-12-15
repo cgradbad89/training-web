@@ -14,7 +14,7 @@
  */
 
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
+import { usePlanNavigation } from "@/contexts/PlanNavigationContext";
 import { usePlanDraftEdit } from "@/hooks/usePlanDraftEdit";
 import {
   Pencil,
@@ -381,7 +381,7 @@ export function RunningPlanDetail({
   } = usePlanDraftEdit({ plan, onSave: onUpdate, onEditSessionChange });
 
   const { showNavWarning, confirmNav, cancelNav } =
-    useUnsavedChanges(isDirty);
+    usePlanNavigation(isDirty, isSaving);
 
   const matchMap = useMemo(
     () => matchPlanToActual(editablePlan, activities),

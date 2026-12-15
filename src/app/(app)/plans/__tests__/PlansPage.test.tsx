@@ -454,6 +454,9 @@ describe("PlansPage — shared AppDataContext wiring", () => {
     const active = groups[0].querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!;
     await act(async () => active.click());
     expect(document.activeElement).toBe(container.querySelector("#selected-plan"));
+    await act(async () => groups[1].querySelector("button")!.click());
+    expect(groups[1].querySelector('button[aria-pressed="true"]')?.textContent).toContain("Next");
+    expect(document.activeElement).toBe(container.querySelector("#selected-plan"));
     await act(async () => groups[2].querySelector("button")!.click());
     expect(container.querySelector('[data-testid="plan-name"]')?.textContent).toBe("Past");
     expect(h.updatePlan).not.toHaveBeenCalled();

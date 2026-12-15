@@ -1,23 +1,32 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { usePlanNavigation } from "@/contexts/PlanNavigationContext";
 import AppLayout from "../layout";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
 
-const h = vi.hoisted(() => ({ pathname: "/dashboard" }));
+const h = vi.hoisted(() => ({ pathname: "/dashboard", push: vi.fn() }));
 
 vi.mock("@/contexts/ShoeDataContext", () => ({
   ShoeDataProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock("next/navigation", () => ({
   usePathname: () => h.pathname,
+  useRouter: () => ({ push: h.push }),
 }));
 
 vi.mock("next/link", () => ({
-  default: ({ children, href }: { children: React.ReactNode; href: string }) => (
-    <a href={href}>{children}</a>
+  default: ({ children, href, onNavigate }: {
+    children: React.ReactNode; href: string; onNavigate: (event: { preventDefault: () => void }) => void;
+  }) => (
+    <a href={href} onClick={event => {
+      event.preventDefault();
+      const preventDefault = vi.fn();
+      onNavigate({ preventDefault });
+      if (!preventDefault.mock.calls.length) h.push(href);
+    }}>{children}</a>
   ),
 }));
 
@@ -87,6 +96,37 @@ describe("authenticated app layout training-data scope", () => {
       );
     });
   }
+
+  it("gates shell links before leaving a plan, blocking pending saves and navigating once on discard", () => {
+    h.pathname = "/plans";
+    h.push.mockClear();
+    const historyPush = window.history.pushState;
+    function Draft({ saving }: { saving: boolean }) {
+      const guard = usePlanNavigation(true, saving);
+      return guard.showNavWarning && <>
+        <button id="stay" onClick={guard.cancelNav}>Cancel</button>
+        <button id="leave" onClick={guard.confirmNav}>Discard</button>
+      </>;
+    }
+    const render = (saving: boolean) => act(() => {
+      root.render(<AppLayout><Draft saving={saving} /></AppLayout>);
+    });
+    const click = (selector: string) => act(() => container.querySelector<HTMLElement>(selector)!.click());
+    render(true);
+    click('a[href="/workouts"]');
+    expect(container.querySelector("#stay")).toBeNull();
+    render(false);
+    click('a[href="/plans"]');
+    expect(container.querySelector("#stay")).toBeNull();
+    click('a[href="/workouts"]');
+    click("#stay");
+    expect(h.push).not.toHaveBeenCalled();
+    click('a[href="/settings?tab=athlete-profile"]');
+    expect(h.push).not.toHaveBeenCalled();
+    click("#leave");
+    expect(h.push).toHaveBeenCalledExactlyOnceWith("/settings?tab=athlete-profile");
+    expect(window.history.pushState).toBe(historyPush);
+  });
 
   it("keeps a dormant data owner and no runners on /health", () => {
     renderAt("/health");

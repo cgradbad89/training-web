@@ -3,7 +3,8 @@
 import React from "react";
 import "leaflet/dist/leaflet.css";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { PlanNavigationContext, type PlanLeaveGuard } from "@/contexts/PlanNavigationContext";
+import { usePathname, useRouter } from "next/navigation";
 import { UserRound } from "lucide-react";
 import { AuthGuard } from "@/components/layout/AuthGuard";
 import { HubBanner } from "@/components/layout/HubBanner";
@@ -18,6 +19,32 @@ import { startClientNavigationPerformance } from "@/utils/clientPerformanceStore
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const planGuard = React.useRef<PlanLeaveGuard | null>(null);
+
+  // Next can commit the destination before history.pushState. Stop the Link
+  // itself and defer both navigation and its instrumentation until confirmed.
+  function shellNavigation(href: string, onSelect?: () => void, metricPath = href) {
+    return (event: { preventDefault: () => void }) => {
+      const guard = planGuard.current;
+      if (guard) {
+        event.preventDefault();
+        if (href === pathname) {
+          onSelect?.();
+          return;
+        }
+        guard(() => {
+          startClientNavigationPerformance(metricPath);
+          onSelect?.();
+          router.push(href);
+        });
+        return;
+      }
+      startClientNavigationPerformance(metricPath);
+      onSelect?.();
+    };
+  }
+
   const isHealthRoute =
     pathname === "/health" || pathname.startsWith("/health/");
 
@@ -53,7 +80,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 toolbar={<HubBanner />}
                 profile={
                   <Link href="/settings?tab=athlete-profile"
-                    onNavigate={() => startClientNavigationPerformance("/settings")}>
+                    onNavigate={shellNavigation("/settings?tab=athlete-profile", undefined, "/settings")}>
                     <UserRound size={17} aria-hidden="true" /> Athlete profile
                   </Link>
                 }
@@ -61,17 +88,16 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   const Icon = item.icon;
                   return (
                     <Link href={item.href} aria-current={current ? "page" : undefined}
-                      onNavigate={() => {
-                        startClientNavigationPerformance(item.href);
-                        onSelect?.();
-                      }}>
+                      onNavigate={shellNavigation(item.href, onSelect)}>
                       <span aria-hidden="true"><Icon size={19} /></span>
                       <span>{item.label}</span>
                     </Link>
                   );
                 }}
               >
-                {children}
+                <PlanNavigationContext.Provider value={planGuard}>
+                  {children}
+                </PlanNavigationContext.Provider>
               </ReportingShell>
             </ShoeDataProvider>
           </HealthDataProvider>
