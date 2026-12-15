@@ -211,6 +211,7 @@ describe("PersonalInsightsPage tabs", () => {
     expect(hasText("Predicted Race Times")).toBe(true);
     expect(hasText("Personal Records by Year")).toBe(true);
     expect(hasText("Running VO₂ max unavailable")).toBe(true);
+    expect(container.querySelector('[aria-label="Cardio fitness evidence"] a')?.getAttribute("href")).toBe("/health");
     expect(hasText("Cardio Fitness (VO₂ max)")).toBe(false);
     expect(h.replace).not.toHaveBeenCalled();
   });

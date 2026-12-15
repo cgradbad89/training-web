@@ -91,12 +91,18 @@ function buildFrequencyData(workouts: HealthWorkout[]): FrequencyDatum[] {
     } else if (isStrengthLikeActivity(w)) {
       bucket.workout += 1;
     }
-    if (Number.isFinite(w.durationSeconds) && w.durationSeconds > 0) {
+    if (Number.isFinite(w.durationSeconds) && w.durationSeconds >= 0) {
       bucket.durationSeconds += w.durationSeconds;
       bucket.durationCount += 1;
     }
   }
   return buckets;
+}
+
+function durationLabel(seconds: number) {
+  if (seconds > 0 && seconds < 60) return "<1 min";
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
 function FrequencyTooltip({
@@ -133,11 +139,48 @@ export function WorkoutTrendsSection({
 }: WorkoutTrendsSectionProps) {
   const frequencyData = useMemo(() => buildFrequencyData(workouts), [workouts]);
   const recordedWeeks = frequencyData.filter((week) => week.workout > 0 || week.pilates > 0);
+  const sessions = recordedWeeks.reduce((sum, w) => sum + w.workout + w.pilates, 0);
+  const durationCount = recordedWeeks.reduce((sum, w) => sum + w.durationCount, 0);
+  const seconds = recordedWeeks.reduce((sum, w) => sum + w.durationSeconds, 0);
   useEffect(() => { onWeekListReady?.(); }, [onWeekListReady, frequencyData, activityReady]);
 
   return (
     <>
       <SectionHeader title="Workout Trends" />
+
+      {activityReady && sessions > 0 && (
+        <Card>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-textPrimary">Recorded duration</h3>
+            <span className="text-xs text-textSecondary">8 weeks · Current week in progress</span>
+          </div>
+          <dl aria-label="Workout totals" className="my-3 grid grid-cols-2 gap-3 text-sm">
+            <div><dt className="text-textSecondary">Duration</dt>
+              <dd className="text-lg font-semibold tabular-nums">{durationCount ? durationLabel(seconds) : "Unavailable"}</dd>
+            </div>
+            <div><dt className="text-textSecondary">Sessions</dt>
+              <dd className="text-lg font-semibold tabular-nums">{sessions}</dd>
+            </div>
+          </dl>
+          <p className="mb-3 text-xs text-textSecondary">
+            {durationCount} of {sessions} with recorded duration. {!completeHistory && "Based on loaded workout history."}
+          </p>
+          {durationCount > 0 && (
+            <ResponsiveContainer width="100%" height={164}>
+              <BarChart data={frequencyData.map(week => ({
+                label: week.label,
+                minutes: week.durationCount ? week.durationSeconds / 60 : null,
+              }))} margin={{ top: 4, right: 8, bottom: 0, left: 8 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" />
+                <XAxis dataKey="label" tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false} width={52} unit=" min" />
+                <Tooltip formatter={value => durationLabel(Number(value) * 60)} />
+                <Bar dataKey="minutes" name="Recorded duration" fill="var(--color-chart-secondary)" radius={[5, 5, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </Card>
+      )}
 
       {/* ── A. Workout Frequency ─────────────────────────────────── */}
       <Card>
@@ -212,7 +255,7 @@ export function WorkoutTrendsSection({
                     className="font-medium text-primary hover:underline">Week of {week.label}</Link>
                   <span className="text-textSecondary">
                     {total} {total === 1 ? "workout" : "workouts"} · {week.durationCount > 0
-                      ? `${Math.round(week.durationSeconds / 60)} min recorded (${week.durationCount}/${total})` : "duration unavailable"}
+                      ? `${durationLabel(week.durationSeconds)} recorded (${week.durationCount}/${total})` : "duration unavailable"}
                   </span>
                 </li>
               );

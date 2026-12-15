@@ -1,13 +1,11 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 
-interface EditablePlan {
-  id: string;
-  name: string;
-}
+import type { Plan } from "@/types/plan";
+import { planSource, usePlanDraftMemory } from "@/contexts/PlanDraftContext";
 
-interface UsePlanDraftEditOptions<TPlan extends EditablePlan> {
+interface UsePlanDraftEditOptions<TPlan extends Plan> {
   plan: TPlan;
   onSave: (updated: TPlan) => void | Promise<void>;
   onEditSessionChange?: (
@@ -35,43 +33,45 @@ function plansEqual<TPlan>(left: TPlan, right: TPlan): boolean {
  * intentionally keeps the draft alive so the user can retry without re-entering
  * their changes.
  */
-export function usePlanDraftEdit<TPlan extends EditablePlan>({
+export function usePlanDraftEdit<TPlan extends Plan>({
   plan,
   onSave,
   onEditSessionChange,
 }: UsePlanDraftEditOptions<TPlan>) {
-  const [isEditMode, setIsEditMode] = useState(false);
-  const [draftPlan, setDraftPlan] = useState<TPlan | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const savingRef = useRef(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const { memory, edit } = usePlanDraftMemory();
+  const source = useMemo(() => planSource(plan), [plan]);
+  const transaction = edit?.source === source ? edit : null;
+  const [editingSource, setEditingSource] = useState<string | null>(null);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
-
-  const editablePlan = isEditMode && draftPlan ? draftPlan : plan;
-  const isDirty = useMemo(
-    () => isEditMode && draftPlan !== null && !plansEqual(draftPlan, plan),
-    [draftPlan, isEditMode, plan]
-  );
+  const isEditMode = editingSource === source || !!transaction;
+  const isSaving = !!transaction?.saving;
+  const isDirty = !!transaction;
+  // Matching the complete source also checks the discriminated plan type.
+  const editablePlan = (transaction?.draft as TPlan | undefined) ?? plan;
 
   const beginEdit = useCallback(() => {
-    setDraftPlan(clonePlan(plan));
-    setSaveError(null);
+    setEditingSource(source);
     setShowDiscardConfirm(false);
-    setIsEditMode(true);
-  }, [plan]);
+  }, [source]);
 
   const updateDraft = useCallback((updater: (current: TPlan) => TPlan) => {
-    setSaveError(null);
-    setDraftPlan((current) => (current ? updater(current) : current));
-  }, []);
+    if (!isEditMode) return;
+    const current = memory.read();
+    if (current && (current.source !== source || current.saving)) return;
+    const draft = updater(current ? current.draft as TPlan : clonePlan(plan));
+    setEditingSource(source);
+    memory.replace(current, plansEqual(draft, plan) ? null : { source, draft, saving: false, error: null });
+  }, [isEditMode, memory, plan, source]);
 
   const discardDraft = useCallback(() => {
-    if (savingRef.current) return;
-    setDraftPlan(null);
-    setSaveError(null);
+    const current = memory.read();
+    if (current?.source === source) {
+      if (current.saving) return;
+      memory.replace(current, null);
+    }
     setShowDiscardConfirm(false);
-    setIsEditMode(false);
-  }, []);
+    setEditingSource(null);
+  }, [memory, source]);
 
   // Publish the guard before a keyboard action can leave the visible draft.
   useLayoutEffect(() => {
@@ -88,48 +88,44 @@ export function usePlanDraftEdit<TPlan extends EditablePlan>({
   }, [discardDraft, isDirty, isSaving]);
 
   const saveAndFinish = useCallback(async (): Promise<"saved" | "unchanged" | false> => {
-    if (!isEditMode || !draftPlan || savingRef.current) return false;
-
-    const trimmedName = draftPlan.name.trim();
+    if (!isEditMode || transaction !== memory.read() || isSaving) return false;
+    if (!transaction) {
+      discardDraft();
+      return "unchanged";
+    }
+    const trimmedName = editablePlan.name.trim();
     if (!trimmedName) {
-      setSaveError("Enter a plan name before saving.");
+      memory.replace(transaction, { ...transaction, error: "Enter a plan name before saving." });
       return false;
     }
-
-    const planToSave =
-      trimmedName === draftPlan.name
-        ? draftPlan
-        : ({ ...draftPlan, name: trimmedName } as TPlan);
-
+    const planToSave = trimmedName === editablePlan.name ? editablePlan : { ...editablePlan, name: trimmedName };
     if (plansEqual(planToSave, plan)) {
       discardDraft();
       return "unchanged";
     }
 
-    savingRef.current = true;
-    setIsSaving(true);
-    setSaveError(null);
+    const pending = { ...transaction, saving: true, error: null };
+    if (!memory.replace(transaction, pending)) return false;
+    setEditingSource(null);
     try {
       await onSave(planToSave);
-      setDraftPlan(null);
-      setIsEditMode(false);
+      memory.replace(pending, null);
       return "saved";
     } catch (error) {
       console.error("[PlanDraftEdit] save failed", error);
-      setSaveError("Changes couldn't be saved. Your draft is still here — try again.");
+      memory.replace(pending, {
+        ...transaction, error: "Changes couldn't be saved. Your draft is still here — try again.",
+      });
       return false;
-    } finally {
-      savingRef.current = false;
-      setIsSaving(false);
     }
-  }, [discardDraft, draftPlan, isEditMode, onSave, plan]);
+  }, [discardDraft, editablePlan, isEditMode, isSaving, memory, onSave, plan, transaction]);
 
   return {
     editablePlan,
     isEditMode,
     isDirty,
     isSaving,
-    saveError,
+    saveError: transaction?.error ?? null,
     showDiscardConfirm,
     beginEdit,
     updateDraft,

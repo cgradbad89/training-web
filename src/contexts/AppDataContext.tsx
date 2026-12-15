@@ -1,5 +1,7 @@
 "use client";
 
+import { PlanDraftProvider } from "./PlanDraftContext";
+
 /**
  * AppDataContext — single shared source for the cross-page domain data that
  * every auth-guarded route previously fetched independently on mount
@@ -894,7 +896,11 @@ function AppDataProviderGeneration({
   );
 
   return (
-    <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>
+    <AppDataContext.Provider value={value}>
+      <PlanDraftProvider plans={plans} resolved={effectivePlansResolution === "success"}>
+        {children}
+      </PlanDraftProvider>
+    </AppDataContext.Provider>
   );
 }
 

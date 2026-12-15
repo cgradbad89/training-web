@@ -167,6 +167,24 @@ describe("Workout Trends evidence", () => {
     expect(h.fetchPlans).not.toHaveBeenCalled();
   });
 
+  it("keeps observed zero, partial duration, missing duration and unavailable inputs distinct", () => {
+    const sample = (durationSeconds?: number) => ({
+      startDate: new Date("2026-10-20T13:00:00Z"), isRunLike: false,
+      activityType: "pilates", durationSeconds,
+    }) as HealthWorkout;
+    const totals = () => container.querySelector('[aria-label="Workout totals"]')?.textContent;
+    render(true, { workouts: [sample(0), sample()] });
+    expect(totals()).toContain("Duration0 minSessions2");
+    expect(container.textContent).toContain("1 of 2 with recorded duration");
+    render(true, { workouts: [sample(0), sample(4200), sample(-2), sample(NaN)] });
+    expect(totals()).toContain("Duration1 h 10 minSessions4");
+    expect(container.textContent).toContain("2 of 4 with recorded duration");
+    render(true, { workouts: [sample()] });
+    expect(totals()).toContain("DurationUnavailableSessions1");
+    render(true, { workouts: [sample(0)], activityReady: false });
+    expect(totals()).toBeUndefined();
+  });
+
   it("does not fetch plans on repeated mounting", () => {
     h.plans = [workoutPlan()];
     render();

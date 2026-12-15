@@ -2111,8 +2111,8 @@ function HealthPageContent() {
             <p className="mb-4 text-sm text-textSecondary">No health data yet. Sync Health Data in the iOS app to import Apple Health records.</p>
           )}
           {/* Historic ring calculations use the existing period and denominator. */}
-          <div className="bg-card rounded-2xl border border-border p-5 mb-8">
-            <div className="flex items-center justify-between gap-2 flex-wrap mb-5">
+          <div className="bg-card rounded-2xl border border-border p-4 mb-4">
+            <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
               <div className="flex items-center gap-2 flex-wrap">
                 <RingTimeframeSelector
                   value={ringTimeframe}
@@ -2136,12 +2136,14 @@ function HealthPageContent() {
             <p className="mb-2 text-xs text-textSecondary">
               Apple Health activity rings{ringRange.end === localDay ? " · Today’s totals reflect data synced so far" : ""}
             </p>
-            <ActivityRings
-              rings={ringData}
-              size={220}
-              showLegend
-              onRingClick={goToTrend}
-            />
+            <div className="[&>div]:flex-wrap [&>div]:justify-center sm:[&>div]:flex-row">
+              <ActivityRings
+                rings={ringData}
+                size={128}
+                showLegend
+                onRingClick={goToTrend}
+              />
+            </div>
           </div>
 
           {/* Per-ring KPI cards — same stats as the hero legend; tap → Trends */}

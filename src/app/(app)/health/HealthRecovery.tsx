@@ -185,21 +185,25 @@ export function HealthOverviewEvidence({ records, start, end, avgSleep, avgResti
           Inspect wake date
         </button>
       </div>
-      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-5">
-        <div>
+      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm" aria-label="Sleep and resting heart rate">
+        <div className="rounded-xl bg-surface p-3">
           <dt className="text-textSecondary">{start === end ? "Sleep" : "Average recorded sleep"}</dt>
-          <dd className="font-semibold">{quantity(avgSleep, "h", 1)}</dd>
+          <dd className="mt-1 text-lg font-semibold tabular-nums sm:text-2xl">{quantity(avgSleep, "h", 1)}</dd>
+          {start === end && lastSleep && <dd className="text-xs text-textSecondary">Wake date · {lastSleep.date}</dd>}
           {start !== end && lastSleep && <dd className="text-xs text-textSecondary">
             Latest {quantity(lastSleep.sleep_total_hours, "h", 1)} · {lastSleep.date}
           </dd>}
         </div>
-        <div>
+        <div className="rounded-xl bg-surface p-3">
           <dt className="text-textSecondary">{start === end ? "Resting heart rate" : "Average resting heart rate"}</dt>
-          <dd className="font-semibold">{quantity(avgRestingHr || undefined, "bpm", 0)}</dd>
+          <dd className="mt-1 text-lg font-semibold tabular-nums sm:text-2xl">{quantity(avgRestingHr || undefined, "bpm", 0)}</dd>
+          {start === end && lastResting && <dd className="text-xs text-textSecondary">Recorded · {lastResting.date}</dd>}
           {start !== end && lastResting && <dd className="text-xs text-textSecondary">
             Latest {quantity(lastResting.resting_hr, "bpm", 0)} · {lastResting.date}
           </dd>}
         </div>
+      </dl>
+      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
         <div>
           <dt className="text-textSecondary">Apple Health VO₂ max</dt>
           <dd className="font-semibold">{quantity(vo2?.vo2_max, "mL/kg/min", 1)}</dd>

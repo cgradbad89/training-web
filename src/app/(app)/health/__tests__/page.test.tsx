@@ -265,6 +265,11 @@ describe("Health Dashboard Page", () => {
 
     const summary = container.querySelector('section[aria-label="Health overview"]');
     expect(summary?.textContent).toContain("Sleep0.0 h");
+    const leadMetrics = summary?.querySelector('[aria-label="Sleep and resting heart rate"]');
+    expect(leadMetrics?.textContent).toContain("Wake date · 2026-08-29");
+    expect(leadMetrics?.textContent).toContain("Resting heart rateUnavailable");
+    const goals = container.querySelector('[aria-label="Edit ring goals"]');
+    expect(summary && goals && (summary.compareDocumentPosition(goals) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     await clickButton(container, "This Week");
     expect(summary?.textContent).toContain("Average recorded sleep3.0 h");
     await clickButton(container, "30D");

@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CrossTrainingPlanDetail } from "@/components/CrossTrainingPlanDetail";
 import { RunningPlanDetail } from "@/components/RunningPlanDetail";
 import { PlanExportModal } from "@/components/PlanExportModal";
+import { planSource, usePlanDraftMemory } from "@/contexts/PlanDraftContext";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import {
@@ -238,6 +239,7 @@ function PlansContent() {
   // distance must never count toward them. Narrow at the call site.
   const goalRuns = useMemo(() => selectRuns(activities), [activities]);
 
+  const { edit: unsaved } = usePlanDraftMemory();
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [selectedWeekIndex, setSelectedWeekIndex] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -247,7 +249,7 @@ function PlansContent() {
   const [calendarReturn, setCalendarReturn] = useState<CalendarReturn | undefined>(() =>
     readActivityReportReturn<CalendarReturnScope>("/plans", user?.uid ?? null));
   const [calendarAnchor] = useState(() => parseActivityWeek(calendarParam) ?? undefined);
-  const [pageView, setPageView] = useState<"plans" | "calendar" | "goals">(calendarReturn || calendarAnchor ? "calendar" : "plans");
+  const [pageView, setPageView] = useState<"plans" | "calendar" | "goals">(!unsaved && (calendarReturn || calendarAnchor) ? "calendar" : "plans");
   const [fromCalendar, setFromCalendar] = useState(false);
   const recordings = workoutsLoading || workoutsResolution === "loading" || overridesResolution === "loading"
     ? "loading" : workoutsResolution === "error" || overridesResolution === "error" ? "error" : "ready";
@@ -392,12 +394,13 @@ function PlansContent() {
   // accounts stay empty until the owner explicitly creates a plan.
   useEffect(() => {
     if (!user || plansResolution !== "success" || selectedPlanId !== null) return;
-    const active = plans.find((p) => p.status === "active") ?? plans[0];
+    const restored = unsaved && plans.find(p => p.id === unsaved.draft.id && planSource(p) === unsaved.source);
+    const active = restored ?? plans.find((p) => p.status === "active") ?? plans[0];
     if (active) {
       setSelectedPlanId(active.id);
       setSelectedWeekIndex(currentWeekIndex(active));
     }
-  }, [user, plansResolution, plans, selectedPlanId]);
+  }, [user, plansResolution, plans, selectedPlanId, unsaved]);
 
   const loading = plansLoading || plansResolution === "loading";
   const plansReady = plansResolution === "success";
