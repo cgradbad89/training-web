@@ -745,6 +745,7 @@ export function CrossTrainingPlanDetail({
     isDirty,
     isSaving: isSavingDraft,
     saveError,
+    awaitingPriorSave,
     showDiscardConfirm,
     beginEdit,
     updateDraft,
@@ -1032,11 +1033,13 @@ export function CrossTrainingPlanDetail({
               <p className="text-xs text-textSecondary">
                 {isSavingDraft
                   ? "Saving plan…"
-                  : entryEditorOpen
-                    ? "Apply or cancel the open session before finishing."
-                    : isDirty
-                      ? "Unsaved changes"
-                      : "No unsaved changes"}
+                  : awaitingPriorSave
+                    ? "Waiting for the earlier save to finish."
+                    : entryEditorOpen
+                      ? "Apply or cancel the open session before finishing."
+                      : isDirty
+                        ? "Unsaved changes"
+                        : "No unsaved changes"}
               </p>
             ) : saveNotice ? (
               <p className="text-xs text-success">{saveNotice}</p>
@@ -1069,7 +1072,7 @@ export function CrossTrainingPlanDetail({
           <button
             ref={editButtonRef}
             onClick={() => void handleEditButton()}
-            disabled={isSavingDraft || entryEditorOpen}
+            disabled={isSavingDraft || (isEditMode && awaitingPriorSave) || entryEditorOpen}
             title={
               entryEditorOpen
                 ? "Apply or cancel the open session before saving the plan"

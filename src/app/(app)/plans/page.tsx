@@ -239,7 +239,7 @@ function PlansContent() {
   // distance must never count toward them. Narrow at the call site.
   const goalRuns = useMemo(() => selectRuns(activities), [activities]);
 
-  const { edit: unsaved } = usePlanDraftMemory();
+  const { edit: unsaved, memory } = usePlanDraftMemory();
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [selectedWeekIndex, setSelectedWeekIndex] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -539,22 +539,23 @@ function PlansContent() {
     setTimeout(() => setCopyPlanFlash(null), 3000);
   }
 
-  /** Persist updates to a Workout plan from CrossTrainingPlanDetail. */
-  async function handleCrossTrainingUpdate(updated: WorkoutPlan) {
+  // Both editors use the same transport. A view-mode workout action also
+  // has to respect an earlier Done, even if the plan was replaced meanwhile.
+  async function handlePlanUpdate(updated: RunningPlan | WorkoutPlan) {
     if (!user) throw new Error("Sign in before saving a plan.");
-    const saved = await updatePlan(user.uid, updated);
-    patchPlan(saved);
-  }
-
-  /**
-   * Persist updates to a Running plan from the in-place RunningPlanDetail.
-   * Done writes the complete local draft once, then publishes that saved plan
-   * directly into shared state without a collection-wide loading transition.
-   */
-  async function handleRunningPlanUpdate(updated: RunningPlan) {
-    if (!user) throw new Error("Sign in before saving a plan.");
-    const saved = await updatePlan(user.uid, updated);
-    patchPlan(saved);
+    if (!selectedPlan || selectedPlan.id !== updated.id) throw new Error("Plan selection changed.");
+    const slot = memory.claim(selectedPlan);
+    if (!slot) throw new Error("An earlier plan save is still pending.");
+    try {
+      const saved = await updatePlan(user.uid, updated);
+      if (memory.pendingFor(updated.id) !== slot) return;
+      const current = memory.read();
+      if (slot.edit ? current !== slot.edit : current?.draft.id === updated.id) return;
+      patchPlan(saved, selectedPlan);
+    } finally {
+      // Draft writes stay reserved until the editor settles success or error.
+      if (!slot.edit) memory.releaseAction(updated.id, slot);
+    }
   }
 
   /** Copy the selected running plan under a given name (RunningPlanDetail modal). */
@@ -759,7 +760,7 @@ function PlansContent() {
             initialWeekIndex={selectedWeekIndex}
             key={selectedPlan.id}
             plan={selectedPlan}
-            onUpdate={handleCrossTrainingUpdate}
+            onUpdate={handlePlanUpdate}
             onDelete={async () => {
               if (!user) return;
               setSaving(true);
@@ -842,7 +843,7 @@ function PlansContent() {
             activities={activities}
             recordingsReady={recordings === "ready"}
             initialWeekIndex={selectedWeekIndex}
-            onUpdate={handleRunningPlanUpdate}
+            onUpdate={handlePlanUpdate}
             onDelete={async () => {
               if (!user) return;
               setSaving(true);

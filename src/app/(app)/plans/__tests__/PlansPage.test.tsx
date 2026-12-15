@@ -229,6 +229,8 @@ function buildSeptPlan(overrides: Partial<RunningPlan> = {}): RunningPlan {
 
 // Imported after the mocks are registered.
 import PlansPage from "../page";
+import { PlanDraftProvider } from "@/contexts/PlanDraftContext";
+import { usePlanDraftEdit } from "@/hooks/usePlanDraftEdit";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -365,9 +367,88 @@ describe("PlansPage — shared AppDataContext wiring", () => {
     });
 
     expect(h.updatePlan).toHaveBeenCalledWith("u1", changed);
-    expect(h.patchPlan).toHaveBeenCalledWith(saved);
+    expect(h.patchPlan).toHaveBeenCalledWith(saved, props.plan);
     expect(h.refreshPlans).not.toHaveBeenCalled();
   });
+
+  it("refuses overlapping direct transport calls on the same plan until settlement", async () => {
+    await mount();
+    const { plan, onUpdate } = h.runningPlanDetailProps.at(-1) as {
+      plan: RunningPlan;
+      onUpdate: (next: RunningPlan) => Promise<void>;
+    };
+    let finish!: () => void;
+    h.updatePlan.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(plan); }));
+    const first = onUpdate(plan);
+    await expect(onUpdate(plan)).rejects.toThrow("still pending");
+    expect(h.updatePlan).toHaveBeenCalledTimes(1);
+    finish();
+    await first;
+    await onUpdate(plan);
+    expect(h.updatePlan).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["success", "rejection", "discard", "new session"])(
+    "does not publish a superseded Done receipt through the page (%s)", async scenario => {
+      // Exercise the actual draft hook and the page's real onUpdate together.
+      let editor!: ReturnType<typeof usePlanDraftEdit<RunningPlan>>;
+      function Probe({ plan }: { plan: RunningPlan }) {
+        const state = usePlanDraftEdit({ plan, onSave: next => {
+          const props = h.runningPlanDetailProps.at(-1) as { onUpdate: (p: RunningPlan) => Promise<void> };
+          return props.onUpdate(next);
+        } });
+        React.useLayoutEffect(() => { editor = state; });
+        return null;
+      }
+      const show = async (plan: RunningPlan, session: string) => {
+        h.useAppDataReturn.plans = [plan];
+        await act(async () => root.render(
+          <PlanDraftProvider key={session} plans={h.useAppDataReturn.plans} resolved>
+            <PlansPage />
+            <Probe plan={plan} />
+          </PlanDraftProvider>
+        ));
+        await flush();
+      };
+      const edit = (name: string) => {
+        act(() => editor.beginEdit());
+        act(() => editor.updateDraft(plan => ({ ...plan, name })));
+      };
+      container = document.createElement("div");
+      document.body.appendChild(container);
+      root = createRoot(container);
+      const first = buildSeptPlan();
+      await show(first, "u1:1");
+      let settle!: () => void;
+      h.updatePlan.mockImplementationOnce((_uid, plan) => new Promise((resolve, reject) => {
+        settle = () => scenario === "rejection" ? reject(new Error("Rejected")) : resolve(plan);
+      }));
+      edit("Old edit");
+      let pending!: Promise<unknown>;
+      act(() => { pending = editor.saveAndFinish(); });
+      expect(h.updatePlan).toHaveBeenCalledTimes(1);
+      const fresh = scenario === "new session" ? first : { ...first, updatedAt: "2026-12-12" };
+      await show(fresh, scenario === "new session" ? "u1:2" : "u1:1");
+      edit("Replacement edit");
+      if (scenario !== "new session") {
+        expect(await editor.saveAndFinish()).toBe(false);
+        expect(h.updatePlan).toHaveBeenCalledTimes(1);
+      }
+      if (scenario === "discard") act(() => editor.discardDraft());
+      await act(async () => { settle(); expect(await pending).toBe(false); });
+      expect(h.patchPlan).not.toHaveBeenCalled();
+      expect(h.refreshPlans).not.toHaveBeenCalled();
+      if (scenario === "discard") {
+        expect(editor.isEditMode).toBe(false);
+        expect(editor.editablePlan).toEqual(fresh);
+        return;
+      }
+      expect(editor.saveError).toBeNull();
+      await act(async () => { expect(await editor.saveAndFinish()).toBe("saved"); });
+      expect(h.updatePlan).toHaveBeenCalledTimes(2);
+      expect(h.patchPlan).toHaveBeenCalledExactlyOnceWith({ ...fresh, name: "Replacement edit" }, fresh);
+    }
+  );
 
   it("does not switch tabs or discard while saving and still guards the draft after failure", async () => {
     await mount();

@@ -12,11 +12,62 @@ interface Edit {
   error: string | null;
 }
 
+interface WriteSlot {
+  edit: Edit | null;
+  claimed: boolean;
+}
+
 function createDraftMemory() {
   let current: Edit | null = null;
+  // A refresh can invalidate the draft while its transport is still in flight.
+  // Keep the request identity separately until that exact promise settles.
+  const pending = new Map<string, WriteSlot>();
   const listeners = new Set<() => void>();
   return {
     read: () => current,
+    pendingFor: (id: string) => pending.get(id),
+    retire() {
+      current = null;
+      pending.clear();
+    },
+    start(edit: Edit) {
+      const id = edit.draft.id;
+      if (current !== edit || pending.has(id)) return null;
+      const request = { ...edit, saving: true, error: null };
+      pending.set(id, { edit: request, claimed: false });
+      current = request;
+      listeners.forEach(listener => listener());
+      return request;
+    },
+    // Done reserves the ID before calling onSave. A direct workout action
+    // has no draft, but must use the same transport slot in either direction.
+    claim(plan: Plan) {
+      const slot = pending.get(plan.id);
+      if (slot) {
+        if (slot.claimed || !slot.edit || slot.edit !== current || slot.edit.source !== planSource(plan)) return null;
+        slot.claimed = true;
+        return slot;
+      }
+      if (current?.draft.id === plan.id) return null;
+      const action = { edit: null, claimed: true };
+      pending.set(plan.id, action);
+      listeners.forEach(listener => listener());
+      return action;
+    },
+    releaseAction(id: string, action: WriteSlot) {
+      if (action.edit || pending.get(id) !== action) return;
+      pending.delete(id);
+      listeners.forEach(listener => listener());
+    },
+    settle(request: Edit, failed: Edit | null) {
+      const id = request.draft.id;
+      if (pending.get(id)?.edit !== request) return false;
+      pending.delete(id);
+      const active = current === request;
+      if (active) current = failed;
+      listeners.forEach(listener => listener());
+      return active;
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -41,6 +92,7 @@ export function PlanDraftProvider({ plans, resolved, children }: {
   plans: Plan[]; resolved: boolean; children: ReactNode;
 }) {
   const [memory] = useState(createDraftMemory);
+  useLayoutEffect(() => () => memory.retire(), [memory]);
   useLayoutEffect(() => {
     const edit = memory.read();
     if (!resolved || !edit) return;
@@ -52,10 +104,12 @@ export function PlanDraftProvider({ plans, resolved, children }: {
   return <PlanDraftContext.Provider value={memory}>{children}</PlanDraftContext.Provider>;
 }
 
-export function usePlanDraftMemory() {
+export function usePlanDraftMemory(planId?: string) {
   const shared = useContext(PlanDraftContext);
   const [local] = useState(createDraftMemory);
   const memory = shared ?? local;
   const edit = useSyncExternalStore(memory.subscribe, memory.read, () => null);
-  return { memory, edit };
+  const pending = useSyncExternalStore(memory.subscribe,
+    () => planId === undefined ? undefined : memory.pendingFor(planId), () => undefined);
+  return { memory, edit, pending };
 }

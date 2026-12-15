@@ -1,6 +1,6 @@
 "use client";
 
-import { PlanDraftProvider } from "./PlanDraftContext";
+import { PlanDraftProvider, planSource } from "./PlanDraftContext";
 
 /**
  * AppDataContext — single shared source for the cross-page domain data that
@@ -160,7 +160,7 @@ export interface AppDataContextValue {
   settingsRefreshing: boolean;
   refreshPlans: (options?: AppDataRefreshOptions) => Promise<void>;
   /** Persistence-first targeted publication of a saved plan. */
-  patchPlan: (plan: Plan) => void;
+  patchPlan: (plan: Plan, expected?: Plan) => void;
   refreshRaces: (options?: AppDataRefreshOptions) => Promise<void>;
   refreshOverrides: (options?: AppDataRefreshOptions) => Promise<void>;
   refreshSettings: (options?: AppDataRefreshOptions) => Promise<void>;
@@ -722,11 +722,17 @@ function AppDataProviderGeneration({
   );
 
   const patchPlan = useCallback(
-    (savedPlan: Plan) => {
+    (savedPlan: Plan, expected?: Plan) => {
       const generation = requestGenerationRef.current;
       if (!isCurrentRequest(uid, generation)) return;
       if (plansInFlightRef.current) void refreshPlans({ afterMutation: true });
       setPlans((current) => {
+        // Compare inside the state update, including a refresh batched with
+        // this acknowledgement. A guarded patch must never recreate a plan.
+        if (expected) {
+          const matches = current.filter(plan => plan.id === savedPlan.id);
+          if (matches.length !== 1 || planSource(matches[0]) !== planSource(expected)) return current;
+        }
         const exists = current.some((plan) => plan.id === savedPlan.id);
         if (!exists) return [...current, savedPlan];
         return current.map((plan) =>

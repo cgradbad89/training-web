@@ -38,7 +38,7 @@ export function usePlanDraftEdit<TPlan extends Plan>({
   onSave,
   onEditSessionChange,
 }: UsePlanDraftEditOptions<TPlan>) {
-  const { memory, edit } = usePlanDraftMemory();
+  const { memory, edit, pending } = usePlanDraftMemory(plan.id);
   const source = useMemo(() => planSource(plan), [plan]);
   const transaction = edit?.source === source ? edit : null;
   const [editingSource, setEditingSource] = useState<string | null>(null);
@@ -88,7 +88,7 @@ export function usePlanDraftEdit<TPlan extends Plan>({
   }, [discardDraft, isDirty, isSaving]);
 
   const saveAndFinish = useCallback(async (): Promise<"saved" | "unchanged" | false> => {
-    if (!isEditMode || transaction !== memory.read() || isSaving) return false;
+    if (!isEditMode || transaction !== memory.read() || memory.pendingFor(plan.id)) return false;
     if (!transaction) {
       discardDraft();
       return "unchanged";
@@ -104,27 +104,27 @@ export function usePlanDraftEdit<TPlan extends Plan>({
       return "unchanged";
     }
 
-    const pending = { ...transaction, saving: true, error: null };
-    if (!memory.replace(transaction, pending)) return false;
+    const request = memory.start(transaction);
+    if (!request) return false;
     setEditingSource(null);
     try {
       await onSave(planToSave);
-      memory.replace(pending, null);
-      return "saved";
+      return memory.settle(request, null) ? "saved" : false;
     } catch (error) {
       console.error("[PlanDraftEdit] save failed", error);
-      memory.replace(pending, {
+      memory.settle(request, {
         ...transaction, error: "Changes couldn't be saved. Your draft is still here — try again.",
       });
       return false;
     }
-  }, [discardDraft, editablePlan, isEditMode, isSaving, memory, onSave, plan, transaction]);
+  }, [discardDraft, editablePlan, isEditMode, memory, onSave, plan, transaction]);
 
   return {
     editablePlan,
     isEditMode,
     isDirty,
     isSaving,
+    awaitingPriorSave: !!pending && (!pending.edit || pending.edit !== transaction),
     saveError: transaction?.error ?? null,
     showDiscardConfirm,
     beginEdit,

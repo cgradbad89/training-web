@@ -371,6 +371,7 @@ export function RunningPlanDetail({
     isDirty,
     isSaving,
     saveError,
+    awaitingPriorSave,
     showDiscardConfirm,
     beginEdit,
     updateDraft,
@@ -737,11 +738,13 @@ export function RunningPlanDetail({
               <p className="text-xs text-textSecondary">
                 {isSaving
                   ? "Saving plan…"
-                  : entryEditorOpen
-                    ? "Apply or cancel the open entry before finishing."
-                    : isDirty
-                      ? "Unsaved changes"
-                      : "No unsaved changes"}
+                  : awaitingPriorSave
+                    ? "Waiting for the earlier save to finish."
+                    : entryEditorOpen
+                      ? "Apply or cancel the open entry before finishing."
+                      : isDirty
+                        ? "Unsaved changes"
+                        : "No unsaved changes"}
               </p>
             ) : saveNotice ? (
               <p className="text-xs text-success">{saveNotice}</p>
@@ -774,7 +777,7 @@ export function RunningPlanDetail({
           <button
             ref={editButtonRef}
             onClick={() => void handleEditButton()}
-            disabled={isSaving || entryEditorOpen}
+            disabled={isSaving || (isEditMode && awaitingPriorSave) || entryEditorOpen}
             title={
               entryEditorOpen
                 ? "Apply or cancel the open entry before saving the plan"
