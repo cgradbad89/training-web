@@ -31,28 +31,28 @@ This accounts for 18 of 18 workflows. “Local” means the named test evidence 
 
 | Workflow | Local evidence | Remaining scope |
 |---|---|---|
-| 01 Weekly Dashboard | UI-02A, `OrdinaryTrainingWeek.integration`, Week Score and history characterization | Historical anchor/window policy and qualified provider readiness/recovery |
-| 02 Health | UI-02B, Health page and chart suites, `healthEvidence`, ring math | Source-date and history decisions, provider fields, cross-device visualization |
-| 03 Runs | UI-02A, ordinary-week list membership, existing export and manual workout regressions | Full consolidated filter and export parity and qualified optional load |
-| 04 Run Detail | UI-02A/C exact ID, corrections/source nav and lifecycle, existing detail tests | Qualified streams/dynamics, optional provider facts, comparative methods |
-| 05 Workouts | UI-02A weekly membership and modal, Workouts page regressions | Qualified Exercise Load and unrestricted comparative coverage |
-| 06 Shared Workout Detail | UI-02A canonical modal/detail parity and focus, workload evidence guards | Durable performed sets, self-evaluation, optional channel qualification |
-| 07 Shoes | UI-02C rotation, year membership, explicit no-shoe, history return | Owner visual/device walkthrough and separate provider gear integration |
-| 08 Routes | UI-02C scoped membership, weighted pace, exact recent run, Back, lazy maps | Live navigation/device and existing writer walkthrough |
-| 09 Running and Workout Plans | UI-03A plan tiles, exact calendars and existing editors | Broader editor interaction parity, owner approval for any new persistence |
-| 10 Goals | UI-03A existing running goal behavior and race links | New cross-training/long-run policy and historical comparisons |
-| 11 Training Calendar | UI-03A week/month/day membership and ambiguous fallback, Back | Browser/device visuals, provider evidence |
-| 12 Workout Session | UI-03A exact links and preserved follow-along/finish tests | UI-03B stable association and performed-set history, FA05 |
-| 13 Races | UI-03A existing outcome and planning links, history and race-confirmation suites | Qualified forecast/field evidence and live owner confirmation |
-| 14 Personal Insights | UI-03C default and exact report position, existing estimates kept behind their gates | Sport-qualified VO₂, historical comparability and provider measures |
-| 15 Plan Insights | UI-03C exceptions, raw match collision, coverage and exact return | Approved historical methods and qualified forecast policy |
-| 16 Annual Insights | UI-03D observed month/year totals, races and entry-point Back fixtures | Equivalent-period deltas, coverage, annual Health/performance/goal/strength histories |
-| 17 Settings and Training 265 | UI-04 Settings section, draft, owner gate and existing watch lifecycle tests | Physical pairing/replace/refresh/revoke, new effective-dated settings, unrelated management policy |
-| 18 AI Coach | UI-04 editable prefills, one submit, streaming and cancellation; API owner/egress tests | Hosted credential/egress verification and owner acceptance |
+| 01 Weekly Dashboard | Training week follows the four summary cards, with a direct dated Calendar link, wrapping day labels on desktop and the approved phone day list. The original five historical Apple rings and week scoring remain. | Historical anchor/window policy and qualified provider readiness/recovery |
+| 02 Health | Recovery offers 7 or 30 days of loaded sleep records ending on the selected wake date. The coverage count, average, gaps and exact dates use existing observations. Dated goals remain per night. | Source-date and history decisions, provider fields, cross-device visualization |
+| 03 Runs | Compact controls, full-width summary and mileage chart with the existing period pace table. List and Calendar share the selection. Cumulative miles stay unavailable until a measurement and preserve zero. | Full consolidated filter and export parity and qualified optional load |
+| 04 Run Detail | Overview leads with Plan & Actual, Training Effect availability and running metrics. Compact route notices retain on-demand maps. The four tabs preserve split and lap evidence, approximate grouping and factual comparisons. | Qualified streams/dynamics, optional provider facts, comparative methods |
+| 05 Workouts | Workouts pairs its full-width summary and duration distribution with a List and Calendar switch. Empty states reflect the selected period and exclusions. Export uses a named modal with keyboard containment and focus return. | Qualified Exercise Load and unrestricted comparative coverage |
+| 06 Shared Workout Detail | Responsive Apple detail pairs Plan & Actual and Training Effect, followed by recorded samples. Availability and actions use the original record. | Durable performed sets, self-evaluation, optional channel qualification |
+| 07 Shoes | Inventory precedes rotation. Correct synthetic fields, explicit unassignment and a flat assignment map exercise lifetime and recent use. Invalid offsets or distances suppress lifetime progress and invalid limits cannot imply wear. | Owner visual/device walkthrough and separate provider gear integration |
+| 08 Routes | Recorded groups show the latest available activity label, pace statistics, searchable member titles and approximate distance. Search keeps whole groups and travels with return state. Maps remain on demand. | Live navigation/device and existing writer walkthrough |
+| 09 Running and Workout Plans | Tablet and desktop selectors sit alongside the editor. Focus moves after the selected heading commits. The selected week reports scheduled sessions and supported matches, with planned mileage on running plans. New plan uses native modality. | Broader editor interaction parity, owner approval for any new persistence |
+| 10 Goals | Responsive running goal cards show the existing eligible actual and target, percentage, dates, status and labelled edit and delete controls. Unavailable inputs withhold progress. | New cross-training/long-run policy and historical comparisons |
+| 11 Training Calendar | Existing projections gain a compact status key and a dated entry from Dashboard. Calendar return state takes precedence. | Browser/device visuals, provider evidence |
+| 12 Workout Session | The active session identifies the plan, week and prescription, shows available notes and labels actual sets near their inputs. Exercise navigation retains only the existing in-memory entries. | UI-03B stable association and performed-set history, FA05 |
+| 13 Races | Upcoming and Past views preserve race anchors, original target and result fields and actions. The active upcoming goal links to Plan Insights. | Qualified forecast/field evidence and live owner confirmation |
+| 14 Personal Insights | Race Readiness retains the 10-mile method and goal-race navigation. Endurance preparation presents observed run count, distance and longest run over 28 days, with explicit coverage limitations. | Sport-qualified VO₂, historical comparability and provider measures |
+| 15 Plan Insights | Race estimates and weekly trend panels display when supported. The shared coverage explanation and plan progress stay distinct from the experimental estimate. | Approved historical methods and qualified forecast policy |
+| 16 Annual Insights | Calendar coverage and the recordings shortcut lead into the scoped report. Prior-period comparison remains explicitly unavailable below the observed evidence. | Equivalent-period deltas, coverage, annual Health/performance/goal/strength histories |
+| 17 Settings and Training 265 | The phone uses a two-by-two section grid with the existing links and integration gates. | Physical pairing/replace/refresh/revoke, new effective-dated settings, unrelated management policy |
+| 18 AI Coach | Suggestions precede the question. The same context disclosure appears beside or below the form. Request and denial behavior remain unchanged. | Hosted credential/egress verification and owner acceptance |
 
 ## 03A design fidelity verification
 
-The fidelity revision compares the approved Apple scenario with the reviewed generated fixture at 390, 768 and 1440 CSS pixels. The prototype and the application use different generated histories, so compare interaction, placement, source labels and states. The screenshots are local review evidence. The sole previous device report and GitHub Quality Gate 49336189103 apply to the earlier revision b577a6988a93c59ccd1b222e07be93ff0f7fbaac.
+The fidelity revision compares the approved Apple scenario with the reviewed generated fixture at 390, 768 and 1440 CSS pixels. The prototype and the application use different generated histories, so compare interaction, placement, source labels and states. The screenshots are local review evidence. Previous device reports and GitHub checks apply only to their original revisions. Desktop, tablet and emulated touch comparisons in both themes require independent visual and functional review. Doubling root text at 390 CSS pixels exercises reflow separately from browser zoom.
 
 | Workflow | Difference addressed or preserved | Remaining acceptance |
 |---|---|---|

@@ -114,6 +114,7 @@ export interface PlanEditorConfig<TEntry> {
    * completion progress bar). Omitted by the workout plan, keeping PlanEditor
    * free of type-specific concepts.
    */
+  renderWeekMetrics?: (entries: TEntry[], weekIndex: number) => React.ReactNode;
   renderWeekAccessory?: (entries: TEntry[], weekIndex: number) => React.ReactNode;
 }
 
@@ -478,6 +479,8 @@ export function PlanEditor<TEntry extends PlanEditorEntryBase>({
         </div>
       </div>
 
+      {config.renderWeekMetrics?.(weekEntries, selectedWeekIndex)}
+
       {/* Week content */}
       <div className="flex-1 overflow-y-auto p-4">
         <div className="rounded-xl border border-border overflow-hidden bg-card">
@@ -812,5 +815,21 @@ export function PlanEditor<TEntry extends PlanEditorEntryBase>({
         </div>
       )}
     </div>
+  );
+}
+
+export function PlanWeekMetrics({ scheduled, matched, planned }: {
+  scheduled: number;
+  matched: number | null;
+  planned?: number | null;
+}) {
+  return (
+    <dl aria-label="Selected week" className="mx-4 mt-3 grid grid-flow-col auto-cols-fr gap-2 text-center text-xs text-textSecondary">
+      <div className="rounded-lg bg-surface p-2"><dt>Scheduled</dt><dd className="text-base font-semibold text-textPrimary">{scheduled}</dd></div>
+      <div className="rounded-lg bg-surface p-2"><dt>Matched</dt><dd className="text-base font-semibold text-textPrimary">{matched ?? "—"}</dd></div>
+      {planned !== undefined && <div className="rounded-lg bg-surface p-2"><dt>Planned</dt>
+        <dd className="text-base font-semibold text-textPrimary">{planned === null ? "—" : planned.toFixed(1) + " mi"}</dd>
+      </div>}
+    </dl>
   );
 }

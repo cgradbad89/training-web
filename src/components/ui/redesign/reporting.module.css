@@ -215,7 +215,8 @@
 @media (max-width: 1023px) {
   .surface { --tw-spacing: 16px; display: block; }
   .rail { display: none; }
-  .container { padding: 22px 20px calc(92px + env(safe-area-inset-bottom)); }
+  :global(html):has(.mobile) { scroll-padding-block-end: calc(max(92px, 5rem) + env(safe-area-inset-bottom)); }
+  .container { padding: 22px 20px calc(max(92px, 5rem) + env(safe-area-inset-bottom)); }
   .toolbar { padding-inline: 20px; }
   .mobile {
     display: block;
@@ -234,6 +235,7 @@
     gap: 4px;
     min-block-size: 50px;
     inline-size: 100%;
+    overflow-wrap: anywhere;
     font-size: 0.6875rem;
     padding: 5px 2px;
     border: 0;

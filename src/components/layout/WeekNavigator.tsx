@@ -40,21 +40,21 @@ export function WeekNavigator({
   }
 
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex items-center gap-1">
       <button
         onClick={prev}
         aria-label="Previous week"
-        className="p-1.5 rounded-lg hover:bg-surface text-textSecondary hover:text-textPrimary transition-colors"
+        className="min-h-11 min-w-11 rounded-lg hover:bg-surface text-textSecondary hover:text-textPrimary transition-colors"
       >
         ←
       </button>
-      <span className="text-sm font-medium text-textPrimary min-w-[140px] text-center">
+      <span className="text-sm font-medium text-textPrimary min-w-0 text-center">
         {formatWeekRange(weekStart)}
       </span>
       {showTodayReset && !isCurrentWeek && (
         <button
           onClick={resetToToday}
-          className="text-xs font-semibold px-2 py-1 rounded-full bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
+          className="min-h-11 text-xs font-semibold px-1 rounded-full bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
           title="Jump to current week"
         >
           Today
@@ -64,7 +64,7 @@ export function WeekNavigator({
         onClick={next}
         aria-label="Next week"
         disabled={disableFuture && isCurrentOrFuture}
-        className="p-1.5 rounded-lg hover:bg-surface text-textSecondary hover:text-textPrimary transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+        className="min-h-11 min-w-11 rounded-lg hover:bg-surface text-textSecondary hover:text-textPrimary transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
       >
         →
       </button>

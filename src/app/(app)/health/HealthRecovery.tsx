@@ -1,7 +1,7 @@
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 import { eachDate, resolveGoalForDate, shiftDate, type HealthGoalDoc } from "@/lib/ringMath";
 import type { HealthMetric } from "@/services/healthMetrics";
-import { recordedHealthValue, recordedSleepTime } from "@/utils/reporting/healthEvidence";
+import { averageRecordedSleep, recordedHealthValue, recordedSleepTime } from "@/utils/reporting/healthEvidence";
 
 function displayDate(date: string) {
   return new Date(`${date}T12:00:00`).toLocaleDateString("en-US", {
@@ -29,8 +29,15 @@ export function HealthRecovery({ date, earliest, latest, records, readStatus, da
 }) {
   const record = records.get(date);
   const goal = goals ? resolveGoalForDate(goals, "sleep_total_hours", date) : undefined;
-  const historyStart = [earliest, shiftDate(date, -6)].sort().at(-1) ?? date;
+  const [period, setPeriod] = useState(7);
+  const historyStart = [earliest, shiftDate(date, 1 - period)].sort().at(-1) ?? date;
   const history = eachDate(historyStart, date);
+  const nights = history.flatMap(day => {
+    const row = records.get(day);
+    return row && recordedHealthValue(row.sleep_total_hours) !== undefined ? [row] : [];
+  });
+  const average = averageRecordedSleep(nights);
+  const scale = Math.max(1, ...nights.map(row => row.sleep_total_hours ?? 0));
   const sleep = [
     ["Sleep duration", quantity(record?.sleep_total_hours, "h", 1)],
     ["Awake time", quantity(record?.sleep_awake_mins, "min", 0)],
@@ -39,7 +46,7 @@ export function HealthRecovery({ date, earliest, latest, records, readStatus, da
     ["Sleep stages", "Unavailable"],
   ];
   return (
-    <section aria-label="Recovery" className="grid gap-5">
+    <section aria-label="Recovery" className="grid min-w-0 grid-cols-1 gap-3">
       <div className={panel}>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -74,6 +81,24 @@ export function HealthRecovery({ date, earliest, latest, records, readStatus, da
           </p>
         )}
       </div>
+
+      <section aria-labelledby="sleep-period" className={panel}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="sleep-period" className="font-semibold">Recorded sleep</h2>
+          <div role="group" aria-label="Sleep period" className="flex gap-1 rounded-lg bg-surface p-1">
+            {[7, 30].map(days => <button key={days} type="button" aria-pressed={period === days} onClick={() => setPeriod(days)}
+              className="min-h-11 rounded-lg px-3 text-sm font-semibold text-textSecondary aria-pressed:bg-card aria-pressed:text-primary">{days} days</button>)}
+          </div>
+        </div>
+        <p className="mt-2 text-sm text-textSecondary">{historyStart} – {date} · {nights.length} of {history.length} wake dates · {average === null ? "Average unavailable" : average.toFixed(1) + " h average"}</p>
+        <div aria-hidden="true" className="mt-3 flex h-20 items-end gap-1">
+          {history.map(day => {
+            const value = recordedHealthValue(records.get(day)?.sleep_total_hours);
+            return <span key={day} className="min-w-0 flex-1 rounded-t bg-primary" style={{ height: value === undefined ? 0 : Math.max(2, 100 * value / scale) + "%" }} />;
+          })}
+        </div>
+        <p className="mt-2 text-xs text-textSecondary">Loaded records only. Gaps mean no measured duration. See wake dates below for exact values.</p>
+      </section>
 
       <section aria-labelledby="recovery-status" className={panel}>
         <h2 id="recovery-status" className="text-base font-semibold text-textPrimary">Recovery status</h2>
@@ -115,7 +140,7 @@ export function HealthRecovery({ date, earliest, latest, records, readStatus, da
           {[...history].reverse().map((day) => (
             <li key={day} className="flex items-center justify-between gap-3 py-2 text-sm">
               <button type="button" onClick={() => onDate(day)} aria-pressed={day === date}
-                className="rounded text-left text-primary hover:underline">
+                className="min-h-11 rounded text-left text-primary hover:underline">
                 {displayDate(day)}
               </button>
               <span className="tabular-nums text-textSecondary">{quantity(records.get(day)?.sleep_total_hours, "h", 1)}</span>

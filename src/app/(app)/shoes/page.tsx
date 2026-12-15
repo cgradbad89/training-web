@@ -87,26 +87,25 @@ function buildRuleDescription(rule: ShoeAutoAssignRule, shoeName: string): strin
 
 // ─── Mileage Bar ─────────────────────────────────────────────────────────────
 
+function displayMileage(shoe: RunningShoe, activities: HealthWorkout[], assignments: Record<string, string | null>) {
+  if (!Number.isFinite(shoe.startMileageOffset) || shoe.startMileageOffset < 0 ||
+    shoeAssignedRuns(shoe, activities, assignments).some(run => !Number.isFinite(run.distanceMiles) || run.distanceMiles < 0)) return null;
+  const total = totalShoeMileage(shoe, activities, assignments);
+  return Number.isFinite(total) ? total : null;
+}
+
 interface MileageBarProps {
-  miles: number;
+  miles: number | null;
   target: number | undefined;
 }
 
 function MileageBar({ miles, target }: MileageBarProps) {
-  if (!target) {
-    return (
-      <div>
-        <div className="flex justify-between mb-1">
-          <span className="text-sm font-semibold text-textPrimary tabular-nums">
-            {miles.toFixed(1)} mi
-          </span>
-          <span className="text-xs text-textSecondary">No limit</span>
-        </div>
-        <div className="h-2 bg-surface rounded-full overflow-hidden border border-border">
-          <div className="h-full bg-primary rounded-full" style={{ width: "60%" }} />
-        </div>
-      </div>
-    );
+  if (miles === null) return <p className="text-sm text-textSecondary">Mileage unavailable</p>;
+  if (target === undefined || !Number.isFinite(target) || target <= 0) {
+    return <p className="flex flex-wrap justify-between gap-2 text-sm">
+      <strong>{miles.toFixed(1)} mi</strong>
+      <span className="text-textSecondary">{target === undefined ? "No limit" : "Limit unavailable"}</span>
+    </p>;
   }
 
   const pct = Math.min(1, miles / target);
@@ -152,7 +151,7 @@ interface ShoeCardProps {
 
 function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns, year, usageRuns, usageReady, showUsage, toggleUsage, children }: ShoeCardProps) {
   const assigned = shoeAssignedRuns(shoe, activities, assignments);
-  const miles = totalShoeMileage(shoe, activities, assignments);
+  const miles = displayMileage(shoe, activities, assignments);
 
   const totalTime = assigned.reduce((s, r) => s + r.durationSeconds, 0);
   const totalDist = assigned.reduce((s, r) => s + r.distanceMiles, 0);
@@ -160,7 +159,8 @@ function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns, year, u
 
   // Replacement projection from the recent (4-week) rate on THIS shoe.
   // null when no limit is set → the line is simply omitted.
-  const projection = projectShoeReplacement(
+  const projection = miles === null || !Number.isFinite(shoe.retirementMileageTarget) ||
+    !shoe.retirementMileageTarget || shoe.retirementMileageTarget <= 0 ? null : projectShoeReplacement(
     { currentMiles: miles, limit: shoe.retirementMileageTarget },
     assigned.map((r) => ({
       dateISO: r.startDate.toISOString(),
@@ -1035,7 +1035,7 @@ function RunsPanel({
     [runs, assignments, shoe.id]
   );
 
-  const miles = totalShoeMileage(shoe, activities, assignments);
+  const miles = displayMileage(shoe, activities, assignments);
 
   // Picker: show runs not assigned to any other shoe + runs assigned to this shoe
   const pickerRuns = useMemo(() => {
@@ -1078,7 +1078,7 @@ function RunsPanel({
             {shoe.name}
           </h2>
           <span className="text-sm font-semibold text-textPrimary tabular-nums shrink-0">
-            {miles.toFixed(1)} mi
+            {miles === null ? "Mileage unavailable" : `${miles.toFixed(1)} mi`}
           </span>
         </div>
 
@@ -1402,19 +1402,12 @@ export default function ShoesPage() {
 
       {error && <p role="alert" className="mb-4 text-sm text-danger">{error}</p>}
       {historyError && <p role="alert" className="mb-4 text-sm text-danger">Older activities could not be loaded. Displayed mileage may be incomplete.</p>}
-      {usageReady ? <ShoeRotation shoes={shoes} rotation={rotation} /> : (
-        <p role="status" className="mb-4 text-sm text-textSecondary">
-          {workoutsResolution === "loading" || overridesResolution === "loading"
-            ? "Loading shoe usage…" : "Shoe usage unavailable. Activity or assignment data could not be loaded."}
-        </p>
-      )}
-
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap gap-1.5" aria-label="Shoe inventory">
-          {(["all", "active", "retired"] as const).map((value) => (
+          {(["active", "retired", "all"] as const).map((value) => (
             <button key={value} type="button" aria-pressed={inventory === value}
               onClick={() => { setInventory(value); setUsage(null); setUsageSource(null); }}
-              className={`rounded-lg px-3 py-2 text-sm font-semibold ${inventory === value ? "bg-primary text-white" : "bg-surface text-textPrimary"}`}>
+              className={`rounded-lg px-3 py-2 text-sm font-semibold ${inventory === value ? "bg-primary text-[color:var(--tw-card)]" : "bg-surface text-textPrimary"}`}>
               {value === "all" ? "All shoes" : value === "active" ? "Active" : "Retired"}
             </button>
           ))}
@@ -1427,6 +1420,13 @@ export default function ShoesPage() {
           </select>
         </label>
       </div>
+      {usageReady ? <ShoeRotation shoes={shoes} rotation={rotation} /> : (
+        <p role="status" className="mb-4 text-sm text-textSecondary">
+          {workoutsResolution === "loading" || overridesResolution === "loading"
+            ? "Loading shoe usage…" : "Shoe usage unavailable. Activity or assignment data could not be loaded."}
+        </p>
+      )}
+
       {usageReady && <section aria-label="Unassigned shoe history" className="mb-5 rounded-xl border border-border bg-card p-3">
         <button type="button" aria-expanded={usage?.shoeId === null} onClick={() => toggleUsage(null)}
           className="rounded text-sm font-semibold text-primary hover:underline">

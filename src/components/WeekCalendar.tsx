@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Dumbbell, Footprints } from "lucide-react";
 import type { RunningPlan, WorkoutPlan, WorkoutCategory, PlannedRunEntry } from "@/types/plan";
@@ -15,9 +16,9 @@ import { RunStatusIcon } from "@/components/RunStatusIcon";
 import { resolveCalendarWorkoutAssociations } from "@/utils/workoutPlanMatching";
 
 const CATEGORY_PILL: Record<WorkoutCategory, string> = {
-  strength: "bg-blue-600 text-white", orangetheory: "bg-orange-500 text-white",
-  cycling: "bg-green-600 text-white", pilates: "bg-purple-500 text-white",
-  yoga: "bg-teal-500 text-white", hiit: "bg-red-500 text-white",
+  strength: "bg-blue-600 text-white", orangetheory: "bg-orange-800 text-white",
+  cycling: "bg-green-800 text-white", pilates: "bg-purple-700 text-white",
+  yoga: "bg-teal-800 text-white", hiit: "bg-red-700 text-white",
 };
 
 export function calendarEventKey(event: CalendarEvent): string {
@@ -66,10 +67,10 @@ export function EventPill({ event, onClick, returnKey, statusLabel, compactLabel
     : statusLabel === "Partial match" ? "Part"
     : statusLabel === "Upcoming" ? "Plan" : statusLabel?.split(" · ")[0];
   const sizing = roomyOnPhone
-    ? "min-h-11 px-2 py-1.5 text-sm sm:min-h-0 sm:px-1.5 sm:py-0.5 sm:text-xs"
+    ? "min-h-11 px-2 py-1.5 text-sm sm:min-h-11 sm:px-1.5 sm:py-1 sm:text-xs"
     : "px-1.5 py-0.5 text-xs";
   const labelClass = compactLabel ? "hidden truncate sm:block"
-    : roomyOnPhone ? "min-w-0 break-words sm:truncate" : "truncate";
+    : roomyOnPhone ? "min-w-0 [overflow-wrap:anywhere]" : "truncate";
   return (
     <button
       type="button"
@@ -80,7 +81,7 @@ export function EventPill({ event, onClick, returnKey, statusLabel, compactLabel
       data-activity-return={returnKey ?? calendarEventKey(event)}
       title={statusLabel ? `${event.label} · ${statusLabel}` : undefined}
       aria-label={compactLabel ? `${event.label}, ${statusLabel}` : undefined}
-      className={`flex w-full items-center gap-1 rounded text-left leading-tight ${sizing} ${eventPillClass(event)} ${event.kind === "planned-workout" && event.completed ? "opacity-60" : ""}`}
+      className={`flex w-full items-center gap-1 rounded text-left leading-tight ${sizing} ${eventPillClass(event)}`}
     >
       {!statusLabel && event.kind === "planned-running" && <RunStatusIcon status={event.status} size={12} />}
       {!statusLabel && workoutStatus && <RunStatusIcon status={workoutStatus} size={12} />}
@@ -168,9 +169,13 @@ export function WeekCalendar({
 
   return (
     <>
-      {renderWeekActions?.(builtEvents, handleClick)}
+
       <section aria-label="Training week">
-        <h2 className="mb-2 text-sm font-semibold text-textPrimary">Training week</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-textPrimary">Training week</h2>
+          <Link className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline"
+            href={`/plans?calendar=${toLocalIsoDate(monday)}`}>Open Calendar</Link>
+        </div>
         <div className="grid gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-7">
           {days.map((day, i) => {
             const dayKey = toLocalIsoDate(day);
@@ -196,6 +201,7 @@ export function WeekCalendar({
           })}
         </div>
       </section>
+      {renderWeekActions?.(builtEvents, handleClick)}
       {selected && (
         <RunActivityModal isOpen onClose={() => setSelected(null)} plannedEntry={selected.entry}
           matchedRun={selected.activity} status={selected.status} sessionDate={selected.date}

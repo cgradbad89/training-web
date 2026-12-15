@@ -47,7 +47,7 @@ import { snapToMonday, upcomingMonday } from "@/utils/planDateEdit";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PlanDateEditor } from "@/components/PlanDateEditor";
 import { PlanCompletionSummary } from "@/components/PlanCompletionSummary";
-import { PlanEditor, type PlanEditorConfig } from "@/components/PlanEditor";
+import { PlanEditor, PlanWeekMetrics, type PlanEditorConfig } from "@/components/PlanEditor";
 import { RunStatusIcon } from "@/components/RunStatusIcon";
 import {
   makeNewRunEntry,
@@ -316,6 +316,7 @@ function EntryForm({ initial, isNew, weekday, weekIndex, onSave, onCancel }: Ent
 interface RunningPlanDetailProps {
   plan: RunningPlan;
   activities: HealthWorkout[];
+  recordingsReady?: boolean;
   onUpdate: (updated: RunningPlan) => void | Promise<void>;
   onDelete: () => void;
   onSetActive: () => void;
@@ -338,6 +339,7 @@ interface RunningPlanDetailProps {
 export function RunningPlanDetail({
   plan,
   activities,
+  recordingsReady = true,
   onUpdate,
   onDelete,
   onSetActive,
@@ -539,8 +541,18 @@ export function RunningPlanDetail({
     weekSummaryLabel: runningWeekSummaryLabel,
     copyEntryToDay: deepCopyRunEntry,
     isRest: (e) => e.runType === "rest",
+    renderWeekMetrics: (entries) => {
+      const sessions = entries.filter(entry => entry.runType !== "rest");
+      const ids = editablePlan.weeks.flatMap(week => week.entries.map(entry => entry.id));
+      const canMatch = !isEditMode && recordingsReady && editablePlan.status === "active" && new Set(ids).size === ids.length;
+      const { plannedMiles } = computeWeekCompletion(entries, () => null,
+        entry => statusForRunEntry(editablePlan, entry, matchMap));
+      return <PlanWeekMetrics scheduled={sessions.length}
+        matched={canMatch ? sessions.filter(entry => matchMap.get(entry.id)?.activity).length : null}
+        planned={Number.isFinite(plannedMiles) && plannedMiles >= 0 ? plannedMiles : null} />;
+    },
     renderWeekAccessory: (entries) => {
-      if (entries.filter((e) => e.runType !== "rest").length === 0) return null;
+      if (!recordingsReady || entries.filter((e) => e.runType !== "rest").length === 0) return null;
       const { completedRuns, totalRuns, plannedMiles, actualMiles, pct } =
         computeWeekCompletion(
           entries,

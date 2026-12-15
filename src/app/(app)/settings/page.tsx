@@ -405,14 +405,14 @@ export default function SettingsPage() {
   return (
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-bold text-textPrimary">Settings</h1>
-      <nav aria-label="Settings sections" className="flex flex-wrap gap-2 border-b border-border pb-3">
+      <nav aria-label="Settings sections" className="grid grid-cols-2 sm:grid-cols-4 gap-2 border-b border-border pb-3">
         {SETTINGS_SECTIONS.map(({ id, label }) => {
           const params = new URLSearchParams(searchParams.toString());
           params.set("tab", id);
           return (
             <Link key={id} href={`/settings?${params}`} scroll={false} prefetch={false}
               aria-current={section === id ? "page" : undefined}
-              className={`inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium focus-visible:outline-2 ${section === id
+              className={`inline-flex min-h-11 items-center justify-center rounded-lg px-2 text-sm font-medium focus-visible:outline-2 ${section === id
                 ? "bg-primary/10 text-primary"
                 : "text-textSecondary hover:bg-card hover:text-textPrimary"}`}>
               {label}

@@ -54,7 +54,7 @@ import { deepCopyWorkoutEntry } from "@/utils/planCopy";
 import { snapToMonday, upcomingMonday } from "@/utils/planDateEdit";
 import { formatCompletedAt } from "@/utils/planFormat";
 import { PlanCompletionSummary } from "@/components/PlanCompletionSummary";
-import { PlanEditor, type PlanEditorConfig } from "@/components/PlanEditor";
+import { PlanEditor, PlanWeekMetrics, type PlanEditorConfig } from "@/components/PlanEditor";
 import {
   makeNewWorkoutEntry,
   workoutWeekSummaryLabel,
@@ -508,7 +508,7 @@ function DayCard({
   return (
     <div
       className={`flex-1 border-l-4 border-purple-400 rounded-r-lg pl-3 pr-2 py-2 ${
-        completed ? "opacity-60" : ""
+        completed ? "bg-surface" : ""
       }`}
     >
       <div className="flex items-start gap-2">
@@ -689,6 +689,8 @@ function DayCard({
 // ─── Plan detail component ────────────────────────────────────────────────────
 
 interface CrossTrainingPlanDetailProps {
+  matchedEntryIds?: ReadonlySet<string>;
+  initialWeekIndex?: number;
   plan: WorkoutPlan;
   onUpdate: (plan: WorkoutPlan) => void | Promise<void>;
   onDelete: () => void;
@@ -708,6 +710,8 @@ interface CrossTrainingPlanDetailProps {
 }
 
 export function CrossTrainingPlanDetail({
+  matchedEntryIds,
+  initialWeekIndex,
   plan,
   onUpdate,
   onDelete,
@@ -881,6 +885,11 @@ export function CrossTrainingPlanDetail({
     weekSummaryLabel: workoutWeekSummaryLabel,
     copyEntryToDay: deepCopyWorkoutEntry,
     isRest: (e) => e.type === "rest",
+    renderWeekMetrics: (entries) => {
+      const sessions = entries.filter(entry => entry.type !== "rest");
+      return <PlanWeekMetrics scheduled={sessions.length}
+        matched={!isEditMode && matchedEntryIds ? sessions.filter(entry => matchedEntryIds.has(entry.id)).length : null} />;
+    },
   };
 
   // ── Copy plan ───────────────────────────────────────────────────────────
@@ -904,6 +913,7 @@ export function CrossTrainingPlanDetail({
 
   const planEditor = (
     <PlanEditor
+      initialWeekIndex={initialWeekIndex}
       plan={editablePlan}
       entriesForWeek={entriesForWeek}
       config={editorConfig}

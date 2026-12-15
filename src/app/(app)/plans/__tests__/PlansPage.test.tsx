@@ -104,6 +104,7 @@ vi.mock("@/hooks/useGoals", () => ({
 }));
 
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
@@ -665,6 +666,21 @@ describe("Plans Calendar wiring", () => {
 });
 
 describe("Calendar and goal entry points", () => {
+  it("opens the requested Monday from Dashboard and leaves the plans unmodified", async () => {
+    window.history.replaceState(null, "", "/plans?calendar=2026-11-30");
+    await mount();
+    expect(h.calendarViewProps.at(-1)).toMatchObject({ initialAnchor: new Date(2026, 10, 30) });
+    expect(buttonWithText("Calendar")?.getAttribute("aria-pressed")).toBe("true");
+    expect(h.updatePlan).not.toHaveBeenCalled();
+  });
+
+  it("ignores a malformed calendar anchor", async () => {
+    window.history.replaceState(null, "", "/plans?calendar=2026-11-31");
+    await mount();
+    expect(buttonWithText("Plans")?.getAttribute("aria-pressed")).toBe("true");
+    expect(h.calendarViewProps).toHaveLength(0);
+  });
+
   it("restores the calendar tab and exact day context, then opens the selected plan without writes", async () => {
     const scope: CalendarReturnScope = { view: "month", anchor: "2026-09-12", category: "running", day: "2026-09-12" };
     const key = "calendar-day:planned-running-sept1-long-run";

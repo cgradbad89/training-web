@@ -1,6 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActionDialog } from "@/components/ui/redesign/ActionDialog";
+import { useSearchParams } from "next/navigation";
+import { parseActivityWeek } from "@/utils/reporting/activityWeek";
+import { Suspense, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CrossTrainingPlanDetail } from "@/components/CrossTrainingPlanDetail";
 import { RunningPlanDetail } from "@/components/RunningPlanDetail";
@@ -26,6 +29,7 @@ import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { parseLocalDate } from "@/utils/dates";
 import { readActivityReportReturn } from "@/utils/reporting/activityReportReturn";
 import type { CalendarReturn, CalendarReturnScope } from "@/utils/reporting/trainingCalendar";
+import { buildCalendarEvents } from "@/utils/planCalendar";
 import { selectRuns } from "@/utils/runSelection";
 import {
   type Plan,
@@ -157,24 +161,26 @@ function Modal({
   onClose,
   onSave,
   saveLabel = "Save",
+  busy = false,
   children,
 }: {
   title: string;
   onClose: () => void;
   onSave?: () => void;
   saveLabel?: string;
+  busy?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <ActionDialog title={title} busy={busy} onClose={onClose}>
       <div className="bg-card rounded-2xl shadow-xl w-full max-w-sm max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between p-4 border-b border-border sticky top-0 bg-card z-10">
-          <button onClick={onClose} className="text-sm text-textSecondary">
+          <button disabled={busy} onClick={onClose} className="text-sm text-textSecondary">
             Cancel
           </button>
           <h3 className="text-sm font-semibold text-textPrimary">{title}</h3>
           {onSave ? (
-            <button onClick={onSave} className="text-sm font-semibold text-primary">
+            <button disabled={busy} onClick={onSave} className="text-sm font-semibold text-primary">
               {saveLabel}
             </button>
           ) : (
@@ -183,13 +189,18 @@ function Modal({
         </div>
         <div className="overflow-y-auto flex-1 p-5">{children}</div>
       </div>
-    </div>
+    </ActionDialog>
   );
 }
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function PlansPage() {
+  return <Suspense fallback={<p role="status">Loading plans…</p>}><PlansContent /></Suspense>;
+}
+
+function PlansContent() {
+  const calendarParam = useSearchParams()?.get("calendar");
   const { user } = useAuth();
   useClientPagePerformance("/plans");
   useClientPerformanceMark("training:plans:shell-visible", true);
@@ -234,7 +245,8 @@ export default function PlansPage() {
   const selectionOrigin = useRef<number | null>(null);
   const [calendarReturn, setCalendarReturn] = useState<CalendarReturn | undefined>(() =>
     readActivityReportReturn<CalendarReturnScope>("/plans", user?.uid ?? null));
-  const [pageView, setPageView] = useState<"plans" | "calendar" | "goals">(calendarReturn ? "calendar" : "plans");
+  const [calendarAnchor] = useState(() => parseActivityWeek(calendarParam) ?? undefined);
+  const [pageView, setPageView] = useState<"plans" | "calendar" | "goals">(calendarReturn || calendarAnchor ? "calendar" : "plans");
   const [fromCalendar, setFromCalendar] = useState(false);
   const recordings = workoutsLoading || workoutsResolution === "loading" || overridesResolution === "loading"
     ? "loading" : workoutsResolution === "error" || overridesResolution === "error" ? "error" : "ready";
@@ -305,6 +317,14 @@ export default function PlansPage() {
     panel?.scrollIntoView?.({ block: "start" });
   }
 
+  const pendingFocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!pendingFocus.current || pendingFocus.current !== selectedPlanId || !detail.current ||
+      !plans.some(plan => plan.id === selectedPlanId)) return;
+    pendingFocus.current = null;
+    revealPlan();
+  }, [plans, selectedPlanId]);
+
   function selectPlan(plan: Plan) {
     // The initially selected plan is still a working shortcut to its editor.
     if (plan.id === selectedPlanId) {
@@ -312,9 +332,9 @@ export default function PlansPage() {
       return;
     }
     runWithEditGuard(() => {
+      pendingFocus.current = plan.id;
       setSelectedPlanId(plan.id);
       setSelectedWeekIndex(currentWeekIndex(plan));
-      revealPlan();
     });
   }
 
@@ -333,6 +353,14 @@ export default function PlansPage() {
   }
 
   const selectedPlan = plans.find((p) => p.id === selectedPlanId) ?? null;
+  const matchedEntryIds = useMemo(() => {
+    if (recordings !== "ready" || !selectedPlan || !isWorkoutPlan(selectedPlan) ||
+        selectedPlan.status !== "active") return undefined;
+    const events = buildCalendarEvents(plans.filter(isWorkoutPlan), activities, overrides,
+      { includeActualOnly: true, includeWorkoutRecordings: true });
+    return new Set(events.flatMap(event => event.kind === "planned-workout" && event.activity &&
+      event.planId === selectedPlan.id ? [event.entryId] : []));
+  }, [recordings, selectedPlan, plans, activities, overrides]);
   const selectedRunningPlan =
     selectedPlan && isRunningPlan(selectedPlan) ? selectedPlan : null;
 
@@ -457,7 +485,7 @@ export default function PlansPage() {
       await refreshPlans({ afterMutation: true });
       setSelectedPlanId(plan.id);
       setSelectedWeekIndex(0);
-      revealPlan();
+      pendingFocus.current = plan.id;
       setShowCreateModal(false);
       setPendingPlanType(null);
       setNameInput("");
@@ -610,7 +638,7 @@ export default function PlansPage() {
   }
 
   return (
-    <div className={`flex flex-col gap-4 ${pageView === "plans" ? "lg:h-[calc(100dvh-8rem)] lg:min-h-[34rem]" : "h-[calc(100vh-4rem)] overflow-hidden"}`}>
+    <div className={`flex flex-col gap-4 ${pageView === "plans" ? "md:h-[calc(100dvh-8rem)] md:min-h-[38rem]" : "h-[calc(100vh-4rem)] overflow-hidden"}`}>
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Plans &amp; Goals</h1>
         {pageView === "plans" && (
@@ -674,6 +702,7 @@ export default function PlansPage() {
           recordings={recordings}
           pending={loading || racesResolution === "loading"}
           racesUnavailable={racesResolution === "error"}
+          initialAnchor={calendarAnchor}
           initialReturn={calendarReturn}
           onOpenPlan={(planId, weekIndex, origin) => {
             setCalendarReturn(origin);
@@ -697,19 +726,20 @@ export default function PlansPage() {
           goals={goals}
           loading={goalsLoading}
           runs={goalRuns}
+          ready={recordings === "ready"}
           onChanged={refreshGoals}
         />
       ) : (
-      <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row">
-        <div ref={selector} className={`${fromCalendar ? "hidden lg:flex" : "flex"} min-w-0 flex-col gap-4 lg:w-80 lg:shrink-0 lg:overflow-y-auto`}>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
+        <div ref={selector} className={`${fromCalendar ? "hidden md:flex" : "flex"} min-w-0 flex-col gap-4 md:w-56 md:shrink-0 md:overflow-y-auto xl:w-80`}>
           <PlanSelector plans={plans} selectedPlanId={selectedPlanId} onSelect={selectPlan} />
         </div>
         <div ref={detail} tabIndex={-1} id="selected-plan" role="region"
           aria-label={selectedPlan?.name ?? "Plan details"}
-          className="flex min-w-0 scroll-mt-16 flex-col rounded-2xl border border-border bg-card max-lg:min-h-44 lg:flex-1 lg:overflow-hidden">
+          className="flex min-w-0 scroll-mt-16 flex-col rounded-2xl border border-border bg-card max-md:min-h-44 md:flex-1 md:overflow-y-auto">
           {selectedPlan && (
             <button type="button" onClick={() => runWithEditGuard(returnToPlans)}
-              className="min-h-11 self-start px-4 text-sm font-semibold text-primary lg:hidden">
+              className="min-h-11 self-start px-4 text-sm font-semibold text-primary md:hidden">
               ↑ Back to Plans
             </button>
           )}
@@ -717,6 +747,8 @@ export default function PlansPage() {
         {/* Workout plan detail */}
         {selectedPlan && isWorkoutPlan(selectedPlan) && (
           <CrossTrainingPlanDetail
+            matchedEntryIds={matchedEntryIds}
+            initialWeekIndex={selectedWeekIndex}
             key={selectedPlan.id}
             plan={selectedPlan}
             onUpdate={handleCrossTrainingUpdate}
@@ -800,6 +832,7 @@ export default function PlansPage() {
             key={`${selectedRunningPlan.id}-${selectedWeekIndex}`}
             plan={selectedRunningPlan}
             activities={activities}
+            recordingsReady={recordings === "ready"}
             initialWeekIndex={selectedWeekIndex}
             onUpdate={handleRunningPlanUpdate}
             onDelete={async () => {
@@ -934,6 +967,7 @@ export default function PlansPage() {
               setShowCreateModal(false);
               setPendingPlanType(null);
             }}
+            busy={saving}
             onSave={handleCreate}
             saveLabel="Create"
           >
@@ -992,6 +1026,7 @@ export default function PlansPage() {
         <Modal
           title="Rename Plan"
           onClose={() => setShowRenameModal(false)}
+          busy={saving}
           onSave={handleRename}
         >
           <input

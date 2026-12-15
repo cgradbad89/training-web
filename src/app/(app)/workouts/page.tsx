@@ -41,7 +41,8 @@ import { useCurrentLocalYear, useRollingSelectedYear } from "@/hooks/useCurrentL
 import { type HealthWorkout } from "@/types/healthWorkout";
 import { WorkoutDetailModal } from "@/components/WorkoutDetailModal";
 import { AddActivityButton } from "@/components/manualActivity/AddActivityButton";
-import { MiniCalendar, toLocalIsoDateForCalendar } from "@/components/MiniCalendar";
+import { ActivityHistoryView } from "@/components/ui/redesign/ActivityHistoryView";
+import { toLocalIsoDateForCalendar } from "@/components/MiniCalendar";
 import { ExportModal } from "@/components/ExportModal";
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
 import { ReportingDialog } from "@/components/ui/redesign/ReportingPrimitives";
@@ -267,7 +268,7 @@ function YearSummary({ workouts, summaryTitle }: { workouts: HealthWorkout[]; su
       {workouts.length === 0 ? (
         <p className="text-xs text-textSecondary">No workouts in this view.</p>
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-2">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {tiles.map(({ label, value, subtext }) => (
             <SummaryTile
               key={label}
@@ -657,7 +658,9 @@ function Workouts() {
   // view when a day pill is clicked — same UX as the runs page.
   const weekRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const scrollToWeek = useCallback((wk: string) => {
-    weekRefs.current[wk]?.scrollIntoView({
+    const target = weekRefs.current[wk];
+    target?.querySelector<HTMLElement>("a[href], button[data-activity-return]")?.focus({ preventScroll: true });
+    target?.scrollIntoView({
       behavior: "smooth",
       block: "start",
     });
@@ -674,7 +677,10 @@ function Workouts() {
   const reviewExcluded = excludedPeriod.filter((workout) => !source || activitySourceLabel(workout) === source);
   const reviewPairs = suggestionPairs.filter((pair) => !requestedWeek ||
     yearWorkouts.some((activity) => activity.workoutId === pair.otfWorkoutId));
-  const activeTabLabel = TABS.find((t) => t.key === activeTab)?.label ?? "All";
+  const period = requestedWeek ? "this week" : month
+    ? new Date(selectedYear, Number(month) - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" })
+    : String(selectedYear);
+  const emptyTitle = `No ${activeTab === "excluded" ? "excluded " : ""}workouts ${source || (activeTab !== "all" && activeTab !== "excluded") ? "match your filters " : ""}${requestedWeek ? "" : "in "}${period}`;
 
   return (
     <div className="flex min-h-full flex-col gap-4">
@@ -783,33 +789,12 @@ function Workouts() {
           </button>
         </div>
       </section>
-      <div className="flex min-w-0 flex-col gap-4 lg:flex-row">
-        <aside className="flex w-full shrink-0 flex-col gap-4 lg:w-72">
+
         <YearSummary
           workouts={filteredWorkouts}
-          summaryTitle={requestedWeek ? "Weekly summary" : month ? new Date(selectedYear, Number(month) - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" }) : String(selectedYear)}
+          summaryTitle={requestedWeek ? "Weekly summary" : period}
         />
 
-        {/* Calendar — hidden on mobile, matches the runs page placement.
-            valuesByDate already comes from filteredWorkouts so the heat
-            map tracks whichever tab is active. */}
-        {!requestedWeek && <div className="hidden lg:block bg-card rounded-2xl border border-border p-4">
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary mb-3">
-            Calendar
-          </p>
-          <MiniCalendar
-            year={selectedYear}
-            valuesByDate={workoutsByDate}
-            formatValue={(v) => String(v)}
-            formatTooltip={(v) => `${v} ${v === 1 ? "workout" : "workouts"}`}
-            onDayClick={scrollToWeek}
-            lockedMonth={month ? Number(month) - 1 : null}
-          />
-        </div>}
-
-      </aside>
-
-      {/* ── Right Main Area ──────────────────────────────────── */}
       <section className="flex-1 min-w-0">
         {/* Duplicate suggestion banners — moved into the main column so
             they sit directly above the list they affect. */}
@@ -854,15 +839,13 @@ function Workouts() {
           <div className="mt-4">
             {allWorkouts.length === 0 && excludedWorkouts.length === 0 ? (
               <EmptyState title="No workouts recorded yet" />
-            ) : activeTab === "excluded" ? (
-              <EmptyState title={requestedWeek ? "No excluded workouts this week" : `No excluded workouts in ${selectedYear}`} />
             ) : (
-              <EmptyState
-                title={requestedWeek ? "No workouts match this week’s filters" : `No ${activeTabLabel} workouts in ${selectedYear}`}
-              />
+              <EmptyState title={emptyTitle} />
             )}
           </div>
         ) : (
+          <ActivityHistoryView key={weekParam ?? "annual"} kind="workouts" year={selectedYear}
+            week={Boolean(requestedWeek)} values={workoutsByDate} month={month ? Number(month) - 1 : null} onWeek={scrollToWeek}>
           <div className="@container">
             {groupedWeeks.map(([wk, workouts]) => (
               <WorkoutWeekGroup
@@ -876,9 +859,9 @@ function Workouts() {
               />
             ))}
           </div>
+          </ActivityHistoryView>
         )}
       </section>
-      </div>
 
       {selectedWorkout && uid && (
         <WorkoutDetailModal

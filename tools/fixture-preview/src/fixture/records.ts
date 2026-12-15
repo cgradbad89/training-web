@@ -97,10 +97,10 @@ export function generateRecords(now = new Date()) {
   });
   add("shoes/fixture-river-shoes", {
     id: "fixture-river-shoes", name: "Fixture Daily Trainer", brand: "Fixture",
-    model: "Daily Trainer", purchaseDate: day(shift(today, -45)), retired: false,
-    maxMiles: 400, startingMiles: 0,
+    model: "Daily Trainer", purchaseDate: day(shift(today, -45)), isRetired: false,
+    retirementMileageTarget: 400, startMileageOffset: 0, addedAt: day(shift(today, -45)),
   });
-  add("shoeAssignments/manual", { assignments: { [appleRunIds[0]]: "fixture-river-shoes" } });
+  add("shoeAssignments/manual", { [appleRunIds[0]]: "fixture-river-shoes", [appleRunIds[1]]: null });
   add(`plans/${planId}`, {
     id: planId, type: "running", name: "Fixture base week", status: "active",
     startDate: day(monday), createdAt: runs[2], updatedAt: runs[0],

@@ -443,7 +443,7 @@ function WorkoutSummaryCard({
                     event.currentTarget.focus({ preventScroll: true });
                     onSelect(w);
                   }}
-                  className="w-full flex items-center justify-between py-2.5 px-1 hover:bg-surface rounded-lg transition-colors gap-2 text-left cursor-pointer"
+                  className="w-full flex flex-wrap items-center justify-between py-2.5 px-1 hover:bg-surface rounded-lg transition-colors gap-2 text-left cursor-pointer"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Icon size={15} className="text-textSecondary shrink-0" />
@@ -458,7 +458,7 @@ function WorkoutSummaryCard({
                     </span>
                     <ManualSourceBadge workout={w} />
                   </div>
-                  <div className="flex items-center gap-2 text-xs text-textSecondary whitespace-nowrap">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-textSecondary">
                     <span>{formatDuration(w.durationSeconds)}</span>
                     {w.calories > 0 && (
                       <>
@@ -601,7 +601,7 @@ function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd,
             // Rest days are not clickable — only running sessions open the modal.
             if (isRest) {
               return (
-                <div key={entry.id} className="flex items-center gap-2.5 py-1.5">
+                <div key={entry.id} className="flex flex-wrap items-center gap-2.5 py-1.5">
                   {rowContent}
                 </div>
               );
@@ -634,7 +634,7 @@ function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd,
                     openSession();
                   }
                 }}
-                className="flex items-center gap-2.5 py-1.5 rounded-lg -mx-1 px-1 cursor-pointer hover:bg-surface transition-colors"
+                className="flex flex-wrap items-center gap-2.5 py-1.5 rounded-lg -mx-1 px-1 cursor-pointer hover:bg-surface transition-colors"
               >
                 {rowContent}
               </div>
@@ -783,7 +783,7 @@ function WorkoutPlanProgressCard({
                 href={href}
                 data-activity-return={focusKey}
                 onNavigate={() => onSessionNavigate(focusKey)}
-                className={`flex items-center gap-2.5 py-1.5 rounded-lg -mx-1 px-1 hover:bg-surface transition-colors ${
+                className={`flex flex-wrap items-center gap-2.5 py-1.5 rounded-lg -mx-1 px-1 hover:bg-surface transition-colors ${
                   isComplete ? "opacity-60" : ""
                 }`}
               >
@@ -1705,10 +1705,14 @@ export default function DashboardPage() {
   );
 
   return (
-    <div className="flex min-w-0 flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-4 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 ref={weekHeading} tabIndex={-1} aria-describedby="dashboard-week" className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Weekly Dashboard</h1>
-        <div className="flex items-center gap-1">
+      <div className="max-w-full rounded-xl border border-border bg-card px-2">
+        <span id="dashboard-week" className="sr-only">{pageTitle}</span>
+        <WeekNavigator weekStart={selectedWeekStart} onChange={changeSelectedWeek} disableFuture={false} showTodayReset />
+      </div>
+        <div className="flex flex-wrap items-center gap-1">
           <AddActivityButton defaultKind="outdoor_run" />
           <button onClick={handleManualRefresh} disabled={isRefreshing} aria-label="Refresh workouts" title="Refresh workouts"
             className="min-h-11 min-w-11 rounded-xl p-2 text-textSecondary hover:bg-card disabled:opacity-50">
@@ -1716,12 +1720,9 @@ export default function DashboardPage() {
           </button>
         </div>
       </div>
-      <div className="w-fit rounded-xl border border-border bg-card px-2">
-        <span id="dashboard-week" className="sr-only">{pageTitle}</span>
-        <WeekNavigator weekStart={selectedWeekStart} onChange={changeSelectedWeek} disableFuture={false} showTodayReset />
-      </div>
 
-      <div className="grid min-w-0 grid-cols-2 items-stretch gap-2.5 lg:grid-cols-4 lg:gap-4">
+
+      <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] items-stretch gap-2.5 sm:grid-cols-2 lg:grid-cols-4 lg:gap-4">
         <section aria-label="Week Score" aria-live="polite">
           <WeekScoreCard score={weekScore} />
         </section>
@@ -1751,13 +1752,13 @@ export default function DashboardPage() {
         <p className="text-sm text-textSecondary">Garmin Exercise Load is unavailable in this view.</p>
       </Card>
       {activityReady && (
-        <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
           <RunningStatsCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} />
           <WorkoutsStatsCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} />
         </div>
       )}
 
-      <div className="grid min-w-0 items-stretch gap-4 lg:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
         <PlanProgressCard activePlan={activePlan} workouts={activeWorkouts} overrides={overrides}
           weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} onRunDetailNavigate={rememberWeekReturn} />
         <ThisWeekRunsCard workouts={activeWorkouts} weekStart={selectedWeekStart}

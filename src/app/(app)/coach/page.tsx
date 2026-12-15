@@ -130,7 +130,7 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent, prefilledQuestion }: C
   }
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="min-w-0">
 
       {/* Header */}
       <div className="flex items-center gap-3 mb-6">
@@ -144,11 +144,40 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent, prefilledQuestion }: C
         </div>
       </div>
 
-      <details className="mb-5 rounded-xl border border-border bg-card px-4 py-3">
-        <summary className="cursor-pointer text-sm font-semibold text-textPrimary">Included context</summary>
-        <div className="mt-3"><CoachContextNotice /></div>
-      </details>
-
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:items-start">
+        <section aria-label="Ask Coach" className="min-w-0 space-y-4 rounded-2xl border border-border bg-card p-4">
+      {/* Suggested questions */}
+      {!hasAsked && (
+        <div>
+          <p className="text-xs font-semibold text-textSecondary uppercase
+                        tracking-wide mb-3">
+            Suggested Questions
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {SUGGESTED_QUESTIONS.map(q => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => {
+                  setQuestion(q)
+                  questionRef.current?.focus()
+                }}
+                disabled={asking}
+                className="flex items-center gap-2 text-left p-3 rounded-xl
+                           bg-surface border border-border text-sm
+                           text-textSecondary hover:text-textPrimary
+                           hover:border-primary/30 hover:bg-primary/5
+                           transition-colors disabled:opacity-40 group"
+              >
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-primary
+                                         opacity-0 group-hover:opacity-100
+                                         transition-opacity" />
+                {q}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {/* Response */}
       {hasAsked && (
         <div
@@ -215,38 +244,12 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent, prefilledQuestion }: C
         </div>
       </div>
 
-      {/* Suggested questions */}
-      {!hasAsked && (
-        <div>
-          <p className="text-xs font-semibold text-textSecondary uppercase
-                        tracking-wide mb-3">
-            Suggested Questions
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {SUGGESTED_QUESTIONS.map(q => (
-              <button
-                key={q}
-                type="button"
-                onClick={() => {
-                  setQuestion(q)
-                  questionRef.current?.focus()
-                }}
-                disabled={asking}
-                className="flex items-center gap-2 text-left p-3 rounded-xl
-                           bg-surface border border-border text-sm
-                           text-textSecondary hover:text-textPrimary
-                           hover:border-primary/30 hover:bg-primary/5
-                           transition-colors disabled:opacity-40 group"
-              >
-                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-primary
-                                         opacity-0 group-hover:opacity-100
-                                         transition-opacity" />
-                {q}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+        </section>
+        <aside aria-label="Included context" className="rounded-2xl border border-border bg-card p-4">
+          <h2 className="mb-3 text-base font-semibold text-textPrimary">Included context</h2>
+          <CoachContextNotice />
+        </aside>
+      </div>
     </div>
   )
 }

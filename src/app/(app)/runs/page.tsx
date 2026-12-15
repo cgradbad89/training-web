@@ -10,7 +10,7 @@ import React, {
 } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronLeft, ChevronRight, AlertTriangle, EyeOff, Download, RefreshCw } from "lucide-react";
+import { AlertTriangle, EyeOff, Download, RefreshCw } from "lucide-react";
 
 import { RunHistoryTrends } from "@/components/runs/RunHistoryTrends";
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
@@ -19,7 +19,8 @@ import { EfficiencyScoreBadge } from "@/components/runs/EfficiencyScoreBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { AddActivityButton } from "@/components/manualActivity/AddActivityButton";
 import { RunsSkeleton } from "./RunsSkeleton";
-import { MiniCalendar, toLocalIsoDateForCalendar } from "@/components/MiniCalendar";
+import { ActivityHistoryView } from "@/components/ui/redesign/ActivityHistoryView";
+import { toLocalIsoDateForCalendar } from "@/components/MiniCalendar";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { useEnrichTrainingLoads } from "@/hooks/useEnrichTrainingLoads";
@@ -143,48 +144,6 @@ function getPaceDisplay(w: HealthWorkout): string {
   return "—";
 }
 
-// ─── Year Navigator ───────────────────────────────────────────────────────────
-
-function YearNavigator({
-  years,
-  selected,
-  onChange,
-}: {
-  years: number[];
-  selected: number;
-  onChange: (y: number) => void;
-}) {
-  const idx = years.indexOf(selected);
-  // `years` is sorted DESC (newest at index 0), so older = higher index.
-  // ← goes older (idx + 1), → goes newer (idx - 1) — matches the standard
-  // timeline convention where left is earlier in time.
-  return (
-    <div className="flex items-center gap-1">
-      <button
-        onClick={() => { if (idx < years.length - 1) onChange(years[idx + 1]); }}
-        disabled={idx >= years.length - 1}
-        className="p-1.5 rounded-lg hover:bg-surface text-textSecondary disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        aria-label="Previous year"
-      >
-        <ChevronLeft className="w-4 h-4" />
-      </button>
-      <span className="text-sm font-bold text-textPrimary w-12 text-center">
-        {selected}
-      </span>
-      <button
-        onClick={() => { if (idx > 0) onChange(years[idx - 1]); }}
-        disabled={idx <= 0}
-        className="p-1.5 rounded-lg hover:bg-surface text-textSecondary disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        aria-label="Next year"
-      >
-        <ChevronRight className="w-4 h-4" />
-      </button>
-    </div>
-  );
-}
-
-// ─── Filter Pills ─────────────────────────────────────────────────────────────
-
 type DistanceFilter = "all" | "1-3" | "3-5" | "5-7" | "7-9" | "9+";
 
 const DISTANCE_OPTIONS: { value: DistanceFilter; label: string }[] = [
@@ -205,71 +164,6 @@ function matchesDistanceFilter(miles: number, f: DistanceFilter): boolean {
     case "7-9": return miles >= 7 && miles < 9;
     case "9+":  return miles >= 9;
   }
-}
-
-function FilterPills<T extends string>({
-  label,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  options: { value: T; label: string }[];
-  value: T;
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-2">
-      <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-        {label}
-      </p>
-      <div className="flex flex-wrap gap-1.5">
-        {options.map((opt) => {
-          const active = opt.value === value;
-          return (
-            <button
-              key={opt.value}
-              onClick={() => onChange(opt.value)}
-              className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
-                active
-                  ? "bg-primary text-white border-primary"
-                  : "bg-surface text-textSecondary border-border hover:text-textPrimary"
-              }`}
-            >
-              {opt.label}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function PrTogglePill({
-  active,
-  onToggle,
-}: {
-  active: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <div className="flex flex-col gap-2">
-      <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-        PR
-      </p>
-      <button
-        onClick={onToggle}
-        aria-pressed={active}
-        className={`self-start px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
-          active
-            ? "bg-amber-500/15 text-amber-600 border-amber-500/40 dark:text-amber-400"
-            : "bg-surface text-textSecondary border-border hover:text-textPrimary"
-        }`}
-      >
-        {active ? "🏅 PRs only ✓" : "🏅 PRs only"}
-      </button>
-    </div>
-  );
 }
 
 // ─── Year Stats ───────────────────────────────────────────────────────────────
@@ -300,7 +194,7 @@ function YearStats({ runs }: { runs: HealthWorkout[] }) {
   ];
 
   return (
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
       {tiles.map(({ label, value, subtext }) => (
         <div key={label} className="flex flex-col gap-0.5">
           <span className="text-xs text-textSecondary">{label}</span>
@@ -988,7 +882,9 @@ function Runs() {
   }, [displayedRuns]);
 
   const scrollToWeek = useCallback((wk: string) => {
-    weekRefs.current[wk]?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const target = weekRefs.current[wk];
+    target?.querySelector<HTMLElement>("a[href], button[data-activity-return]")?.focus({ preventScroll: true });
+    target?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
 
   // Per-day total miles for the shared MiniCalendar component. Uses the
@@ -1035,13 +931,15 @@ function Runs() {
       : `${selectedYear} Summary`;
 
   return (
-    <div className="flex flex-col lg:flex-row gap-5 min-h-full">
-      {/* ── Left Sidebar ────────────────────────────────────── */}
-      <aside className="w-full lg:w-64 shrink-0 flex flex-col gap-5">
-        <div className="flex items-center justify-between">
+    <div className="flex min-w-0 flex-col gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-3">
           <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Runs</h1>
-          <div className="flex items-center gap-1">
-            <AddActivityButton
+          <div className="flex flex-wrap items-center gap-1 [&>button]:min-h-11 [&>button.bg-primary]:text-[color:var(--tw-card)]">
+            <button type="button" title="Export Runs" aria-label="Export Runs" onClick={() => setIsExportModalOpen(true)}
+              className="grid w-11 place-items-center rounded-xl text-textSecondary hover:bg-card">
+              <Download size={18} />
+            </button>
+            <AddActivityButton label="Add run"
               defaultKind="outdoor_run"
               onCreated={(workout) => {
                 // Reveal a backdated entry. A workout saved from here lives on Workouts.
@@ -1064,22 +962,14 @@ function Runs() {
               />
             </button>
           </div>
-        </div>
-
-        {/* Year + Month selector */}
-        <div className="bg-card rounded-2xl border border-border p-4 flex flex-col gap-4">
+      </header>
+      <section aria-label="Run filters" className="rounded-2xl border border-border bg-card p-4">
+        <div className="flex flex-wrap gap-2 [&>select]:min-h-11">
           {requestedWeek ? <ActivityWeekScope week={requestedWeek} list="runs" /> : <>
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-            Year
-          </p>
-          <YearNavigator
-            years={availableYears}
-            selected={selectedYear}
-            onChange={setSelectedYear}
-          />
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-            Month
-          </p>
+          <select aria-label="Year" value={selectedYear} onChange={event => setSelectedYear(Number(event.target.value))}
+            className="rounded-lg border border-border bg-card px-3 text-sm font-semibold text-primary">
+            {availableYears.map(year => <option key={year}>{year}</option>)}
+          </select>
           <select
             aria-label="Month"
             value={selectedMonth ?? ""}
@@ -1101,22 +991,23 @@ function Runs() {
           </select>
           </>}
 
-          {/* Additional filters — combinable with each other and with the
-              year/month window above. Reset on year/month change so a
-              freshly-selected window never starts empty. */}
-          <FilterPills
-            label="Distance"
-            options={DISTANCE_OPTIONS}
-            value={distanceFilter}
-            onChange={setDistanceFilter}
-          />
-          <ActivitySourceSelect activities={windowRuns} value={sourceFilter} onChange={setSourceFilter} />
-          <PrTogglePill
-            active={prOnly}
-            onToggle={() => setPrOnly((v) => !v)}
-          />
         </div>
-
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3 text-sm font-medium text-textPrimary">
+          <ActivitySourceSelect compact activities={windowRuns} value={sourceFilter} onChange={setSourceFilter} />
+          <select aria-label="Distance" className="min-h-11 rounded-lg border border-border bg-card px-3"
+            value={distanceFilter} onChange={event => setDistanceFilter(event.target.value as DistanceFilter)}>
+            {DISTANCE_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{value === "all" ? "All distances" : label}</option>)}
+          </select>
+          <button type="button" aria-pressed={prOnly} onClick={() => setPrOnly(v => !v)}
+            className="min-h-11 rounded-lg border border-border px-3 aria-pressed:bg-primary/10 aria-pressed:text-primary">PRs only</button>
+          <button type="button" className="min-h-11 px-2 text-textSecondary hover:text-primary"
+            onClick={() => {
+              setDistanceFilter("all"); setSourceFilter(""); setPrOnly(false);
+              if (!requestedWeek) { setSelectedMonth(null); setSelectedYear(currentYear); }
+            }}>Clear filters</button>
+        </div>
+      </section>
+      {displayedRuns.length > 0 && <RunHistoryTrends runs={displayedRuns} />}
         {/* Summary tile */}
         <div className="bg-card rounded-2xl border border-border p-4 flex flex-col gap-4">
           <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
@@ -1131,44 +1022,14 @@ function Runs() {
           )}
         </div>
 
-        {/* Shoes used — sits between summary and calendar */}
-        <div className="bg-card rounded-2xl border border-border p-4 flex flex-col gap-3">
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-            Shoes Used
-          </p>
+      {displayedRuns.length > 0 && <details className="rounded-xl border border-border bg-card px-4 py-2">
+        <summary className="cursor-pointer py-2 text-sm font-semibold text-textPrimary">Shoes Used</summary>
           <ShoesUsed
             runs={displayedRuns}
             shoes={shoes}
             manualAssignments={manualAssignments}
           />
-        </div>
-
-        {/* The annual calendar applies to the year/month view. */}
-        {!requestedWeek && <div className="hidden lg:block bg-card rounded-2xl border border-border p-4">
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary mb-3">
-            Calendar
-          </p>
-          <MiniCalendar
-            year={selectedYear}
-            valuesByDate={runsByDate}
-            formatValue={(v) => v.toFixed(1)}
-            formatTooltip={(v) => `${v.toFixed(1)} mi`}
-            onDayClick={scrollToWeek}
-            lockedMonth={selectedMonth}
-          />
-        </div>}
-
-        {/* Export Button */}
-        <button
-          onClick={() => setIsExportModalOpen(true)}
-          className="w-full flex items-center justify-center gap-2 py-2.5 bg-surface border border-border text-textPrimary text-sm font-semibold rounded-xl hover:bg-surface/80 transition-colors"
-        >
-          <Download className="w-4 h-4 text-textSecondary" />
-          Export Runs
-        </button>
-      </aside>
-
-      {/* ── Right Main Area ──────────────────────────────────── */}
+      </details>}
       <section aria-label="Recorded runs" className="flex-1 min-w-0">
         {/* Controls row */}
         <div className="flex items-center justify-end gap-3 mb-4">
@@ -1257,7 +1118,8 @@ function Runs() {
           </div>
         )}
 
-        {displayedRuns.length > 0 && <RunHistoryTrends runs={displayedRuns} />}
+        <ActivityHistoryView key={weekParam ?? "annual"} kind="runs" year={selectedYear}
+          week={Boolean(requestedWeek)} values={runsByDate} month={selectedMonth} onWeek={scrollToWeek}>
         {/* Column headers — desktop only */}
         {groupedWeeks.length > 0 && (
           <div className="hidden md:flex items-center gap-3 px-4 mb-1">
@@ -1299,7 +1161,7 @@ function Runs() {
             ) : filtersActive && windowRuns.length > 0 ? (
               <EmptyState
                 title="No runs match your filters"
-                description="Try widening the distance/load range or turning off PRs only."
+                description="Try another distance, source or period, or turn off PRs only."
               />
             ) : (
               <EmptyState
@@ -1338,6 +1200,7 @@ function Runs() {
           ))
         )}
 
+        </ActivityHistoryView>
       </section>
 
       {uid && (

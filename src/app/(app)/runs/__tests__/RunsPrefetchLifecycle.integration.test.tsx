@@ -97,9 +97,13 @@ describe("Runs page without automatic full-route prefetch", () => {
     const rows = container.querySelectorAll('[aria-label="Recorded runs"] div.group.cursor-pointer');
     expect(rows).toHaveLength(9);
     expect(rows[0].querySelector("div.select-none span:last-child")?.textContent).toBe("14");
-    await click("1–2.9 mi");
+    const distance = container.querySelector<HTMLSelectElement>('select[aria-label="Distance"]')!;
+    async function filter(value: string) {
+      await act(async () => { distance.value = value; distance.dispatchEvent(new Event("change", { bubbles: true })); });
+    }
+    await filter("1-3");
     expect(container.textContent).toContain("No runs match your filters");
-    await click("3–4.9 mi");
+    await filter("3-5");
     expect(container.querySelectorAll('[aria-label="Recorded runs"] div.group.cursor-pointer')).toHaveLength(9);
     await click("PRs only");
     expect(container.querySelectorAll('[aria-label="Recorded runs"] div.group.cursor-pointer')).toHaveLength(0);

@@ -148,12 +148,22 @@ describe("Routes manual map acquisition", () => {
     expectNoMapAcquisition();
   });
 
+  it("keeps the member drawer available without plotting two paced runs", async () => {
+    await mount();
+    expect(container.querySelector('[data-testid="sparkline"]')).toBeNull();
+    expect(container.textContent).toContain("Pace trend needs at least three paced runs.");
+    await click("View pace trend and runs");
+    expect(container.querySelector('[data-testid="trend-drawer"]')).not.toBeNull();
+    expectNoMapAcquisition();
+  });
+
   it("keeps pace trends, similar-run expansion and individual run navigation independent of map loading", async () => {
+    h.workouts.push(fixture("third", 3, 580));
     await mount();
     await act(async () => container.querySelector<HTMLElement>('[data-testid="sparkline"]')!.click());
     expect(container.querySelector('[data-testid="trend-drawer"]')).not.toBeNull();
     expectNoMapAcquisition();
-    await click("1 similar run");
+    await click("2 similar runs");
     await click("10:20 /mi");
     expect(h.push).toHaveBeenCalledWith("/runs/slow");
     expectNoMapAcquisition();

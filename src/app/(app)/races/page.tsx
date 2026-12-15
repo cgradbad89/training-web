@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { RaceConfirmationEditor, type RaceConfirmationEditorProps } from "@/components/races/RaceConfirmationEditor";
 import { isOwnerRaceConfirmationProductionEnabled, isRaceConfirmationEnabled } from "@/lib/racePerformanceGate";
@@ -414,6 +415,8 @@ function RaceCard({
               value={miles ? `${miles.toFixed(miles < 10 ? 2 : 1)} mi` : "—"}
             />
           </div>
+
+          {race.isActive && <Link href="/plan-insights" className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline">View Plan Insights</Link>}
 
           {/* Race-day link-or-remove for upcoming races where today is the
               race date (so the runner can pick the actual run as soon as
@@ -973,17 +976,22 @@ export default function RacesPage() {
   const ownerProduction = isOwnerRaceConfirmationProductionEnabled();
   const confirmationEnabled = isRaceConfirmationEnabled() && (!ownerProduction || isAuthorizedTrainingUser(user?.email, user?.emailVerified));
   const mounted = useRef(true);
+  const [showPast, setShowPast] = useState(false);
   const focusedRace = useRef<string | null>(null);
   useEffect(() => {
     if (racesLoading || workoutsLoading || plansLoading) return;
     const match = races.find((race) => window.location.hash === `#race-${encodeURIComponent(race.id)}`);
     if (!match || focusedRace.current === match.id) return;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const past = isPastLocalDate(match.raceDate, today);
+    if (showPast !== past) { setShowPast(past); return; }
     const card = document.getElementById(`race-${match.id}`);
     if (!card) return;
     focusedRace.current = match.id;
     card.focus({ preventScroll: true });
     card.scrollIntoView({ block: "nearest" });
-  }, [plansLoading, races, racesLoading, workoutsLoading]);
+  }, [plansLoading, races, racesLoading, workoutsLoading, showPast]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [confirmation, setConfirmation] = useState<{
     race: Race; workout: HealthWorkout | null; override: WorkoutOverride | null;
@@ -1189,7 +1197,7 @@ export default function RacesPage() {
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-6">
+    <div className="min-w-0 space-y-4">
       <PageHeader
         title="Races"
         action={
@@ -1204,9 +1212,17 @@ export default function RacesPage() {
       />
       {error ? <p className="mt-3 text-sm font-medium text-danger">{error}</p> : null}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-card p-1" role="group" aria-label="Race dates">
+        {["Upcoming", "Past"].map((label, i) => (
+          <button key={label} type="button" className="min-h-11 rounded-lg text-sm font-semibold text-textSecondary aria-pressed:bg-primary/10 aria-pressed:text-primary"
+            aria-pressed={showPast === Boolean(i)} onClick={() => setShowPast(Boolean(i))}>
+            {label} · {i ? pastRaces.length : upcomingRaces.length}
+          </button>
+        ))}
+      </div>
+      <div>
         {/* Upcoming */}
-        <section>
+        <section hidden={showPast}>
           <h2 className="text-sm font-semibold uppercase tracking-widest text-textSecondary mb-4">
             Upcoming
           </h2>
@@ -1232,7 +1248,7 @@ export default function RacesPage() {
         </section>
 
         {/* Past */}
-        <section>
+        <section hidden={!showPast}>
           <h2 className="text-sm font-semibold uppercase tracking-widest text-textSecondary mb-4">
             Past Races
           </h2>

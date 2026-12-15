@@ -1109,7 +1109,7 @@ export default function PlanInsightsPage() {
             })()}
           </Card>
 
-          {completeHistory && raceDistanceMiles && (
+          {completeHistory && raceDistanceMiles && raceFit && (
             <PredictionCard
               label={raceDistanceLabel + " Prediction"}
               distanceMiles={raceDistanceMiles}
@@ -1118,7 +1118,7 @@ export default function PlanInsightsPage() {
             />
           )}
 
-          {trainingReportNotice && <p role="status" className="text-sm text-textSecondary">{trainingReportNotice}</p>}
+          {trainingReportNotice && !activePlan && <p role="status" className="text-sm text-textSecondary">{trainingReportNotice}</p>}
           {completeHistory && !raceFit && (
             <Card className="border-warning/30">
               <div className="flex items-start gap-3">
@@ -1137,10 +1137,8 @@ export default function PlanInsightsPage() {
             </Card>
           )}
 
-          {/* Weekly predicted-finish trend vs. goal (recomputed each plan week).
-              Only present with a linked plan + race distance; the chart itself
-              shows a "not enough data yet" state until ≥2 weeks can predict. */}
-          {completeHistory && predictionTrend.length > 0 && (
+          {/* A meaningful weekly trend needs at least two prediction points. */}
+          {completeHistory && predictionTrend.filter(point => point.predictedSeconds != null).length >= 2 && (
             <PredictionTrendChart
               data={predictionTrend}
             />

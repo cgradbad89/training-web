@@ -17,6 +17,8 @@ import { useRouter, useSearchParams, usePathname } from "next/navigation";
 
 import { PersonalInsightsSkeleton } from "./PersonalInsightsSkeleton";
 import { InsightsTabsBar, type InsightsTab } from "./InsightsTabsBar";
+import { selectRuns } from "@/utils/runSelection";
+import { observedRunningStats } from "@/utils/reporting/annualActivity";
 import type { RunAnalysisSelection } from "@/components/insights/RunAnalysisSection";
 // Best Efforts hidden per product decision (restore with the render block below).
 // import { BestEffortsSection } from "./BestEffortsSection";
@@ -918,6 +920,15 @@ export default function PersonalInsightsPage() {
   const workoutEvidenceReady = sourceHasLoaded.workouts && sourceHasLoaded.overrides &&
     workoutsResolution === "success" && overridesResolution === "success";
 
+  const endurance = useMemo(() => {
+    if (!workoutEvidenceReady) return null;
+    const start = new Date(asOf + "T00:00:00");
+    start.setDate(start.getDate() - 27);
+    const end = new Date(asOf + "T00:00:00");
+    end.setDate(end.getDate() + 1);
+    return observedRunningStats(selectRuns(workouts).filter(run => run.startDate >= start && run.startDate < end));
+  }, [workoutEvidenceReady, workouts, asOf]);
+
   function rememberInsightPosition(focusKey: string, analysis?: RunAnalysisSelection) {
     rememberActivityReportReturn<PersonalInsightReturn>(uid, { tab: activeTab, year: selectedYear, analysis, physiologyRequested }, focusKey);
   }
@@ -1150,6 +1161,20 @@ export default function PersonalInsightsPage() {
       */}
 
       {/* ── Run Analysis (merged metric trend by distance range) ──────── */}
+      <section aria-labelledby="endurance" className="rounded-2xl border border-border bg-card p-4">
+        <h2 id="endurance" className="text-lg font-semibold">Endurance preparation</h2>
+        <p className="mt-1 text-xs text-textSecondary">Recorded runs · 28 days through {asOf}</p>
+        {endurance && endurance.count > 0 ? <>
+          <dl className="mt-3 grid grid-cols-3 gap-2 text-xs text-textSecondary">
+            <div><dt>Runs</dt><dd className="text-base font-semibold text-textPrimary">{endurance.count}</dd></div>
+            <div><dt>Volume</dt><dd className="text-base font-semibold text-textPrimary">{endurance.miles === null ? "—" : endurance.miles.toFixed(1) + " mi"}</dd></div>
+            <div><dt>Longest run</dt><dd className="text-base font-semibold text-textPrimary">{endurance.longestMiles === null ? "—" : endurance.longestMiles.toFixed(1) + " mi"}</dd></div>
+          </dl>
+          {(!workoutsHistoryComplete || endurance.distanceCount !== endurance.count) &&
+            <p className="mt-2 text-xs text-textSecondary">Partial coverage · distance available for {endurance.distanceCount} of {endurance.count} observed runs.</p>}
+        </> : <p className="mt-2 text-sm text-textSecondary">Run volume and longest run unavailable in this period.</p>}
+      </section>
+
       <RunAnalysisSection
         workouts={runAnalysisWorkouts}
         restingHr={restingHr}

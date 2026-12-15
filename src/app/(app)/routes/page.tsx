@@ -71,7 +71,7 @@ const RouteTrendDrawer = dynamic(
 type DistanceFilter = "all" | "<3" | "3-5" | "5-8" | "8-10" | "10+";
 type RoutesTab = "recorded" | "created";
 type RoutePanelIntent = { kind: "map" | "trend"; id: string };
-type RoutesScope = { year: string; filter: DistanceFilter; openSimilar?: string; panel?: RoutePanelIntent };
+type RoutesScope = { year: string; filter: DistanceFilter; search?: string; openSimilar?: string; panel?: RoutePanelIntent };
 type SelectedRoutePanel = { id: string; returnPosition?: ActivityReportPosition };
 
 function paceLabel(seconds: number | null) {
@@ -125,6 +125,10 @@ interface RouteCardProps {
   restoreSimilar: boolean;
 }
 
+function routeLabel(group: ReportedRoute) {
+  return group.lastRun.customTitle?.trim() || group.lastRun.displayType?.trim() || "Recorded route";
+}
+
 function RouteCard({
   cluster,
   maxHr,
@@ -146,26 +150,10 @@ function RouteCard({
 
   return (
     <div data-route-group={cluster.id} className="bg-card rounded-2xl border border-border overflow-hidden shadow-sm">
-      <div className="h-48 bg-surface border-b border-border flex flex-col items-center justify-center gap-3 p-4">
-        <MapIcon className="w-8 h-8 text-textSecondary" aria-hidden="true" />
-        <p className="text-xs text-textSecondary">Open the map to view this route</p>
-        <button
-          type="button"
-          data-activity-return={`route-map:${cluster.id}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            e.currentTarget.focus({ preventScroll: true });
-            onViewMap();
-          }}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-white text-sm font-semibold hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors"
-        >
-          View Map
-        </button>
-      </div>
       {/* Card body opens the pace-trend drawer; View Map and the similar-runs
           expander keep their own actions. No preview GPS or tiles are loaded. */}
       <div className="p-4 flex flex-col gap-3 cursor-pointer" onClick={onOpenTrend}>
-        {/* Row 1: distance + run count */}
+        <h2 className="text-lg font-semibold text-textPrimary break-words">{routeLabel(cluster)}</h2>
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold bg-primary/10 text-primary px-2.5 py-0.5 rounded-full">
             {cluster.distanceMiles.toFixed(1)} mi
@@ -174,16 +162,6 @@ function RouteCard({
             {cluster.allRuns.length} {cluster.allRuns.length === 1 ? "run" : "runs"} · {cluster.totalMiles.toFixed(1)} mi total
           </span>
         </div>
-        <button type="button" data-activity-return={`route-trend:${cluster.id}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            event.currentTarget.focus({ preventScroll: true });
-            onOpenTrend();
-          }}
-          className="self-start rounded text-sm font-semibold text-primary hover:underline">
-          View pace trend and runs
-        </button>
-
         {/* Row 2: stats */}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <div className="flex flex-col">
@@ -219,10 +197,37 @@ function RouteCard({
         </div>
 
         {/* Pace trend sparkline (renders only with ≥3 runs in window) */}
-        <RouteTrendSparkline runs={matchedSummaries} />
+        {matchedSummaries.length >= 3 ? <RouteTrendSparkline runs={matchedSummaries} /> : (
+          <p className="text-xs text-textSecondary">Pace trend needs at least three paced runs.</p>
+        )}
         {cluster.pacedCount < cluster.allRuns.length && (
           <p className="text-xs text-textSecondary">Pace available for {cluster.pacedCount} of {cluster.allRuns.length} runs.</p>
         )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+        <button type="button" data-activity-return={`route-trend:${cluster.id}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            event.currentTarget.focus({ preventScroll: true });
+            onOpenTrend();
+          }}
+          className="min-h-11 rounded text-sm font-semibold text-primary hover:underline">
+          View pace trend and runs
+        </button>
+
+        <button
+          type="button"
+          data-activity-return={`route-map:${cluster.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            e.currentTarget.focus({ preventScroll: true });
+            onViewMap();
+          }}
+          className="inline-flex min-h-11 items-center gap-2 px-4 py-2 rounded-lg border border-border text-primary text-sm font-semibold hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors"
+        >
+          View Map
+        </button>
+        </div>
 
         {/* Similar runs */}
         {otherRuns.length > 0 && (
@@ -483,6 +488,7 @@ export default function RoutesPage() {
   const sourcesReady = workoutsResolution === "success" && settingsResolution === "success" &&
     overridesResolution === "success";
   const [tab, setTab] = useState<RoutesTab>("recorded");
+  const [search, setSearch] = useState(saved?.scope.search ?? "");
   const [year, setYear] = useState(saved?.scope.year ?? "all");
   const [filter, setFilter] = useState<DistanceFilter>(saved?.scope.filter ?? "all");
   const [expandedPanel, setExpandedCluster] = useState<SelectedRoutePanel | null>(() =>
@@ -623,8 +629,12 @@ export default function RoutesPage() {
     const eligible = new Map(effectiveRuns.filter((run) =>
       (year === "all" || String(run.startDate.getFullYear()) === year) &&
       matchesFilter(run.distanceMiles, filter)).map((run) => [run.workoutId, run]));
-    return reportRoutes(clusters, eligible);
-  }, [clusters, effectiveRuns, year, filter]);
+    const query = search.trim().toLowerCase();
+    return reportRoutes(clusters, eligible).filter(group =>
+      !query || routeLabel(group).toLowerCase().includes(query) ||
+      group.distanceMiles.toFixed(1).includes(query) ||
+      group.allRuns.some(member => member.customTitle?.toLowerCase().includes(query)));
+  }, [clusters, effectiveRuns, year, filter, search]);
   const expandedCluster = filteredClusters.find((cluster) => cluster.id === expandedPanel?.id);
   const trendCluster = filteredClusters.find((cluster) => cluster.id === trendPanel?.id);
   const count = filteredClusters.reduce((sum, cluster) => sum + cluster.allRuns.length, 0);
@@ -637,7 +647,7 @@ export default function RoutesPage() {
   }, [saved, loading, clusteringLoading, expandedCluster, expandedPanel, trendCluster, trendPanel]);
 
   function openRun(runId: string, focusKey: string, origin: Pick<RoutesScope, "openSimilar" | "panel">, scroller?: HTMLElement | null) {
-    rememberActivityReportReturn(uid, { year, filter, ...origin }, focusKey, scroller);
+    rememberActivityReportReturn(uid, { year, filter, search, ...origin }, focusKey, scroller);
     router.push(`/runs/${encodeURIComponent(runId)}`);
   }
 
@@ -661,6 +671,11 @@ export default function RoutesPage() {
       {tab === "recorded" && (
         <section aria-label="Recorded routes" className="grid gap-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
+            <label className="grid min-w-[min(100%,13rem)] flex-1 gap-1 text-sm text-textSecondary">
+              Search recorded routes
+              <input type="search" value={search} onChange={event => setSearch(event.currentTarget.value)}
+                placeholder="Run name or distance" className="min-h-11 min-w-0 rounded-lg border border-border bg-card px-3 text-textPrimary" />
+            </label>
             <label className="grid gap-1 text-sm text-textSecondary">
               Recorded year
               <select value={year} onChange={(event) => setYear(event.currentTarget.value)}
@@ -694,8 +709,8 @@ export default function RoutesPage() {
             <EmptyState title="No recorded routes in this selection" />
           ) : (
             <>
-              <p className="text-xs text-textSecondary">Similar runs grouped by start location and recorded distance.</p>
-              <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+              <p className="text-xs text-textSecondary">Approximate groups by start location and recorded distance. Names reflect the latest run.</p>
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
                 {filteredClusters.map((cluster) => (
                   <RouteCard key={cluster.id} cluster={cluster} maxHr={resolvedMaxHr} restingHr={resolvedRestingHr}
                     restoreSimilar={saved?.scope.openSimilar === cluster.id}
@@ -733,7 +748,7 @@ export default function RoutesPage() {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {createdRoutes.map((route) => (
               <div
                 key={route.id}
@@ -825,7 +840,7 @@ export default function RoutesPage() {
           weightedPace={trendCluster.weightedPaceSeconds}
           returnPosition={trendPanel?.returnPosition}
           onRunNavigate={(runId, scroller) => rememberActivityReportReturn(uid,
-            { year, filter, panel: { kind: "trend", id: trendCluster.id } },
+            { year, filter, search, panel: { kind: "trend", id: trendCluster.id } },
             `route-trend-run:${runId}`, scroller)}
           onClose={() => setTrendCluster(null)}
         />

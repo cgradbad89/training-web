@@ -157,7 +157,7 @@ function AnnualInsights() {
   }
 
   return (
-    <div className={`mx-auto max-w-5xl space-y-5 ${styles.report}`}>
+    <div className={`min-w-0 space-y-4 ${styles.report}`}>
       <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-surface py-3">
         <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight">Annual Insights</h1>
         <div className="flex flex-wrap gap-3">
@@ -168,12 +168,15 @@ function AnnualInsights() {
         </div>
       </header>
 
-      <p className="text-sm text-textSecondary">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-2">
+        <p className="text-xs text-textSecondary">
         Calendar selection <time>{calendar.start}</time> to <time>{calendar.end}</time> · {reportingDateCount(calendar)} days
         <br />
         {completed ? <>Workout dates <time>{completed.start}</time> to <time>{completed.end}</time> · {reportingDateCount(completed)} completed days in your device’s time zone</>
           : "No completed workout days in this selection yet."}
-      </p>
+        </p>
+        {activityReady && completed && <a href="#annual-recordings" className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline">View recordings · {observed.length}</a>}
+      </div>
 
       <ReportingSection title="Running" description="Totals reflect the loaded activity records. The workout history cannot verify coverage for the selected dates.">
         {activityFailed ? <ReportingStatus state="error" title="Workout totals unavailable" description="Workouts or corrections could not be loaded." />
@@ -190,18 +193,6 @@ function AnnualInsights() {
             </Metric>
             <Metric label="Longest recorded run">{distance(running.longestMiles)}</Metric>
           </dl>}
-      </ReportingSection>
-
-      <ReportingSection title="Year-over-year comparison">
-        <p className="mb-3 text-sm text-textSecondary">Comparison unavailable. Comparable calendar dates and workout coverage have yet to be verified.</p>
-        <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-          <Metric label="Metric">Running mileage</Metric>
-          <Metric label="Selected period" evidence={completed && activityReady ? completed.start + " to " + completed.end : undefined}>
-            {activityReady && completed ? distance(running.miles) : "Unavailable"}
-          </Metric>
-          <Metric label="Prior comparable period">Unavailable</Metric>
-          <Metric label="Change">Unavailable</Metric>
-        </dl>
       </ReportingSection>
 
       {monthly.length > 0 && <ReportingSection title="Monthly mileage" description="Select a month to see the same recordings used in its totals.">
@@ -238,7 +229,7 @@ function AnnualInsights() {
       </ReportingSection>}
 
       {activityReady && completed && <section className="space-y-3 rounded-xl border border-border bg-card p-4" aria-labelledby="annual-recordings">
-        <h2 ref={memberHeading} id="annual-recordings" tabIndex={-1} className="font-semibold">
+        <h2 ref={memberHeading} id="annual-recordings" tabIndex={-1} className="scroll-mt-44 font-semibold">
           {month ? `${formatMonthYear(new Date(Number(year), Number(month) - 1, 1))} recordings` : "Recordings by activity"}
         </h2>
         {observed.length ? <>
@@ -290,6 +281,18 @@ function AnnualInsights() {
           })}
         </ul>
       </section>}
+
+      <ReportingSection title="Year-over-year comparison">
+        <p className="mb-3 text-sm text-textSecondary">Comparison unavailable. Comparable calendar dates and workout coverage have yet to be verified.</p>
+        <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          <Metric label="Metric">Running mileage</Metric>
+          <Metric label="Selected period" evidence={completed && activityReady ? completed.start + " to " + completed.end : undefined}>
+            {activityReady && completed ? distance(running.miles) : "Unavailable"}
+          </Metric>
+          <Metric label="Prior comparable period">Unavailable</Metric>
+          <Metric label="Change">Unavailable</Metric>
+        </dl>
+      </ReportingSection>
 
       <ReportingSection title="Health, goals, strength and performance trends">
         <p>Annual trends are unavailable without verified dated coverage. Strength trends also require recorded performed sets.</p>

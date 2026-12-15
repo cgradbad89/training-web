@@ -61,6 +61,7 @@ interface CalendarViewProps {
   pending?: boolean;
   racesUnavailable?: boolean;
   onOpenPlan?: (planId: string, weekIndex: number, origin: CalendarReturn) => void;
+  initialAnchor?: Date;
   initialReturn?: CalendarReturn;
   userId: string | null;
   overrides: Record<string, WorkoutOverride>;
@@ -71,12 +72,12 @@ interface CalendarViewProps {
 
 export function CalendarView({
   plans, actualWorkouts = NO_WORKOUTS, races = NO_RACES, recordings = "ready",
-  pending = false, racesUnavailable = false, initialReturn, userId, overrides, maxHr, restingHr,
+  pending = false, racesUnavailable = false, initialAnchor, initialReturn, userId, overrides, maxHr, restingHr,
   onWorkoutExcludeChange, onOpenPlan,
 }: CalendarViewProps) {
   const router = useRouter();
   const [view, setView] = useState<CalendarReturnScope["view"]>(initialReturn?.scope.view ?? "week");
-  const [anchor, setAnchor] = useState(() => initialReturn ? parseLocalDate(initialReturn.scope.anchor) : new Date());
+  const [anchor, setAnchor] = useState(() => initialReturn ? parseLocalDate(initialReturn.scope.anchor) : initialAnchor ?? new Date());
   const [category, setCategory] = useState<CalendarCategory>(initialReturn?.scope.category ?? "all");
   const [day, setDay] = useState(initialReturn?.scope.day);
   const [dayTrigger, setDayTrigger] = useState(() => initialReturn?.scope.dayTrigger);
@@ -273,11 +274,11 @@ export function CalendarView({
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1 rounded-lg border border-border">
-            <button type="button" aria-label="Previous calendar period" onClick={() => changePeriod(-1)} className="p-2 text-textSecondary">
+            <button type="button" aria-label="Previous calendar period" onClick={() => changePeriod(-1)} className="grid min-h-11 min-w-11 place-items-center text-textSecondary">
               <ChevronLeft size={16} />
             </button>
             <span className="text-center text-xs font-medium text-textPrimary sm:text-sm" aria-live="polite">{periodLabel}</span>
-            <button type="button" aria-label="Next calendar period" onClick={() => changePeriod(1)} className="p-2 text-textSecondary">
+            <button type="button" aria-label="Next calendar period" onClick={() => changePeriod(1)} className="grid min-h-11 min-w-11 place-items-center text-textSecondary">
               <ChevronRight size={16} />
             </button>
           </div>
@@ -294,6 +295,9 @@ export function CalendarView({
         {recordings === "loading" && <p role="status" className="text-xs text-textSecondary">Loading workout recordings…</p>}
         {recordings === "error" && <p role="status" className="text-xs text-textSecondary">Workout recordings or corrections could not be loaded.</p>}
         {racesUnavailable && <p role="status" className="text-xs text-textSecondary">Race dates could not be loaded.</p>}
+        <p aria-label="Calendar key" className="text-xs text-textSecondary">
+          Plan · upcoming &nbsp; Full · matched &nbsp; Part · partial match &nbsp; Extra · additional activity
+        </p>
         <div ref={grid} data-activity-report-scroll
           onWheel={clearPendingReturnOnScroll} onTouchMove={clearPendingReturnOnScroll}
           className="min-h-0 overflow-y-auto rounded-xl border border-border p-1.5 sm:p-3">

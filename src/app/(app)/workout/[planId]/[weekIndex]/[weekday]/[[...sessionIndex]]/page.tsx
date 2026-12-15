@@ -273,7 +273,12 @@ export default function WorkoutDetailPage() {
     const allSetsDone = exLog?.sets.every((s) => s.done) ?? false;
 
     return (
-      <div className="mx-auto flex min-h-[80vh] w-full min-w-0 max-w-5xl flex-col gap-5 p-4 lg:p-6">
+      <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3">
+        <header>
+          <h1 className="text-lg font-bold text-textPrimary">{session.label || plan.name}</h1>
+          <p className="text-sm text-textSecondary">{session.label && plan.name + " · "}Week {weekIndex + 1} · {sessionDate?.toLocaleDateString("en-US")}</p>
+          {session.notes && <p className="mt-2 text-sm text-textSecondary">{session.notes}</p>}
+        </header>
         {/* Progress */}
         <div className="flex items-center justify-between">
           <button
@@ -353,6 +358,7 @@ export default function WorkoutDetailPage() {
               )}
             </div>
 
+            <h3 className="font-semibold text-textPrimary">Actual sets</h3>
             <p className="text-xs text-textSecondary">Set entries are for this follow-along session only. Finish Workout records session completion.</p>
             {/* Set rows */}
             <div className="flex flex-col gap-2">

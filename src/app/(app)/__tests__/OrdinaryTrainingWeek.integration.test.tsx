@@ -250,9 +250,14 @@ it("keeps week membership and filters when going from Dashboard through Runs det
   await showCurrentPage();
   expect(window.location.href).toContain(`/runs?week=${week}`);
   expect(links()).toEqual(["/runs/manual-extra", "/runs/apple-corrected"]);
-  await click(button("1–2.9 mi"));
+  const distance = host.querySelector<HTMLSelectElement>('select[aria-label="Distance"]')!;
+  await act(async () => {
+    distance.value = "1-3";
+    distance.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(distance.selectedOptions[0]?.textContent).toBe("1–2.9 mi");
   expect(links()).toEqual(["/runs/manual-extra"]);
-  await click(button("Export Runs"));
+  await click(host.querySelector<HTMLButtonElement>('button[aria-label="Export Runs"]'));
   expect(host.textContent).toContain(`Export 1 run from the week of ${week}.`);
   expect(host.querySelector('[name="timeRange"]')).toBeNull();
   await click(host.querySelector<HTMLButtonElement>('button[aria-label="Close export"]'));

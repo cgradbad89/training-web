@@ -1694,6 +1694,20 @@ export default function RunDetailPage() {
       </div>
       <RunDetailTabs key={workoutId} panels={{
         overview: (<>
+          <div className="grid gap-3 md:grid-cols-2">
+            <section className="rounded-xl border border-border bg-card p-4">
+              <h2 className="font-semibold text-textPrimary">Plan &amp; Actual</h2>
+              <p className="mt-2 text-sm text-textSecondary">{planMatchLabel ?? "Plan association unavailable"}</p>
+              {planMatch && Number.isFinite(planMatch.entry.distanceMiles) && planMatch.entry.distanceMiles > 0 &&
+                <p className="text-sm text-textSecondary">Planned · {planMatch.entry.distanceMiles.toFixed(1)} mi</p>}
+              <p className="text-sm text-textPrimary">Recorded · {formatDuration(displayWorkout.durationSeconds)}</p>
+            </section>
+            <section className="rounded-xl border border-border bg-card p-4">
+              <h2 className="font-semibold text-textPrimary">Training Effect</h2>
+              <p className="mt-2 text-sm text-textSecondary">Aerobic and anaerobic effects unavailable for this run.</p>
+            </section>
+          </div>
+          <h2 className="font-semibold text-textPrimary">Running metrics</h2>
               <div className="grid grid-cols-2 gap-4 rounded-xl border border-border bg-card p-4 sm:grid-cols-4">
           {(() => {
             // Prefer the cached run-level GAP (no route read) when there is no
@@ -1852,7 +1866,7 @@ export default function RunDetailPage() {
               ) : (
       <div className="bg-card rounded-2xl border border-border overflow-hidden">
         {routeLoading ? (
-          <div className="h-64 sm:h-96 bg-surface animate-pulse" />
+          <div className="h-14 bg-surface animate-pulse" />
         ) : effectiveHasRoute && hasRoutePath ? (
           <>
             <button type="button" aria-expanded={mapOpenFor === workoutId}
@@ -1873,13 +1887,13 @@ export default function RunDetailPage() {
             )}
           </>
         ) : effectiveHasRoute ? (
-          <div className="h-64 sm:h-96 flex items-center justify-center">
+          <div className="flex items-center px-4 py-3">
             <p className="text-sm text-textSecondary">
               Route data not yet synced
             </p>
           </div>
         ) : (
-          <div className="h-40 flex items-center justify-center">
+          <div className="flex items-center px-4 py-3">
             <p className="text-sm text-textSecondary">
               No GPS route available for this run
             </p>

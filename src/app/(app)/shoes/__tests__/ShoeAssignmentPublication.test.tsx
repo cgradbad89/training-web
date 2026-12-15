@@ -100,6 +100,22 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("persisted shoe assignment publication", () => {
+  it.each([undefined, NaN, -1, Infinity])("withholds invalid mileage for offset %s", async (startMileageOffset) => {
+    h.shoes[0] = { ...h.shoes[0], startMileageOffset: startMileageOffset as number, retirementMileageTarget: 400 };
+    await render("shoes");
+    expect(cardText("Shoe A")).toContain("Mileage unavailable");
+    expect(container.textContent).not.toMatch(/NaN|Infinity|mi left/);
+  });
+
+  it("keeps measured zero, offsets and an unset limit distinct from progress", async () => {
+    h.shoes[0] = { ...h.shoes[0], startMileageOffset: 5, retirementMileageTarget: 400 };
+    await render("shoes");
+    expect(cardText("Shoe A")).toContain("8.0 mi");
+    expect(shoeCard("Shoe A").querySelector('[style*="width: 2%"]')).toBeTruthy();
+    expect(cardText("Shoe B")).toContain("0.0 miNo limit");
+    expect(shoeCard("Shoe B").querySelector('[style*="width: 60%"]')).toBeNull();
+  });
+
   it("keeps shoe lifetime and replacement independent of usage year and preserves explicit no-shoe history", async () => {
     window.history.replaceState(null, "", "/shoes");
     h.shoes[0] = { ...h.shoes[0], startMileageOffset: 10, retirementMileageTarget: 200 };

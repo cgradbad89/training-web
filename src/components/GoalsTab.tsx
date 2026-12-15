@@ -79,7 +79,7 @@ function formatActualTarget(metric: GoalMetric, p: GoalProgress): string {
   return `${p.actual} / ${p.target} runs`;
 }
 
-function ringColor(
+function progressColor(
   metric: GoalMetric,
   status: GoalStatus,
   met: boolean
@@ -93,80 +93,27 @@ function ringColor(
   return "var(--color-chart-success)"; // count
 }
 
-// ─── Progress ring ──────────────────────────────────────────────────────────
-
-function ProgressRing({
-  percent,
-  color,
-  outlineOnly,
-}: {
-  percent: number;
-  color: string;
-  outlineOnly: boolean;
-}) {
-  const size = 64;
-  const stroke = 6;
-  const r = (size - stroke) / 2;
-  const circumference = 2 * Math.PI * r;
-  const frac = Math.max(0, Math.min(percent / 100, 1));
-  const offset = circumference * (1 - frac);
-
-  return (
-    <svg width={size} height={size} className="shrink-0">
-      {/* Track */}
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke="var(--color-border)"
-        strokeWidth={stroke}
-      />
-      {/* Progress arc */}
-      {!outlineOnly && (
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke={color}
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
-        />
-      )}
-      <text
-        x="50%"
-        y="50%"
-        dominantBaseline="central"
-        textAnchor="middle"
-        className="fill-textSecondary"
-        style={{ fontSize: 12, fontWeight: 600 }}
-      >
-        {outlineOnly ? "—" : `${Math.round(percent)}%`}
-      </text>
-    </svg>
-  );
-}
-
 // ─── Goal card ────────────────────────────────────────────────────────────
 
 function GoalCard({
   goal,
   progress,
+  ready,
   onEdit,
   onDelete,
 }: {
   goal: RunningGoal;
   progress: GoalProgress;
+  ready: boolean;
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  const valid = ready && Number.isFinite(progress.percent) && Number.isFinite(progress.actual) &&
+    progress.actual >= 0 && Number.isFinite(progress.target) && progress.target > 0;
+  const percent = Math.min(100, Math.max(0, progress.percent));
   const met = progress.percent >= 100;
   const greyed = progress.status === "completed";
-  const color = ringColor(goal.metric, progress.status, met);
+  const color = progressColor(goal.metric, progress.status, met);
 
   return (
     <div
@@ -175,18 +122,12 @@ function GoalCard({
       }`}
     >
       <div className="flex items-start gap-3">
-        <ProgressRing
-          percent={progress.percent}
-          color={color}
-          outlineOnly={progress.status === "upcoming"}
-        />
-
         <div className="flex-1 min-w-0">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h4
-                  className={`text-sm font-semibold truncate ${
+                  className={`text-sm font-semibold break-words ${
                     greyed ? "text-textSecondary" : "text-textPrimary"
                   }`}
                 >
@@ -206,15 +147,15 @@ function GoalCard({
             <div className="flex items-center gap-1 shrink-0">
               <button
                 onClick={onEdit}
-                title="Edit goal"
-                className="p-1.5 rounded-lg text-textSecondary hover:text-textPrimary hover:bg-surface"
+                title="Edit goal" aria-label={`Edit goal ${goal.label}`}
+                className="grid h-11 w-11 place-items-center rounded-lg text-textSecondary hover:text-textPrimary hover:bg-surface"
               >
                 <Pencil className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={onDelete}
-                title="Delete goal"
-                className="p-1.5 rounded-lg text-textSecondary hover:text-danger hover:bg-surface"
+                title="Delete goal" aria-label={`Delete goal ${goal.label}`}
+                className="grid h-11 w-11 place-items-center rounded-lg text-textSecondary hover:text-danger hover:bg-surface"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -227,11 +168,20 @@ function GoalCard({
               greyed ? "text-textSecondary" : "text-textPrimary"
             }`}
           >
-            {formatActualTarget(goal.metric, progress)}
+            {valid ? formatActualTarget(goal.metric, progress) : "Progress unavailable"}
           </p>
+          {valid && progress.status !== "upcoming" && (
+            <div className="mt-2 flex items-center gap-3">
+              <div role="progressbar" aria-label={goal.label} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}
+                aria-valuetext={formatActualTarget(goal.metric, progress)} className="h-2 flex-1 overflow-hidden rounded-full bg-border">
+                <div className="h-full rounded-full" style={{ width: percent + "%", backgroundColor: color }} />
+              </div>
+              <span className="text-sm font-semibold tabular-nums">{Math.round(progress.percent)}%</span>
+            </div>
+          )}
 
           {/* Pace status (active) or met/missed (completed) */}
-          {progress.status === "active" && (
+          {valid && progress.status === "active" && (
             <p
               className="text-xs mt-1 font-medium"
               style={{
@@ -250,7 +200,7 @@ function GoalCard({
                   : "on track"}
             </p>
           )}
-          {progress.status === "completed" && (
+          {valid && progress.status === "completed" && (
             <span
               className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-full mt-1.5 ${
                 met
@@ -426,7 +376,7 @@ function Section({
       <h3 className="text-[10px] font-bold uppercase tracking-widest text-textSecondary mb-2">
         {title}
       </h3>
-      <div className="space-y-3">{children}</div>
+      <div className="grid gap-3 md:grid-cols-2">{children}</div>
     </div>
   );
 }
@@ -438,10 +388,11 @@ interface GoalsTabProps {
   goals: RunningGoal[];
   loading: boolean;
   runs: HealthWorkout[];
+  ready?: boolean;
   onChanged: () => void;
 }
 
-export function GoalsTab({ uid, goals, loading, runs, onChanged }: GoalsTabProps) {
+export function GoalsTab({ uid, goals, loading, runs, ready = true, onChanged }: GoalsTabProps) {
   const [formInitial, setFormInitial] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -543,7 +494,7 @@ export function GoalsTab({ uid, goals, loading, runs, onChanged }: GoalsTabProps
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="max-w-2xl mx-auto p-4 space-y-6">
+      <div className="py-4 space-y-6">
         <div className="flex items-center justify-between">
           <h2 className="font-semibold text-textPrimary">Goals</h2>
           <button
@@ -572,7 +523,7 @@ export function GoalsTab({ uid, goals, loading, runs, onChanged }: GoalsTabProps
                   <GoalCard
                     key={goal.id}
                     goal={goal}
-                    progress={progress}
+                    progress={progress} ready={ready}
                     onEdit={() => openEdit(goal)}
                     onDelete={() => handleDelete(goal.id)}
                   />
@@ -585,7 +536,7 @@ export function GoalsTab({ uid, goals, loading, runs, onChanged }: GoalsTabProps
                   <GoalCard
                     key={goal.id}
                     goal={goal}
-                    progress={progress}
+                    progress={progress} ready={ready}
                     onEdit={() => openEdit(goal)}
                     onDelete={() => handleDelete(goal.id)}
                   />
@@ -598,7 +549,7 @@ export function GoalsTab({ uid, goals, loading, runs, onChanged }: GoalsTabProps
                   <GoalCard
                     key={goal.id}
                     goal={goal}
-                    progress={progress}
+                    progress={progress} ready={ready}
                     onEdit={() => openEdit(goal)}
                     onDelete={() => handleDelete(goal.id)}
                   />

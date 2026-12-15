@@ -175,7 +175,7 @@ export function WorkoutDetailModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="workout-detail-title"
-        className="flex h-[100dvh] w-full flex-col overflow-hidden bg-card shadow-xl lg:h-auto lg:max-h-[90vh] lg:max-w-2xl lg:rounded-2xl"
+        className="flex h-[100dvh] w-full flex-col overflow-hidden bg-card shadow-xl lg:h-auto lg:max-h-[90vh] lg:max-w-5xl lg:rounded-2xl"
         onKeyDown={(event) => {
           if (event.key === "Escape") onClose();
           else keepActivityDialogFocus(event);
@@ -282,7 +282,7 @@ export function WorkoutDetailModal({
             </div>
           </div>
 
-          <div className="mx-5 mb-4 grid gap-4">
+          <div className="mx-5 mb-4 grid gap-4 md:grid-cols-2">
             <section aria-label="Plan & Actual" className="rounded-xl border border-border p-4">
               <h3 className="font-semibold text-textPrimary">Plan &amp; Actual</h3>
               <p className="mt-2 text-sm text-textPrimary">Recorded activity: {workout.displayType}</p>
@@ -311,7 +311,7 @@ export function WorkoutDetailModal({
               </dl>
             </section>
 
-            <section aria-label="Recorded samples" className="rounded-xl border border-border p-4">
+            <section aria-label="Recorded samples" className="md:col-span-2 rounded-xl border border-border p-4">
               <h3 className="font-semibold text-textPrimary">Recorded samples</h3>
               {hrChartData.length >= 2 ? (
                 <div className="mt-3">

@@ -62,6 +62,19 @@ export function RunHistoryTrends({ runs }: { runs: HealthWorkout[] }) {
         </label>
       </div>
       <p className="mt-1 text-xs text-textSecondary">Recorded runs in the current selection. Pace is weighted within each period.</p>
+      <div aria-hidden="true" className="mt-4 flex h-40 items-end gap-2 overflow-x-auto border-b border-border">
+        {periods.map(({ day, label, miles, incomplete }) => (
+          <div key={day} className="flex h-full min-w-16 flex-1 flex-col items-center justify-end gap-1 text-xs tabular-nums">
+            <span>{miles === null ? "—" : miles.toFixed(1) + (incomplete ? "*" : "")}</span>
+            <span className="w-2/3 max-w-16 rounded-t bg-primary"
+              style={{ height: miles === null ? 0 : `${miles / maxMiles * 64}%` }} />
+            <span className="text-textSecondary">{label}</span>
+          </div>
+        ))}
+      </div>
+      {periods.some(p => p.incomplete) && <p className="mt-2 text-xs text-textSecondary">* Incomplete distance coverage. A dash means no recorded distance.</p>}
+      <details className="mt-2">
+        <summary className="cursor-pointer py-2 text-sm font-medium text-primary">Mileage and pace by period</summary>
       <div tabIndex={0} aria-label="Recorded mileage and pace by period" role="region" className="mt-3 max-h-60 overflow-auto">
         <ul className="divide-y divide-border" aria-label="Recorded periods">
           {periods.map(({ day, label, miles, pace, incomplete }) => (
@@ -70,15 +83,13 @@ export function RunHistoryTrends({ runs }: { runs: HealthWorkout[] }) {
               <span className="grid gap-1">
                 <span>{miles === null ? "Distance unavailable" : miles.toFixed(1) + " mi"}</span>
                 {miles !== null && incomplete && <span className="text-xs text-textSecondary">Incomplete distance coverage</span>}
-                <span aria-hidden className="h-1.5 rounded-full bg-surface">
-                  {miles !== null && <span className="block h-full rounded-full bg-primary" style={{ width: (miles / maxMiles * 100) + "%" }} />}
-                </span>
               </span>
               <span className="tabular-nums text-textSecondary">{pace === null ? "Pace unavailable" : formatPace(pace) + " /mi"}</span>
             </li>
           ))}
         </ul>
       </div>
+      </details>
     </section>
   );
 }

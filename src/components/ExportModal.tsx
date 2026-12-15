@@ -1,5 +1,6 @@
 "use client";
 
+import { ActionDialog } from "@/components/ui/redesign/ActionDialog";
 import React, { useState, useEffect } from "react";
 import { X, Download, AlertCircle } from "lucide-react";
 import { type HealthWorkout } from "@/types/healthWorkout";
@@ -103,10 +104,8 @@ export function ExportModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={!isExporting ? onClose : undefined}
-    >
+    <ActionDialog title={type === "runs" ? "Export Runs" : "Export Workouts"} busy={isExporting}
+      onClose={onClose} dismissOnBackdrop>
       <div
         className="w-full max-w-sm rounded-2xl bg-card p-6 shadow-xl border border-border"
         onClick={(e) => e.stopPropagation()}
@@ -209,6 +208,6 @@ export function ExportModal({
           )}
         </button>
       </div>
-    </div>
+    </ActionDialog>
   );
 }
