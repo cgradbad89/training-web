@@ -86,6 +86,11 @@ export function generateRecords(now = new Date()) {
     startDate: day(monday), endDate: day(shift(monday, 6)),
     isActive: true, createdAt: appleStrength, updatedAt: appleStrength,
   });
+  // Past event with no claimed result, recording or plan association.
+  add("halfMarathonRaces/fixture-park-race", {
+    name: "Fixture Park Half", raceDate: day(shift(today, -19)), raceDistance: "halfMarathon",
+    isActive: false, createdAt: shift(today, -35).toISOString(),
+  });
   add("halfMarathonRaces/fixture-harbor-race", {
     name: "Fixture Harbor Half", raceDate: day(shift(today, 36)), raceDistance: "halfMarathon",
     isActive: true, createdAt: runs[2], linkedPlanId: planId,
@@ -138,7 +143,8 @@ export function generateRecords(now = new Date()) {
       },
     });
   }
-  for (let offset = 0; offset < 35; offset += 1) {
+  // Keep both event dates and the full 30-day sleep view inside the 50-record cap.
+  for (let offset = 0; offset < 34; offset += 1) {
     const wake = shift(today, -offset);
     wake.setHours(6, 45);
     const bedtime = shift(wake, -1);

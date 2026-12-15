@@ -369,6 +369,26 @@ describe("PlansPage — shared AppDataContext wiring", () => {
     expect(h.refreshPlans).not.toHaveBeenCalled();
   });
 
+  it("does not switch tabs or discard while saving and still guards the draft after failure", async () => {
+    await mount();
+    const session = (h.runningPlanDetailProps.at(-1) as {
+      onEditSessionChange: (id: string, editing: boolean, dirty: boolean, discard: () => void, saving: boolean) => void;
+    }).onEditSessionChange;
+    const discard = vi.fn();
+    act(() => session("sept1", true, true, discard, true));
+    expect(buttonWithText("Calendar")?.disabled).toBe(true);
+    act(() => buttonWithText("Calendar")?.click());
+    expect(container.querySelector("dialog")).toBeNull();
+    expect(buttonWithText("Plans")?.getAttribute("aria-pressed")).toBe("true");
+    act(() => session("sept1", true, true, discard, false));
+    act(() => buttonWithText("Calendar")?.click());
+    const modal = container.querySelector("dialog")!;
+    expect(modal.getAttribute("aria-label")).toBe("Discard plan changes?");
+    act(() => modal.querySelector("button")!.click());
+    expect(discard).not.toHaveBeenCalled();
+    expect(buttonWithText("Plans")?.getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("requires confirmation and discards the draft before changing tabs", async () => {
     await mount();
     const props = h.runningPlanDetailProps.at(-1) as {
@@ -386,7 +406,7 @@ describe("PlansPage — shared AppDataContext wiring", () => {
       buttonWithText("Calendar")?.click();
     });
 
-    expect(container.querySelector('[role="dialog"]')?.getAttribute("aria-label"))
+    expect(container.querySelector("dialog")?.getAttribute("aria-label"))
       .toBe("Discard plan changes?");
     expect(container.querySelector('[data-testid="running-plan-detail"]')).toBeTruthy();
     expect(discard).not.toHaveBeenCalled();

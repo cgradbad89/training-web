@@ -169,7 +169,7 @@ export function WeekCalendar({
 
   return (
     <>
-
+      {renderWeekActions?.(builtEvents, handleClick)}
       <section aria-label="Training week">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-textPrimary">Training week</h2>
@@ -201,7 +201,6 @@ export function WeekCalendar({
           })}
         </div>
       </section>
-      {renderWeekActions?.(builtEvents, handleClick)}
       {selected && (
         <RunActivityModal isOpen onClose={() => setSelected(null)} plannedEntry={selected.entry}
           matchedRun={selected.activity} status={selected.status} sessionDate={selected.date}

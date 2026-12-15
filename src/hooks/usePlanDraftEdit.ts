@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 interface EditablePlan {
   id: string;
@@ -14,7 +14,8 @@ interface UsePlanDraftEditOptions<TPlan extends EditablePlan> {
     planId: string,
     isEditing: boolean,
     isDirty: boolean,
-    discard: () => void
+    discard: () => void,
+    saving: boolean
   ) => void;
 }
 
@@ -72,9 +73,10 @@ export function usePlanDraftEdit<TPlan extends EditablePlan>({
     setIsEditMode(false);
   }, []);
 
-  useEffect(() => {
-    onEditSessionChange?.(plan.id, isEditMode, isDirty, discardDraft);
-  }, [discardDraft, isDirty, isEditMode, onEditSessionChange, plan.id]);
+  // Publish the guard before a keyboard action can leave the visible draft.
+  useLayoutEffect(() => {
+    onEditSessionChange?.(plan.id, isEditMode, isDirty, discardDraft, isSaving);
+  }, [discardDraft, isDirty, isEditMode, isSaving, onEditSessionChange, plan.id]);
 
   const requestDiscard = useCallback(() => {
     if (isSaving) return;

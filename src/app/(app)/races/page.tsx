@@ -977,21 +977,34 @@ export default function RacesPage() {
   const confirmationEnabled = isRaceConfirmationEnabled() && (!ownerProduction || isAuthorizedTrainingUser(user?.email, user?.emailVerified));
   const mounted = useRef(true);
   const [showPast, setShowPast] = useState(false);
-  const focusedRace = useRef<string | null>(null);
+  // Consume a navigation, not a persistent selection. A later visit to the
+  // same fragment is a new request, even when the race ID has not changed.
+  const [pendingAnchor, setPendingAnchor] = useState("");
   useEffect(() => {
-    if (racesLoading || workoutsLoading || plansLoading) return;
-    const match = races.find((race) => window.location.hash === `#race-${encodeURIComponent(race.id)}`);
-    if (!match || focusedRace.current === match.id) return;
+    const arrive = () => setPendingAnchor(window.location.hash);
+    arrive();
+    window.addEventListener("hashchange", arrive);
+    return () => window.removeEventListener("hashchange", arrive);
+  }, []);
+  useEffect(() => {
+    if (!pendingAnchor || racesLoading || workoutsLoading || plansLoading) return;
+    const match = races.find(race => pendingAnchor === `#race-${encodeURIComponent(race.id)}`);
+    if (!match) {
+      setPendingAnchor("");
+      return;
+    }
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const past = isPastLocalDate(match.raceDate, today);
-    if (showPast !== past) { setShowPast(past); return; }
+    if (showPast !== past) {
+      setShowPast(past);
+      return;
+    }
     const card = document.getElementById(`race-${match.id}`);
-    if (!card) return;
-    focusedRace.current = match.id;
-    card.focus({ preventScroll: true });
-    card.scrollIntoView({ block: "nearest" });
-  }, [plansLoading, races, racesLoading, workoutsLoading, showPast]);
+    setPendingAnchor("");
+    card?.focus({ preventScroll: true });
+    card?.scrollIntoView?.({ block: "nearest" });
+  }, [pendingAnchor, plansLoading, races, racesLoading, workoutsLoading, showPast]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [confirmation, setConfirmation] = useState<{
     race: Race; workout: HealthWorkout | null; override: WorkoutOverride | null;
@@ -1215,7 +1228,7 @@ export default function RacesPage() {
       <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-card p-1" role="group" aria-label="Race dates">
         {["Upcoming", "Past"].map((label, i) => (
           <button key={label} type="button" className="min-h-11 rounded-lg text-sm font-semibold text-textSecondary aria-pressed:bg-primary/10 aria-pressed:text-primary"
-            aria-pressed={showPast === Boolean(i)} onClick={() => setShowPast(Boolean(i))}>
+            aria-pressed={showPast === Boolean(i)} onClick={() => { setPendingAnchor(""); setShowPast(Boolean(i)); }}>
             {label} · {i ? pastRaces.length : upcomingRaces.length}
           </button>
         ))}

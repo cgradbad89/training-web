@@ -4,6 +4,7 @@ import { ActionDialog } from "@/components/ui/redesign/ActionDialog";
 import { useSearchParams } from "next/navigation";
 import { parseActivityWeek } from "@/utils/reporting/activityWeek";
 import { Suspense, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PlanDiscardDialog } from "@/components/ui/redesign/PlanDiscardDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CrossTrainingPlanDetail } from "@/components/CrossTrainingPlanDetail";
 import { RunningPlanDetail } from "@/components/RunningPlanDetail";
@@ -254,6 +255,7 @@ function PlansContent() {
     planId: null as string | null,
     isEditing: false,
     isDirty: false,
+    saving: false,
   });
   const [confirmDiscardNavigation, setConfirmDiscardNavigation] =
     useState(false);
@@ -290,15 +292,17 @@ function PlansContent() {
       planId: string,
       isEditing: boolean,
       isDirty: boolean,
-      discard: () => void
+      discard: () => void,
+      saving = false
     ) => {
       discardEditSessionRef.current = isEditing ? discard : null;
-      setEditSession({ planId, isEditing, isDirty });
+      setEditSession({ planId, isEditing, isDirty, saving });
     },
     []
   );
 
   function runWithEditGuard(action: () => void) {
+    if (editSession.saving) return;
     if (editSession.isEditing && editSession.isDirty) {
       pendingPageActionRef.current = action;
       setConfirmDiscardNavigation(true);
@@ -306,7 +310,7 @@ function PlansContent() {
     }
     discardEditSessionRef.current?.();
     discardEditSessionRef.current = null;
-    setEditSession({ planId: null, isEditing: false, isDirty: false });
+    setEditSession({ planId: null, isEditing: false, isDirty: false, saving: false });
     action();
   }
 
@@ -642,7 +646,7 @@ function PlansContent() {
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Plans &amp; Goals</h1>
         {pageView === "plans" && (
-          <button type="button" title="New plan" onClick={() => runWithEditGuard(openTypePicker)}
+          <button type="button" title="New plan" disabled={editSession.saving} onClick={() => runWithEditGuard(openTypePicker)}
             className="flex min-h-11 items-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-semibold text-[color:var(--tw-card)]">
             <Plus size={16} /> New plan
           </button>
@@ -653,6 +657,7 @@ function PlansContent() {
           <button
             key={v}
             type="button"
+            disabled={editSession.saving}
             aria-pressed={pageView === v}
             onClick={() => {
               if (pageView === v) return;
@@ -876,19 +881,19 @@ function PlansContent() {
 
       {/* ── Modals ─────────────────────────────────────────────────────── */}
 
-      <ConfirmDialog
+      <PlanDiscardDialog
         isOpen={confirmDiscardNavigation}
         title="Discard plan changes?"
         message="This plan has changes that haven't been saved. Continue without saving them?"
         confirmLabel="Discard & Continue"
-        confirmVariant="danger"
+        loading={editSession.saving}
         onConfirm={() => {
           const action = pendingPageActionRef.current;
           pendingPageActionRef.current = null;
           discardEditSessionRef.current?.();
           discardEditSessionRef.current = null;
           setConfirmDiscardNavigation(false);
-          setEditSession({ planId: null, isEditing: false, isDirty: false });
+          setEditSession({ planId: null, isEditing: false, isDirty: false, saving: false });
           action?.();
         }}
         onCancel={() => {

@@ -48,6 +48,7 @@ import {
   normalizeExerciseItem,
   WORKOUT_CATEGORY_LABELS,
 } from "@/types/plan";
+import { PlanDiscardDialog } from "@/components/ui/redesign/PlanDiscardDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PlanDateEditor } from "@/components/PlanDateEditor";
 import { deepCopyWorkoutEntry } from "@/utils/planCopy";
@@ -705,7 +706,8 @@ interface CrossTrainingPlanDetailProps {
     planId: string,
     isEditing: boolean,
     isDirty: boolean,
-    discard: () => void
+    discard: () => void,
+    saving: boolean
   ) => void;
 }
 
@@ -1133,12 +1135,12 @@ export function CrossTrainingPlanDetail({
       {/* ── Dialogs ── */}
 
       {/* Navigation warning */}
-      <ConfirmDialog
+      <PlanDiscardDialog
         isOpen={showNavWarning}
         title="Discard unsaved changes?"
         message="This plan has changes that haven't been saved. Leave without saving them?"
         confirmLabel="Discard & Leave"
-        confirmVariant="danger"
+        loading={isSavingDraft}
         onConfirm={() => {
           discardDraft();
           confirmNav();
@@ -1146,12 +1148,12 @@ export function CrossTrainingPlanDetail({
         onCancel={cancelNav}
       />
 
-      <ConfirmDialog
+      <PlanDiscardDialog
         isOpen={showDiscardConfirm}
         title="Discard plan changes?"
         message="This returns the plan to its last saved version."
         confirmLabel="Discard Changes"
-        confirmVariant="danger"
+        loading={isSavingDraft}
         onConfirm={discardDraft}
         onCancel={cancelDiscard}
       />

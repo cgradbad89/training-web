@@ -44,6 +44,7 @@ import {
 import { HrTargetChips } from "@/components/plans/HrTargetChips";
 import { formatCompletedAt } from "@/utils/planFormat";
 import { snapToMonday, upcomingMonday } from "@/utils/planDateEdit";
+import { PlanDiscardDialog } from "@/components/ui/redesign/PlanDiscardDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PlanDateEditor } from "@/components/PlanDateEditor";
 import { PlanCompletionSummary } from "@/components/PlanCompletionSummary";
@@ -332,7 +333,8 @@ interface RunningPlanDetailProps {
     planId: string,
     isEditing: boolean,
     isDirty: boolean,
-    discard: () => void
+    discard: () => void,
+    saving: boolean
   ) => void;
 }
 
@@ -837,12 +839,12 @@ export function RunningPlanDetail({
       {/* ── Dialogs ── */}
 
       {/* Navigation warning */}
-      <ConfirmDialog
+      <PlanDiscardDialog
         isOpen={showNavWarning}
         title="Discard unsaved changes?"
         message="This plan has changes that haven't been saved. Leave without saving them?"
         confirmLabel="Discard & Leave"
-        confirmVariant="danger"
+        loading={isSaving}
         onConfirm={() => {
           discardDraft();
           confirmNav();
@@ -850,12 +852,12 @@ export function RunningPlanDetail({
         onCancel={cancelNav}
       />
 
-      <ConfirmDialog
+      <PlanDiscardDialog
         isOpen={showDiscardConfirm}
         title="Discard plan changes?"
         message="This returns the plan to its last saved version."
         confirmLabel="Discard Changes"
-        confirmVariant="danger"
+        loading={isSaving}
         onConfirm={discardDraft}
         onCancel={cancelDiscard}
       />

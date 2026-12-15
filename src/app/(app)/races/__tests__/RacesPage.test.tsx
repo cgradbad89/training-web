@@ -351,6 +351,36 @@ describe("RacesPage shared race freshness", () => {
 });
 
 describe("Race calendar drill-through", () => {
+  it.each([true, false])("consumes each arrival once and leaves tab choice to the user (past=%s)", async past => {
+    h.races = [
+      baseRace({ id: "past#1", raceDate: "2026-07-01" }),
+      baseRace({ id: "future", raceDate: "2026-10-01" }),
+    ];
+    const target = past ? "past#1" : "future";
+    const hash = "#race-" + encodeURIComponent(target);
+    window.history.replaceState(null, "", "/races" + hash);
+    await mount();
+    const card = document.getElementById("race-" + target)!;
+    expect(document.activeElement).toBe(card);
+    const choose = (nextPast: boolean) => clickContaining(nextPast ? "Past ·" : "Upcoming ·");
+    choose(!past);
+    h.races = [...h.races];
+    await act(async () => root.render(<RacesPage />));
+    expect(card.closest("[hidden]")).not.toBeNull();
+    choose(past);
+    expect(card.closest("[hidden]")).toBeNull();
+    choose(!past);
+    for (const fragment of ["", hash]) {
+      window.history.replaceState(null, "", "/races" + fragment);
+      act(() => { window.dispatchEvent(new HashChangeEvent("hashchange")); });
+    }
+    expect(card.closest("[hidden]")).toBeNull();
+    expect(document.activeElement).toBe(card);
+    expect(h.patchRaces).not.toHaveBeenCalled();
+    expect(h.updateRace).not.toHaveBeenCalled();
+  });
+
+
   it("waits for race data and focuses the exact calendar-linked race", async () => {
     h.races = [baseRace(), baseRace({ id: "r#2", name: "Second race", raceDate: "2026-11-01" })];
     h.racesLoading = true;

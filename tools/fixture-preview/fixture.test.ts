@@ -11,6 +11,11 @@ describe("isolated generated data", () => {
     const records = generateRecords(new Date(2026, 11, 13, 12));
     const root = `users/${fixtureUid}`;
     expect(records.size).toBeLessThanOrEqual(50);
+    expect(records.get(`${root}/halfMarathonRaces/fixture-park-race`)).toMatchObject({
+      raceDate: "2026-11-24", isActive: false,
+    });
+    expect(records.get(`${root}/halfMarathonRaces/fixture-park-race`)).not.toHaveProperty("result");
+    expect(records.get(`${root}/halfMarathonRaces/fixture-harbor-race`)).toMatchObject({ isActive: true });
     expect(records.get(`${root}/healthWorkouts/${appleRunIds[0]}`)).toMatchObject({ sourceProvider: "apple" });
     expect(records.get(`${root}/healthWorkouts/${manualActivityId}`)).toMatchObject({ entrySource: "manual" });
     expect(records.get(`${root}/healthMetrics/2026-12-11`)).toMatchObject({ sleep_total_hours: 0 });
