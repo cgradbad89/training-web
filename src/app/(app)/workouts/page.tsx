@@ -9,8 +9,7 @@ import {
   Zap,
   Activity,
   AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
+  Copy,
   Download,
   RefreshCw,
   type LucideProps,
@@ -45,6 +44,7 @@ import { AddActivityButton } from "@/components/manualActivity/AddActivityButton
 import { MiniCalendar, toLocalIsoDateForCalendar } from "@/components/MiniCalendar";
 import { ExportModal } from "@/components/ExportModal";
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
+import { ReportingDialog } from "@/components/ui/redesign/ReportingPrimitives";
 import { ActivitySourceSelect } from "@/components/ui/redesign/ActivitySourceSelect";
 import {
   getActivityContext,
@@ -244,6 +244,7 @@ function YearSummary({ workouts, summaryTitle }: { workouts: HealthWorkout[]; su
 
   const tiles: { label: string; value: string; subtext?: string }[] = [
     { label: "Total Workouts", value: String(count) },
+    { label: "Total duration", value: count > 0 ? formatDuration(totalDuration) : "—" },
     {
       label: "Avg Duration",
       value:
@@ -256,10 +257,6 @@ function YearSummary({ workouts, summaryTitle }: { workouts: HealthWorkout[]; su
       value:
         avgCalories !== null ? `${avgCalories.toLocaleString()} kcal` : "—",
     },
-    {
-      label: "Total duration",
-      value: count > 0 ? formatDuration(totalDuration) : "—",
-    },
   ];
 
   return (
@@ -270,10 +267,7 @@ function YearSummary({ workouts, summaryTitle }: { workouts: HealthWorkout[]; su
       {workouts.length === 0 ? (
         <p className="text-xs text-textSecondary">No workouts in this view.</p>
       ) : (
-        // Sidebar is 256px wide on lg, so the four tiles stay in a 2×2
-        // grid — lg:grid-cols-4 was a holdover from the old full-width
-        // layout and would overflow the new sidebar slot.
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-2">
           {tiles.map(({ label, value, subtext }) => (
             <SummaryTile
               key={label}
@@ -284,79 +278,6 @@ function YearSummary({ workouts, summaryTitle }: { workouts: HealthWorkout[]; su
           ))}
         </div>
       )}
-    </div>
-  );
-}
-
-// ─── Tab Strip ────────────────────────────────────────────────────────────────
-
-function TabStrip({
-  active,
-  onChange,
-}: {
-  active: TabKey;
-  onChange: (t: TabKey) => void;
-}) {
-  // Pill styling matches the runs page FilterPills so the sidebar filter
-  // controls read consistently across the two pages.
-  return (
-    <div className="flex gap-1.5 flex-wrap">
-      {TABS.map(({ key, label }) => {
-        const isActive = key === active;
-        return (
-          <button
-            key={key}
-            onClick={() => onChange(key)}
-            className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
-              isActive
-                ? "bg-primary text-white border-primary"
-                : "bg-surface text-textSecondary border-border hover:text-textPrimary"
-            }`}
-          >
-            {label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-// ─── Year Navigator ───────────────────────────────────────────────────────────
-
-function YearNavigator({
-  years,
-  selected,
-  onChange,
-}: {
-  years: number[];
-  selected: number;
-  onChange: (y: number) => void;
-}) {
-  const idx = years.indexOf(selected);
-  // `years` is sorted DESC (newest at index 0), so older = higher index.
-  // ← goes older (idx + 1), → goes newer (idx - 1) — matches the standard
-  // timeline convention where left is earlier in time.
-  return (
-    <div className="flex items-center gap-1">
-      <button
-        onClick={() => { if (idx < years.length - 1) onChange(years[idx + 1]); }}
-        disabled={idx >= years.length - 1}
-        className="p-1.5 rounded-lg hover:bg-surface text-textSecondary disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        aria-label="Previous year"
-      >
-        <ChevronLeft className="w-4 h-4" />
-      </button>
-      <span className="text-sm font-bold text-textPrimary w-12 text-center">
-        {selected}
-      </span>
-      <button
-        onClick={() => { if (idx > 0) onChange(years[idx - 1]); }}
-        disabled={idx <= 0}
-        className="p-1.5 rounded-lg hover:bg-surface text-textSecondary disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        aria-label="Next year"
-      >
-        <ChevronRight className="w-4 h-4" />
-      </button>
     </div>
   );
 }
@@ -573,6 +494,8 @@ function Workouts() {
   const [activeTab, setActiveTab] = useState<TabKey>("all");
   const [month, setMonth] = useState("");
   const [source, setSource] = useState("");
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const duplicateReview = useRef<HTMLDivElement>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [dismissedPairKeys, setDismissedPairKeys] = useState<Set<string>>(
     new Set()
@@ -674,11 +597,11 @@ function Workouts() {
 
   const availableYears = useMemo(() => {
     const years = Array.from(
-      new Set(allWorkouts.map((w) => getLocalDate(w).getFullYear()))
+      new Set([...allWorkouts, ...excludedWorkouts].map((w) => getLocalDate(w).getFullYear()))
     ).sort((a, b) => b - a);
     if (!years.includes(currentYear)) years.unshift(currentYear);
     return years;
-  }, [allWorkouts, currentYear]);
+  }, [allWorkouts, excludedWorkouts, currentYear]);
 
   // When the Excluded tab is active we swap the SOURCE list from
   // allWorkouts (active only) to excludedWorkouts. The year filter and
@@ -744,71 +667,124 @@ function Workouts() {
     return <WorkoutsSkeleton />;
   }
 
+  const excludedPeriod = requestedWeek
+    ? selectWeekNonRuns(excludedWorkouts, requestedWeek, weekEnd(requestedWeek))
+    : excludedWorkouts.filter((workout) => getLocalDate(workout).getFullYear() === selectedYear &&
+      (!month || getLocalDate(workout).getMonth() + 1 === Number(month)));
+  const reviewExcluded = excludedPeriod.filter((workout) => !source || activitySourceLabel(workout) === source);
+  const reviewPairs = suggestionPairs.filter((pair) => !requestedWeek ||
+    yearWorkouts.some((activity) => activity.workoutId === pair.otfWorkoutId));
   const activeTabLabel = TABS.find((t) => t.key === activeTab)?.label ?? "All";
 
   return (
-    <div className="flex flex-col lg:flex-row gap-5 min-h-full">
-      {/* ── Left Sidebar ────────────────────────────────────── */}
-      <aside className="w-full lg:w-64 shrink-0 flex flex-col gap-5">
-        <div className="flex items-center justify-between">
+    <div className="flex min-h-full flex-col gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
           <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Workouts</h1>
-          <div className="flex items-center gap-1">
-            <AddActivityButton
-              defaultKind="other"
-              onCreated={(workout) => {
-                // Reveal a backdated entry. A run saved from here lives on Runs.
-                if (!workout.isRunLike) {
-                  setSelectedYear(getLocalDate(workout).getFullYear());
-                  setActiveTab("all");
-                  setMonth("");
-                  setSource("");
-                }
-              }}
-            />
-            <button
-              onClick={handleManualRefresh}
-              disabled={isRefreshing}
-              className="p-2 rounded-xl hover:bg-surface text-textSecondary
-                         transition-colors disabled:opacity-50"
-              title="Refresh workouts"
-            >
-              <RefreshCw
-                className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`}
-              />
-            </button>
-          </div>
+          <p className="mt-1 text-sm text-textSecondary">Activity history</p>
         </div>
-
-        {/* Filters card — Year navigator + category tabs. Same shell as
-            the runs-page filters card so the two pages read consistently. */}
-        <div className="bg-card rounded-2xl border border-border p-4 flex flex-col gap-4">
-          {requestedWeek ? <ActivityWeekScope week={requestedWeek} list="workouts" /> : <>
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-            Year
-          </p>
-          <YearNavigator
-            years={availableYears}
-            selected={selectedYear}
-            onChange={setSelectedYear}
+        <div className="flex flex-wrap items-center gap-1 [&>button]:min-h-11 [&>button.bg-primary]:text-[color:var(--tw-card)]">
+          <button type="button" aria-haspopup="dialog" onClick={() => setReviewOpen(true)}
+            className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-sm font-semibold text-textPrimary">
+            <Copy size={16} /> Review
+          </button>
+          {activeTab !== "excluded" && (
+            <button type="button" onClick={() => setIsExportModalOpen(true)}
+              className="grid w-11 place-items-center rounded-xl text-textSecondary hover:bg-surface"
+              aria-label="Export Workouts" title="Export Workouts">
+              <Download size={18} />
+            </button>
+          )}
+          <AddActivityButton
+            defaultKind="other"
+            label="Add workout"
+            onCreated={(workout) => {
+              // Reveal a backdated entry. A run saved from here lives on Runs.
+              if (!workout.isRunLike) {
+                setSelectedYear(getLocalDate(workout).getFullYear());
+                setActiveTab("all");
+                setMonth("");
+                setSource("");
+              }
+            }}
           />
-          <label className="grid gap-1 text-xs font-semibold text-textSecondary">
-            Month
-            <select value={month} onChange={(event) => setMonth(event.target.value)} className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-textPrimary">
+          <button
+            onClick={handleManualRefresh}
+            disabled={isRefreshing}
+            aria-label="Refresh workouts"
+            className="grid w-11 place-items-center rounded-xl hover:bg-surface text-textSecondary
+                       transition-colors disabled:opacity-50"
+            title="Refresh workouts"
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`}
+            />
+          </button>
+        </div>
+      </header>
+
+      <ReportingDialog title="Activity review" open={reviewOpen} onClose={() => setReviewOpen(false)}>
+        {reviewOpen && <>
+          <p className="text-sm text-textSecondary">Excluded in this period · {source || "All sources"}</p>
+          <button type="button" className="min-h-11 text-left font-semibold text-primary"
+            onClick={() => { setActiveTab("excluded"); setReviewOpen(false); }}>
+            View excluded workouts · {reviewExcluded.length}
+          </button>
+          {reviewExcluded.map((workout) => (
+            <p key={workout.workoutId} className="border-t border-border pt-2 text-sm">
+              {getLocalDate(workout).toLocaleDateString("en-US")} · {workout.displayType} · {activitySourceLabel(workout)}
+            </p>
+          ))}
+          {reviewPairs.length > 0 ? (
+            <button type="button" className="min-h-11 text-left font-semibold text-primary" onClick={() => {
+              setReviewOpen(false);
+              requestAnimationFrame(() => duplicateReview.current?.focus());
+            }}>
+              Review possible duplicates · {reviewPairs.length} {requestedWeek ? "this week" : "across loaded history"}
+            </button>
+          ) : <p className="text-sm text-textSecondary">No duplicate suggestions in this view.</p>}
+        </>}
+      </ReportingDialog>
+
+      <section aria-label="Workout filters" className="rounded-2xl border border-border bg-card p-4">
+        {requestedWeek ? <ActivityWeekScope week={requestedWeek} list="workouts" /> : (
+          <div className="flex flex-wrap items-center gap-2">
+            <select aria-label="Year" value={selectedYear} onChange={(event) => setSelectedYear(Number(event.target.value))}
+              className="min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-semibold text-primary">
+              {availableYears.map((year) => <option key={year}>{year}</option>)}
+            </select>
+            <select aria-label="Month" value={month} onChange={(event) => setMonth(event.target.value)}
+              className="min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-medium text-textPrimary">
               <option value="">All months</option>
               {Array.from({ length: 12 }, (_, index) => <option key={index} value={index + 1}>
                 {new Date(selectedYear, index, 1).toLocaleDateString("en-US", { month: "long" })}
               </option>)}
             </select>
-          </label>
-          </>}
-          <ActivitySourceSelect activities={monthWorkouts} value={source} onChange={setSource} />
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-            Type
-          </p>
-          <TabStrip active={activeTab} onChange={setActiveTab} />
+          </div>
+        )}
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3 text-sm font-medium text-textPrimary">
+          <button type="button" aria-pressed={activeTab === "excluded"}
+            onClick={() => setActiveTab(activeTab === "excluded" ? "all" : "excluded")}
+            className="min-h-11 rounded-lg border border-border px-3 aria-pressed:bg-primary/10 aria-pressed:text-primary">
+            Excluded<span> · {reviewExcluded.length}</span>
+          </button>
+          <ActivitySourceSelect compact activities={monthWorkouts} value={source} onChange={setSource} />
+          {activeTab !== "excluded" && (
+            <select aria-label="Category" value={activeTab}
+              onChange={(event) => setActiveTab(event.target.value as TabKey)}
+              className="min-h-11 rounded-lg border border-border bg-card px-3">
+              {TABS.filter(({ key }) => key !== "excluded").map(({ key, label }) =>
+                <option key={key} value={key}>{key === "all" ? "All categories" : label}</option>)}
+            </select>
+          )}
+          <button type="button" className="min-h-11 px-2 text-textSecondary hover:text-primary"
+            onClick={() => { setMonth(""); setSource(""); setActiveTab("all"); if (!requestedWeek) setSelectedYear(currentYear); }}>
+            Clear filters
+          </button>
         </div>
-
-        {/* Summary tile — already filter-aware (Prompt 5 + Prompt C). */}
+      </section>
+      <div className="flex min-w-0 flex-col gap-4 lg:flex-row">
+        <aside className="flex w-full shrink-0 flex-col gap-4 lg:w-72">
         <YearSummary
           workouts={filteredWorkouts}
           summaryTitle={requestedWeek ? "Weekly summary" : month ? new Date(selectedYear, Number(month) - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" }) : String(selectedYear)}
@@ -831,24 +807,15 @@ function Workouts() {
           />
         </div>}
 
-        {/* Excluded recordings stay outside the effective weekly export. */}
-        {activeTab !== "excluded" && <button
-          onClick={() => setIsExportModalOpen(true)}
-          className="w-full flex items-center justify-center gap-2 py-2.5 bg-surface border border-border text-textPrimary text-sm font-semibold rounded-xl hover:bg-surface/80 transition-colors"
-        >
-          <Download className="w-4 h-4 text-textSecondary" />
-          Export Workouts
-        </button>}
       </aside>
 
       {/* ── Right Main Area ──────────────────────────────────── */}
       <section className="flex-1 min-w-0">
         {/* Duplicate suggestion banners — moved into the main column so
             they sit directly above the list they affect. */}
-        {suggestionPairs.length > 0 && (
-          <div className="flex flex-col gap-3 mb-4">
-            {suggestionPairs.filter((pair) => !requestedWeek ||
-              yearWorkouts.some((activity) => activity.workoutId === pair.otfWorkoutId)).map((pair) => (
+        {reviewPairs.length > 0 && (
+          <div ref={duplicateReview} tabIndex={-1} role="group" aria-label="Possible duplicates" className="flex flex-col gap-3 mb-4">
+            {reviewPairs.map((pair) => (
               <DuplicateSuggestionBanner
                 key={pair.otfWorkoutId}
                 pair={pair}
@@ -911,6 +878,7 @@ function Workouts() {
           </div>
         )}
       </section>
+      </div>
 
       {selectedWorkout && uid && (
         <WorkoutDetailModal

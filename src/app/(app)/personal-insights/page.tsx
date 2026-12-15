@@ -5,7 +5,6 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
 import {
-  Timer,
   Trophy,
   TrendingUp,
   BotMessageSquare,
@@ -28,7 +27,7 @@ import { useAppData } from "@/contexts/AppDataContext";
 import { PERFORMANCE_ANALYSIS_HREF } from "@/lib/performanceAnalysisNavigation";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { type HealthWorkout } from "@/types/healthWorkout";
-import { RACE_DISTANCE_MILES } from "@/types/race";
+import { RACE_DISTANCE_LABELS, RACE_DISTANCE_MILES } from "@/types/race";
 import { useAggregatedStats } from "@/hooks/useAggregatedStats";
 import {
   useClientPagePerformance,
@@ -941,8 +940,8 @@ export default function PersonalInsightsPage() {
   }
 
   return (
-    <div className="flex flex-col gap-6 p-6 lg:p-6 max-w-5xl mx-auto">
-      <div className="flex items-center justify-between">
+    <div className="flex w-full min-w-0 flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold text-textPrimary">Personal Insights</h1>
         <button
           onClick={() => askCoach(
@@ -953,10 +952,10 @@ export default function PersonalInsightsPage() {
             'predicted race times suggest about my fitness ' +
             'development over time?'
           )}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20 transition-colors"
+          className="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl bg-primary/10 px-3 text-sm font-semibold text-primary transition-colors hover:bg-primary/20"
         >
           <BotMessageSquare className="w-4 h-4" />
-          Ask AI Coach
+          <span className="max-sm:sr-only">Ask AI Coach</span>
         </button>
       </div>
 
@@ -1017,20 +1016,17 @@ export default function PersonalInsightsPage() {
           }) => (
         <>
       {/* ── Predicted Race Times ─────────────────────────── */}
-      {activeRace && (
-        <p className="text-sm text-textSecondary">
-          Goal race · <Link href={`/races#race-${encodeURIComponent(activeRace.id)}`} prefetch={false}
-            data-activity-return="personal-goal-race" onNavigate={() => rememberInsightPosition("personal-goal-race")}
-            className="font-medium text-primary hover:underline">{activeRace.name}</Link>
-          {" · "}{activeRace.raceDate}
-        </p>
-      )}
-      <SectionHeader icon={Timer} title={isRacePerformanceDisplayEnabled() && !hybridV11 ? "Race Performance" : "Predicted Race Times"} />
-
+      <section aria-labelledby="race-predictions" className="min-w-0 rounded-2xl border border-border bg-card p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="race-predictions" className="font-bold text-textPrimary">
+            {isRacePerformanceDisplayEnabled() && !hybridV11 ? "Race Performance" : "Predicted Race Times"}
+          </h2>
+          <span className="rounded-lg bg-primary/10 px-2 py-1 text-xs font-semibold text-primary">Training Web</span>
+        </div>
       {hybridV11 ? (
         // One table of Hybrid v1.1 current-fitness estimates (5K, 10 miles, half marathon, marathon). Replaces the legacy Riegel presentation here;
         // the Plan Insights official / HR-enhanced / race-day-forecast rows are separate and untouched.
-        <Card>
+        <>
           <CurrentFitnessEstimates
             races={races}
             workouts={rawWorkouts}
@@ -1053,39 +1049,39 @@ export default function PersonalInsightsPage() {
             <BotMessageSquare className="w-3 h-3" />
             Ask about my race predictions
           </button>
-        </Card>
+        </>
       ) : isRacePerformanceDisplayEnabled() ? (
-        <Card>
+        <>
           <p className="font-semibold text-textPrimary">Numerical race predictions unavailable</p>
           <p className="text-sm text-textSecondary mt-2">{RACE_PERFORMANCE_UNAVAILABLE_REASON}</p>
           <button type="button" className="text-sm text-primary hover:underline mt-3" onClick={() => router.push('/plan-insights')}>
             Review race evidence and training progress
           </button>
-        </Card>
-      ) : <Card>
-        <div className="flex items-center justify-between mb-5">
+        </>
+      ) : <>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-textSecondary">Based on last 8 weeks of training</p>
           <MetricBadge label="Confidence" value={confidence} level={confidenceLevel} />
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {predictions.map((p) => (
-            <div key={p.label} className="text-center">
-              <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-2">
+            <div key={p.label} className="min-w-0">
+              <p className="mb-1 text-xs font-medium text-textSecondary">
                 {p.label}
               </p>
-              <p className="text-2xl font-bold text-textPrimary tabular-nums">
+              <p className="text-xl font-bold text-textPrimary tabular-nums">
                 {formatRaceTime(p.time)}
               </p>
               <p className="text-xs text-textSecondary mt-1">
-                {p.time ? formatRacePace(p.time, p.distance) : "—"}
+                {p.time ? formatRacePace(p.time, p.distance) : "Unavailable"}
               </p>
             </div>
           ))}
         </div>
 
         {!fit5k && !fitTen && !fitHalf && !fitMarathon && (
-          <p className="text-xs text-textSecondary mt-4 text-center">
+          <p className="text-xs text-textSecondary mt-3">
             Need 4+ qualifying runs in the last 8 weeks for predictions.
           </p>
         )}
@@ -1098,7 +1094,7 @@ export default function PersonalInsightsPage() {
           const modelFit = fitHalf ?? fitMarathon ?? fitTen;
           if (!modelFit) return null;
           return (
-            <p className="text-xs text-textSecondary mt-4 text-center">
+            <p className="text-xs text-textSecondary mt-3">
               Model: {modelFit.n} efforts, R² {modelFit.r2.toFixed(2)}, exponent{" "}
               {modelFit.k.toFixed(3)}
             </p>
@@ -1115,7 +1111,35 @@ export default function PersonalInsightsPage() {
           <BotMessageSquare className="w-3 h-3" />
           Ask about my race predictions
         </button>
-      </Card>}
+      </>}
+
+        <p className="mt-3 border-t border-border pt-2 text-xs text-textSecondary">Garmin race predictions unavailable.</p>
+      </section>
+      {activeRace && (
+        <section aria-label="Goal race" className="rounded-2xl border border-border bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-3">
+            <h2 className="min-w-0 font-bold text-textPrimary [overflow-wrap:anywhere]">
+              <Link href={`/races#race-${encodeURIComponent(activeRace.id)}`} prefetch={false}
+                data-activity-return="personal-goal-race" onNavigate={() => rememberInsightPosition("personal-goal-race")}
+                className="inline-flex min-h-11 items-center hover:underline">{activeRace.name}</Link>
+            </h2>
+            <Link href="/plan-insights" prefetch={false} data-activity-return="personal-plan-insights"
+              onNavigate={() => rememberInsightPosition("personal-plan-insights")}
+              className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline">Plan Insights</Link>
+          </div>
+          <p className="text-sm text-textSecondary">Goal race · {activeRace.raceDate} · {RACE_DISTANCE_LABELS[activeRace.raceDistance]}</p>
+          <dl className="mt-3 grid grid-cols-2 gap-3 text-xs text-textSecondary">
+            <div>
+              <dt>Goal pace</dt>
+              <dd className="mt-1 text-sm font-semibold text-textPrimary">
+                {activeRace.targetPaceSecondsPerMile !== undefined && Number.isFinite(activeRace.targetPaceSecondsPerMile) && activeRace.targetPaceSecondsPerMile > 0
+                  ? `${formatPaceLabel(activeRace.targetPaceSecondsPerMile)} /mi` : "Not set"}
+              </dd>
+            </div>
+            <div><dt>Garmin event prediction</dt><dd className="mt-1 text-sm font-semibold text-textPrimary">Unavailable</dd></div>
+          </dl>
+        </section>
+      )}
 
       {/* Best Efforts hidden per product decision (overlaps the PR table below).
           Calc + data retained (./BestEffortsSection); restore by uncommenting. */}

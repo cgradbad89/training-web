@@ -918,9 +918,9 @@ export function CrossTrainingPlanDetail({
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      {/* Header — compact padding below lg; desktop unchanged */}
-      <div className="px-4 py-3 lg:px-6 lg:py-4 border-b border-border bg-card flex items-start gap-4">
-        <div className="flex-1 min-w-0">
+      {/* Stack actions below the title until both fit alongside the plan selector. */}
+      <div className="px-4 py-3 lg:px-6 lg:py-4 border-b border-border bg-card flex flex-col items-start gap-3 xl:flex-row xl:gap-4">
+        <div className="w-full min-w-0 xl:flex-1">
           <div className="flex items-center gap-3 flex-wrap">
             {isEditMode ? (
               <input
@@ -938,13 +938,13 @@ export function CrossTrainingPlanDetail({
                 }}
                 placeholder="Plan name"
                 aria-label="Plan name"
-                className="text-lg font-bold text-textPrimary bg-transparent border-b border-primary outline-none min-w-0 max-w-xs"
+                className="w-full max-w-xs min-w-0 border-b border-primary bg-transparent text-lg font-bold text-textPrimary outline-none"
                 autoFocus
               />
             ) : (
-              <h1 className="text-lg font-bold text-textPrimary truncate">
+              <h2 className="text-lg font-bold text-textPrimary [overflow-wrap:anywhere]">
                 {editablePlan.name}
-              </h1>
+              </h2>
             )}
             <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">
               Workout Plan
@@ -996,7 +996,7 @@ export function CrossTrainingPlanDetail({
               year: "numeric",
             })}
             {" · "}
-            {editablePlan.weeks.length} weeks
+            {editablePlan.weeks.length} {editablePlan.weeks.length === 1 ? "week" : "weeks"}
             {editablePlan.status === "completed" && formatCompletedAt(editablePlan.completedAt) && (
               <>
                 {" · "}
@@ -1011,7 +1011,7 @@ export function CrossTrainingPlanDetail({
               linkedRaceDate={linkedRaceDate}
             />
           )}
-          <div aria-live="polite" aria-atomic="true" className="mt-1 min-h-4">
+          <div aria-live="polite" aria-atomic="true" className="mt-1">
             {saveError || actionError ? (
               <p className="text-xs text-danger" role="alert">
                 {saveError ?? actionError}
@@ -1031,7 +1031,7 @@ export function CrossTrainingPlanDetail({
             ) : null}
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+        <div className="flex max-w-full flex-wrap items-center gap-2 xl:max-w-[55%] xl:justify-end max-lg:[&>button]:min-h-11">
           {/* Plan-level actions that write or navigate stay out of the way until
               the edit transaction is either saved with Done or discarded. */}
           {!isEditMode && editablePlan.status !== "active" && (

@@ -30,7 +30,7 @@ describe("InsightsTabsBar", () => {
       root.render(<InsightsTabsBar value="fitness" onChange={() => {}} />);
     });
     const labels = buttons().map((b) => b.textContent);
-    expect(labels).toEqual(["Fitness & Load", "Race Readiness", "Workout Trends"]);
+    expect(labels).toEqual(["Race Readiness", "Fitness & Load", "Workout Trends"]);
   });
 
   it("calls onChange with the correct value when a tab is clicked", () => {
@@ -40,7 +40,7 @@ describe("InsightsTabsBar", () => {
     });
     // Click "Race Readiness" (performance) and "Workout Trends" (workouts).
     act(() => {
-      buttons()[1].click();
+      buttons()[0].click();
     });
     expect(onChange).toHaveBeenLastCalledWith("performance");
     act(() => {

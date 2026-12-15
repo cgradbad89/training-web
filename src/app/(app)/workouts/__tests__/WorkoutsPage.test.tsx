@@ -300,6 +300,44 @@ describe("WorkoutsPage — shared overrides wiring", () => {
     expect(container.querySelector("div.cursor-pointer")).toBeNull();
   });
 
+  it("filters category, month and source together and reviews excluded records without exporting them", async () => {
+    h.useAppDataReturn.workouts = [
+      buildWorkout(), buildWorkout({ workoutId: "yoga", activityType: "yoga" }),
+      buildWorkout({ workoutId: "manual", entrySource: "manual" }),
+      buildWorkout({ workoutId: "old", startDate: new Date("2026-06-15T10:00:00") }),
+      buildWorkout({ workoutId: "hidden" }),
+    ];
+    h.useAppDataReturn.overrides = { hidden: buildOverride("hidden", true) };
+    await mount();
+    const rows = () => Array.from(container.querySelectorAll<HTMLElement>("[data-activity-return]"), n => n.dataset.activityReturn);
+    const change = (selector: string, value: string) => {
+      const el = container.querySelector<HTMLSelectElement>(selector)!;
+      act(() => { el.value = value; el.dispatchEvent(new Event("change", { bubbles: true })); });
+    };
+    change('[aria-label="Month"]', "8");
+    change('[aria-label="Category"]', "strength");
+    expect(rows().sort()).toEqual(["workout:manual", "workout:w1"]);
+    change("label select", "Manual Entry");
+    expect(rows()).toEqual(["workout:manual"]);
+    expect(buttonWithTitle("Export Workouts")).toBeTruthy();
+    clickButtonByText("Excluded · 0");
+    expect(rows()).toEqual([]);
+    expect(buttonWithTitle("Export Workouts")).toBeNull();
+    clickButtonByText("Clear filters");
+    expect(rows()).toHaveLength(4);
+    const dialog = container.querySelector("dialog")!;
+    dialog.showModal = vi.fn();
+    dialog.close = vi.fn();
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click());
+    expect(dialog.showModal).toHaveBeenCalledOnce();
+    clickButtonByText("View excluded workouts · 1");
+    expect(dialog.close).toHaveBeenCalledOnce();
+    expect(rows()).toEqual(["workout:hidden"]);
+    function buttonWithTitle(title: string) {
+      return container.querySelector<HTMLButtonElement>(`button[title="${title}"]`);
+    }
+  });
+
   it("excluding a workout via WorkoutDetailModal calls the shared patchOverrides with isExcluded: true", async () => {
     h.useAppDataReturn.workouts = [buildWorkout({ workoutId: "w1" })];
     await mount();
@@ -327,7 +365,7 @@ describe("WorkoutsPage — shared overrides wiring", () => {
     await mount();
 
     // The excluded workout only shows under the "Excluded" tab.
-    clickButtonByText("Excluded");
+    clickButtonByText("Excluded · 1");
     await flush();
     clickWorkoutRow();
     await flush();

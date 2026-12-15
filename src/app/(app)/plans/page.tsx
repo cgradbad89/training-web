@@ -32,7 +32,6 @@ import {
   type PlanType,
   type RunningPlan,
   type WorkoutPlan,
-  type LegacyPilatesPlan,
   isRunningPlan,
   isWorkoutPlan,
   isLegacyPilatesPlan,
@@ -88,7 +87,6 @@ function SidebarPlanItem({
 }) {
   const isLegacy = isLegacyPilatesPlan(plan);
   const start = parseLocalDate(plan.startDate);
-  const hasDate = Number.isFinite(start.getTime());
   const Icon = isWorkoutPlan(plan) || isLegacy ? Dumbbell : Footprints;
   const typeLabel = isWorkoutPlan(plan)
     ? "Workout"
@@ -100,29 +98,26 @@ function SidebarPlanItem({
       type="button"
       onClick={onSelect}
       aria-pressed={isSelected}
-      className={`w-full rounded-xl border text-left px-3 py-3 flex items-center gap-3 transition-colors ${
-        isSelected
-          ? "border-primary/50 bg-primary/10 text-primary"
-          : plan.status === "active" ? "border-success/30 bg-success/5 text-textPrimary hover:bg-surface"
-            : "border-border bg-card text-textPrimary hover:bg-surface"
-      }`}
+      aria-controls="selected-plan"
+      className={`flex w-full items-center gap-3 rounded-xl p-3 text-left transition-colors ${isSelected
+        ? "bg-primary/10 text-primary" : "text-textPrimary hover:bg-surface"}`}
     >
-      <Icon className="w-4 h-4 shrink-0 text-textSecondary" />
+      <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${isRunningPlan(plan)
+        ? "bg-primary/10 text-primary" : "bg-violet-500/10 text-violet-700 dark:text-violet-300"}`}>
+        <Icon size={18} />
+      </span>
       <div className="flex-1 min-w-0">
-        <div className="text-sm font-medium truncate">{plan.name}</div>
+        <div className="text-sm font-semibold [overflow-wrap:anywhere]">{plan.name}</div>
         <div className="text-xs text-textSecondary mt-0.5">
-          {plan.weeks.length} weeks · {typeLabel}
+          {plan.weeks.length} {plan.weeks.length === 1 ? "week" : "weeks"} · {typeLabel}
+          {Number.isFinite(start.getTime()) && (
+            <span> · {start.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>
+          )}
           {isRunningPlan(plan) && plan.isBuiltInDefault && (
             <span className="ml-1.5 text-warning">Template</span>
           )}
         </div>
-        {hasDate && <div className="mt-1 text-xs text-textSecondary">
-          Starts {start.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
-        </div>}
       </div>
-      {plan.status === "active" && (
-        <span className="shrink-0 text-[10px] font-semibold text-success">Active</span>
-      )}
       {plan.status === "completed" && (
         <Check className="w-3.5 h-3.5 shrink-0 text-textSecondary" aria-label="Completed" />
       )}
@@ -131,70 +126,28 @@ function SidebarPlanItem({
   );
 }
 
-// ─── Sidebar plan-type group (with status sub-grouping) ──────────────────────
+const planStatuses = ["active", "draft", "completed"] as const;
 
-const STATUS_SUBGROUPS: { key: "active" | "draft" | "completed"; label: string }[] = [
-  { key: "active", label: "Active" },
-  { key: "draft", label: "Draft" },
-  { key: "completed", label: "Completed" },
-];
-
-/**
- * One plan-type section (Running / Workout) in the left bar. Within the section
- * plans are sub-grouped by status in fixed order (Active → Draft → Completed);
- * empty status buckets render no sub-header. Order within a bucket is the input
- * order (groupPlansByStatus preserves it).
- */
-function PlanGroup({
-  title,
-  plans,
-  emptyLabel,
-  topBorder,
-  selectedPlanId,
-  onSelect,
-}: {
-  title: string;
+function PlanSelector({ plans, selectedPlanId, onSelect }: {
   plans: Plan[];
-  emptyLabel: string;
-  topBorder?: boolean;
   selectedPlanId: string | null;
   onSelect: (plan: Plan) => void;
 }) {
   const groups = groupPlansByStatus(plans);
-  return (
-    <>
-      <div
-        className={`px-4 pt-4 pb-2 ${topBorder ? "border-t border-border mt-2" : "pt-1"}`}
-      >
-        <h3 className="text-[10px] font-bold uppercase tracking-widest text-textSecondary">
-          {title}
-        </h3>
+  if (!plans.length) return <p className="p-4 text-sm text-textSecondary">No running plans or workout plans yet.</p>;
+  return planStatuses.map((status) => (
+    <section key={status} aria-labelledby={`plans-${status}`}
+      className="rounded-2xl border border-border bg-card p-4">
+      <h2 id={`plans-${status}`} className="mb-3 font-bold text-textPrimary">{status[0].toUpperCase() + status.slice(1)}</h2>
+      <div className="grid gap-2">
+        {groups[status].map((plan) => (
+          <SidebarPlanItem key={plan.id} plan={plan} isSelected={plan.id === selectedPlanId}
+            onSelect={() => onSelect(plan)} />
+        ))}
+        {!groups[status].length && <p className="text-sm text-textSecondary">No {status} plans</p>}
       </div>
-      {plans.length === 0 ? (
-        <p className="px-4 pb-2 text-xs text-textSecondary italic">{emptyLabel}</p>
-      ) : (
-        STATUS_SUBGROUPS.map(({ key, label }) => {
-          const bucket = groups[key];
-          if (bucket.length === 0) return null;
-          return (
-            <div key={key} className="grid gap-1.5 px-3 pb-2">
-              <p className="px-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-textSecondary">
-                {label}
-              </p>
-              {bucket.map((plan) => (
-                <SidebarPlanItem
-                  key={plan.id}
-                  plan={plan}
-                  isSelected={selectedPlanId === plan.id}
-                  onSelect={() => onSelect(plan)}
-                />
-              ))}
-            </div>
-          );
-        })
-      )}
-    </>
-  );
+    </section>
+  ));
 }
 
 // ─── Modal wrapper ────────────────────────────────────────────────────────────
@@ -276,7 +229,9 @@ export default function PlansPage() {
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [selectedWeekIndex, setSelectedWeekIndex] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [mobileView, setMobileView] = useState<"list" | "detail">("list");
+  const selector = useRef<HTMLDivElement>(null);
+  const detail = useRef<HTMLDivElement>(null);
+  const selectionOrigin = useRef<number | null>(null);
   const [calendarReturn, setCalendarReturn] = useState<CalendarReturn | undefined>(() =>
     readActivityReportReturn<CalendarReturnScope>("/plans", user?.uid ?? null));
   const [pageView, setPageView] = useState<"plans" | "calendar" | "goals">(calendarReturn ? "calendar" : "plans");
@@ -343,13 +298,38 @@ export default function PlansPage() {
     action();
   }
 
+  function revealPlan() {
+    selectionOrigin.current = window.scrollY;
+    const panel = detail.current;
+    panel?.focus({ preventScroll: true });
+    panel?.scrollIntoView?.({ block: "start" });
+  }
+
   function selectPlan(plan: Plan) {
-    if (plan.id === selectedPlanId) return;
+    // The initially selected plan is still a working shortcut to its editor.
+    if (plan.id === selectedPlanId) {
+      revealPlan();
+      return;
+    }
     runWithEditGuard(() => {
       setSelectedPlanId(plan.id);
       setSelectedWeekIndex(currentWeekIndex(plan));
-      setMobileView("detail");
+      revealPlan();
     });
+  }
+
+  function returnToPlans() {
+    if (fromCalendar) {
+      setFromCalendar(false);
+      requestAnimationFrame(() => selector.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus());
+      return;
+    }
+    const selected = selector.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    if (!selected) return;
+    selected.focus({ preventScroll: true });
+    if (selectionOrigin.current !== null) window.scrollTo(0, selectionOrigin.current);
+    selected.scrollIntoView?.({ block: "nearest" });
+    selectionOrigin.current = null;
   }
 
   const selectedPlan = plans.find((p) => p.id === selectedPlanId) ?? null;
@@ -369,14 +349,6 @@ export default function PlansPage() {
   const selectedRaceDate = selectedRaceId
     ? races.find((r) => r.id === selectedRaceId)?.raceDate
     : undefined;
-
-  // Sidebar grouping — "Workout Plans" includes legacy pilates docs
-  // so the user can see them and delete manually.
-  const runningPlans = plans.filter(isRunningPlan);
-  const workoutPlans = plans.filter(
-    (p): p is WorkoutPlan | LegacyPilatesPlan =>
-      isWorkoutPlan(p) || isLegacyPilatesPlan(p)
-  );
 
   // ── Load ──────────────────────────────────────────────────────────────────
   // Plans, workouts, and races come from AppDataContext (fetched once at the
@@ -485,7 +457,7 @@ export default function PlansPage() {
       await refreshPlans({ afterMutation: true });
       setSelectedPlanId(plan.id);
       setSelectedWeekIndex(0);
-      setMobileView("detail");
+      revealPlan();
       setShowCreateModal(false);
       setPendingPlanType(null);
       setNameInput("");
@@ -638,9 +610,17 @@ export default function PlansPage() {
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] overflow-hidden">
-      {/* ── Tab toggle ──────────────────────────────────────────────────── */}
-      <div className="px-4 py-2 border-b border-border bg-card shrink-0 flex items-center gap-2">
+    <div className={`flex flex-col gap-4 ${pageView === "plans" ? "lg:h-[calc(100dvh-8rem)] lg:min-h-[34rem]" : "h-[calc(100vh-4rem)] overflow-hidden"}`}>
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Plans &amp; Goals</h1>
+        {pageView === "plans" && (
+          <button type="button" title="New plan" onClick={() => runWithEditGuard(openTypePicker)}
+            className="flex min-h-11 items-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-semibold text-[color:var(--tw-card)]">
+            <Plus size={16} /> New plan
+          </button>
+        )}
+      </header>
+      <div role="group" aria-label="Plan views" className="grid shrink-0 grid-cols-3 gap-1 rounded-xl border border-border bg-card p-1">
         {(["plans", "calendar", "goals"] as const).map((v) => (
           <button
             key={v}
@@ -654,9 +634,9 @@ export default function PlansPage() {
                 setPageView(v);
               });
             }}
-            className={`px-4 py-1.5 rounded-full text-sm font-medium transition-colors capitalize ${
+            className={`min-h-11 rounded-lg text-sm font-semibold transition-colors capitalize ${
               pageView === v
-                ? "bg-primary text-white"
+                ? "bg-primary/10 text-primary"
                 : "text-textSecondary hover:text-textPrimary"
             }`}
           >
@@ -664,7 +644,7 @@ export default function PlansPage() {
           </button>
         ))}
         {fromCalendar && pageView === "plans" && (
-          <button type="button" className="ml-auto text-xs font-medium text-primary" onClick={() =>
+          <button type="button" className="col-span-full min-h-11 text-sm font-semibold text-primary" onClick={() =>
             runWithEditGuard(() => {
               setFromCalendar(false);
               setPageView("calendar");
@@ -700,7 +680,7 @@ export default function PlansPage() {
             setFromCalendar(true);
             setSelectedPlanId(planId);
             setSelectedWeekIndex(weekIndex);
-            setMobileView("detail");
+            selectionOrigin.current = null;
             setPageView("plans");
           }}
           userId={user?.uid ?? null}
@@ -720,54 +700,19 @@ export default function PlansPage() {
           onChanged={refreshGoals}
         />
       ) : (
-      <div className="flex flex-1 overflow-hidden">
-      {/* ── Left Panel: Plan List ────────────────────────────────────────── */}
-      <div className={`${mobileView === "detail" ? "hidden lg:flex" : "flex"} w-full lg:w-64 shrink-0 border-r border-border bg-card flex-col`}>
-        <div className="p-4 border-b border-border flex items-center justify-between">
-          <h2 className="font-semibold text-textPrimary">Plans &amp; Goals</h2>
-          <button
-            onClick={() => runWithEditGuard(openTypePicker)}
-            className="p-1.5 rounded-lg hover:bg-surface text-textSecondary hover:text-primary"
-            title="New plan"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row">
+        <div ref={selector} className={`${fromCalendar ? "hidden lg:flex" : "flex"} min-w-0 flex-col gap-4 lg:w-80 lg:shrink-0 lg:overflow-y-auto`}>
+          <PlanSelector plans={plans} selectedPlanId={selectedPlanId} onSelect={selectPlan} />
         </div>
-
-        <div className="flex-1 overflow-y-auto py-2">
-          <PlanGroup
-            title="Running Plans"
-            plans={runningPlans}
-            emptyLabel="No running plans"
-            selectedPlanId={selectedPlanId}
-            onSelect={selectPlan}
-          />
-          <PlanGroup
-            title="Workout Plans"
-            plans={workoutPlans}
-            emptyLabel="No workout plans"
-            topBorder
-            selectedPlanId={selectedPlanId}
-            onSelect={selectPlan}
-          />
-        </div>
-      </div>
-
-      {/* ── Right Panel ─────────────────────────────────────────────────── */}
-      <div className={`${mobileView === "list" ? "hidden lg:flex" : "flex"} flex-1 flex-col overflow-hidden`}>
-        {/* Mobile back button (always available when a plan is selected) */}
-        {selectedPlan && (
-          <div className="lg:hidden px-6 pt-4 pb-0 bg-card border-b border-transparent">
-            <button
-              onClick={() =>
-                runWithEditGuard(() => setMobileView("list"))
-              }
-              className="text-sm text-primary mb-4 flex items-center gap-1"
-            >
-              ← Back to Plans
+        <div ref={detail} tabIndex={-1} id="selected-plan" role="region"
+          aria-label={selectedPlan?.name ?? "Plan details"}
+          className="flex min-w-0 scroll-mt-16 flex-col rounded-2xl border border-border bg-card max-lg:min-h-44 lg:flex-1 lg:overflow-hidden">
+          {selectedPlan && (
+            <button type="button" onClick={() => runWithEditGuard(returnToPlans)}
+              className="min-h-11 self-start px-4 text-sm font-semibold text-primary lg:hidden">
+              ↑ Back to Plans
             </button>
-          </div>
-        )}
+          )}
 
         {/* Workout plan detail */}
         {selectedPlan && isWorkoutPlan(selectedPlan) && (
@@ -802,9 +747,9 @@ export default function PlansPage() {
             <div className="px-6 py-4 border-b border-border bg-card flex items-start gap-4">
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-3 flex-wrap">
-                  <h1 className="text-lg font-bold text-textPrimary truncate">
+                  <h2 className="text-lg font-bold text-textPrimary truncate">
                     {selectedPlan.name}
-                  </h1>
+                  </h2>
                   <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-warning/15 text-warning">
                     Unsupported
                   </span>
@@ -1114,7 +1059,7 @@ export default function PlansPage() {
         </div>
       )}
 
-      {/* Calendar (.ics) export modal — runningPlans already filtered above */}
+      {/* Calendar (.ics) export modal */}
       <PlanExportModal
         open={showExportModal}
         onClose={() => setShowExportModal(false)}

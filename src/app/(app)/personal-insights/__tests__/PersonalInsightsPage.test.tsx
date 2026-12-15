@@ -215,6 +215,20 @@ describe("PersonalInsightsPage tabs", () => {
     expect(h.replace).not.toHaveBeenCalled();
   });
 
+  it("keeps 10-mile estimates ahead of the distinct goal race and uses only the recorded target", () => {
+    h.appData.races = [{ id: "race/a", raceDate: "2027-01-17", raceDistance: "halfMarathon",
+      name: "Harbor Half", isActive: true, targetPaceSecondsPerMile: 540 }];
+    mount();
+    const predictions = container.querySelector('section[aria-labelledby="race-predictions"]')!;
+    const goal = container.querySelector('section[aria-label="Goal race"]')!;
+    expect(predictions.compareDocumentPosition(goal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(predictions.textContent).toContain("10 Miler");
+    expect(predictions.textContent).toContain("Garmin race predictions unavailable");
+    expect(goal.textContent).toContain("9:00 /mi");
+    expect(goal.querySelector("a")?.getAttribute("href")).toBe("/races#race-race%2Fa");
+    expect(goal.querySelector('a[href="/plan-insights"]')).toBeTruthy();
+  });
+
   it("renders the Race Readiness tab on first render with ?tab=performance", () => {
     h.searchParams = new URLSearchParams("tab=performance");
     mount();

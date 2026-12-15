@@ -12,9 +12,11 @@ const SUCCESS_VISIBLE_MS = 6000;
 /** Shared Add Activity entry point used by Dashboard, Runs and Workouts. */
 export function AddActivityButton({
   defaultKind,
+  label = "Add Activity",
   onCreated,
 }: {
   defaultKind: ManualActivityKind;
+  label?: string;
   onCreated?: (workout: HealthWorkout) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -34,7 +36,7 @@ export function AddActivityButton({
         className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-primary px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-primary/90"
       >
         <Plus className="h-3.5 w-3.5" />
-        Add Activity
+        {label}
       </button>
       {saved && (
         <div

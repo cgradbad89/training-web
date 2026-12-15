@@ -417,6 +417,28 @@ describe("PlansPage — shared AppDataContext wiring", () => {
     expect(h.refreshPlans).not.toHaveBeenCalled();
   });
 
+  it("groups both plan types by status and opens even the initial selection without writing", async () => {
+    const running = buildSeptPlan({ id: "run", name: "Base", status: "active" });
+    const strength = { ...running, id: "lift", planType: "workout" as const, weeks: [], name: "Strength" };
+    h.useAppDataReturn.plans = [
+      { ...running, id: "old", name: "Past", status: "completed" },
+      running, { ...strength, id: "next", name: "Next", status: "draft" }, strength,
+    ];
+    await mount();
+    const groups = [...container.querySelectorAll('section[aria-labelledby^="plans-"]')];
+    expect(groups.map(group => group.getAttribute("aria-labelledby"))).toEqual(["plans-active", "plans-draft", "plans-completed"]);
+    expect(groups.map(group => [...group.querySelectorAll("button")].map(button => button.textContent?.split("week")[0].trim()))).toEqual([
+      [expect.stringContaining("Base"), expect.stringContaining("Strength")], [expect.stringContaining("Next")], [expect.stringContaining("Past")],
+    ]);
+    const active = groups[0].querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!;
+    await act(async () => active.click());
+    expect(document.activeElement).toBe(container.querySelector("#selected-plan"));
+    await act(async () => groups[2].querySelector("button")!.click());
+    expect(container.querySelector('[data-testid="plan-name"]')?.textContent).toBe("Past");
+    expect(h.updatePlan).not.toHaveBeenCalled();
+    expect(h.setActivePlan).not.toHaveBeenCalled();
+  });
+
   it("mounting with zero plans leaves the account empty and performs no seed write", async () => {
     h.useAppDataReturn.plans = [];
 
