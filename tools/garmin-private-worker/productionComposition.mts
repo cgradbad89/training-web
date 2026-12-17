@@ -8,7 +8,7 @@ import { durableProviderAuthorityDigest } from "./durableImportBudget.mts";
 import { validPrivateImportRetry, type ImportPin } from "./durableImport.mts";
 import { createTrustedOrdinaryAcquisition } from "./trustedOrdinaryAcquisition.mts";
 import { createProductionGooglePorts, createProductionWorkloadVerifier } from "./productionIdentity.mts";
-import { createProductionPersistence } from "./productionPersistence.mts";
+import { composeRunsPilot, createProductionPersistence, type PilotRelease } from "./productionPersistence.mts";
 import type { ProductionWorkerManifest } from "./productionStartup.mts";
 
 const failure = () => Error("Private worker configuration unavailable");
@@ -108,23 +108,22 @@ export function createProductionGarminTransport(pin: ImportPin, shutdown: AbortS
   };
 }
 
+// Build-time only. No runtime flag, file fallback or browser selection.
+// A future release also needs an approved native authority and private read bridge.
+const reviewedPilot = (): PilotRelease | undefined => undefined;
+
 export function buildProductionWorker(manifest: ProductionWorkerManifest, ownerTrustAnchor: KeyObject, shutdown: AbortSignal) {
   const candidate = parseProductionWorkerConfig(manifest.configuration, manifest.dispatchCutoff, manifest.revision);
   const { pin, retry, provider, permitKey, workoutStartMs, importSignature, workerSignature, outdoorSignature, secret } = candidate;
   const identity = createProductionGooglePorts({ request: fetch });
-  const persistence = createProductionPersistence({
+  const storage = {
     cutoff: pin.cutoff, shutdown, ...(retry ? { retry: { pin, prior: retry } } : {}), getFirestoreToken: () => identity.accessToken("firestore", AbortSignal.any([shutdown, AbortSignal.timeout(4000)])),
-    getGcsCreateToken: signal => identity.accessToken("create-object", AbortSignal.any([shutdown, signal])),
-    getGcsReadToken: signal => identity.accessToken("read-object", AbortSignal.any([shutdown, signal])),
-  });
-  return createLocalOwnerWorker({
+    getGcsCreateToken: (signal: AbortSignal) => identity.accessToken("create-object", AbortSignal.any([shutdown, signal])),
+    getGcsReadToken: (signal: AbortSignal) => identity.accessToken("read-object", AbortSignal.any([shutdown, signal])),
+  };
+  const worker: Parameters<typeof composeRunsPilot>[0] = {
     pin, retry, signature: importSignature, manifestSignature: workerSignature, importPublicKey: ownerTrustAnchor,
-    permitPublicKey: permitKey, provider, workoutStartMs, observeUntil: manifest.observeUntil, ...persistence,
-    gcs: { ...persistence.gcs, signal: shutdown, onWriteFailure: (stage, http) => {
-      // Status and allowlisted tokens only. Never attach request, response or error objects.
-      if (http) console.warn(stage + " " + JSON.stringify(http));
-      else console.warn(stage);
-    } },
+    permitPublicKey: permitKey, provider, workoutStartMs, observeUntil: manifest.observeUntil,
     verifyWorkload: createProductionWorkloadVerifier({ request: fetch }),
     providerSend: createProductionGarminTransport(pin, shutdown),
     async readSyntheticOrApprovedKey(signal) {
@@ -134,5 +133,15 @@ export function buildProductionWorker(manifest: ProductionWorkerManifest, ownerT
     },
     acquireCompact: createTrustedOrdinaryAcquisition({ pin, provider, startMs: workoutStartMs,
       outdoorSignature, outdoorPublicKey: ownerTrustAnchor }),
+  };
+  const release = reviewedPilot();
+  if (release) return createLocalOwnerWorker(composeRunsPilot(worker, release, storage).worker);
+  const persistence = createProductionPersistence(storage);
+  return createLocalOwnerWorker({ ...worker, ...persistence,
+    gcs: { ...persistence.gcs, signal: shutdown, onWriteFailure: (stage, http) => {
+      // Status and allowlisted tokens only. Never attach request, response or error objects.
+      if (http) console.warn(stage + " " + JSON.stringify(http));
+      else console.warn(stage);
+    } },
   });
 }

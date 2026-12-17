@@ -67,7 +67,9 @@ type Pilot = {
 };
 type Head = { binding: string; revision: 1 | 2; visible: boolean };
 type Inspection = (rows: PriorRetrySnapshot, head: Doc<Head> | undefined) => boolean;
-export function createPilotFirestore(config: Omit<Config, "retry">, pilot: Pilot) {
+export function createPilotFirestore(config: Omit<Config, "retry"> & {
+  withdrawal?: (deadline: number) => typeof fetch;
+}, pilot: Pilot) {
   if ("retry" in config) throw Error("conflicting slots");
   const store = scopedStore(config, pilot);
   return {
@@ -76,7 +78,8 @@ export function createPilotFirestore(config: Omit<Config, "retry">, pilot: Pilot
       return scopedStore(config, pilot, check).run(pilot.pin.owner, false, async () => true, undefined, signal);
     },
     withdraw(check: Inspection, deadline: number, signal: AbortSignal) {
-      return scopedStore(config, pilot, check).run(pilot.pin.owner, true, async () => true, deadline, signal);
+      if (!config.withdrawal) throw Error("no withdrawal capability");
+      return scopedStore({ ...config, fetch: config.withdrawal(deadline) }, pilot, check).run(pilot.pin.owner, true, async () => true, deadline, signal);
     },
   };
 }
@@ -193,7 +196,7 @@ function scopedStore(config: Config, pilot?: Pilot, inspect?: Inspection): Priva
         };
         const result = await fn(api);
         if (writes.length) {
-          if (pilot && !inspect && writes.some(w => w.update.name === names[0] &&
+          if (pilot && !inspect && writes.some(w => (w.update.name === names[0] || w.update.name === names[2]) &&
               "exists" in w.currentDocument && !w.currentDocument.exists) && !await pilot.admit(signal)) {
             throw Error("ineligible pilot");
           }

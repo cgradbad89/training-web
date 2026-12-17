@@ -1,15 +1,25 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { usePathname } from "next/navigation";
+import { type ReactNode, createContext, useContext, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { fetchPilot, type PilotRow } from "@/lib/garmin/runsPilot";
 import type { HealthWorkout } from "@/types/healthWorkout";
 import { formatDuration, formatMiles } from "@/utils/pace";
 
-// Deliberately absent in production. A new object invalidates outstanding results.
+// New scope identities invalidate in-flight responses.
 export const PilotRunSource = createContext<Readonly<{
   owner: string; until: number; request: typeof fetch;
 }> | null>(null);
+
+export function PilotRunBoundary({ until, children }: { until: number; children: ReactNode }) {
+  const { user } = useAuth();
+  const owner = user?.uid;
+  const path = usePathname();
+  const source = useMemo(() => owner && path === "/runs" ? { owner, until, request: fetch } : null,
+    [owner, until, path]);
+  return <PilotRunSource.Provider value={source}>{children}</PilotRunSource.Provider>;
+}
 
 export function usePilotRun(ready: boolean, workouts: readonly HealthWorkout[], overrides: object) {
   const source = useContext(PilotRunSource);

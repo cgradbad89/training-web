@@ -309,3 +309,37 @@ describe("receipt-backed display-only Garmin run", () => {
     }
   });
 });
+
+it("uses the real Runs layout and exact GET when composed, with no fetch in the default build or Detail", async () => {
+  const { default: RunsLayout } = await import("../layout");
+  const release = await import("@/lib/garmin/runsPilotRelease.server");
+  const auth = await import("@/lib/hubOwnerAuth");
+  const { GET } = await import("@/app/api/garmin/workouts/runs-pilot/route");
+  const id = "a107bf24-dc2c-4e7c-8611-1a61651fbca5";
+  const cutoff = Date.now() + 30000;
+  const read = vi.fn(async () => ({ workoutId: id, revision: 1 as const,
+    summary: { source: "Garmin" as const, sport: "outdoor-running" as const,
+      startUtc: new Date(2026, 9, 22, 9).toISOString(), recordedDistanceM: 1500, timerSeconds: 479, elapsedSeconds: 500 } }));
+  const request = vi.fn<typeof fetch>(async (url, init) => GET(new Request("https://fixture.invalid" + String(url), init)));
+  const verify = vi.spyOn(auth, "verifyHubOwner").mockResolvedValue({ ok: true, uid: h.user.uid });
+  const show = () => act(async () => root.render(<RunsLayout><RunsPage /></RunsLayout>));
+  h.workouts = [];
+  vi.stubGlobal("fetch", request);
+  const display = release.currentDisplay({ cutoff, observeUntil: cutoff + 60000, read });
+  const pin = vi.spyOn(release, "currentDisplay");
+  try {
+    await show();
+    expect(request).not.toHaveBeenCalled();
+    expect(verify).not.toHaveBeenCalled();
+    pin.mockReturnValue(display);
+    await show();
+    expect(container.querySelector("article[data-workout-id]")?.getAttribute("data-workout-id")).toBe(id);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][0]).toBe("/api/garmin/workouts/runs-pilot");
+    expect(read).toHaveBeenCalledWith(h.user.uid, expect.anything());
+    h.pathname = "/runs/" + id;
+    await show();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("article[data-workout-id]")).toBeNull();
+  } finally { vi.unstubAllGlobals(); verify.mockRestore(); pin.mockRestore(); }
+});

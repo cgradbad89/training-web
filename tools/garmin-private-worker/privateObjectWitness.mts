@@ -153,6 +153,33 @@ export function createPrivateObjectWitness(config: Readonly<{
       throw failed();
     }
   }
+  async function verified(requestKey: string, generation: string, caller?: AbortSignal) {
+    try {
+      if (requestKey !== key || typeof generation !== "string" || !generationPattern.test(generation)) throw failed();
+      const signal = caller ? AbortSignal.any([deadline(false), caller]) : deadline(false);
+      const token = await auth(false, signal);
+      const metaUrl = readUrl(generation, false);
+      const metadata = await send(false, metaUrl, token, signal);
+      if (metadata.status === 404 && !metadata.redirected && (!metadata.url || metadata.url === metaUrl)) {
+        discard(metadata);
+        return;
+      }
+      accepted(metadata, metaUrl, generation);
+      const m = parseMetadata(await bytes(metadata, maxMetadata, signal), key, cap, generation);
+      const mediaUrl = readUrl(generation, true);
+      const media = await send(false, mediaUrl, token, signal);
+      if (media.status === 404 && !media.redirected && (!media.url || media.url === mediaUrl)) {
+        discard(media);
+        return;
+      }
+      accepted(media, mediaUrl, generation);
+      const data = await bytes(media, m.size, signal);
+      gate(false, signal);
+      if (data.byteLength !== m.size || createHash("md5").update(data).digest("base64") !== m.md5) throw failed();
+      // SHA-256 is computed over exact immutable generation bytes, never taken from mutable custom metadata.
+      return { data, proof: Object.freeze({ key, generation, digest: createHash("sha256").update(data).digest("hex"), created: m.created }) };
+    } catch { throw failed(); }
+  }
   return Object.freeze({
     async create(requestKey: string, normalized: Uint8Array): Promise<Generation> {
       // Report only after acquiring this witness's sole attempt. Bad inputs, duplicate
@@ -197,31 +224,15 @@ export function createPrivateObjectWitness(config: Readonly<{
       }
     },
     async stat(requestKey: string, generation: string): Promise<Generation | undefined> {
-      try {
-        if (requestKey !== key || typeof generation !== "string" || !generationPattern.test(generation)) throw failed();
-        const signal = deadline(false);
-        const token = await auth(false, signal);
-        const metaUrl = readUrl(generation, false);
-        const metadata = await send(false, metaUrl, token, signal);
-        if (metadata.status === 404 && !metadata.redirected && (!metadata.url || metadata.url === metaUrl)) {
-          discard(metadata);
-          return;
-        }
-        accepted(metadata, metaUrl, generation);
-        const m = parseMetadata(await bytes(metadata, maxMetadata, signal), key, cap, generation);
-        const mediaUrl = readUrl(generation, true);
-        const media = await send(false, mediaUrl, token, signal);
-        if (media.status === 404 && !media.redirected && (!media.url || media.url === mediaUrl)) {
-          discard(media);
-          return;
-        }
-        accepted(media, mediaUrl, generation);
-        const data = await bytes(media, m.size, signal);
-        gate(false, signal);
-        if (data.byteLength !== m.size || createHash("md5").update(data).digest("base64") !== m.md5) throw failed();
-        // SHA-256 is computed over exact immutable generation bytes, never taken from mutable custom metadata.
-        return Object.freeze({ key, generation, digest: createHash("sha256").update(data).digest("hex"), created: m.created });
-      } catch { throw failed(); }
+      return (await verified(requestKey, generation))?.proof;
+    },
+    async readExact(expected: Generation, limit: 512, signal: AbortSignal) {
+      if (signal.aborted || cap !== limit || limit !== 512) return;
+      const result = await verified(expected.key, expected.generation, signal);
+      if (!result || signal.aborted || result.proof.digest !== expected.digest ||
+          result.proof.created.seconds !== expected.created.seconds ||
+          result.proof.created.nanoseconds !== expected.created.nanoseconds) return;
+      return result.data;
     },
   });
 }

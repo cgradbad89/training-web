@@ -1,30 +1,39 @@
-/** Single #144 successor. No environment, credentials, SDK, production caller or arbitrary selector. */
+/** Single #144 successor. No environment, credentials, SDK or arbitrary selector. */
 import type { LocalOwnerWorkerCandidate } from "./localOwnerWorkerFactory.mts";
 import { randomUUID, verify, type KeyObject } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
 import { compareStamp, cutoffStamp, digestAcquisition, inspectAcquisitionSeal, validAcquisitionProfile } from "./acquisitionEvidence.mts";
 import { privateImportObjectKey, privateImportPriorDigest, validPrivateRetryPredecessor,
   type Generation, type ImportPin, type PriorRetrySnapshot, type Stamp } from "./durableImport.mts";
+import { decodeCompactWorkout } from "./compactWorkoutEnvelope.mts";
 import { createPilotFirestore } from "./durableImportFirestore.mts";
 import { createQualifiedPrivateWorkoutSummary } from "./qualifiedPrivateWorkoutSummary.mts";
 
 export type PilotGrant = Readonly<{
-  pin: ImportPin; workoutId: string; start: number; end: number;
+  pin: ImportPin; workoutId: string; start: number; endBound: number;
   originalDigest: string; retryDigest: string; observeUntil: number;
 }>;
-type Snapshot = Readonly<{
+// Signed by a separate native authority. Revision advances on EVERY relevant
+// owner change (including pending, exclusion, deletion and reversal), not just
+// changes to rows returned here. A list hash or max document time is insufficient.
+export type NativeSnapshot = Readonly<{
+  issuedAt: number;
   owner: string; binding: string; challenge: string; exhausted: true; pending: false; revision: string;
   rows: readonly { id: string; start: number; end: number }[];
 }>;
-type Ports = {
+export const nativeApproval = (snapshot: NativeSnapshot) =>
+  Buffer.from(JSON.stringify(["runs-pilot-native-complete-v1", snapshot]));
+export type PilotAuthority = {
+  nativeAnchor: KeyObject;
+  current(binding: string, challenge: string, signal: AbortSignal):
+    Promise<{ snapshot: NativeSnapshot; signature: Uint8Array } | undefined>;
+};
+type Ports = PilotAuthority & {
   anchor: KeyObject;
   firestore: Parameters<typeof createPilotFirestore>[0];
-  /** Fresh, complete, owner-scoped server snapshot including hidden/overridden
-   * and different-ID native rows. No browser cache, limited list or split pages. */
-  current(binding: string, challenge: string, signal: AbortSignal): Promise<Snapshot | undefined>;
   readExact(generation: Generation, limit: 512, signal: AbortSignal): Promise<Uint8Array | undefined>;
 };
-export const pilotApproval = (grant: PilotGrant) => Buffer.from(JSON.stringify(["runs-pilot-v1", grant]));
+export const pilotApproval = (grant: PilotGrant) => Buffer.from(JSON.stringify(["runs-pilot-bounded-v2", grant]));
 export const withdrawalApproval = (binding: string, receipt: string, until: number) =>
   Buffer.from(JSON.stringify(["withdraw-runs-pilot-v1", binding, receipt, until]));
 const sha = /^[a-f0-9]{64}$/;
@@ -50,39 +59,54 @@ const publication = (rows: PriorRetrySnapshot, pin: ImportPin, key: string) => {
 
 export function createRunsPilot(input: PilotGrant, signature: Uint8Array, ports: Ports) {
   const grant = structuredClone(input);
-  const { pin, workoutId, start, end, originalDigest, retryDigest, observeUntil } = grant;
-  const { anchor, current, readExact } = ports;
+  const { pin, workoutId, start, endBound: end, originalDigest, retryDigest, observeUntil } = grant;
+  const { anchor, nativeAnchor, current, readExact } = ports;
   const now = ports.firestore.now ?? Date.now;
   const signed = pilotApproval(grant);
-  if (anchor.asymmetricKeyType !== "ed25519" || !verify(null, signed, anchor, signature) ||
+  if (anchor.type !== "public" || nativeAnchor.type !== "public" || nativeAnchor.asymmetricKeyType !== "ed25519" ||
+      nativeAnchor.equals(anchor) || anchor.asymmetricKeyType !== "ed25519" || !verify(null, signed, anchor, signature) ||
       !validAcquisitionProfile(pin.acquisition) || !equal(pin.acquisition.steps, steps) ||
       ![workoutId, pin.command, pin.dispatch].every(id => typeof id === "string" && uuid.test(id)) ||
       new Set([workoutId, pin.command, pin.dispatch]).size !== 3 ||
       ![originalDigest, retryDigest].every(d => typeof d === "string" && sha.test(d)) ||
       typeof pin.workout !== "string" || !/^[1-9][0-9]{0,18}$/.test(pin.workout) || ![start, end, pin.cutoff, observeUntil].every(Number.isSafeInteger) ||
       start < Date.UTC(2000, 0, 1) || end <= start || end - start > 21600000 || end >= pin.cutoff ||
-      observeUntil < pin.cutoff || observeUntil - pin.cutoff > 900000) throw Error("invalid pilot");
+      observeUntil <= pin.cutoff || observeUntil - pin.cutoff > 900000) throw Error("invalid pilot");
   const binding = digestAcquisition(signed);
   const key = privateImportObjectKey(pin);
   const fresh = (signal: AbortSignal) => {
     const t = now();
     return !signal.aborted && Number.isSafeInteger(t) && t >= end && t < observeUntil;
   };
-  async function clear(signal: AbortSignal) {
-    if (!fresh(signal)) return false;
+  async function clear(signal: AbortSignal, upper = end) {
+    const requested = now();
+    if (!fresh(signal)) return;
     const challenge = randomUUID();
-    const s = await current(binding, challenge, signal);
-    if (!fresh(signal) || !s || s.challenge !== challenge || s.owner !== pin.owner || s.binding !== binding || s.exhausted !== true ||
-        s.pending !== false || typeof s.revision !== "string" || !s.revision || !Array.isArray(s.rows)) return false;
+    const proof = await current(binding, challenge, signal);
+    if (!proof) return;
+    const s = structuredClone(proof.snapshot);
+    const observed = now();
+    if (!fresh(signal) || !s || s.challenge !== challenge || s.owner !== pin.owner || s.binding !== binding ||
+        !Number.isSafeInteger(s.issuedAt) || s.issuedAt < requested || s.issuedAt > observed || observed - requested > 5000 ||
+        s.exhausted !== true || s.pending !== false || typeof s.revision !== "string" || !/^[1-9][0-9]{0,39}$/.test(s.revision) ||
+        !Array.isArray(s.rows) || proof.signature?.byteLength !== 64 ||
+        !verify(null, nativeApproval(s), nativeAnchor, proof.signature)) return;
     const seen = new Set<string>();
     for (const row of s.rows) {
       if (!row || typeof row.id !== "string" || !row.id || seen.has(row.id) || row.id === workoutId ||
           !Number.isSafeInteger(row.start) || !Number.isSafeInteger(row.end) || row.end <= row.start ||
-          (row.start < end && start < row.end)) return false;
+          (row.start < upper && start < row.end)) return;
       seen.add(row.id);
     }
-    return true;
+    return { revision: s.revision, rows: digestAcquisition(JSON.stringify(s.rows)) };
   }
+  // Never require metadata and FIT clocks to coincide. The signed bound
+  // remains conservative and cannot be widened by the returned activity.
+  const measuredEnd = (seconds: number) => {
+    const actual = start + Math.round(seconds * 1000);
+    if (!Number.isSafeInteger(actual) || actual <= start || actual > end) throw Error("outside pilot interval");
+    return actual;
+  };
   const db = createPilotFirestore(ports.firestore, {
     pin, binding,
     checkHistory(original, retry) {
@@ -97,7 +121,7 @@ export function createRunsPilot(input: PilotGrant, signature: Uint8Array, ports:
         !!publication(retry, prior, privateImportObjectKey(original[0].data.pin));
     },
     async admit(signal) {
-      return now() >= pin.cutoff - 30000 && now() < pin.cutoff && await clear(signal) && now() < pin.cutoff;
+      return now() >= pin.cutoff - 30000 && now() < pin.cutoff && !!await clear(signal) && now() < pin.cutoff;
     },
   });
   type Accepted = NonNullable<ReturnType<typeof publication>>;
@@ -117,7 +141,15 @@ export function createRunsPilot(input: PilotGrant, signature: Uint8Array, ports:
     worker(candidate: Omit<LocalOwnerWorkerCandidate, "store">): LocalOwnerWorkerCandidate {
       if (candidate.retry !== undefined || !equal(candidate.pin, pin) || candidate.workoutStartMs !== start ||
           candidate.observeUntil !== observeUntil || !candidate.importPublicKey.equals(anchor)) throw Error("pilot mismatch");
-      return Object.freeze({ ...candidate, store: db.store });
+      const acquire = candidate.acquireCompact;
+      return Object.freeze({ ...candidate, store: db.store,
+        async acquireCompact(provider: Parameters<typeof acquire>[0], signal: AbortSignal) {
+          const bytes = Buffer.from(await acquire(provider, signal));
+          const decoded = decodeCompactWorkout({ workoutId: pin.workout, startMs: start }, bytes);
+          if (!await clear(signal, measuredEnd(decoded.elapsedSeconds))) throw Error("ineligible pilot");
+          return bytes;
+        },
+      });
     },
     async read(ownerUid: string, signal: AbortSignal) {
       if (ownerUid !== pin.owner || !fresh(signal)) return;
@@ -134,10 +166,13 @@ export function createRunsPilot(input: PilotGrant, signature: Uint8Array, ports:
         const summary = await project({ ownerUid, selection: { pin, startMs: start },
           qualification: { schema: "garmin-compact-outdoor-v1", owner: ownerUid, account: pin.account,
             fields: ["startUtc", "recordedDistanceM", "timerSeconds", "elapsedSeconds"] } });
-        if (!summary?.elapsedSeconds || start + Math.round(summary.elapsedSeconds * 1000) !== end) return;
-        // The native snapshot is bracketed by the same immutable receipt and
-        // monotonic head. The last private read vetoes intervening withdrawal.
-        if (!await clear(signal) || !equal(initial, await observe(signal)) || !fresh(signal)) return;
+        if (!summary?.elapsedSeconds) return;
+        const actual = measuredEnd(summary.elapsedSeconds);
+        // Authorize at the final private snapshot only if two independent
+        // challenge responses prove a single native revision across it.
+        const before = await clear(signal, actual);
+        if (!before || !equal(initial, await observe(signal)) || !fresh(signal)) return;
+        if (!equal(before, await clear(signal, actual)) || !fresh(signal)) return;
         return { workoutId, revision: 1 as const, summary };
       } catch { return; }
     },
