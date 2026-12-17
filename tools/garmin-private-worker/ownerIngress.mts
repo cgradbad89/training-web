@@ -20,7 +20,7 @@ const safeHeaders = {
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 type Ledger = {
   import(input: ImportPin): Promise<ImportStatus>;
-  status(input: ImportPin): Promise<{ status: ImportStatus }>;
+  status(input: ImportPin, signal: AbortSignal): Promise<{ status: ImportStatus }>;
 };
 type WorkloadClaims = Readonly<{
   iss?: unknown;
@@ -142,7 +142,7 @@ export function createOwnerWorkerIngress({ pin, permitKey, verifyWorkload, ledge
         if (outcome !== "published") return reply(200, outcome === "missing" ? review : publicStatus(outcome));
       }
       // Never turn an import acknowledgement into visibility. Assert the durable read gate again.
-      const result = await bounded(ledger.status(frozenPin), signal);
+      const result = await bounded(ledger.status(frozenPin, signal), signal);
       if (post && Date.now() >= frozenPin.cutoff) return reply(200, review);
       signal.throwIfAborted();
       return reply(200, publicStatus(result.status));

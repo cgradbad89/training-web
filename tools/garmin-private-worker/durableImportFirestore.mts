@@ -1,12 +1,13 @@
+import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { PRIVATE_IMPORT_TARGET, validPrivateImportRetry, validPrivateRetryPredecessor, type PrivateImportRetry, type Doc, type ImportPin, type PrivateImportStore, type PrivateImportTransaction,
-  type Receipt, type Stamp, type Witness } from "./durableImport.mts";
+  type PriorRetrySnapshot, type Receipt, type Stamp, type Witness } from "./durableImport.mts";
 
 import type { AcquisitionBudgetRow } from "./durableImportBudget.mts";
 
 type Fields = { payload: { stringValue: string } };
 type RemoteDoc = { name: string; fields: Fields; createTime: string; updateTime: string };
-type Write = { update: { name: string; fields: Fields }; currentDocument: { exists: boolean } };
+type Write = { update: { name: string; fields: Fields }; currentDocument: { exists: boolean } | { updateTime: string } };
 const maxBytes = 128 * 1024;
 const stamp = (s: string): Stamp => {
   const m = typeof s === "string" && /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/.exec(s);
@@ -46,10 +47,44 @@ async function responseJson(response: Response) {
 
 // Explicit REST only; no SDK retry, ambient credentials, redirect or default DB fallback.
 // Nothing in application/worker composition constructs this detached adapter.
-export function createPrivateImportFirestore(config: {
+type Config = {
   token: () => Promise<string>;
   fetch: typeof fetch; now?: () => number; retry?: Readonly<{ pin: ImportPin; prior: PrivateImportRetry }>;
-}): PrivateImportStore {
+};
+
+export function createPrivateImportFirestore(config: Config): PrivateImportStore {
+  return scopedStore(config);
+}
+
+
+// This port is separate from both historical modes. The caller cannot choose a
+// path or supply a transaction body. A withdrawal can only update the fifth row.
+type Pilot = {
+  pin: ImportPin;
+  binding: string;
+  checkHistory(original: PriorRetrySnapshot, retry: PriorRetrySnapshot): boolean;
+  admit(signal: AbortSignal): Promise<boolean>;
+};
+type Head = { binding: string; revision: 1 | 2; visible: boolean };
+type Inspection = (rows: PriorRetrySnapshot, head: Doc<Head> | undefined) => boolean;
+export function createPilotFirestore(config: Omit<Config, "retry"> & {
+  withdrawal?: (deadline: number) => typeof fetch;
+}, pilot: Pilot) {
+  if ("retry" in config) throw Error("conflicting slots");
+  const store = scopedStore(config, pilot);
+  return {
+    store,
+    inspect(check: Inspection, signal: AbortSignal) {
+      return scopedStore(config, pilot, check).run(pilot.pin.owner, false, async () => true, undefined, signal);
+    },
+    withdraw(check: Inspection, deadline: number, signal: AbortSignal) {
+      if (!config.withdrawal) throw Error("no withdrawal capability");
+      return scopedStore({ ...config, fetch: config.withdrawal(deadline) }, pilot, check).run(pilot.pin.owner, true, async () => true, deadline, signal);
+    },
+  };
+}
+
+function scopedStore(config: Config, pilot?: Pilot, inspect?: Inspection): PrivateImportStore {
   if ("project" in config || "database" in config) throw Error("private Firestore target cannot be overridden");
   const retry = config.retry;
   if (retry !== undefined && (!validPrivateImportRetry(retry.prior) || !retry.pin?.acquisition)) throw Error("invalid retry scope");
@@ -65,8 +100,13 @@ export function createPrivateImportFirestore(config: {
       if (retry && retry.pin.owner !== owner) throw Error("invalid retry owner");
       const root = base + "/garminPrivateImportOwners/" + ownerKey + "/";
       const siblings = ["receipt", "dispatch", "publication", "acquisitionBudget"];
-      const names = siblings.map(n => root + (retry ? "oneTimeRetry/" : "oneTime/") + n);
-      const readNames = retry ? [...names, ...siblings.map(n => root + "oneTime/" + n)] : names;
+      if (pilot && (owner !== pilot.pin.owner || (write && !inspect && commitBefore !== pilot.pin.cutoff))) {
+        throw Error("invalid pilot scope");
+      }
+      const names = siblings.map(n => root + (pilot ? "runsPilot/" : retry ? "oneTimeRetry/" : "oneTime/") + n);
+      const readNames = pilot ? [...names] : retry ? [...names, ...siblings.map(n => root + "oneTime/" + n)] : names;
+      if (pilot) readNames.push(...siblings.map(n => root + "oneTime/" + n),
+        ...siblings.map(n => root + "oneTimeRetry/" + n), root + "runsPilot/visibility");
       const timeout = AbortSignal.timeout(5000);
       const signal = operationSignal ? AbortSignal.any([timeout, operationSignal]) : timeout;
       let commitDispatched = false;
@@ -90,7 +130,7 @@ export function createPrivateImportFirestore(config: {
 
       let transaction: string | undefined;
       try {
-        const begun = await request("beginTransaction", { options: { readWrite: {} } }) as { transaction?: string };
+        const begun = await request("beginTransaction", { options: pilot && !write ? { readOnly: {} } : { readWrite: {} } }) as { transaction?: string };
         transaction = begun?.transaction;
         if (typeof transaction !== "string" || !/^[A-Za-z0-9+/=]{1,1024}$/.test(transaction)) throw Error("invalid private transaction");
         const rows = await request("batchGet", { documents: readNames, transaction }) as { found?: RemoteDoc; missing?: string }[];
@@ -113,8 +153,28 @@ export function createPrivateImportFirestore(config: {
           await request("rollback", { transaction });
           throw Error("ineligible retry predecessor");
         }
+        const snapshot = (i: number): PriorRetrySnapshot => [read<Receipt>(i), read<ImportPin>(i + 1),
+          read<Witness>(i + 2), read<AcquisitionBudgetRow>(i + 3)];
+        const head = pilot ? read<Head>(12) : undefined;
+        if (pilot && (!pilot.checkHistory(snapshot(4), snapshot(8)) ||
+            (!head && read<Witness>(2)) ||
+            (inspect ? !inspect(snapshot(0), head) : head && (head.data.binding !== pilot.binding ||
+              head.data.revision !== 1 || head.data.visible !== true)))) throw Error("closed pilot");
         const writes: Write[] = [];
+        function visibility(data: Head, updateTime?: string) {
+          writes.push({ update: { name: readNames[12], fields: { payload: { stringValue: JSON.stringify(data) } } },
+            currentDocument: updateTime ? { updateTime } : { exists: false } });
+        }
+        if (pilot && inspect && write) {
+          const revision = docs.get(readNames[12])?.updateTime;
+          if (!revision || !head || head.data.revision !== 1 || head.data.binding !== pilot.binding ||
+              head.data.visible !== true) throw Error("closed withdrawal");
+          visibility({ binding: pilot.binding, revision: 2, visible: false }, revision);
+        }
         function put(index: number, data: Receipt | ImportPin | Witness | AcquisitionBudgetRow, exists: boolean) {
+          if (pilot && (inspect || head || !isDeepStrictEqual("pin" in data ? data.pin : data, pilot.pin))) {
+            throw Error("wrong pilot pin");
+          }
           const name = names[index];
           if (!write || writes.some(w => w.update.name === name)) throw Error("invalid private mutation");
           writes.push({ update: { name, fields: { payload: { stringValue: JSON.stringify(data) } } }, currentDocument: { exists } });
@@ -128,12 +188,23 @@ export function createPrivateImportFirestore(config: {
           readWitness: async () => read<Witness>(2),
           createReceipt: data => put(0, data, false),
           createDispatch: data => put(1, data, false),
-          createWitness: data => put(2, data, false),
+          createWitness: data => {
+            put(2, data, false);
+            if (pilot) visibility({ binding: pilot.binding, revision: 1, visible: true });
+          },
           putReceipt: data => put(0, data, true),
         };
         const result = await fn(api);
         if (writes.length) {
+          if (pilot && !inspect && writes.some(w => (w.update.name === names[0] || w.update.name === names[2]) &&
+              "exists" in w.currentDocument && !w.currentDocument.exists) && !await pilot.admit(signal)) {
+            throw Error("ineligible pilot");
+          }
           const committed = await request("commit", { transaction, writes }) as { commitTime?: string };
+          if (pilot && inspect) {
+            const t = stamp(committed?.commitTime ?? "");
+            if (t.seconds * 1000 + Math.floor(t.nanoseconds / 1e6) >= commitBefore!) throw Error("late withdrawal");
+          }
           if (writes.some(w => w.update.name === names[3])) {
             const committedAt = stamp(committed?.commitTime ?? "");
             const deadline = commitBefore!;

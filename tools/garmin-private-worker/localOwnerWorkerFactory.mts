@@ -28,6 +28,8 @@ export type LocalOwnerWorkerCandidate = Readonly<{
   workoutStartMs: number;
   observeUntil: number;
   store: PrivateImportStore;
+  // Additional veto only, never an alternative to #144 durable verification.
+  canReportCompletion?(signal: AbortSignal): Promise<boolean>;
   verifyWorkload: Parameters<typeof createOwnerWorkerIngress>[0]["verifyWorkload"];
   providerSend: GarminTransport;
   readSyntheticOrApprovedKey: (signal: AbortSignal) => Promise<string>;
@@ -137,7 +139,15 @@ export function createLocalOwnerWorker(candidate?: LocalOwnerWorkerCandidate, no
       stat: witness.stat,
     },
   });
-  const ingress = createOwnerWorkerIngress({ pin, permitKey: permitPublicKey, verifyWorkload, ledger });
+  const check = candidate.canReportCompletion;
+  const ingress = createOwnerWorkerIngress({ pin, permitKey: permitPublicKey, verifyWorkload, ledger: {
+    import: ledger.import,
+    async status(input, signal) {
+      const result = await ledger.status(input);
+      if (result.status === "published" && check && !await check(signal)) return { status: "quarantined" };
+      return result;
+    },
+  } });
   return async (incoming: Request) => {
     const t = now();
     if (!Number.isSafeInteger(t) || t < 0 || t >= observeUntil) {
