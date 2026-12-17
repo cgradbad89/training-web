@@ -1,3 +1,4 @@
+import { PilotRunSource } from "@/components/runs/PilotRun";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +9,7 @@ import type { RoutePoint } from "@/services/routes";
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const h = vi.hoisted(() => ({
   epoch: 1, currentEpoch: 1,
+  user: { uid: "synthetic-owner", getIdToken: async () => "fixture" },
   pathname: "/runs",
   isSessionCurrent: (epoch: number): boolean => epoch === h.currentEpoch,
   workouts: [] as HealthWorkout[], routes: vi.fn(),
@@ -16,7 +18,7 @@ const h = vi.hoisted(() => ({
   exclude: vi.fn(), restore: vi.fn(), refreshOverrides: vi.fn(),
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({
-  user: { uid: "synthetic-owner" }, sessionEpoch: h.epoch, isSessionCurrent: h.isSessionCurrent,
+  user: h.user, sessionEpoch: h.epoch, isSessionCurrent: h.isSessionCurrent,
 }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }), usePathname: () => h.pathname }));
 vi.mock("@/services/workoutOverrides", () => ({ excludeWorkout: h.exclude, restoreWorkout: h.restore }));
@@ -62,6 +64,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 9, 27, 12));
   vi.clearAllMocks();
   h.epoch = h.currentEpoch = 1;
+  h.user.uid = "synthetic-owner";
   h.pathname = "/runs";
   h.overrides = {};
   localStorage.removeItem("dismissedDuplicatePairs");
@@ -232,5 +235,77 @@ describe("Garmin mirror review on Runs", () => {
     expect(reviewLinks()).toHaveLength(2);
     expect(container.querySelector("main")?.textContent).toContain("2 runs · 9.0 miles");
     expect(h.exclude).not.toHaveBeenCalled();
+  });
+});
+
+describe("receipt-backed display-only Garmin run", () => {
+  const id = "a107bf24-dc2c-4e7c-8611-1a61651fbca5";
+  const start = new Date(2026, 9, 22, 9);
+  const ok = () => Response.json({ workoutId: id, revision: 1, summary: { source: "Garmin", sport: "outdoor-running",
+    startUtc: start.toISOString(), recordedDistanceM: 1500, timerSeconds: 479, elapsedSeconds: 500 } },
+    { headers: { "cache-control": "private, no-store" } });
+  const row = () => container.querySelector('article[aria-label="Garmin run"]');
+  const show = async (source: React.ContextType<typeof PilotRunSource>) => {
+    await act(async () => root.render(<PilotRunSource.Provider value={source}><RunsPage /></PilotRunSource.Provider>));
+  };
+  const grant = (request: typeof fetch) => ({ owner: "synthetic-owner", request, until: Date.now() + 90000 });
+  beforeEach(() => {
+    h.workouts = h.workouts.map(w => ({ ...w, endDate: new Date(w.startDate.getTime() + 2400000) }));
+  });
+  it("isolates display from the actual list totals, enrichment inputs, navigation and writes on remount", async () => {
+    await show(null);
+    const native = container.textContent;
+    const inputs = h.enrich.mock.calls.at(-1)?.[1];
+    expect(inputs).toEqual(h.workouts);
+    const baseline = structuredClone(h.workouts);
+    const request = vi.fn<typeof fetch>(async () => ok());
+    const source = grant(request);
+    await show(source);
+    expect(row()?.getAttribute("data-workout-id")).toBe(id);
+    expect(row()?.textContent).toContain("0.93 mi");
+    expect(row()?.textContent).toContain("7:59");
+    expect(row()?.textContent).toContain("8:20");
+    expect(row()?.querySelector("a,button")).toBeNull();
+    expect(container.textContent?.replace(row()!.textContent!, "")).toBe(native);
+    const first = row()?.outerHTML;
+    await act(async () => root.render(null));
+    await show(source);
+    expect(row()?.outerHTML).toBe(first);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(h.workouts).toEqual(baseline);
+    expect(h.enrich.mock.calls.at(-1)?.[1]).toEqual(inputs);
+    for (const write of [h.patch, h.exclude, h.restore, h.push]) expect(write).not.toHaveBeenCalled();
+  });
+  it("rejects a held response across a different-ID MEA refresh and keeps only the native copy", async () => {
+    let finish!: (response: Response) => void;
+    const request = vi.fn<typeof fetch>().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockImplementation(async () => ok());
+    const source = grant(request);
+    await show(source);
+    h.workouts = [{ ...h.workouts[0], workoutId: "other-native-id", startDate: start, endDate: new Date(+start + 500000) }];
+    await show(source);
+    await act(async () => finish(ok()));
+    expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(row()).toBeNull();
+    expect(container.querySelector("main")?.textContent).toContain("1 run · 4.0 miles");
+    expect(h.patch).not.toHaveBeenCalled();
+  });
+  it.each(["session", "owner", "withdrawal"])("discards stale bytes after %s", async change => {
+    let finish!: (response: Response) => void;
+    const request = vi.fn<typeof fetch>().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockImplementation(async () => new Response(null, { status: 404 }));
+    const source = grant(request);
+    await show(source);
+    if (change === "session") h.epoch = h.currentEpoch = 2;
+    if (change === "owner") h.user.uid = "other-owner";
+    await show(change === "withdrawal" ? null : source);
+    await act(async () => finish(ok()));
+    expect(row()).toBeNull();
+    expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    if (change === "withdrawal") {
+      await act(async () => root.render(null));
+      await show(source);
+      expect(row()).toBeNull();
+    }
   });
 });

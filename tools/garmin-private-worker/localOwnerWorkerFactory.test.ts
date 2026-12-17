@@ -6,6 +6,12 @@ import type { GarminTransport, GarminTransportRequest } from "../../src/lib/garm
 import type { FitDecodeResult } from "../../src/lib/garmin/fitIntake";
 import { createPrivateWorkerOwnerTransport } from "../../src/lib/garmin/privateWorkerOwnerTransport.server";
 import { privateWorkerAudience, privateWorkerInvoker } from "../../src/lib/garmin/privateWorkerTransportIdentity.server";
+import { createPilotGET } from "../../src/lib/garmin/runsPilotRoute.server";
+import { GET as disabledGET } from "../../src/app/api/garmin/workouts/runs-pilot/route";
+import { fetchPilot, pilotPath } from "../../src/lib/garmin/runsPilot";
+import { createRunsPilot, pilotApproval, withdrawalApproval, type PilotGrant } from "./runsPilot.mts";
+import { privateImportObjectKey, privateImportPriorDigest, type PriorRetrySnapshot } from "./durableImport.mts";
+import { digestAcquisition, inspectAcquisitionSeal, stepFingerprint } from "./acquisitionEvidence.mts";
 import { acquisitionScope } from "./acquisitionEvidence.mts";
 import { encodeCompactWorkout } from "./compactWorkoutEnvelope.mts";
 import { PRIVATE_IMPORT_TARGET, type Doc, type ImportPin, type PrivateImportStore, type Receipt, type Witness } from "./durableImport.mts";
@@ -27,7 +33,7 @@ const jwt = (claims: Record<string, unknown>) =>
 const token = jwt({ exp: at / 1000 + 180, garmin_guid: generatedGuid });
 const stamp = (ms: number) => ({ seconds: Math.floor(ms / 1000), nanoseconds: ms % 1000 * 1e6 });
 
-function fixture() {
+function fixture(workoutStart = at - 90_000) {
   const authority = { uid: "fixture-owner", accountKey: "fixture-account", namespace: "fixture-private", category: "workouts",
     policyVersion: "fixture-policy", workerKey: "fixture-worker", fence: 1,
     executionId: "00000002-0000-4000-a000-000000000002" } as const;
@@ -170,8 +176,10 @@ function fixture() {
         { action: "sync", requestId: pin.command }),
       status: () => app.status(new Request(web)) };
   }
-  return { candidate, signed, touches, send, readKey, acquire, compact, consumePorts, association, gcsFetch, issueCreateToken,
-    issueReadToken, verifyWorkload, connect, docs: () => ({ receipt, dispatch, witness, budget, object }) };
+  return { candidate, importKeys, signed, touches, send, readKey, acquire, compact, consumePorts, association, gcsFetch, issueCreateToken,
+    issueReadToken, verifyWorkload, connect,
+    committed: (snapshot: PriorRetrySnapshot) => { [receipt, dispatch, witness, budget] = snapshot; },
+    next: () => ++tick, docs: () => ({ receipt, dispatch, witness, budget, object }) };
 }
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(at); });
@@ -306,4 +314,192 @@ it("reports only one categorical storage failure and keeps the full owner path q
   expect(f.issueCreateToken).toHaveBeenCalledOnce();
   expect(f.gcsFetch).not.toHaveBeenCalled();
   expect(onWriteFailure.mock.calls).toEqual([["storage-write-credential"]]);
+});
+
+// The closed original and retry are generated independently of the pilot.
+function historical(pin: ImportPin, number: number, key?: string): PriorRetrySnapshot {
+  const t = at - (4 - number) * 1000000;
+  const p = { ...pin, workout: "111", cutoff: t + 10000,
+    command: pin.command.replace(/^0/, String(number)), dispatch: pin.dispatch.replace(/^0/, String(number)) };
+  const doc = <T,>(data: T, n: number, created = n) => ({ data, create: stamp(t + created), update: stamp(t + n) });
+  const profile = p.acquisition!;
+  const completed = profile.steps.map(s => stepFingerprint(p, profile.authorityDigest, s));
+  const budget = doc({ pin: p, authorityDigest: profile.authorityDigest, session: "a".repeat(64),
+    attempts: Object.fromEntries(completed.map(f => [f, 1])), bytes: 4, closed: true, completed,
+    seal: { bytes: 212, digest: "b".repeat(64) } }, 2);
+  const dispatch = doc(p, 3);
+  if (!key) return [doc<Receipt>({ pin: p, state: "quarantined" }, 5, 1), dispatch, undefined, budget];
+  const acquisitionSeal = inspectAcquisitionSeal(p, budget, stamp(t + 1))!.identity;
+  const witness = { pin: p, acquisitionSeal, generation: { key, generation: "4", digest: "b".repeat(64), created: stamp(t + 4) } };
+  return [doc<Receipt>({ ...witness, state: "published" }, 5, 1), dispatch, doc(witness, 5), budget];
+}
+
+function pilotFixture() {
+  const start = at - 600000;
+  const f = fixture(start);
+  const { pin } = f.candidate;
+  const original = historical(pin, 1);
+  const retry = historical(pin, 2, privateImportObjectKey(original[0]!.data.pin));
+  const keys = f.importKeys;
+  const grant: PilotGrant = { pin, start, end: start + 500000, workoutId: "a107bf24-dc2c-4e7c-8611-1a61651fbca5",
+    originalDigest: privateImportPriorDigest(original), retryDigest: privateImportPriorDigest(retry), observeUntil };
+  const signature = sign(null, pilotApproval(grant), keys.privateKey);
+  const binding = digestAcquisition(pilotApproval(grant));
+  const root = "projects/malignant-metro/databases/training-garmin-private/documents/garminPrivateImportOwners/" +
+    digestAcquisition(pin.owner) + "/";
+  const siblings = ["receipt", "dispatch", "publication", "acquisitionBudget"];
+  const paths = ["runsPilot", "oneTime", "oneTimeRetry"].flatMap(slot => siblings.map(n => root + slot + "/" + n));
+  paths.push(root + "runsPilot/visibility");
+  const docs = new Map<string, Doc<unknown>>();
+  [...original, ...retry].forEach((d,i) => { if (d) docs.set(paths[i+4], d); });
+  const snapshot = () => paths.slice(0,4).map(p => docs.get(p)) as unknown as PriorRetrySnapshot;
+  let revision = 0;
+  const transactions = new Map<string, number>();
+  const iso = (s: Doc<unknown>["create"]) => new Date(s.seconds * 1000 + s.nanoseconds / 1e6).toISOString();
+  const faults = { lose: "", corrupt: false, incomplete: false, overlap: false, pending: false, stale: false };
+  const commits: string[][] = [];
+  const wire: typeof fetch = async (url, init) => {
+    const method = String(url).split(":").at(-1);
+    const b = JSON.parse(String(init?.body));
+    if (method === "beginTransaction") {
+      const transaction = String(transactions.size + 1);
+      transactions.set(transaction, revision);
+      return Response.json({ transaction });
+    }
+    if (!transactions.has(b.transaction)) throw Error("unknown transaction");
+    if (method === "rollback") return Response.json({});
+    if (method === "batchGet") {
+      expect(b.documents).toEqual(paths);
+      return Response.json(paths.map(name => {
+        const doc = docs.get(name);
+        return doc ? { found: { name, createTime: iso(doc.create), updateTime: iso(doc.update),
+          fields: { payload: { stringValue: JSON.stringify(doc.data) } } } } : { missing: name };
+      }).reverse());
+    }
+    if (method !== "commit" || transactions.get(b.transaction) !== revision) throw Error("aborted");
+    const time = stamp(f.next());
+    const names: string[] = [];
+    for (const { update, currentDocument } of b.writes) {
+      const name = update.name;
+      const old = docs.get(name);
+      if (!name.startsWith(root + "runsPilot/") || !paths.includes(name) ||
+          (currentDocument.updateTime ? !old || iso(old.update) !== currentDocument.updateTime :
+            currentDocument.exists !== !!old)) throw Error("precondition");
+      names.push(name.split("/").at(-1));
+    }
+    for (const { update } of b.writes) docs.set(update.name, { create: docs.get(update.name)?.create ?? time,
+      update: time, data: JSON.parse(update.fields.payload.stringValue) });
+    revision++;
+    commits.push(names);
+    f.committed(snapshot());
+    if (names.includes(faults.lose)) throw Error("lost ACK after durable commit");
+    return Response.json({ commitTime: iso(time) });
+  };
+  const current = vi.fn(async (_binding: string, nonce: string) => ({ owner: pin.owner, binding, challenge: faults.stale ? "old" : nonce, revision: "current",
+    exhausted: !faults.incomplete as true, pending: faults.pending as false,
+    rows: faults.overlap ? [{ id: "MEA-other-id", start: start + 1, end: at }] : [] }));
+  const readExact = vi.fn(async (g: Witness["generation"], cap: number) => {
+    const o = f.docs().object;
+    if (!o || o.key !== g.key || g.generation !== "12" || cap !== 512) return;
+    return faults.corrupt ? Buffer.from("changed") : o.data;
+  });
+  const boot = (candidate = grant) => createRunsPilot(candidate, signature, {
+    anchor: keys.publicKey, firestore: { token: async () => "fixture", fetch: wire }, current, readExact,
+  });
+  const sync = () => f.connect(boot().worker(f.candidate)).sync();
+  const signal = new AbortController().signal;
+  const read = (uid = pin.owner) => {
+    const get = createPilotGET(boot().read, async () => ({ ok: true, uid }));
+    return fetchPilot("synthetic", signal, async (url, init) => {
+      expect(init?.cache).toBe("no-store");
+      return get(new Request("https://fixture.invalid" + String(url), init));
+    });
+  };
+  const withdraw = (wrong = false) => {
+    const receipt = privateImportPriorDigest(snapshot());
+    const until = Date.now() + 2000;
+    return boot().withdraw(receipt, until, sign(null, withdrawalApproval(binding,
+      wrong ? "0".repeat(64) : receipt, until), keys.privateKey), signal);
+  };
+  return { f, boot, grant, sync, read, withdraw, snapshot, faults, docs, paths, commits, readExact, current };
+}
+
+it("isolates the sole successor across concurrent signed commands, worker reconstruction and fresh owner reads", async () => {
+  const p = pilotFixture();
+  const history = p.paths.slice(4,12).map(n => p.docs.get(n));
+  expect((await disabledGET(new Request("https://fixture.invalid" + pilotPath))).status).toBe(404);
+  expect(await p.read()).toBeNull();
+  const answers = await Promise.all([p.sync(), p.sync()]);
+  expect(answers.some(a => a.state === "completed")).toBe(true);
+  const count = p.commits.length;
+  expect(await p.sync()).toEqual({ state: "completed" });
+  expect(p.f.send).toHaveBeenCalledTimes(4);
+  expect(p.f.issueCreateToken).toHaveBeenCalledOnce();
+  expect(p.commits).toHaveLength(count);
+  expect(p.paths.slice(4,12).map(n => p.docs.get(n))).toEqual(history);
+  expect(await p.read("foreign")).toBeNull();
+  expect(p.readExact).not.toHaveBeenCalled();
+  const row = { workoutId: p.grant.workoutId, revision: 1, summary: { source: "Garmin", sport: "outdoor-running",
+    startUtc: new Date(p.grant.start).toISOString(), recordedDistanceM: 1500, timerSeconds: 479, elapsedSeconds: 500 } };
+  expect(await p.read()).toEqual(row);
+  vi.setSystemTime(cutoff + 1);
+  expect(await p.read()).toEqual(row);
+  p.faults.overlap = true;
+  expect(await p.read()).toBeNull();
+  p.faults.overlap = false;
+  p.faults.corrupt = true;
+  expect(await p.read()).toBeNull();
+  expect(p.commits).toHaveLength(count);
+});
+
+it("withdraws exactly the display head while bytes are staged, retains the receipt and rejects replay", async () => {
+  const p = pilotFixture();
+  await p.sync();
+  const before = structuredClone(p.snapshot());
+  expect(await p.withdraw(true)).toBe(false);
+  const bytes = p.f.docs().object!.data;
+  p.readExact.mockImplementationOnce(async () => {
+    expect(await p.withdraw()).toBe(true);
+    return bytes;
+  });
+  expect(await p.read()).toBeNull();
+  expect(p.commits.at(-1)).toEqual(["visibility"]);
+  expect(await p.withdraw()).toBe(false);
+  expect(await p.read()).toBeNull();
+  await p.sync();
+  expect(p.f.send).toHaveBeenCalledTimes(4);
+  expect(p.snapshot()).toEqual(before);
+  expect(p.docs.get(p.paths[12])?.data).toMatchObject({ visible: false, revision: 2 });
+});
+
+it("preserves the admission lock on lost ACK, including a fresh worker and changed authorization", async () => {
+  const p = pilotFixture();
+  expect(() => p.boot({ ...p.grant, end: at })).toThrow();
+  p.faults.lose = "receipt";
+  await p.sync();
+  p.faults.lose = "";
+  await p.sync();
+  expect(p.commits).toEqual([["receipt"]]);
+  expect(p.f.send).not.toHaveBeenCalled();
+  expect(await p.read()).toBeNull();
+});
+
+it.each(["overlap", "pending", "stale", "incomplete", "history"] as const)("rejects %s before charging or dispatch", async fault => {
+  const p = pilotFixture();
+  if (fault === "history") p.docs.delete(p.paths[9]);
+  else p.faults[fault] = true;
+  await p.sync();
+  expect(p.commits).toEqual([]);
+  expect(p.f.send).not.toHaveBeenCalled();
+});
+
+it("a lost withdrawal ACK cannot restore visibility even after import cutoff", async () => {
+  const p = pilotFixture();
+  await p.sync();
+  vi.setSystemTime(cutoff + 1);
+  p.faults.lose = "visibility";
+  expect(await p.withdraw()).toBe(false);
+  expect(await p.read()).toBeNull();
+  expect(p.snapshot()[0]?.data.state).toBe("published");
+  expect(p.commits.at(-1)).toEqual(["visibility"]);
 });

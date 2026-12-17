@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, AlertTriangle, EyeOff, Download, RefreshCw } from "lucide-react";
 
+import { PilotRun, usePilotRun } from "@/components/runs/PilotRun";
 import { TrainingLoadBadge } from "@/components/ui/TrainingLoadBadge";
 import { EfficiencyScoreBadge } from "@/components/runs/EfficiencyScoreBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -813,6 +814,8 @@ export default function RunsPage() {
   }, [allRuns, maxHr, restingHr]);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const pilot = usePilotRun(!isRefreshing && !workoutsLoading && !overridesLoading &&
+    workoutsResolution === "success" && overridesResolution === "success", workouts, overrides);
   const handleManualRefresh = useCallback(async () => {
     setIsRefreshing(true);
     try {
@@ -1175,7 +1178,7 @@ export default function RunsPage() {
           </p>
           {displayedRuns.length === 0 ? (
             <p className="text-xs text-textSecondary">
-              {filtersActive ? "No runs match filters" : "No runs yet"}
+              {pilot ? "No other runs in totals" : filtersActive ? "No runs match filters" : "No runs yet"}
             </p>
           ) : (
             <YearStats
@@ -1346,8 +1349,10 @@ export default function RunsPage() {
           </div>
         )}
 
+        {/* Separate presentation only. Never add to shared rows, filters or analytics. */}
+        {pilot && <PilotRun row={pilot} />}
         {/* Run list */}
-        {displayedRuns.length === 0 ? (
+        {displayedRuns.length === 0 ? pilot ? null : (
           <div className="mt-8">
             {allRuns.length === 0 ? (
               <EmptyState
