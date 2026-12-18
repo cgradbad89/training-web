@@ -112,6 +112,8 @@ export interface HealthWorkout extends WorkoutSourceFields {
   calories: number;
   avgHeartRate: number | null;
   distanceMiles: number;
+  /** Browser read projection. Distinguishes a stored mileage value from a missing field defaulted to zero. */
+  distanceMilesRecorded?: boolean;
   distanceMeters: number | null;
   avgPaceSecPerMile: number | null;
   avgSpeedMPS: number | null;

@@ -14,7 +14,7 @@
  */
 
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
+import { usePlanNavigation } from "@/contexts/PlanNavigationContext";
 import { usePlanDraftEdit } from "@/hooks/usePlanDraftEdit";
 import {
   Pencil,
@@ -44,10 +44,11 @@ import {
 import { HrTargetChips } from "@/components/plans/HrTargetChips";
 import { formatCompletedAt } from "@/utils/planFormat";
 import { snapToMonday, upcomingMonday } from "@/utils/planDateEdit";
+import { PlanDiscardDialog } from "@/components/ui/redesign/PlanDiscardDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PlanDateEditor } from "@/components/PlanDateEditor";
 import { PlanCompletionSummary } from "@/components/PlanCompletionSummary";
-import { PlanEditor, type PlanEditorConfig } from "@/components/PlanEditor";
+import { PlanEditor, PlanWeekMetrics, type PlanEditorConfig } from "@/components/PlanEditor";
 import { RunStatusIcon } from "@/components/RunStatusIcon";
 import {
   makeNewRunEntry,
@@ -316,6 +317,7 @@ function EntryForm({ initial, isNew, weekday, weekIndex, onSave, onCancel }: Ent
 interface RunningPlanDetailProps {
   plan: RunningPlan;
   activities: HealthWorkout[];
+  recordingsReady?: boolean;
   onUpdate: (updated: RunningPlan) => void | Promise<void>;
   onDelete: () => void;
   onSetActive: () => void;
@@ -331,13 +333,15 @@ interface RunningPlanDetailProps {
     planId: string,
     isEditing: boolean,
     isDirty: boolean,
-    discard: () => void
+    discard: () => void,
+    saving: boolean
   ) => void;
 }
 
 export function RunningPlanDetail({
   plan,
   activities,
+  recordingsReady = true,
   onUpdate,
   onDelete,
   onSetActive,
@@ -367,6 +371,7 @@ export function RunningPlanDetail({
     isDirty,
     isSaving,
     saveError,
+    awaitingPriorSave,
     showDiscardConfirm,
     beginEdit,
     updateDraft,
@@ -377,7 +382,7 @@ export function RunningPlanDetail({
   } = usePlanDraftEdit({ plan, onSave: onUpdate, onEditSessionChange });
 
   const { showNavWarning, confirmNav, cancelNav } =
-    useUnsavedChanges(isDirty);
+    usePlanNavigation(isDirty, isSaving);
 
   const matchMap = useMemo(
     () => matchPlanToActual(editablePlan, activities),
@@ -539,8 +544,18 @@ export function RunningPlanDetail({
     weekSummaryLabel: runningWeekSummaryLabel,
     copyEntryToDay: deepCopyRunEntry,
     isRest: (e) => e.runType === "rest",
+    renderWeekMetrics: (entries) => {
+      const sessions = entries.filter(entry => entry.runType !== "rest");
+      const ids = editablePlan.weeks.flatMap(week => week.entries.map(entry => entry.id));
+      const canMatch = !isEditMode && recordingsReady && editablePlan.status === "active" && new Set(ids).size === ids.length;
+      const { plannedMiles } = computeWeekCompletion(entries, () => null,
+        entry => statusForRunEntry(editablePlan, entry, matchMap));
+      return <PlanWeekMetrics scheduled={sessions.length}
+        matched={canMatch ? sessions.filter(entry => matchMap.get(entry.id)?.activity).length : null}
+        planned={Number.isFinite(plannedMiles) && plannedMiles >= 0 ? plannedMiles : null} />;
+    },
     renderWeekAccessory: (entries) => {
-      if (entries.filter((e) => e.runType !== "rest").length === 0) return null;
+      if (!recordingsReady || entries.filter((e) => e.runType !== "rest").length === 0) return null;
       const { completedRuns, totalRuns, plannedMiles, actualMiles, pct } =
         computeWeekCompletion(
           entries,
@@ -626,9 +641,9 @@ export function RunningPlanDetail({
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      {/* Header — compact padding below lg; desktop unchanged */}
-      <div className="px-4 py-3 lg:px-6 lg:py-4 border-b border-border bg-card flex items-start gap-4">
-        <div className="flex-1 min-w-0">
+      {/* Stack actions below the title until both fit alongside the plan selector. */}
+      <div className="px-4 py-3 lg:px-6 lg:py-4 border-b border-border bg-card flex flex-col items-start gap-3 xl:flex-row xl:gap-4">
+        <div className="w-full min-w-0 xl:flex-1">
           <div className="flex items-center gap-3 flex-wrap">
             {isEditMode ? (
               <input
@@ -646,13 +661,13 @@ export function RunningPlanDetail({
                 }}
                 placeholder="Plan name"
                 aria-label="Plan name"
-                className="text-lg font-bold text-textPrimary bg-transparent border-b border-primary outline-none min-w-0 max-w-xs"
+                className="w-full max-w-xs min-w-0 border-b border-primary bg-transparent text-lg font-bold text-textPrimary outline-none"
                 autoFocus
               />
             ) : (
-              <h1 className="text-lg font-bold text-textPrimary truncate">
+              <h2 className="text-lg font-bold text-textPrimary [overflow-wrap:anywhere]">
                 {editablePlan.name}
-              </h1>
+              </h2>
             )}
             {editablePlan.status === "active" && (
               <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-success/10 text-success">
@@ -699,7 +714,7 @@ export function RunningPlanDetail({
               year: "numeric",
             })}
             {" · "}
-            {editablePlan.weeks.length} weeks
+            {editablePlan.weeks.length} {editablePlan.weeks.length === 1 ? "week" : "weeks"}
             {editablePlan.status === "completed" && formatCompletedAt(editablePlan.completedAt) && (
               <>
                 {" · "}
@@ -714,7 +729,7 @@ export function RunningPlanDetail({
               linkedRaceDate={linkedRaceDate}
             />
           )}
-          <div aria-live="polite" aria-atomic="true" className="mt-1 min-h-4">
+          <div aria-live="polite" aria-atomic="true" className="mt-1">
             {saveError ? (
               <p className="text-xs text-danger" role="alert">
                 {saveError}
@@ -723,11 +738,13 @@ export function RunningPlanDetail({
               <p className="text-xs text-textSecondary">
                 {isSaving
                   ? "Saving plan…"
-                  : entryEditorOpen
-                    ? "Apply or cancel the open entry before finishing."
-                    : isDirty
-                      ? "Unsaved changes"
-                      : "No unsaved changes"}
+                  : awaitingPriorSave
+                    ? "Waiting for the earlier save to finish."
+                    : entryEditorOpen
+                      ? "Apply or cancel the open entry before finishing."
+                      : isDirty
+                        ? "Unsaved changes"
+                        : "No unsaved changes"}
               </p>
             ) : saveNotice ? (
               <p className="text-xs text-success">{saveNotice}</p>
@@ -735,7 +752,7 @@ export function RunningPlanDetail({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+        <div className="flex max-w-full flex-wrap items-center gap-2 xl:max-w-[55%] xl:justify-end max-lg:[&>button]:min-h-11">
           {/* Plan-level actions that write or navigate stay out of the way until
               the edit transaction is either saved with Done or discarded. */}
           {!isEditMode && editablePlan.status !== "active" && (
@@ -760,7 +777,7 @@ export function RunningPlanDetail({
           <button
             ref={editButtonRef}
             onClick={() => void handleEditButton()}
-            disabled={isSaving || entryEditorOpen}
+            disabled={isSaving || (isEditMode && awaitingPriorSave) || entryEditorOpen}
             title={
               entryEditorOpen
                 ? "Apply or cancel the open entry before saving the plan"
@@ -825,12 +842,12 @@ export function RunningPlanDetail({
       {/* ── Dialogs ── */}
 
       {/* Navigation warning */}
-      <ConfirmDialog
+      <PlanDiscardDialog
         isOpen={showNavWarning}
         title="Discard unsaved changes?"
         message="This plan has changes that haven't been saved. Leave without saving them?"
         confirmLabel="Discard & Leave"
-        confirmVariant="danger"
+        loading={isSaving}
         onConfirm={() => {
           discardDraft();
           confirmNav();
@@ -838,12 +855,12 @@ export function RunningPlanDetail({
         onCancel={cancelNav}
       />
 
-      <ConfirmDialog
+      <PlanDiscardDialog
         isOpen={showDiscardConfirm}
         title="Discard plan changes?"
         message="This returns the plan to its last saved version."
         confirmLabel="Discard Changes"
-        confirmVariant="danger"
+        loading={isSaving}
         onConfirm={discardDraft}
         onCancel={cancelDiscard}
       />

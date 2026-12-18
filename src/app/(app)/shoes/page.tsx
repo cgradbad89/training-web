@@ -6,6 +6,13 @@ import { Pencil, Trash2, Plus, X, Footprints, History } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ShoesSkeleton } from "./ShoesSkeleton";
+import { ShoeRotation, ShoeUsage } from "./ShoeUsage";
+import { shoeRotation } from "@/utils/reporting/shoeRotation";
+import {
+  readActivityReportReturn,
+  rememberActivityReportReturn,
+  restoreActivityReportPosition,
+} from "@/utils/reporting/activityReportReturn";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
@@ -80,26 +87,25 @@ function buildRuleDescription(rule: ShoeAutoAssignRule, shoeName: string): strin
 
 // ─── Mileage Bar ─────────────────────────────────────────────────────────────
 
+function displayMileage(shoe: RunningShoe, activities: HealthWorkout[], assignments: Record<string, string | null>) {
+  if (!Number.isFinite(shoe.startMileageOffset) || shoe.startMileageOffset < 0 ||
+    shoeAssignedRuns(shoe, activities, assignments).some(run => !Number.isFinite(run.distanceMiles) || run.distanceMiles < 0)) return null;
+  const total = totalShoeMileage(shoe, activities, assignments);
+  return Number.isFinite(total) ? total : null;
+}
+
 interface MileageBarProps {
-  miles: number;
+  miles: number | null;
   target: number | undefined;
 }
 
 function MileageBar({ miles, target }: MileageBarProps) {
-  if (!target) {
-    return (
-      <div>
-        <div className="flex justify-between mb-1">
-          <span className="text-sm font-semibold text-textPrimary tabular-nums">
-            {miles.toFixed(1)} mi
-          </span>
-          <span className="text-xs text-textSecondary">No limit</span>
-        </div>
-        <div className="h-2 bg-surface rounded-full overflow-hidden border border-border">
-          <div className="h-full bg-primary rounded-full" style={{ width: "60%" }} />
-        </div>
-      </div>
-    );
+  if (miles === null) return <p className="text-sm text-textSecondary">Mileage unavailable</p>;
+  if (target === undefined || !Number.isFinite(target) || target <= 0) {
+    return <p className="flex flex-wrap justify-between gap-2 text-sm">
+      <strong>{miles.toFixed(1)} mi</strong>
+      <span className="text-textSecondary">{target === undefined ? "No limit" : "Limit unavailable"}</span>
+    </p>;
   }
 
   const pct = Math.min(1, miles / target);
@@ -125,17 +131,27 @@ function MileageBar({ miles, target }: MileageBarProps) {
 
 // ─── Shoe Card ────────────────────────────────────────────────────────────────
 
+type ShoeInventory = "all" | "active" | "retired";
+type UsageSelection = { shoeId: string | null };
+type ShoeReportScope = { year: string; inventory: ShoeInventory; usage: UsageSelection | null; source: string | null };
+
 interface ShoeCardProps {
   shoe: RunningShoe;
   activities: HealthWorkout[];
   assignments: Record<string, string | null>;
   onEdit: (shoe: RunningShoe) => void;
   onManageRuns: (shoe: RunningShoe) => void;
+  year: string;
+  usageRuns: HealthWorkout[];
+  usageReady: boolean;
+  showUsage: boolean;
+  toggleUsage: () => void;
+  children?: React.ReactNode;
 }
 
-function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns }: ShoeCardProps) {
+function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns, year, usageRuns, usageReady, showUsage, toggleUsage, children }: ShoeCardProps) {
   const assigned = shoeAssignedRuns(shoe, activities, assignments);
-  const miles = totalShoeMileage(shoe, activities, assignments);
+  const miles = displayMileage(shoe, activities, assignments);
 
   const totalTime = assigned.reduce((s, r) => s + r.durationSeconds, 0);
   const totalDist = assigned.reduce((s, r) => s + r.distanceMiles, 0);
@@ -143,7 +159,8 @@ function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns }: ShoeC
 
   // Replacement projection from the recent (4-week) rate on THIS shoe.
   // null when no limit is set → the line is simply omitted.
-  const projection = projectShoeReplacement(
+  const projection = miles === null || !Number.isFinite(shoe.retirementMileageTarget) ||
+    !shoe.retirementMileageTarget || shoe.retirementMileageTarget <= 0 ? null : projectShoeReplacement(
     { currentMiles: miles, limit: shoe.retirementMileageTarget },
     assigned.map((r) => ({
       dateISO: r.startDate.toISOString(),
@@ -160,7 +177,7 @@ function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns }: ShoeC
     : "—";
 
   return (
-    <div className="bg-card rounded-2xl shadow-sm border border-border p-5 flex flex-col gap-4">
+    <div data-shoe-id={shoe.id} className="bg-card rounded-2xl shadow-sm border border-border p-5 flex flex-col gap-4">
       {/* Top row */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -196,6 +213,7 @@ function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns }: ShoeC
 
       {/* Mileage bar + replacement projection */}
       <div>
+        <p className="mb-1 text-xs text-textSecondary">Lifetime mileage</p>
         <MileageBar miles={miles} target={shoe.retirementMileageTarget} />
         {projection && (
           <p
@@ -238,13 +256,19 @@ function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns }: ShoeC
         </div>
       </div>
 
-      {/* Footer */}
-      <button
-        onClick={() => onManageRuns(shoe)}
-        className="text-xs font-medium text-primary hover:text-primary/80 transition-colors text-left"
-      >
-        Manage Runs →
-      </button>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-border pt-2">
+        {usageReady && (
+          <button type="button" aria-expanded={showUsage} aria-label={`Usage history for ${shoe.name}`}
+            onClick={toggleUsage} className="rounded text-left text-sm font-medium text-primary hover:underline">
+            {year} usage · {usageRuns.reduce((sum, run) => sum + run.distanceMiles, 0).toFixed(1)} mi · {usageRuns.length} {usageRuns.length === 1 ? "run" : "runs"}
+          </button>
+        )}
+        <button type="button" onClick={() => onManageRuns(shoe)}
+          className="rounded text-left text-xs font-medium text-primary hover:underline">
+          Manage Runs →
+        </button>
+      </div>
+      {showUsage && children}
     </div>
   );
 }
@@ -1011,7 +1035,7 @@ function RunsPanel({
     [runs, assignments, shoe.id]
   );
 
-  const miles = totalShoeMileage(shoe, activities, assignments);
+  const miles = displayMileage(shoe, activities, assignments);
 
   // Picker: show runs not assigned to any other shoe + runs assigned to this shoe
   const pickerRuns = useMemo(() => {
@@ -1054,7 +1078,7 @@ function RunsPanel({
             {shoe.name}
           </h2>
           <span className="text-sm font-semibold text-textPrimary tabular-nums shrink-0">
-            {miles.toFixed(1)} mi
+            {miles === null ? "Mileage unavailable" : `${miles.toFixed(1)} mi`}
           </span>
         </div>
 
@@ -1215,7 +1239,15 @@ function RunsPanel({
 export default function ShoesPage() {
   const { user } = useAuth();
   const uid = user?.uid ?? null;
-  const { workouts, overrides, plans, workoutsLoading, workoutsHistoryComplete } = useAppData();
+  const [saved] = useState(() => readActivityReportReturn<ShoeReportScope>("/shoes", uid));
+  const now = new Date();
+  const [year, setYear] = useState(saved?.scope.year ?? String(now.getFullYear()));
+  const [inventory, setInventory] = useState<ShoeInventory>(saved?.scope.inventory ?? "all");
+  const [usage, setUsage] = useState<UsageSelection | null>(saved?.scope.usage ?? null);
+  const [usageSource, setUsageSource] = useState<string | null>(saved?.scope.source ?? null);
+  const returnFallback = useRef<HTMLSelectElement>(null);
+  const restored = useRef(false);
+  const { workouts, overrides, plans, workoutsLoading, workoutsHistoryComplete, workoutsResolution, overridesResolution } = useAppData();
   const { shoes, assignments, manual, automatic, loading: shoesLoading, error } = useShoeData();
   const [older, setOlder] = useState<{ uid: string; workouts: HealthWorkout[] } | null>(null);
   const [historyError, setHistoryError] = useState(false);
@@ -1258,8 +1290,44 @@ export default function ShoesPage() {
     return () => { document.body.style.overflow = ""; };
   }, [editingShoe, editingRule, deleteConfirm, deleteRuleConfirm, runsPanel, pending]);
 
-  const activeShoes = shoes.filter((s) => !s.isRetired);
-  const retiredShoes = shoes.filter((s) => s.isRetired);
+  const activeShoes = inventory === "retired" ? [] : shoes.filter((s) => !s.isRetired);
+  const retiredShoes = inventory === "active" ? [] : shoes.filter((s) => s.isRetired);
+  const years = [...new Set([now.getFullYear(), Number(year), ...activities.filter((run) => run.isRunLike)
+    .map((run) => run.startDate.getFullYear())])].filter((value) => Number.isInteger(value) && value > 0)
+    .sort((a, b) => b - a);
+  const usageReady = workoutsResolution === "success" && overridesResolution === "success" && !error;
+  const yearRuns = activities.filter((run) => run.isRunLike && run.startDate <= now &&
+    String(run.startDate.getFullYear()) === year);
+  const rotation = shoeRotation(activities, assignments, now);
+
+  const usagePending = workoutsResolution === "loading" || overridesResolution === "loading";
+  useEffect(() => {
+    if (loading || usagePending || !saved || restored.current) return;
+    restored.current = true;
+    restoreActivityReportPosition(saved.position, returnFallback.current);
+  }, [loading, saved, usagePending]);
+
+  function toggleUsage(shoeId: string | null) {
+    setUsage(usage?.shoeId === shoeId ? null : { shoeId });
+    setUsageSource(null);
+  }
+
+  function openUsageRun(runId: string, panel: HTMLElement | null) {
+    rememberActivityReportReturn(uid, { year, inventory, usage, source: usageSource },
+      `shoe-usage-run:${runId}`, panel);
+  }
+
+  function shoeCard(shoe: RunningShoe) {
+    const usageRuns = shoeAssignedRuns(shoe, yearRuns, assignments);
+    const showUsage = usageReady && usage?.shoeId === shoe.id;
+    return (
+      <ShoeCard key={shoe.id} shoe={shoe} activities={activities} assignments={assignments}
+        onEdit={setEditingShoe} onManageRuns={setRunsPanel} year={year} usageRuns={usageRuns} usageReady={usageReady}
+        showUsage={showUsage} toggleUsage={() => toggleUsage(shoe.id)}>
+        {showUsage && <ShoeUsage runs={usageRuns} assignments={assignments} source={usageSource} onSource={setUsageSource} onNavigate={openUsageRun} />}
+      </ShoeCard>
+    );
+  }
   const ruleRuns = new Set(pending ? Object.keys(automatic).filter((id) =>
     !Object.hasOwn(manual, id) && belongsToShoeRule(automatic[id], { shoeId: pending.shoe.id, ruleId: pending.rule.id }),
   ) : []);
@@ -1334,7 +1402,41 @@ export default function ShoesPage() {
 
       {error && <p role="alert" className="mb-4 text-sm text-danger">{error}</p>}
       {historyError && <p role="alert" className="mb-4 text-sm text-danger">Older activities could not be loaded. Displayed mileage may be incomplete.</p>}
-      {/* Active shoes */}
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5" aria-label="Shoe inventory">
+          {(["active", "retired", "all"] as const).map((value) => (
+            <button key={value} type="button" aria-pressed={inventory === value}
+              onClick={() => { setInventory(value); setUsage(null); setUsageSource(null); }}
+              className={`rounded-lg px-3 py-2 text-sm font-semibold ${inventory === value ? "bg-primary text-[color:var(--tw-card)]" : "bg-surface text-textPrimary"}`}>
+              {value === "all" ? "All shoes" : value === "active" ? "Active" : "Retired"}
+            </button>
+          ))}
+        </div>
+        <label className="grid gap-1 text-sm text-textSecondary">
+          Usage year
+          <select ref={returnFallback} value={year} onChange={(event) => { setYear(event.currentTarget.value); setUsageSource(null); }}
+            className="rounded-lg border border-border bg-card px-3 py-2 text-textPrimary">
+            {years.map((value) => <option key={value}>{value}</option>)}
+          </select>
+        </label>
+      </div>
+      {usageReady ? <ShoeRotation shoes={shoes} rotation={rotation} /> : (
+        <p role="status" className="mb-4 text-sm text-textSecondary">
+          {workoutsResolution === "loading" || overridesResolution === "loading"
+            ? "Loading shoe usage…" : "Shoe usage unavailable. Activity or assignment data could not be loaded."}
+        </p>
+      )}
+
+      {usageReady && <section aria-label="Unassigned shoe history" className="mb-5 rounded-xl border border-border bg-card p-3">
+        <button type="button" aria-expanded={usage?.shoeId === null} onClick={() => toggleUsage(null)}
+          className="rounded text-sm font-semibold text-primary hover:underline">
+          Unassigned runs in {year} · {yearRuns.filter((run) => assignments[run.workoutId] == null).length}
+        </button>
+        {usage?.shoeId === null && <ShoeUsage runs={yearRuns.filter((run) => assignments[run.workoutId] == null)} assignments={assignments}
+          source={usageSource} onSource={setUsageSource} onNavigate={openUsageRun} />}
+      </section>}
+
+      {/* Shoe inventory */}
       {shoes.length === 0 ? (
         <EmptyState
           title="No shoes yet"
@@ -1353,16 +1455,7 @@ export default function ShoesPage() {
         <>
           {activeShoes.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6">
-              {activeShoes.map((shoe) => (
-                <ShoeCard
-                  key={shoe.id}
-                  shoe={shoe}
-                  activities={activities}
-                  assignments={assignments}
-                  onEdit={(s) => setEditingShoe(s)}
-                  onManageRuns={(s) => setRunsPanel(s)}
-                />
-              ))}
+              {activeShoes.map(shoeCard)}
             </div>
           )}
 
@@ -1370,20 +1463,15 @@ export default function ShoesPage() {
             <>
               <p className="text-sm text-textSecondary mb-4 mt-2">Retired Shoes</p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6 opacity-70">
-                {retiredShoes.map((shoe) => (
-                  <ShoeCard
-                    key={shoe.id}
-                    shoe={shoe}
-                    activities={activities}
-                    assignments={assignments}
-                    onEdit={(s) => setEditingShoe(s)}
-                    onManageRuns={(s) => setRunsPanel(s)}
-                  />
-                ))}
+                {retiredShoes.map(shoeCard)}
               </div>
             </>
           )}
         </>
+      )}
+
+      {shoes.length > 0 && activeShoes.length + retiredShoes.length === 0 && (
+        <EmptyState title={inventory === "active" ? "No active shoes" : "No retired shoes"} />
       )}
 
       {/* Auto-assignment rules */}

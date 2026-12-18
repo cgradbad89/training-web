@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback, Suspense } from "react";
 import {
   Dumbbell,
   Wind,
@@ -9,13 +9,13 @@ import {
   Zap,
   Activity,
   AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
+  Copy,
   Download,
   RefreshCw,
   type LucideProps,
 } from "lucide-react";
 
+import { useSearchParams } from "next/navigation";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { WorkoutsSkeleton } from "./WorkoutsSkeleton";
 import { useAuth } from "@/hooks/useAuth";
@@ -33,20 +33,21 @@ import {
 } from "@/services/dismissedDuplicates";
 import { formatDuration } from "@/utils/pace";
 import { resolveActivityTitle } from "@/utils/resolveActivityTitle";
-import { weekStart } from "@/utils/dates";
-import { weeklyAvgDenominator } from "@/utils/weeklyAvgDenominator";
+import { weekStart, weekEnd } from "@/utils/dates";
+import { selectWeekNonRuns } from "@/utils/weekActivitySummary";
+import { parseActivityWeek } from "@/utils/reporting/activityWeek";
+import { ActivityWeekScope } from "@/components/ui/redesign/weekly/ActivityWeekScope";
 import { useCurrentLocalYear, useRollingSelectedYear } from "@/hooks/useCurrentLocalYear";
 import { type HealthWorkout } from "@/types/healthWorkout";
 import { WorkoutDetailModal } from "@/components/WorkoutDetailModal";
 import { AddActivityButton } from "@/components/manualActivity/AddActivityButton";
-import { ManualSourceBadge } from "@/components/manualActivity/ManualSourceBadge";
-import { MiniCalendar, toLocalIsoDateForCalendar } from "@/components/MiniCalendar";
+import { ActivityHistoryView } from "@/components/ui/redesign/ActivityHistoryView";
+import { toLocalIsoDateForCalendar } from "@/components/MiniCalendar";
 import { ExportModal } from "@/components/ExportModal";
-import { TrainingLoadBadge } from "@/components/ui/TrainingLoadBadge";
+import { activitySourceLabel } from "@/utils/reporting/activitySource";
+import { ReportingDialog } from "@/components/ui/redesign/ReportingPrimitives";
+import { ActivitySourceSelect } from "@/components/ui/redesign/ActivitySourceSelect";
 import {
-  resolveDisplayLoad,
-  MIN_RUN_MILES_FOR_AVG,
-  MIN_WORKOUT_SECONDS_FOR_AVG,
   getActivityContext,
   isHiitLikeActivity,
   isMindfulActivity,
@@ -170,6 +171,32 @@ function weekKey(date: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+function WorkoutTimeByActivity({ workouts }: { workouts: HealthWorkout[] }) {
+  const totals = new Map<string, number>();
+  for (const workout of workouts) {
+    if (!Number.isFinite(workout.durationSeconds) || workout.durationSeconds <= 0) continue;
+    const type = getTypeBadge(workout).label;
+    totals.set(type, (totals.get(type) ?? 0) + workout.durationSeconds);
+  }
+  const ordered = [...totals].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]));
+  const max = ordered[0]?.[1] ?? 1;
+  return (
+    <section className="mb-5 rounded-2xl border border-border bg-card p-4">
+      <h2 className="font-semibold text-textPrimary">Time by activity</h2>
+      {ordered.length === 0 ? <p className="mt-2 text-sm text-textSecondary">Recorded durations unavailable.</p> : (
+        <ul className="mt-2 grid gap-2">
+          {ordered.map(([type, duration]) => <li key={type} className="text-sm">
+            <div className="flex min-w-0 justify-between gap-2"><span>{type}</span><span>{formatDuration(duration)}</span></div>
+            <div aria-hidden className="mt-1 h-1.5 rounded-full bg-surface">
+              <div style={{ width: (duration / max * 100) + "%" }} className="h-full rounded-full bg-violet-600" />
+            </div>
+          </li>)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 // ─── Year Summary Stats ───────────────────────────────────────────────────────
 
 /** Tile shape matches the runs page summary tile exactly — label / value /
@@ -198,28 +225,13 @@ function SummaryTile({
   );
 }
 
-function YearSummary({
-  workouts,
-  year,
-  summaryTitle,
-  maxHr,
-  restingHr,
-}: {
-  workouts: HealthWorkout[];
-  year: number;
-  /** Title rendered at the top of the card — matches the runs page's
-   *  "<Year> Summary" label so the sidebar cards read consistently. */
-  summaryTitle: string;
-  maxHr: number;
-  restingHr: number;
-}) {
-  // Monday-anchored weeks touched (shared with the Runs page).
-  const elapsed = weeklyAvgDenominator(year, null, new Date());
+function YearSummary({ workouts, summaryTitle }: { workouts: HealthWorkout[]; summaryTitle: string }) {
   const count = workouts.length;
+  const totalDuration = workouts.reduce((total, workout) => total + workout.durationSeconds, 0);
 
   const avgDurationSec =
     count > 0
-      ? workouts.reduce((s, w) => s + w.durationSeconds, 0) / count
+      ? totalDuration / count
       : 0;
 
   const calorieWorkouts = workouts.filter((w) => w.calories > 0);
@@ -231,43 +243,9 @@ function YearSummary({
         )
       : null;
 
-  // Exclude short/aborted activities from the per-session avg so warmups
-  // and restarts don't drag the mean down. Per-workout badges still render
-  // for these in the list.
-  const loadScores = workouts
-    .filter((w) =>
-      w.isRunLike
-        ? w.distanceMiles >= MIN_RUN_MILES_FOR_AVG
-        : w.durationSeconds >= MIN_WORKOUT_SECONDS_FOR_AVG
-    )
-    .map((w) => resolveDisplayLoad(w, maxHr, restingHr))
-    .filter((s): s is number => s !== null);
-  const avgLoadPerSession =
-    loadScores.length > 0
-      ? Math.round(loadScores.reduce((s, v) => s + v, 0) / loadScores.length)
-      : null;
-
-  // Weekly avg total load — sum of ALL non-null per-session loads across the
-  // displayed workouts, divided by elapsed weeks in the selected year. We
-  // include shorter sessions in the SUM because they're part of the week's
-  // total training stress even if they're excluded from the per-session
-  // mean above. Denominator is calendar-weeks-elapsed (year-only — this
-  // page has no month filter), matching the runs-page convention.
-  const totalLoad = workouts
-    .map((w) => resolveDisplayLoad(w, maxHr, restingHr))
-    .filter((s): s is number => s !== null)
-    .reduce((a, b) => a + b, 0);
-  const avgWeeklyLoad =
-    totalLoad > 0 && elapsed > 0 ? Math.round(totalLoad / elapsed) : null;
-
-  const avgLoadPerSessionStr =
-    avgLoadPerSession != null ? String(avgLoadPerSession) : "—";
-  const avgWeeklyLoadStr =
-    avgWeeklyLoad != null ? String(avgWeeklyLoad) : "—";
-  const avgLoadValue = `${avgLoadPerSessionStr} / ${avgWeeklyLoadStr}`;
-
   const tiles: { label: string; value: string; subtext?: string }[] = [
     { label: "Total Workouts", value: String(count) },
+    { label: "Total duration", value: count > 0 ? formatDuration(totalDuration) : "—" },
     {
       label: "Avg Duration",
       value:
@@ -276,14 +254,9 @@ function YearSummary({
           : "—",
     },
     {
-      label: "Avg Calories",
+      label: "Avg recorded calories",
       value:
         avgCalories !== null ? `${avgCalories.toLocaleString()} kcal` : "—",
-    },
-    {
-      label: "Avg Training Load",
-      value: avgLoadValue,
-      subtext: "per session / weekly avg",
     },
   ];
 
@@ -295,10 +268,7 @@ function YearSummary({
       {workouts.length === 0 ? (
         <p className="text-xs text-textSecondary">No workouts in this view.</p>
       ) : (
-        // Sidebar is 256px wide on lg, so the four tiles stay in a 2×2
-        // grid — lg:grid-cols-4 was a holdover from the old full-width
-        // layout and would overflow the new sidebar slot.
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {tiles.map(({ label, value, subtext }) => (
             <SummaryTile
               key={label}
@@ -313,90 +283,13 @@ function YearSummary({
   );
 }
 
-// ─── Tab Strip ────────────────────────────────────────────────────────────────
-
-function TabStrip({
-  active,
-  onChange,
-}: {
-  active: TabKey;
-  onChange: (t: TabKey) => void;
-}) {
-  // Pill styling matches the runs page FilterPills so the sidebar filter
-  // controls read consistently across the two pages.
-  return (
-    <div className="flex gap-1.5 flex-wrap">
-      {TABS.map(({ key, label }) => {
-        const isActive = key === active;
-        return (
-          <button
-            key={key}
-            onClick={() => onChange(key)}
-            className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
-              isActive
-                ? "bg-primary text-white border-primary"
-                : "bg-surface text-textSecondary border-border hover:text-textPrimary"
-            }`}
-          >
-            {label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-// ─── Year Navigator ───────────────────────────────────────────────────────────
-
-function YearNavigator({
-  years,
-  selected,
-  onChange,
-}: {
-  years: number[];
-  selected: number;
-  onChange: (y: number) => void;
-}) {
-  const idx = years.indexOf(selected);
-  // `years` is sorted DESC (newest at index 0), so older = higher index.
-  // ← goes older (idx + 1), → goes newer (idx - 1) — matches the standard
-  // timeline convention where left is earlier in time.
-  return (
-    <div className="flex items-center gap-1">
-      <button
-        onClick={() => { if (idx < years.length - 1) onChange(years[idx + 1]); }}
-        disabled={idx >= years.length - 1}
-        className="p-1.5 rounded-lg hover:bg-surface text-textSecondary disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        aria-label="Previous year"
-      >
-        <ChevronLeft className="w-4 h-4" />
-      </button>
-      <span className="text-sm font-bold text-textPrimary w-12 text-center">
-        {selected}
-      </span>
-      <button
-        onClick={() => { if (idx > 0) onChange(years[idx - 1]); }}
-        disabled={idx <= 0}
-        className="p-1.5 rounded-lg hover:bg-surface text-textSecondary disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        aria-label="Next year"
-      >
-        <ChevronRight className="w-4 h-4" />
-      </button>
-    </div>
-  );
-}
-
 // ─── Workout Row ──────────────────────────────────────────────────────────────
 
 function WorkoutRow({
   workout,
-  maxHr,
-  restingHr,
   onClick,
 }: {
   workout: HealthWorkout;
-  maxHr: number;
-  restingHr: number;
   onClick: () => void;
 }) {
   const localDate = getLocalDate(workout);
@@ -407,67 +300,60 @@ function WorkoutRow({
   const badge = getTypeBadge(workout);
 
   return (
-    <div onClick={onClick} className="flex items-center gap-3 py-3 px-4 hover:bg-surface rounded-lg transition-colors cursor-pointer">
+    <div onClick={(event) => {
+      event.currentTarget.querySelector("button")?.focus({ preventScroll: true });
+      onClick();
+    }} className="grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-2 rounded-lg px-3 py-3 text-left transition-colors hover:bg-surface @min-[38rem]:flex @min-[38rem]:gap-3 @min-[38rem]:px-4">
       {/* Col 1: Date */}
-      <div className="flex flex-col items-center w-11 shrink-0 select-none">
+      <div className="col-start-1 row-start-1 row-span-2 flex w-8 shrink-0 select-none flex-col items-center @min-[38rem]:w-11">
         <span className="text-xs text-textSecondary leading-none">{dayAbbrev}</span>
         <span className="text-sm font-semibold leading-tight">{dayNum}</span>
       </div>
 
       {/* Col 2: Icon + Name */}
-      <div className="flex items-center gap-2 flex-1 min-w-0">
+      <div className="col-start-2 row-start-1 flex min-w-0 flex-1 items-center gap-2">
         <Icon size={16} className="text-textSecondary shrink-0" />
-        <span className="text-sm font-medium truncate max-w-[200px]">
+        <button type="button" data-activity-return={`workout:${workout.workoutId}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            event.currentTarget.focus({ preventScroll: true });
+            onClick();
+          }}
+          className="min-w-0 truncate rounded text-left text-sm font-medium hover:underline focus-visible:outline-2">
           {resolveActivityTitle({
             customTitle: workout.customTitle,
             activityType: workout.displayType,
             rawActivityType: workout.activityType,
             distanceMiles: workout.distanceMiles,
           })}
-        </span>
+        </button>
       </div>
 
       {/* Col 3: Type Badge */}
-      <div className="flex shrink-0 flex-col items-end gap-0.5">
+      <div className="col-start-2 row-start-2 flex min-w-0 shrink-0 flex-wrap items-center gap-1 @min-[38rem]:flex-col @min-[38rem]:items-end @min-[38rem]:gap-0.5">
         <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${badge.cls}`}>
           {badge.label}
         </span>
-        <ManualSourceBadge workout={workout} />
+        <span className="text-xs text-textSecondary">{activitySourceLabel(workout)}</span>
       </div>
 
       {/* Col 4: Duration */}
-      <div className="w-16 shrink-0 text-sm font-semibold tabular-nums text-right">
+      <div className="col-start-3 row-start-1 shrink-0 text-right text-sm font-semibold tabular-nums @min-[38rem]:w-16">
         {formatDuration(workout.durationSeconds)}
       </div>
 
       {/* Col 5: Calories — hidden on mobile */}
-      <div className="hidden md:block w-20 shrink-0 text-sm text-textSecondary tabular-nums text-right">
+      <div className="hidden @min-[38rem]:block w-20 shrink-0 text-sm text-textSecondary tabular-nums text-right">
         {workout.calories > 0
           ? `${Math.round(workout.calories).toLocaleString()} kcal`
           : "—"}
       </div>
 
       {/* Col 6: Heart Rate — hidden on mobile */}
-      <div className="hidden md:block w-20 shrink-0 text-sm text-textSecondary tabular-nums text-right">
+      <div className="hidden @min-[38rem]:block w-20 shrink-0 text-sm text-textSecondary tabular-nums text-right">
         {workout.avgHeartRate ? `${Math.round(workout.avgHeartRate)} bpm` : "—"}
       </div>
 
-      {/* Col 7: Training Load — only when both inputs are present */}
-      <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
-        {workout.avgHeartRate && workout.durationSeconds > 0 ? (
-          <TrainingLoadBadge
-            score={resolveDisplayLoad(workout, maxHr, restingHr)}
-            avgHeartRate={workout.avgHeartRate}
-            activityType={workout.activityType}
-            maxHr={maxHr}
-            restingHr={restingHr}
-            durationSeconds={workout.durationSeconds}
-            trainingLoadMethod={workout.trainingLoadMethod}
-          />
-        ) : (
-          <span className="text-xs text-textSecondary w-12 inline-block text-right">—</span>
-        )}
-      </div>
     </div>
   );
 }
@@ -477,15 +363,11 @@ function WorkoutRow({
 function WorkoutWeekGroup({
   wKey,
   workouts,
-  maxHr,
-  restingHr,
   onSelect,
   innerRef,
 }: {
   wKey: string;
   workouts: HealthWorkout[];
-  maxHr: number;
-  restingHr: number;
   onSelect: (w: HealthWorkout) => void;
   /** Ref the parent uses to scrollIntoView when a calendar day is clicked. */
   innerRef?: (el: HTMLDivElement | null) => void;
@@ -494,28 +376,17 @@ function WorkoutWeekGroup({
   const weekLabel = wStart.toLocaleDateString("en-US", { month: "short", day: "numeric" });
   const totalSecs = workouts.reduce((s, w) => s + w.durationSeconds, 0);
 
-  // Per-week summary additions — match the runs page header pattern: avg HR
-  // across sessions with a valid HR, total load (sum of computeTrainingLoad
-  // scores, nulls dropped). Each segment is skipped if no qualifying
-  // sessions contributed to it.
   const hrVals = workouts
     .map((w) => w.avgHeartRate)
     .filter((v): v is number => typeof v === "number" && v > 0 && isFinite(v));
   const avgHR =
     hrVals.length > 0 ? hrVals.reduce((a, b) => a + b, 0) / hrVals.length : null;
 
-  const loadScores = workouts
-    .map((w) => resolveDisplayLoad(w, maxHr, restingHr))
-    .filter((s): s is number => s != null);
-  const totalLoad =
-    loadScores.length > 0 ? loadScores.reduce((a, b) => a + b, 0) : null;
-
   const summaryParts = [
     `${workouts.length} ${workouts.length === 1 ? "workout" : "workouts"}`,
     formatDuration(totalSecs),
   ];
   if (avgHR != null) summaryParts.push(`avg ${Math.round(avgHR)}bpm`);
-  if (totalLoad != null) summaryParts.push(`load ${Math.round(totalLoad)}`);
 
   return (
     <div ref={innerRef} className="mb-6">
@@ -531,8 +402,6 @@ function WorkoutWeekGroup({
         <WorkoutRow
           key={w.workoutId}
           workout={w}
-          maxHr={maxHr}
-          restingHr={restingHr}
           onClick={() => onSelect(w)}
         />
       ))}
@@ -594,6 +463,12 @@ function DuplicateSuggestionBanner({
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function WorkoutsPage() {
+  return <Suspense fallback={<WorkoutsSkeleton />}><Workouts /></Suspense>;
+}
+
+function Workouts() {
+  const weekParam = useSearchParams()?.get("week") ?? null;
+  const requestedWeek = useMemo(() => parseActivityWeek(weekParam), [weekParam]);
   const { user } = useAuth();
   const uid = user?.uid ?? null;
 
@@ -618,6 +493,10 @@ export default function WorkoutsPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [selectedWorkout, setSelectedWorkout] = useState<HealthWorkout | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>("all");
+  const [month, setMonth] = useState("");
+  const [source, setSource] = useState("");
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const duplicateReview = useRef<HTMLDivElement>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [dismissedPairKeys, setDismissedPairKeys] = useState<Set<string>>(
     new Set()
@@ -719,11 +598,11 @@ export default function WorkoutsPage() {
 
   const availableYears = useMemo(() => {
     const years = Array.from(
-      new Set(allWorkouts.map((w) => getLocalDate(w).getFullYear()))
+      new Set([...allWorkouts, ...excludedWorkouts].map((w) => getLocalDate(w).getFullYear()))
     ).sort((a, b) => b - a);
     if (!years.includes(currentYear)) years.unshift(currentYear);
     return years;
-  }, [allWorkouts, currentYear]);
+  }, [allWorkouts, excludedWorkouts, currentYear]);
 
   // When the Excluded tab is active we swap the SOURCE list from
   // allWorkouts (active only) to excludedWorkouts. The year filter and
@@ -732,16 +611,19 @@ export default function WorkoutsPage() {
     activeTab === "excluded" ? excludedWorkouts : allWorkouts;
 
   const yearWorkouts = useMemo(
-    () =>
-      sourceWorkouts.filter(
-        (w) => getLocalDate(w).getFullYear() === selectedYear
-      ),
-    [sourceWorkouts, selectedYear]
+    () => requestedWeek
+      ? selectWeekNonRuns(sourceWorkouts, requestedWeek, weekEnd(requestedWeek))
+      : sourceWorkouts.filter((w) => getLocalDate(w).getFullYear() === selectedYear),
+    [sourceWorkouts, selectedYear, requestedWeek]
   );
 
+  const monthWorkouts = useMemo(() => requestedWeek || !month ? yearWorkouts :
+    yearWorkouts.filter((workout) => String(getLocalDate(workout).getMonth() + 1) === month),
+  [requestedWeek, month, yearWorkouts]);
   const filteredWorkouts = useMemo(
-    () => yearWorkouts.filter((w) => matchesCategoryTab(activeTab, w)),
-    [yearWorkouts, activeTab]
+    () => monthWorkouts.filter((workout) => matchesCategoryTab(activeTab, workout) &&
+      (!source || activitySourceLabel(workout) === source)),
+    [monthWorkouts, activeTab, source]
   );
 
   const groupedWeeks = useMemo(() => {
@@ -776,7 +658,9 @@ export default function WorkoutsPage() {
   // view when a day pill is clicked — same UX as the runs page.
   const weekRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const scrollToWeek = useCallback((wk: string) => {
-    weekRefs.current[wk]?.scrollIntoView({
+    const target = weekRefs.current[wk];
+    target?.querySelector<HTMLElement>("a[href], button[data-activity-return]")?.focus({ preventScroll: true });
+    target?.scrollIntoView({
       behavior: "smooth",
       block: "start",
     });
@@ -786,99 +670,137 @@ export default function WorkoutsPage() {
     return <WorkoutsSkeleton />;
   }
 
-  const activeTabLabel = TABS.find((t) => t.key === activeTab)?.label ?? "All";
+  const excludedPeriod = requestedWeek
+    ? selectWeekNonRuns(excludedWorkouts, requestedWeek, weekEnd(requestedWeek))
+    : excludedWorkouts.filter((workout) => getLocalDate(workout).getFullYear() === selectedYear &&
+      (!month || getLocalDate(workout).getMonth() + 1 === Number(month)));
+  const reviewExcluded = excludedPeriod.filter((workout) => !source || activitySourceLabel(workout) === source);
+  const reviewPairs = suggestionPairs.filter((pair) => !requestedWeek ||
+    yearWorkouts.some((activity) => activity.workoutId === pair.otfWorkoutId));
+  const period = requestedWeek ? "this week" : month
+    ? new Date(selectedYear, Number(month) - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" })
+    : String(selectedYear);
+  const emptyTitle = `No ${activeTab === "excluded" ? "excluded " : ""}workouts ${source || (activeTab !== "all" && activeTab !== "excluded") ? "match your filters " : ""}${requestedWeek ? "" : "in "}${period}`;
 
   return (
-    <div className="flex flex-col lg:flex-row gap-6 p-4 lg:p-6 min-h-full">
-      {/* ── Left Sidebar ────────────────────────────────────── */}
-      <aside className="w-full lg:w-64 shrink-0 flex flex-col gap-5">
-        <div className="flex items-center justify-between">
-          <h1 className="text-lg font-bold text-textPrimary">Workouts</h1>
-          <div className="flex items-center gap-1">
-            <AddActivityButton
-              defaultKind="other"
-              onCreated={(workout) => {
-                // Reveal a backdated entry. A run saved from here lives on Runs.
-                if (!workout.isRunLike) {
-                  setSelectedYear(getLocalDate(workout).getFullYear());
-                  setActiveTab("all");
-                }
-              }}
-            />
-            <button
-              onClick={handleManualRefresh}
-              disabled={isRefreshing}
-              className="p-2 rounded-xl hover:bg-surface text-textSecondary
-                         transition-colors disabled:opacity-50"
-              title="Refresh workouts"
-            >
-              <RefreshCw
-                className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`}
-              />
+    <div className="flex min-h-full flex-col gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Workouts</h1>
+          <p className="mt-1 text-sm text-textSecondary">Activity history</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-1 [&>button]:min-h-11 [&>button.bg-primary]:text-[color:var(--tw-card)]">
+          <button type="button" aria-haspopup="dialog" onClick={() => setReviewOpen(true)}
+            className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-sm font-semibold text-textPrimary">
+            <Copy size={16} /> Review
+          </button>
+          {activeTab !== "excluded" && (
+            <button type="button" onClick={() => setIsExportModalOpen(true)}
+              className="grid w-11 place-items-center rounded-xl text-textSecondary hover:bg-surface"
+              aria-label="Export Workouts" title="Export Workouts">
+              <Download size={18} />
             </button>
-          </div>
-        </div>
-
-        {/* Filters card — Year navigator + category tabs. Same shell as
-            the runs-page filters card so the two pages read consistently. */}
-        <div className="bg-card rounded-2xl border border-border p-4 flex flex-col gap-4">
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-            Year
-          </p>
-          <YearNavigator
-            years={availableYears}
-            selected={selectedYear}
-            onChange={setSelectedYear}
+          )}
+          <AddActivityButton
+            defaultKind="other"
+            label="Add workout"
+            onCreated={(workout) => {
+              // Reveal a backdated entry. A run saved from here lives on Runs.
+              if (!workout.isRunLike) {
+                setSelectedYear(getLocalDate(workout).getFullYear());
+                setActiveTab("all");
+                setMonth("");
+                setSource("");
+              }
+            }}
           />
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-            Type
-          </p>
-          <TabStrip active={activeTab} onChange={setActiveTab} />
+          <button
+            onClick={handleManualRefresh}
+            disabled={isRefreshing}
+            aria-label="Refresh workouts"
+            className="grid w-11 place-items-center rounded-xl hover:bg-surface text-textSecondary
+                       transition-colors disabled:opacity-50"
+            title="Refresh workouts"
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`}
+            />
+          </button>
         </div>
+      </header>
 
-        {/* Summary tile — already filter-aware (Prompt 5 + Prompt C). */}
+      <ReportingDialog title="Activity review" open={reviewOpen} onClose={() => setReviewOpen(false)}>
+        {reviewOpen && <>
+          <p className="text-sm text-textSecondary">Excluded in this period · {source || "All sources"}</p>
+          <button type="button" className="min-h-11 text-left font-semibold text-primary"
+            onClick={() => { setActiveTab("excluded"); setReviewOpen(false); }}>
+            View excluded workouts · {reviewExcluded.length}
+          </button>
+          {reviewExcluded.map((workout) => (
+            <p key={workout.workoutId} className="border-t border-border pt-2 text-sm">
+              {getLocalDate(workout).toLocaleDateString("en-US")} · {workout.displayType} · {activitySourceLabel(workout)}
+            </p>
+          ))}
+          {reviewPairs.length > 0 ? (
+            <button type="button" className="min-h-11 text-left font-semibold text-primary" onClick={() => {
+              setReviewOpen(false);
+              requestAnimationFrame(() => duplicateReview.current?.focus());
+            }}>
+              Review possible duplicates · {reviewPairs.length} {requestedWeek ? "this week" : "across loaded history"}
+            </button>
+          ) : <p className="text-sm text-textSecondary">No duplicate suggestions in this view.</p>}
+        </>}
+      </ReportingDialog>
+
+      <section aria-label="Workout filters" className="rounded-2xl border border-border bg-card p-4">
+        {requestedWeek ? <ActivityWeekScope week={requestedWeek} list="workouts" /> : (
+          <div className="flex flex-wrap items-center gap-2">
+            <select aria-label="Year" value={selectedYear} onChange={(event) => setSelectedYear(Number(event.target.value))}
+              className="min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-semibold text-primary">
+              {availableYears.map((year) => <option key={year}>{year}</option>)}
+            </select>
+            <select aria-label="Month" value={month} onChange={(event) => setMonth(event.target.value)}
+              className="min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-medium text-textPrimary">
+              <option value="">All months</option>
+              {Array.from({ length: 12 }, (_, index) => <option key={index} value={index + 1}>
+                {new Date(selectedYear, index, 1).toLocaleDateString("en-US", { month: "long" })}
+              </option>)}
+            </select>
+          </div>
+        )}
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3 text-sm font-medium text-textPrimary">
+          <button type="button" aria-pressed={activeTab === "excluded"}
+            onClick={() => setActiveTab(activeTab === "excluded" ? "all" : "excluded")}
+            className="min-h-11 rounded-lg border border-border px-3 aria-pressed:bg-primary/10 aria-pressed:text-primary">
+            Excluded<span> · {reviewExcluded.length}</span>
+          </button>
+          <ActivitySourceSelect compact activities={monthWorkouts} value={source} onChange={setSource} />
+          {activeTab !== "excluded" && (
+            <select aria-label="Category" value={activeTab}
+              onChange={(event) => setActiveTab(event.target.value as TabKey)}
+              className="min-h-11 rounded-lg border border-border bg-card px-3">
+              {TABS.filter(({ key }) => key !== "excluded").map(({ key, label }) =>
+                <option key={key} value={key}>{key === "all" ? "All categories" : label}</option>)}
+            </select>
+          )}
+          <button type="button" className="min-h-11 px-2 text-textSecondary hover:text-primary"
+            onClick={() => { setMonth(""); setSource(""); setActiveTab("all"); if (!requestedWeek) setSelectedYear(currentYear); }}>
+            Clear filters
+          </button>
+        </div>
+      </section>
+
         <YearSummary
           workouts={filteredWorkouts}
-          year={selectedYear}
-          summaryTitle={`${selectedYear} Summary`}
-          maxHr={maxHr}
-          restingHr={restingHr}
+          summaryTitle={requestedWeek ? "Weekly summary" : period}
         />
 
-        {/* Calendar — hidden on mobile, matches the runs page placement.
-            valuesByDate already comes from filteredWorkouts so the heat
-            map tracks whichever tab is active. */}
-        <div className="hidden lg:block bg-card rounded-2xl border border-border p-4">
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary mb-3">
-            Calendar
-          </p>
-          <MiniCalendar
-            year={selectedYear}
-            valuesByDate={workoutsByDate}
-            formatValue={(v) => String(v)}
-            formatTooltip={(v) => `${v} ${v === 1 ? "workout" : "workouts"}`}
-            onDayClick={scrollToWeek}
-            lockedMonth={null}
-          />
-        </div>
-
-        {/* Export Button */}
-        <button
-          onClick={() => setIsExportModalOpen(true)}
-          className="w-full flex items-center justify-center gap-2 py-2.5 bg-surface border border-border text-textPrimary text-sm font-semibold rounded-xl hover:bg-surface/80 transition-colors"
-        >
-          <Download className="w-4 h-4 text-textSecondary" />
-          Export Workouts
-        </button>
-      </aside>
-
-      {/* ── Right Main Area ──────────────────────────────────── */}
-      <main className="flex-1 min-w-0">
+      <section className="flex-1 min-w-0">
         {/* Duplicate suggestion banners — moved into the main column so
             they sit directly above the list they affect. */}
-        {suggestionPairs.length > 0 && (
-          <div className="flex flex-col gap-3 mb-4">
-            {suggestionPairs.map((pair) => (
+        {reviewPairs.length > 0 && (
+          <div ref={duplicateReview} tabIndex={-1} role="group" aria-label="Possible duplicates" className="flex flex-col gap-3 mb-4">
+            {reviewPairs.map((pair) => (
               <DuplicateSuggestionBanner
                 key={pair.otfWorkoutId}
                 pair={pair}
@@ -911,28 +833,25 @@ export default function WorkoutsPage() {
           </div>
         )}
 
+        {filteredWorkouts.length > 0 && <WorkoutTimeByActivity workouts={filteredWorkouts} />}
         {/* Workout list grouped by week */}
         {filteredWorkouts.length === 0 ? (
           <div className="mt-4">
             {allWorkouts.length === 0 && excludedWorkouts.length === 0 ? (
               <EmptyState title="No workouts recorded yet" />
-            ) : activeTab === "excluded" ? (
-              <EmptyState title={`No excluded workouts in ${selectedYear}`} />
             ) : (
-              <EmptyState
-                title={`No ${activeTabLabel} workouts in ${selectedYear}`}
-              />
+              <EmptyState title={emptyTitle} />
             )}
           </div>
         ) : (
-          <div>
+          <ActivityHistoryView key={weekParam ?? "annual"} kind="workouts" year={selectedYear}
+            week={Boolean(requestedWeek)} values={workoutsByDate} month={month ? Number(month) - 1 : null} onWeek={scrollToWeek}>
+          <div className="@container">
             {groupedWeeks.map(([wk, workouts]) => (
               <WorkoutWeekGroup
                 key={wk}
                 wKey={wk}
                 workouts={workouts}
-                maxHr={maxHr}
-                restingHr={restingHr}
                 onSelect={setSelectedWorkout}
                 innerRef={(el) => {
                   weekRefs.current[wk] = el;
@@ -940,8 +859,9 @@ export default function WorkoutsPage() {
               />
             ))}
           </div>
+          </ActivityHistoryView>
         )}
-      </main>
+      </section>
 
       {selectedWorkout && uid && (
         <WorkoutDetailModal
@@ -961,7 +881,8 @@ export default function WorkoutsPage() {
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
         type="workouts"
-        data={allWorkouts}
+        data={filteredWorkouts}
+        week={requestedWeek && activeTab !== "excluded" ? weekParam ?? undefined : undefined}
         uid={uid}
         maxHr={maxHr}
         restingHr={restingHr}

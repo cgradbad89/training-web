@@ -5,8 +5,8 @@ import React from "react";
 export type InsightsTab = "fitness" | "performance" | "workouts";
 
 const INSIGHTS_TABS: ReadonlyArray<{ value: InsightsTab; label: string }> = [
-  { value: "fitness", label: "Fitness & Load" },
   { value: "performance", label: "Race Readiness" },
+  { value: "fitness", label: "Fitness & Load" },
   { value: "workouts", label: "Workout Trends" },
 ];
 
@@ -19,7 +19,7 @@ interface InsightsTabsBarProps {
  *  HealthTabsBar treatment (same surface pill container + tokens). */
 export function InsightsTabsBar({ value, onChange }: InsightsTabsBarProps) {
   return (
-    <div className="inline-flex items-center gap-1 bg-surface rounded-xl p-1">
+    <div role="group" aria-label="Personal Insights views" className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-card p-1">
       {INSIGHTS_TABS.map((t) => {
         const active = t.value === value;
         return (
@@ -28,9 +28,9 @@ export function InsightsTabsBar({ value, onChange }: InsightsTabsBarProps) {
             type="button"
             onClick={() => onChange(t.value)}
             aria-pressed={active}
-            className={`text-sm px-4 h-8 rounded-lg font-semibold transition-colors ${
+            className={`min-h-11 rounded-lg px-1 text-xs sm:text-sm font-semibold transition-colors ${
               active
-                ? "bg-primary text-white"
+                ? "bg-primary/10 text-primary"
                 : "text-textSecondary hover:text-textPrimary"
             }`}
           >

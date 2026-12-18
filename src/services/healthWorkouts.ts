@@ -134,6 +134,7 @@ export const docToHealthWorkout = withProviderWorkoutSummary<HealthWorkout>((id,
   return withoutUnverifiedWorkoutCaches({
     ...workoutModelSummary(id, data),
     ...manualWorkoutFields(data),
+    distanceMilesRecorded: typeof data.distanceMiles === "number" && Number.isFinite(data.distanceMiles),
     // Display-hint marker only (see HealthWorkout.routeComplete). Preserve the
     // tri-state: true / false / undefined (legacy absent → treated as complete).
     routeComplete:

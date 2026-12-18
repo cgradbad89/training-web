@@ -38,6 +38,8 @@ interface RunBucketTableProps {
   runCount: number;
   restingHr: number;
   maxHr: number;
+  showLegacyLoad?: boolean;
+  onRunNavigate?: (focusKey: string) => void;
 }
 
 export function RunBucketTable({
@@ -47,6 +49,8 @@ export function RunBucketTable({
   runCount,
   restingHr,
   maxHr,
+  showLegacyLoad = true,
+  onRunNavigate,
 }: RunBucketTableProps): React.JSX.Element {
   const router = useRouter();
 
@@ -95,9 +99,9 @@ export function RunBucketTable({
             <div className="w-20 shrink-0 text-[10px] font-semibold text-textSecondary uppercase tracking-wide text-right">
               Efficiency
             </div>
-            <div className="w-14 shrink-0 text-[10px] font-semibold text-textSecondary uppercase tracking-wide text-right">
+            {showLegacyLoad && <div className="w-14 shrink-0 text-[10px] font-semibold text-textSecondary uppercase tracking-wide text-right">
               Load
-            </div>
+            </div>}
           </div>
 
           {runs.map((run) => {
@@ -129,40 +133,44 @@ export function RunBucketTable({
                 ? `${Math.round(effResult.score)}`
                 : EMPTY;
 
-            const loadValue = resolveDisplayLoad(run, maxHr, restingHr);
+            const loadValue = showLegacyLoad ? resolveDisplayLoad(run, maxHr, restingHr) : null;
             const load =
               loadValue != null && Number.isFinite(loadValue)
                 ? `${Math.round(loadValue)}`
                 : EMPTY;
 
             return (
-              <div
-                key={run.workoutId}
-                onClick={() => router.push(`/runs/${run.workoutId}`)}
-                className="flex items-center gap-3 py-3 px-4 hover:bg-surface rounded-xl transition-colors group cursor-pointer"
+              <button
+                key={run.workoutId} type="button"
+                data-activity-return={`insight-analysis-run:${run.workoutId}`}
+                onClick={() => {
+                  onRunNavigate?.(`insight-analysis-run:${run.workoutId}`);
+                  router.push(`/runs/${encodeURIComponent(run.workoutId)}`);
+                }}
+                className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left transition-colors group hover:bg-surface"
               >
-                <div className="w-14 shrink-0 text-sm text-textPrimary">
+                <span className="w-14 shrink-0 text-sm text-textPrimary">
                   {formatRunDate(run.date)}
-                </div>
-                <div className="w-20 shrink-0 text-sm font-semibold text-textPrimary tabular-nums text-right">
+                </span>
+                <span className="w-20 shrink-0 text-sm font-semibold text-textPrimary tabular-nums text-right">
                   {run.distanceMiles.toFixed(2)} mi
-                </div>
-                <div className="w-20 shrink-0 text-sm text-textPrimary tabular-nums text-right">
+                </span>
+                <span className="w-20 shrink-0 text-sm text-textPrimary tabular-nums text-right">
                   {pace}
-                </div>
-                <div className="w-16 shrink-0 text-sm text-textPrimary tabular-nums text-right">
+                </span>
+                <span className="w-16 shrink-0 text-sm text-textPrimary tabular-nums text-right">
                   {hr}
-                </div>
-                <div className="w-20 shrink-0 text-sm text-textPrimary tabular-nums text-right">
+                </span>
+                <span className="w-20 shrink-0 text-sm text-textPrimary tabular-nums text-right">
                   {cadence}
-                </div>
-                <div className="w-20 shrink-0 text-sm text-textPrimary tabular-nums text-right">
+                </span>
+                <span className="w-20 shrink-0 text-sm text-textPrimary tabular-nums text-right">
                   {efficiency}
-                </div>
-                <div className="w-14 shrink-0 text-sm text-textPrimary tabular-nums text-right">
+                </span>
+                {showLegacyLoad && <span className="w-14 shrink-0 text-sm text-textPrimary tabular-nums text-right">
                   {load}
-                </div>
-              </div>
+                </span>}
+              </button>
             );
           })}
         </div>

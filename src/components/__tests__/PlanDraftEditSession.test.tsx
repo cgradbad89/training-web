@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { usePlanDraftEdit } from "@/hooks/usePlanDraftEdit";
 import { CrossTrainingPlanDetail } from "@/components/CrossTrainingPlanDetail";
 import { RunningPlanDetail } from "@/components/RunningPlanDetail";
 import { type RunningPlan, type WorkoutPlan } from "@/types/plan";
@@ -135,6 +136,28 @@ afterEach(() => {
 });
 
 describe("plan draft edit sessions", () => {
+  it("publishes dirty state before the next navigation can act on a visible draft", async () => {
+    const report = vi.fn();
+    const observed: boolean[] = [];
+    function Draft() {
+      const edit = usePlanDraftEdit({
+        plan: runningPlan,
+        onSave: vi.fn(),
+        onEditSessionChange: report,
+      });
+      React.useLayoutEffect(() => {
+        if (edit.isDirty) observed.push(report.mock.lastCall?.[2]);
+      }, [edit.isDirty]);
+      return edit.isEditMode
+        ? <button onClick={() => edit.updateDraft(plan => ({ ...plan, name: "Changed" }))}>Change</button>
+        : <button onClick={edit.beginEdit}>Edit</button>;
+    }
+    await mount(<Draft />);
+    await click(buttonWithText("Edit"));
+    await click(buttonWithText("Change"));
+    expect(observed).toEqual([true]);
+  });
+
   it("keeps a running plan editable across multiple changes and saves once on Done", async () => {
     const onUpdate = vi.fn(async (updated: RunningPlan) => {
       void updated;
@@ -267,12 +290,14 @@ describe("plan draft edit sessions", () => {
 
   it("keeps the draft and edit controls available when Done cannot save", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const onUpdate = vi.fn(async (updated: RunningPlan) => {
-      void updated;
-      throw new Error("write failed");
-    });
+    let fail!: () => void;
+    const onUpdate = vi.fn(() => new Promise<void>((_, reject) => {
+      fail = () => reject(new Error("write failed"));
+    }));
+    const session = vi.fn();
     await mount(
       <RunningPlanDetail
+        onEditSessionChange={session}
         plan={runningPlan}
         activities={[]}
         onUpdate={onUpdate}
@@ -289,6 +314,11 @@ describe("plan draft edit sessions", () => {
     );
     await setInput(name!, "Unsaved Run Plan");
     await click(buttonWithText("Done"));
+    expect(session).toHaveBeenLastCalledWith(runningPlan.id, true, true, expect.any(Function), true);
+    expect(buttonWithText("Saving…").disabled).toBe(true);
+    expect(buttonWithText("Cancel").disabled).toBe(true);
+    await act(async () => fail());
+    expect(session).toHaveBeenLastCalledWith(runningPlan.id, true, true, expect.any(Function), false);
 
     expect(onUpdate).toHaveBeenCalledTimes(1);
     expect(buttonWithText("Done")).toBeTruthy();

@@ -15,6 +15,7 @@ const EXPECTED_HREFS = [
   "/dashboard",
   "/plan-insights",
   "/personal-insights",
+  "/annual-insights",
   "/health",
   "/workouts",
   "/runs",
@@ -92,6 +93,9 @@ describe("navItems", () => {
     // Dropped from the previous primary set → must be in More now.
     expect(moreHrefs).toContain("/plans");
     expect(moreHrefs).toContain("/health");
+    expect(moreHrefs).toContain("/annual-insights");
+    expect(NAV_ITEMS.map((item) => item.href).indexOf("/annual-insights"))
+      .toBe(NAV_ITEMS.map((item) => item.href).indexOf("/personal-insights") + 1);
     // Promoted into primary → must NOT be in More.
     expect(moreHrefs).not.toContain("/workouts");
     expect(moreHrefs).not.toContain("/personal-insights");

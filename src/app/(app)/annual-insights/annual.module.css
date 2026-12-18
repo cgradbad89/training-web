@@ -1,0 +1,26 @@
+.report {
+  --tw-card: var(--color-card);
+  --tw-border: var(--color-border);
+  --tw-radius: 0.75rem;
+  --tw-text: var(--color-textPrimary);
+  --tw-muted: var(--color-textSecondary);
+  --tw-subtle: var(--color-surface);
+  --tw-red: var(--color-danger);
+}
+
+.report h2 {
+  font-weight: 600;
+  scroll-margin-block-start: 7rem;
+}
+
+.report select {
+  min-block-size: 44px;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  background: var(--color-card);
+  padding-inline: 0.5rem;
+}
+
+.report a[data-activity-return] {
+  scroll-margin-block-start: 7rem;
+}

@@ -1,10 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActionDialog } from "@/components/ui/redesign/ActionDialog";
+import { useSearchParams } from "next/navigation";
+import { parseActivityWeek } from "@/utils/reporting/activityWeek";
+import { Suspense, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PlanDiscardDialog } from "@/components/ui/redesign/PlanDiscardDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CrossTrainingPlanDetail } from "@/components/CrossTrainingPlanDetail";
 import { RunningPlanDetail } from "@/components/RunningPlanDetail";
 import { PlanExportModal } from "@/components/PlanExportModal";
+import { planSource, usePlanDraftMemory } from "@/contexts/PlanDraftContext";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import {
@@ -23,13 +28,16 @@ import {
 } from "@/utils/planDateEdit";
 import { withPersistedOverride } from "@/types/workoutOverride";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
+import { parseLocalDate } from "@/utils/dates";
+import { readActivityReportReturn } from "@/utils/reporting/activityReportReturn";
+import type { CalendarReturn, CalendarReturnScope } from "@/utils/reporting/trainingCalendar";
+import { buildCalendarEvents } from "@/utils/planCalendar";
 import { selectRuns } from "@/utils/runSelection";
 import {
   type Plan,
   type PlanType,
   type RunningPlan,
   type WorkoutPlan,
-  type LegacyPilatesPlan,
   isRunningPlan,
   isWorkoutPlan,
   isLegacyPilatesPlan,
@@ -84,6 +92,7 @@ function SidebarPlanItem({
   onSelect: () => void;
 }) {
   const isLegacy = isLegacyPilatesPlan(plan);
+  const start = parseLocalDate(plan.startDate);
   const Icon = isWorkoutPlan(plan) || isLegacy ? Dumbbell : Footprints;
   const typeLabel = isWorkoutPlan(plan)
     ? "Workout"
@@ -92,29 +101,29 @@ function SidebarPlanItem({
       : "Running";
   return (
     <button
+      type="button"
       onClick={onSelect}
-      className={`w-full text-left px-4 py-3 flex items-center gap-2 transition-colors ${
-        isSelected
-          ? "bg-primary/10 text-primary"
-          : "text-textPrimary hover:bg-surface"
-      }`}
+      aria-pressed={isSelected}
+      aria-controls="selected-plan"
+      className={`flex w-full items-center gap-3 rounded-xl p-3 text-left transition-colors ${isSelected
+        ? "bg-primary/10 text-primary" : "text-textPrimary hover:bg-surface"}`}
     >
-      <Icon className="w-4 h-4 shrink-0 text-textSecondary" />
+      <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${isRunningPlan(plan)
+        ? "bg-primary/10 text-primary" : "bg-violet-500/10 text-violet-700 dark:text-violet-300"}`}>
+        <Icon size={18} />
+      </span>
       <div className="flex-1 min-w-0">
-        <div className="text-sm font-medium truncate">{plan.name}</div>
+        <div className="text-sm font-semibold [overflow-wrap:anywhere]">{plan.name}</div>
         <div className="text-xs text-textSecondary mt-0.5">
-          {plan.weeks.length} weeks · {typeLabel}
+          {plan.weeks.length} {plan.weeks.length === 1 ? "week" : "weeks"} · {typeLabel}
+          {Number.isFinite(start.getTime()) && (
+            <span> · {start.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>
+          )}
           {isRunningPlan(plan) && plan.isBuiltInDefault && (
             <span className="ml-1.5 text-warning">Template</span>
           )}
         </div>
       </div>
-      {plan.status === "active" && (
-        <span
-          className="w-2 h-2 rounded-full bg-success shrink-0"
-          title="Active"
-        />
-      )}
       {plan.status === "completed" && (
         <Check className="w-3.5 h-3.5 shrink-0 text-textSecondary" aria-label="Completed" />
       )}
@@ -123,70 +132,28 @@ function SidebarPlanItem({
   );
 }
 
-// ─── Sidebar plan-type group (with status sub-grouping) ──────────────────────
+const planStatuses = ["active", "draft", "completed"] as const;
 
-const STATUS_SUBGROUPS: { key: "active" | "draft" | "completed"; label: string }[] = [
-  { key: "active", label: "Active" },
-  { key: "draft", label: "Draft" },
-  { key: "completed", label: "Completed" },
-];
-
-/**
- * One plan-type section (Running / Workout) in the left bar. Within the section
- * plans are sub-grouped by status in fixed order (Active → Draft → Completed);
- * empty status buckets render no sub-header. Order within a bucket is the input
- * order (groupPlansByStatus preserves it).
- */
-function PlanGroup({
-  title,
-  plans,
-  emptyLabel,
-  topBorder,
-  selectedPlanId,
-  onSelect,
-}: {
-  title: string;
+function PlanSelector({ plans, selectedPlanId, onSelect }: {
   plans: Plan[];
-  emptyLabel: string;
-  topBorder?: boolean;
   selectedPlanId: string | null;
   onSelect: (plan: Plan) => void;
 }) {
   const groups = groupPlansByStatus(plans);
-  return (
-    <>
-      <div
-        className={`px-4 pt-4 pb-2 ${topBorder ? "border-t border-border mt-2" : "pt-1"}`}
-      >
-        <h3 className="text-[10px] font-bold uppercase tracking-widest text-textSecondary">
-          {title}
-        </h3>
+  if (!plans.length) return <p className="p-4 text-sm text-textSecondary">No running plans or workout plans yet.</p>;
+  return planStatuses.map((status) => (
+    <section key={status} aria-labelledby={`plans-${status}`}
+      className="rounded-2xl border border-border bg-card p-4">
+      <h2 id={`plans-${status}`} className="mb-3 font-bold text-textPrimary">{status[0].toUpperCase() + status.slice(1)}</h2>
+      <div className="grid gap-2">
+        {groups[status].map((plan) => (
+          <SidebarPlanItem key={plan.id} plan={plan} isSelected={plan.id === selectedPlanId}
+            onSelect={() => onSelect(plan)} />
+        ))}
+        {!groups[status].length && <p className="text-sm text-textSecondary">No {status} plans</p>}
       </div>
-      {plans.length === 0 ? (
-        <p className="px-4 pb-2 text-xs text-textSecondary italic">{emptyLabel}</p>
-      ) : (
-        STATUS_SUBGROUPS.map(({ key, label }) => {
-          const bucket = groups[key];
-          if (bucket.length === 0) return null;
-          return (
-            <div key={key}>
-              <p className="px-4 pt-1.5 pb-1 text-[9px] font-semibold uppercase tracking-wider text-textSecondary/70">
-                {label}
-              </p>
-              {bucket.map((plan) => (
-                <SidebarPlanItem
-                  key={plan.id}
-                  plan={plan}
-                  isSelected={selectedPlanId === plan.id}
-                  onSelect={() => onSelect(plan)}
-                />
-              ))}
-            </div>
-          );
-        })
-      )}
-    </>
-  );
+    </section>
+  ));
 }
 
 // ─── Modal wrapper ────────────────────────────────────────────────────────────
@@ -196,24 +163,26 @@ function Modal({
   onClose,
   onSave,
   saveLabel = "Save",
+  busy = false,
   children,
 }: {
   title: string;
   onClose: () => void;
   onSave?: () => void;
   saveLabel?: string;
+  busy?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <ActionDialog title={title} busy={busy} onClose={onClose}>
       <div className="bg-card rounded-2xl shadow-xl w-full max-w-sm max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between p-4 border-b border-border sticky top-0 bg-card z-10">
-          <button onClick={onClose} className="text-sm text-textSecondary">
+          <button disabled={busy} onClick={onClose} className="text-sm text-textSecondary">
             Cancel
           </button>
           <h3 className="text-sm font-semibold text-textPrimary">{title}</h3>
           {onSave ? (
-            <button onClick={onSave} className="text-sm font-semibold text-primary">
+            <button disabled={busy} onClick={onSave} className="text-sm font-semibold text-primary">
               {saveLabel}
             </button>
           ) : (
@@ -222,13 +191,18 @@ function Modal({
         </div>
         <div className="overflow-y-auto flex-1 p-5">{children}</div>
       </div>
-    </div>
+    </ActionDialog>
   );
 }
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function PlansPage() {
+  return <Suspense fallback={<p role="status">Loading plans…</p>}><PlansContent /></Suspense>;
+}
+
+function PlansContent() {
+  const calendarParam = useSearchParams()?.get("calendar");
   const { user } = useAuth();
   useClientPagePerformance("/plans");
   useClientPerformanceMark("training:plans:shell-visible", true);
@@ -241,10 +215,14 @@ export default function PlansPage() {
     plansLoading,
     plansResolution,
     workouts: rawWorkouts,
+    workoutsResolution,
+    workoutsLoading,
     overrides,
+    overridesResolution,
     maxHr,
     restingHr,
     races,
+    racesResolution,
     refreshPlans,
     patchPlan,
     patchOverrides,
@@ -261,17 +239,25 @@ export default function PlansPage() {
   // distance must never count toward them. Narrow at the call site.
   const goalRuns = useMemo(() => selectRuns(activities), [activities]);
 
+  const { edit: unsaved, memory } = usePlanDraftMemory();
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [selectedWeekIndex, setSelectedWeekIndex] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [mobileView, setMobileView] = useState<"list" | "detail">("list");
-  const [pageView, setPageView] = useState<"plans" | "calendar" | "goals">(
-    "plans"
-  );
+  const selector = useRef<HTMLDivElement>(null);
+  const detail = useRef<HTMLDivElement>(null);
+  const selectionOrigin = useRef<number | null>(null);
+  const [calendarReturn, setCalendarReturn] = useState<CalendarReturn | undefined>(() =>
+    readActivityReportReturn<CalendarReturnScope>("/plans", user?.uid ?? null));
+  const [calendarAnchor] = useState(() => parseActivityWeek(calendarParam) ?? undefined);
+  const [pageView, setPageView] = useState<"plans" | "calendar" | "goals">(!unsaved && (calendarReturn || calendarAnchor) ? "calendar" : "plans");
+  const [fromCalendar, setFromCalendar] = useState(false);
+  const recordings = workoutsLoading || workoutsResolution === "loading" || overridesResolution === "loading"
+    ? "loading" : workoutsResolution === "error" || overridesResolution === "error" ? "error" : "ready";
   const [editSession, setEditSession] = useState({
     planId: null as string | null,
     isEditing: false,
     isDirty: false,
+    saving: false,
   });
   const [confirmDiscardNavigation, setConfirmDiscardNavigation] =
     useState(false);
@@ -308,15 +294,17 @@ export default function PlansPage() {
       planId: string,
       isEditing: boolean,
       isDirty: boolean,
-      discard: () => void
+      discard: () => void,
+      saving = false
     ) => {
       discardEditSessionRef.current = isEditing ? discard : null;
-      setEditSession({ planId, isEditing, isDirty });
+      setEditSession({ planId, isEditing, isDirty, saving });
     },
     []
   );
 
   function runWithEditGuard(action: () => void) {
+    if (editSession.saving) return;
     if (editSession.isEditing && editSession.isDirty) {
       pendingPageActionRef.current = action;
       setConfirmDiscardNavigation(true);
@@ -324,20 +312,61 @@ export default function PlansPage() {
     }
     discardEditSessionRef.current?.();
     discardEditSessionRef.current = null;
-    setEditSession({ planId: null, isEditing: false, isDirty: false });
+    setEditSession({ planId: null, isEditing: false, isDirty: false, saving: false });
     action();
   }
 
+  function revealPlan() {
+    selectionOrigin.current = window.scrollY;
+    const panel = detail.current;
+    panel?.focus({ preventScroll: true });
+    panel?.scrollIntoView?.({ block: "start" });
+  }
+
+  const pendingFocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!pendingFocus.current || pendingFocus.current !== selectedPlanId || !detail.current ||
+      !plans.some(plan => plan.id === selectedPlanId)) return;
+    pendingFocus.current = null;
+    revealPlan();
+  }, [plans, selectedPlanId]);
+
   function selectPlan(plan: Plan) {
-    if (plan.id === selectedPlanId) return;
+    // The initially selected plan is still a working shortcut to its editor.
+    if (plan.id === selectedPlanId) {
+      revealPlan();
+      return;
+    }
     runWithEditGuard(() => {
+      pendingFocus.current = plan.id;
       setSelectedPlanId(plan.id);
       setSelectedWeekIndex(currentWeekIndex(plan));
-      setMobileView("detail");
     });
   }
 
+  function returnToPlans() {
+    if (fromCalendar) {
+      setFromCalendar(false);
+      requestAnimationFrame(() => selector.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus());
+      return;
+    }
+    const selected = selector.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    if (!selected) return;
+    selected.focus({ preventScroll: true });
+    if (selectionOrigin.current !== null) window.scrollTo(0, selectionOrigin.current);
+    selected.scrollIntoView?.({ block: "nearest" });
+    selectionOrigin.current = null;
+  }
+
   const selectedPlan = plans.find((p) => p.id === selectedPlanId) ?? null;
+  const matchedEntryIds = useMemo(() => {
+    if (recordings !== "ready" || !selectedPlan || !isWorkoutPlan(selectedPlan) ||
+        selectedPlan.status !== "active") return undefined;
+    const events = buildCalendarEvents(plans.filter(isWorkoutPlan), activities, overrides,
+      { includeActualOnly: true, includeWorkoutRecordings: true });
+    return new Set(events.flatMap(event => event.kind === "planned-workout" && event.activity &&
+      event.planId === selectedPlan.id ? [event.entryId] : []));
+  }, [recordings, selectedPlan, plans, activities, overrides]);
   const selectedRunningPlan =
     selectedPlan && isRunningPlan(selectedPlan) ? selectedPlan : null;
 
@@ -355,14 +384,6 @@ export default function PlansPage() {
     ? races.find((r) => r.id === selectedRaceId)?.raceDate
     : undefined;
 
-  // Sidebar grouping — "Workout Plans" includes legacy pilates docs
-  // so the user can see them and delete manually.
-  const runningPlans = plans.filter(isRunningPlan);
-  const workoutPlans = plans.filter(
-    (p): p is WorkoutPlan | LegacyPilatesPlan =>
-      isWorkoutPlan(p) || isLegacyPilatesPlan(p)
-  );
-
   // ── Load ──────────────────────────────────────────────────────────────────
   // Plans, workouts, and races come from AppDataContext (fetched once at the
   // app layout). The plan shell can render before workout/race enrichment is
@@ -373,12 +394,13 @@ export default function PlansPage() {
   // accounts stay empty until the owner explicitly creates a plan.
   useEffect(() => {
     if (!user || plansResolution !== "success" || selectedPlanId !== null) return;
-    const active = plans.find((p) => p.status === "active") ?? plans[0];
+    const restored = unsaved && plans.find(p => p.id === unsaved.draft.id && planSource(p) === unsaved.source);
+    const active = restored ?? plans.find((p) => p.status === "active") ?? plans[0];
     if (active) {
       setSelectedPlanId(active.id);
       setSelectedWeekIndex(currentWeekIndex(active));
     }
-  }, [user, plansResolution, plans, selectedPlanId]);
+  }, [user, plansResolution, plans, selectedPlanId, unsaved]);
 
   const loading = plansLoading || plansResolution === "loading";
   const plansReady = plansResolution === "success";
@@ -470,7 +492,7 @@ export default function PlansPage() {
       await refreshPlans({ afterMutation: true });
       setSelectedPlanId(plan.id);
       setSelectedWeekIndex(0);
-      setMobileView("detail");
+      pendingFocus.current = plan.id;
       setShowCreateModal(false);
       setPendingPlanType(null);
       setNameInput("");
@@ -517,22 +539,23 @@ export default function PlansPage() {
     setTimeout(() => setCopyPlanFlash(null), 3000);
   }
 
-  /** Persist updates to a Workout plan from CrossTrainingPlanDetail. */
-  async function handleCrossTrainingUpdate(updated: WorkoutPlan) {
+  // Both editors use the same transport. A view-mode workout action also
+  // has to respect an earlier Done, even if the plan was replaced meanwhile.
+  async function handlePlanUpdate(updated: RunningPlan | WorkoutPlan) {
     if (!user) throw new Error("Sign in before saving a plan.");
-    const saved = await updatePlan(user.uid, updated);
-    patchPlan(saved);
-  }
-
-  /**
-   * Persist updates to a Running plan from the in-place RunningPlanDetail.
-   * Done writes the complete local draft once, then publishes that saved plan
-   * directly into shared state without a collection-wide loading transition.
-   */
-  async function handleRunningPlanUpdate(updated: RunningPlan) {
-    if (!user) throw new Error("Sign in before saving a plan.");
-    const saved = await updatePlan(user.uid, updated);
-    patchPlan(saved);
+    if (!selectedPlan || selectedPlan.id !== updated.id) throw new Error("Plan selection changed.");
+    const slot = memory.claim(selectedPlan);
+    if (!slot) throw new Error("An earlier plan save is still pending.");
+    try {
+      const saved = await updatePlan(user.uid, updated);
+      if (memory.pendingFor(updated.id) !== slot) return;
+      const current = memory.read();
+      if (slot.edit ? current !== slot.edit : current?.draft.id === updated.id) return;
+      patchPlan(saved, selectedPlan);
+    } finally {
+      // Draft writes stay reserved until the editor settles success or error.
+      if (!slot.edit) memory.releaseAction(updated.id, slot);
+    }
   }
 
   /** Copy the selected running plan under a given name (RunningPlanDetail modal). */
@@ -597,7 +620,7 @@ export default function PlansPage() {
 
   // ── Render ────────────────────────────────────────────────────────────────
 
-  if (loading && plans.length === 0) {
+  if (loading && plans.length === 0 && pageView !== "calendar") {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
@@ -605,7 +628,7 @@ export default function PlansPage() {
     );
   }
 
-  if (plansResolution === "error" && plans.length === 0) {
+  if (plansResolution === "error" && plans.length === 0 && pageView !== "calendar") {
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-3">
         <p className="text-sm text-danger" role="alert">
@@ -623,33 +646,57 @@ export default function PlansPage() {
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] overflow-hidden">
-      {/* ── Tab toggle ──────────────────────────────────────────────────── */}
-      <div className="px-4 py-2 border-b border-border bg-card shrink-0 flex items-center gap-2">
+    <div className={`flex flex-col gap-4 ${pageView === "plans" ? "md:h-[calc(100dvh-8rem)] md:min-h-[38rem]" : "h-[calc(100vh-4rem)] overflow-hidden"}`}>
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Plans &amp; Goals</h1>
+        {pageView === "plans" && (
+          <button type="button" title="New plan" disabled={editSession.saving} onClick={() => runWithEditGuard(openTypePicker)}
+            className="flex min-h-11 items-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-semibold text-[color:var(--tw-card)]">
+            <Plus size={16} /> New plan
+          </button>
+        )}
+      </header>
+      <div role="group" aria-label="Plan views" className="grid shrink-0 grid-cols-3 gap-1 rounded-xl border border-border bg-card p-1">
         {(["plans", "calendar", "goals"] as const).map((v) => (
           <button
             key={v}
+            type="button"
+            disabled={editSession.saving}
+            aria-pressed={pageView === v}
             onClick={() => {
               if (pageView === v) return;
-              runWithEditGuard(() => setPageView(v));
+              runWithEditGuard(() => {
+                if (v === "calendar" && fromCalendar) setFromCalendar(false);
+                else if (!fromCalendar) setCalendarReturn(undefined);
+                setPageView(v);
+              });
             }}
-            className={`px-4 py-1.5 rounded-full text-sm font-medium transition-colors capitalize ${
+            className={`min-h-11 rounded-lg text-sm font-semibold transition-colors capitalize ${
               pageView === v
-                ? "bg-primary text-white"
+                ? "bg-primary/10 text-primary"
                 : "text-textSecondary hover:text-textPrimary"
             }`}
           >
             {v === "plans" ? "Plans" : v === "calendar" ? "Calendar" : "Goals"}
           </button>
         ))}
+        {fromCalendar && pageView === "plans" && (
+          <button type="button" className="col-span-full min-h-11 text-sm font-semibold text-primary" onClick={() =>
+            runWithEditGuard(() => {
+              setFromCalendar(false);
+              setPageView("calendar");
+            })}>Back to Calendar</button>
+        )}
       </div>
 
-      {plansResolution === "error" && plans.length > 0 && (
+      {plansResolution === "error" && (plans.length > 0 || pageView === "calendar") && (
         <div
           className="px-4 py-2 border-b border-danger/20 bg-danger/5 text-xs text-danger"
           role="alert"
         >
-          Plans could not be refreshed. Your last loaded plans are still shown.
+          {plans.length > 0
+            ? "Plans could not be refreshed. Your last loaded plans are still shown."
+            : "Planned sessions could not be loaded."}
         </div>
       )}
 
@@ -660,6 +707,20 @@ export default function PlansPage() {
               isRunningPlan(p) || isWorkoutPlan(p)
           )}
           actualWorkouts={activities}
+          races={races}
+          recordings={recordings}
+          pending={loading || racesResolution === "loading"}
+          racesUnavailable={racesResolution === "error"}
+          initialAnchor={calendarAnchor}
+          initialReturn={calendarReturn}
+          onOpenPlan={(planId, weekIndex, origin) => {
+            setCalendarReturn(origin);
+            setFromCalendar(true);
+            setSelectedPlanId(planId);
+            setSelectedWeekIndex(weekIndex);
+            selectionOrigin.current = null;
+            setPageView("plans");
+          }}
           userId={user?.uid ?? null}
           overrides={overrides}
           maxHr={maxHr}
@@ -674,64 +735,32 @@ export default function PlansPage() {
           goals={goals}
           loading={goalsLoading}
           runs={goalRuns}
+          ready={recordings === "ready"}
           onChanged={refreshGoals}
         />
       ) : (
-      <div className="flex flex-1 overflow-hidden">
-      {/* ── Left Panel: Plan List ────────────────────────────────────────── */}
-      <div className={`${mobileView === "detail" ? "hidden lg:flex" : "flex"} w-full lg:w-64 shrink-0 border-r border-border bg-card flex-col`}>
-        <div className="p-4 border-b border-border flex items-center justify-between">
-          <h2 className="font-semibold text-textPrimary">Plans &amp; Goals</h2>
-          <button
-            onClick={() => runWithEditGuard(openTypePicker)}
-            className="p-1.5 rounded-lg hover:bg-surface text-textSecondary hover:text-primary"
-            title="New plan"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
+        <div ref={selector} className={`${fromCalendar ? "hidden md:flex" : "flex"} min-w-0 flex-col gap-4 md:w-56 md:shrink-0 md:overflow-y-auto xl:w-80`}>
+          <PlanSelector plans={plans} selectedPlanId={selectedPlanId} onSelect={selectPlan} />
         </div>
-
-        <div className="flex-1 overflow-y-auto py-2">
-          <PlanGroup
-            title="Running Plans"
-            plans={runningPlans}
-            emptyLabel="No running plans"
-            selectedPlanId={selectedPlanId}
-            onSelect={selectPlan}
-          />
-          <PlanGroup
-            title="Workout Plans"
-            plans={workoutPlans}
-            emptyLabel="No workout plans"
-            topBorder
-            selectedPlanId={selectedPlanId}
-            onSelect={selectPlan}
-          />
-        </div>
-      </div>
-
-      {/* ── Right Panel ─────────────────────────────────────────────────── */}
-      <div className={`${mobileView === "list" ? "hidden lg:flex" : "flex"} flex-1 flex-col overflow-hidden`}>
-        {/* Mobile back button (always available when a plan is selected) */}
-        {selectedPlan && (
-          <div className="lg:hidden px-6 pt-4 pb-0 bg-card border-b border-transparent">
-            <button
-              onClick={() =>
-                runWithEditGuard(() => setMobileView("list"))
-              }
-              className="text-sm text-primary mb-4 flex items-center gap-1"
-            >
-              ← Back to Plans
+        <div ref={detail} tabIndex={-1} id="selected-plan" role="region"
+          aria-label={selectedPlan?.name ?? "Plan details"}
+          className="flex min-w-0 scroll-mt-16 flex-col rounded-2xl border border-border bg-card max-md:min-h-44 md:flex-1 md:overflow-y-auto">
+          {selectedPlan && (
+            <button type="button" onClick={() => runWithEditGuard(returnToPlans)}
+              className="min-h-11 self-start px-4 text-sm font-semibold text-primary md:hidden">
+              ↑ Back to Plans
             </button>
-          </div>
-        )}
+          )}
 
         {/* Workout plan detail */}
         {selectedPlan && isWorkoutPlan(selectedPlan) && (
           <CrossTrainingPlanDetail
+            matchedEntryIds={matchedEntryIds}
+            initialWeekIndex={selectedWeekIndex}
             key={selectedPlan.id}
             plan={selectedPlan}
-            onUpdate={handleCrossTrainingUpdate}
+            onUpdate={handlePlanUpdate}
             onDelete={async () => {
               if (!user) return;
               setSaving(true);
@@ -759,9 +788,9 @@ export default function PlansPage() {
             <div className="px-6 py-4 border-b border-border bg-card flex items-start gap-4">
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-3 flex-wrap">
-                  <h1 className="text-lg font-bold text-textPrimary truncate">
+                  <h2 className="text-lg font-bold text-textPrimary truncate">
                     {selectedPlan.name}
-                  </h1>
+                  </h2>
                   <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-warning/15 text-warning">
                     Unsupported
                   </span>
@@ -812,8 +841,9 @@ export default function PlansPage() {
             key={`${selectedRunningPlan.id}-${selectedWeekIndex}`}
             plan={selectedRunningPlan}
             activities={activities}
+            recordingsReady={recordings === "ready"}
             initialWeekIndex={selectedWeekIndex}
-            onUpdate={handleRunningPlanUpdate}
+            onUpdate={handlePlanUpdate}
             onDelete={async () => {
               if (!user) return;
               setSaving(true);
@@ -855,19 +885,19 @@ export default function PlansPage() {
 
       {/* ── Modals ─────────────────────────────────────────────────────── */}
 
-      <ConfirmDialog
+      <PlanDiscardDialog
         isOpen={confirmDiscardNavigation}
         title="Discard plan changes?"
         message="This plan has changes that haven't been saved. Continue without saving them?"
         confirmLabel="Discard & Continue"
-        confirmVariant="danger"
+        loading={editSession.saving}
         onConfirm={() => {
           const action = pendingPageActionRef.current;
           pendingPageActionRef.current = null;
           discardEditSessionRef.current?.();
           discardEditSessionRef.current = null;
           setConfirmDiscardNavigation(false);
-          setEditSession({ planId: null, isEditing: false, isDirty: false });
+          setEditSession({ planId: null, isEditing: false, isDirty: false, saving: false });
           action?.();
         }}
         onCancel={() => {
@@ -946,6 +976,7 @@ export default function PlansPage() {
               setShowCreateModal(false);
               setPendingPlanType(null);
             }}
+            busy={saving}
             onSave={handleCreate}
             saveLabel="Create"
           >
@@ -1004,6 +1035,7 @@ export default function PlansPage() {
         <Modal
           title="Rename Plan"
           onClose={() => setShowRenameModal(false)}
+          busy={saving}
           onSave={handleRename}
         >
           <input
@@ -1071,7 +1103,7 @@ export default function PlansPage() {
         </div>
       )}
 
-      {/* Calendar (.ics) export modal — runningPlans already filtered above */}
+      {/* Calendar (.ics) export modal */}
       <PlanExportModal
         open={showExportModal}
         onClose={() => setShowExportModal(false)}

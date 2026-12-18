@@ -37,6 +37,7 @@ export interface PlannedWorkoutCalendarEvent extends PlannedCalendarEventBase {
   kind: "planned-workout";
   planType: "workout";
   category?: WorkoutCategory;
+  activity?: HealthWorkout;
 }
 
 export interface ActualRunCalendarEvent {
@@ -62,6 +63,9 @@ export type CalendarEvent =
 
 export interface BuildCalendarEventsOptions {
   includeActualOnly?: boolean;
+  includeWorkoutRecordings?: boolean;
+  /** Display window for a week view. Plan matching still uses the full input. */
+  actualWeek?: { start: Date; end: Date };
 }
 
 /** Planned events retain plan/entry order. Actual-only events follow in local-time order. */
@@ -74,6 +78,8 @@ export function buildCalendarEvents(
   const events: CalendarEvent[] = [];
   const matchedRunIds = new Set<string>();
   const activeWorkoutPlans: WorkoutPlan[] = [];
+  const { actualWeek } = options;
+  const inActualWeek = (date: Date) => !actualWeek || (date >= actualWeek.start && date <= actualWeek.end);
 
   for (const plan of plans) {
     if (plan.status !== "active") continue;
@@ -92,12 +98,15 @@ export function buildCalendarEvents(
       }
     } else {
       const matchMap = matchPlanToActual(plan, actualWorkouts, overrides);
-      for (const match of matchMap.values()) {
-        if (match?.activity.workoutId) matchedRunIds.add(match.activity.workoutId);
+      if (!actualWeek) {
+        for (const match of matchMap.values()) {
+          if (match?.activity.workoutId) matchedRunIds.add(match.activity.workoutId);
+        }
       }
       for (const session of plannedSessionsForPlan(plan)) {
         const match = matchMap.get(session.entryId) ?? null;
         const status = statusForRunEntry(plan, session.entry, matchMap);
+        if (actualWeek && inActualWeek(session.date) && match) matchedRunIds.add(match.activity.workoutId);
         events.push({
           kind: "planned-running",
           date: session.date,
@@ -115,13 +124,38 @@ export function buildCalendarEvents(
 
   if (!options.includeActualOnly) return events;
 
-  const matchedWorkoutIds = resolveCalendarWorkoutAssociations(
-    activeWorkoutPlans, actualWorkouts
-  ).matchedWorkoutIds;
+  const workoutAssociations = resolveCalendarWorkoutAssociations(activeWorkoutPlans, actualWorkouts);
+  let plannedEvents = events;
+  let matchedWorkoutIds = workoutAssociations.matchedWorkoutIds;
+  if (options.includeWorkoutRecordings) {
+    const entryCounts = new Map<string, number>();
+    for (const event of events) {
+      if (event.kind === "planned-workout") {
+        entryCounts.set(event.entryId, (entryCounts.get(event.entryId) ?? 0) + 1);
+      }
+    }
+
+    // Only hide an actual row when one visible session has its recording link.
+    // Count across the full plan input before checking the selected week.
+    matchedWorkoutIds = new Set<string>();
+    plannedEvents = events.map((event) => {
+      if (event.kind !== "planned-workout" || !event.completed || entryCounts.get(event.entryId) !== 1) return event;
+      const activity = workoutAssociations.matchedByEntryId.get(event.entryId);
+      if (!activity || workoutAssociations.recordingClaimCounts.get(activity.workoutId) !== 1) return event;
+      if (inActualWeek(event.date)) matchedWorkoutIds.add(activity.workoutId);
+      return { ...event, activity };
+    });
+  } else if (actualWeek) {
+    matchedWorkoutIds = new Set(events.flatMap((event) => {
+      if (event.kind !== "planned-workout" || !inActualWeek(event.date)) return [];
+      const workout = workoutAssociations.matchedByEntryId.get(event.entryId);
+      return workout ? [workout.workoutId] : [];
+    }));
+  }
   const emitted = new Set<string>();
   const actualEvents: (ActualRunCalendarEvent | ActualWorkoutCalendarEvent)[] = [];
   for (const workout of actualWorkouts) {
-    if (emitted.has(workout.workoutId)) continue;
+    if (!inActualWeek(workout.startDate) || emitted.has(workout.workoutId)) continue;
     emitted.add(workout.workoutId);
     if (workout.isRunLike) {
       if (matchedRunIds.has(workout.workoutId)) continue;
@@ -151,5 +185,5 @@ export function buildCalendarEvents(
     return a.date.getTime() - b.date.getTime() ||
       a.activity.workoutId.localeCompare(b.activity.workoutId);
   });
-  return [...events, ...actualEvents];
+  return [...plannedEvents, ...actualEvents];
 }

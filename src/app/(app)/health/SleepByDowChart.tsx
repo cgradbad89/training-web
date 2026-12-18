@@ -20,7 +20,7 @@ import {
  */
 export interface SleepByDowDatum {
   day: string;
-  avg: number;
+  avg: number | null;
   /** Goal-status fill color (already resolved to a CSS-var token by the parent). */
   fill: string;
 }

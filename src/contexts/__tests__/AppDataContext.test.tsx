@@ -836,6 +836,31 @@ describe("AppDataProvider", () => {
     expect(h.fetchPlans).toHaveBeenCalledTimes(fetchCount);
   });
 
+  it("publishes a guarded receipt only against the original plan, including batched replacements", async () => {
+    const original = { id: "p1", name: "First", planType: "running", updatedAt: "2026-12-01" } as RunningPlan;
+    const refreshed = { ...original, name: "Fresh", updatedAt: "2026-12-03" };
+    const oldReceipt = { ...original, name: "Late", updatedAt: "2026-12-02" };
+    h.fetchPlans.mockResolvedValue([original]);
+    await mount();
+    const reads = h.fetchPlans.mock.calls.length;
+    const publish = latest!.patchPlan;
+    act(() => {
+      publish(refreshed);
+      publish(oldReceipt, original);
+    });
+    expect(latest!.plans).toEqual([refreshed]);
+    act(() => publish(oldReceipt, { ...refreshed, name: "Different same-version content" }));
+    expect(latest!.plans).toEqual([refreshed]);
+    const next = { ...refreshed, name: "Updated" };
+    act(() => publish(next, structuredClone(refreshed)));
+    expect(latest!.plans).toEqual([next]);
+    expect(h.fetchPlans).toHaveBeenCalledTimes(reads);
+    h.fetchPlans.mockResolvedValue([]);
+    await act(async () => { await latest!.refreshPlans(); });
+    act(() => publish(oldReceipt, original));
+    expect(latest!.plans).toEqual([]);
+  });
+
   it("treats a successful empty plans read as authoritative success", async () => {
     h.fetchPlans.mockResolvedValue([]);
     await mount();

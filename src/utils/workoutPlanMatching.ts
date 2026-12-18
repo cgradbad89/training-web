@@ -87,6 +87,8 @@ export function matchWorkoutPlanSessions<W extends WorkoutPlanActivity>(
 export interface CalendarWorkoutAssociations {
   matchedWorkoutIds: Set<string>;
   matchedByEntryId: Map<string, HealthWorkout>;
+  /** Includes resolved assignments overwritten by a duplicate entry ID. */
+  recordingClaimCounts: Map<string, number>;
   unresolvedEntryIds: Set<string>;
 }
 
@@ -97,10 +99,18 @@ export function resolveCalendarWorkoutAssociations(
 ): CalendarWorkoutAssociations {
   const matchedWorkoutIds = new Set<string>();
   const matchedByEntryId = new Map<string, HealthWorkout>();
+  const recordingClaimCounts = new Map<string, number>();
   const unresolvedEntryIds = new Set<string>();
   const effectiveWorkouts = workouts.filter((workout) => !workout.isRunLike);
   const byId = new Map(effectiveWorkouts.map((workout) => [workout.workoutId, workout]));
   const legacy: { plan: WorkoutPlan; entry: PlannedWorkoutEntry }[] = [];
+
+  function recordAssociation(entryId: string, workout: HealthWorkout) {
+    const id = workout.workoutId;
+    matchedWorkoutIds.add(id);
+    matchedByEntryId.set(entryId, workout);
+    recordingClaimCounts.set(id, (recordingClaimCounts.get(id) ?? 0) + 1);
+  }
 
   for (const plan of plans) {
     if (plan.status !== "active") continue;
@@ -110,8 +120,7 @@ export function resolveCalendarWorkoutAssociations(
         if (entry.matchedWorkoutId) {
           const workout = byId.get(entry.matchedWorkoutId);
           if (workout) {
-            matchedWorkoutIds.add(workout.workoutId);
-            matchedByEntryId.set(entry.id, workout);
+            recordAssociation(entry.id, workout);
           } else {
             unresolvedEntryIds.add(entry.id);
           }
@@ -148,11 +157,10 @@ export function resolveCalendarWorkoutAssociations(
   for (const { entry } of legacy) {
     const eligible = candidates.get(entry.id) ?? [];
     if (eligible.length === 1 && claims.get(eligible[0].workoutId) === 1) {
-      matchedWorkoutIds.add(eligible[0].workoutId);
-      matchedByEntryId.set(entry.id, eligible[0]);
+      recordAssociation(entry.id, eligible[0]);
     } else {
       unresolvedEntryIds.add(entry.id);
     }
   }
-  return { matchedWorkoutIds, matchedByEntryId, unresolvedEntryIds };
+  return { matchedWorkoutIds, matchedByEntryId, recordingClaimCounts, unresolvedEntryIds };
 }

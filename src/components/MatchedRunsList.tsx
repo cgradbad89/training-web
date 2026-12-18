@@ -4,11 +4,9 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
 
-import { TrainingLoadBadge } from "@/components/ui/TrainingLoadBadge";
 import { type MatchedRunSummary } from "@/utils/routePerformance";
 import { formatPace } from "@/utils/pace";
 import { parseLocalDate } from "@/utils/dates";
-import { computeLoadIntensity } from "@/utils/loadScale";
 
 export interface MatchedRunsListProps {
   /** Caller controls order (both current entry points pass newest first). */
@@ -16,6 +14,9 @@ export interface MatchedRunsListProps {
   /** Highlighted row + "This run" sub-label. */
   currentRunId?: string;
   onClose: () => void;
+  onRunNavigate?: (runId: string) => void;
+  returnKeyPrefix?: string;
+  showRanks?: boolean;
   /** e.g. "Matched runs · 9.0 mi route" */
   title: string;
   /**
@@ -39,19 +40,20 @@ function Rows({
   runs,
   currentRunId,
   onNavigate,
+  returnKeyPrefix,
+  showRanks = false,
 }: {
   runs: MatchedRunSummary[];
   currentRunId?: string;
   onNavigate: (runId: string) => void;
+  returnKeyPrefix?: string;
+  showRanks?: boolean;
 }) {
-  // Single shared load scale: cap = highest load among these matched runs (all
-  // runs). 0 when none have a load → intensity skipped (chips render as before).
-  const runLoadCap = Math.max(0, ...runs.map((r) => r.load ?? 0));
   return (
     <div className="flex flex-col">
       {/* Column header */}
-      <div className="grid grid-cols-[1fr_auto_auto_auto] gap-3 items-center px-2 pb-2 border-b border-border">
-        {["Date", "Pace", "Dist", "Load"].map((h) => (
+      <div className="grid grid-cols-[1fr_auto_auto] gap-3 items-center px-2 pb-2 border-b border-border">
+        {["Date", "Pace", "Distance"].map((h) => (
           <span
             key={h}
             className="text-[10px] font-semibold text-textSecondary uppercase tracking-wide last:text-center"
@@ -61,13 +63,14 @@ function Rows({
         ))}
       </div>
 
-      {runs.map((r) => {
+      {runs.map((r, index) => {
         const isCurrent = currentRunId != null && r.runId === currentRunId;
         return (
           <button
             key={r.runId}
+            data-activity-return={returnKeyPrefix ? `${returnKeyPrefix}${r.runId}` : undefined}
             onClick={() => onNavigate(r.runId)}
-            className={`grid grid-cols-[1fr_auto_auto_auto] gap-3 items-center px-2 py-2.5 text-left border-b border-border last:border-b-0 transition-colors hover:bg-surface ${
+            className={`grid grid-cols-[1fr_auto_auto] gap-3 items-center px-2 py-2.5 text-left border-b border-border last:border-b-0 transition-colors hover:bg-surface ${
               isCurrent ? "bg-primary/5" : ""
             }`}
           >
@@ -79,7 +82,7 @@ function Rows({
                     : "text-textPrimary"
                 }`}
               >
-                {formatListDate(r.date)}
+                {showRanks && `#${index + 1} · `}{formatListDate(r.date)}
               </span>
               {isCurrent && (
                 <span className="text-[10px] font-semibold text-primary uppercase tracking-wide">
@@ -93,17 +96,6 @@ function Rows({
             <span className="text-sm text-textSecondary tabular-nums">
               {r.distanceMiles.toFixed(1)} mi
             </span>
-            {/* Load chip — renders "—" itself when load is null. Single
-                shared scale via runLoadCap (skipped when no loads). */}
-            <TrainingLoadBadge
-              score={r.load}
-              avgHeartRate={undefined}
-              intensity={
-                runLoadCap > 0
-                  ? computeLoadIntensity(r.load, runLoadCap)
-                  : undefined
-              }
-            />
           </button>
         );
       })}
@@ -120,6 +112,9 @@ export function MatchedRunsList({
   runs,
   currentRunId,
   onClose,
+  onRunNavigate,
+  returnKeyPrefix,
+  showRanks,
   title,
   variant = "overlay",
 }: MatchedRunsListProps) {
@@ -147,8 +142,9 @@ export function MatchedRunsList({
   }, [isOverlay]);
 
   function handleNavigate(runId: string) {
+    onRunNavigate?.(runId);
     if (isOverlay) onClose();
-    router.push(`/runs/${runId}`);
+    router.push(`/runs/${encodeURIComponent(runId)}`);
   }
 
   if (!isOverlay) {
@@ -161,6 +157,8 @@ export function MatchedRunsList({
           runs={runs}
           currentRunId={currentRunId}
           onNavigate={handleNavigate}
+          returnKeyPrefix={returnKeyPrefix}
+          showRanks={showRanks}
         />
       </div>
     );
@@ -197,6 +195,8 @@ export function MatchedRunsList({
             runs={runs}
             currentRunId={currentRunId}
             onNavigate={handleNavigate}
+            returnKeyPrefix={returnKeyPrefix}
+            showRanks={showRanks}
           />
         </div>
       </div>

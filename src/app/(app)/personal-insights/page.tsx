@@ -1,14 +1,13 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import Link from "next/link";
 import dynamic from "next/dynamic";
 import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
 import {
-  Timer,
   Trophy,
   TrendingUp,
   BotMessageSquare,
-  Activity,
   Heart,
   CloudSun,
   ChevronLeft,
@@ -18,6 +17,9 @@ import { useRouter, useSearchParams, usePathname } from "next/navigation";
 
 import { PersonalInsightsSkeleton } from "./PersonalInsightsSkeleton";
 import { InsightsTabsBar, type InsightsTab } from "./InsightsTabsBar";
+import { selectRuns } from "@/utils/runSelection";
+import { observedRunningStats } from "@/utils/reporting/annualActivity";
+import type { RunAnalysisSelection } from "@/components/insights/RunAnalysisSection";
 // Best Efforts hidden per product decision (restore with the render block below).
 // import { BestEffortsSection } from "./BestEffortsSection";
 import { type RunAnalysisWorkout } from "@/lib/runAnalysisTrend";
@@ -25,14 +27,9 @@ import { MetricBadge } from "@/components/ui/MetricBadge";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { PERFORMANCE_ANALYSIS_HREF } from "@/lib/performanceAnalysisNavigation";
-import {
-  buildRunTitleMap,
-  findActiveRunningPlan,
-  type RunTitleContext,
-} from "@/utils/runPlanTitle";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { type HealthWorkout } from "@/types/healthWorkout";
-import { RACE_DISTANCE_MILES } from "@/types/race";
+import { RACE_DISTANCE_LABELS, RACE_DISTANCE_MILES } from "@/types/race";
 import { useAggregatedStats } from "@/hooks/useAggregatedStats";
 import {
   useClientPagePerformance,
@@ -53,7 +50,6 @@ import { formatPaceLabel } from "@/utils/pace";
 import {
   isDateOnlyWithinPastMonths,
   toLocalIsoDate,
-  weekStart as getWeekStart,
 } from "@/utils/dates";
 import {
   buildQualifyingEfforts,
@@ -63,23 +59,8 @@ import {
   formatRacePace,
   type RiegelFit,
 } from "@/utils/riegelFit";
-import {
-  buildDailyLoadMap,
-  buildLoadEwmaSeries,
-  CTL_DAYS,
-  valueNWeeksAgo,
-  trendVsPast,
-  rangePosition,
-  typicalLoad,
-  type Trend,
-  type TypicalLoad,
-} from "@/utils/trainingLoadSeries";
-import {
-  resolveDisplayLoad,
-  MIN_RUN_MILES_FOR_AVG,
-  MIN_WORKOUT_SECONDS_FOR_AVG,
-  type HRZoneNumber,
-} from "@/utils/trainingLoad";
+import { buildDailyLoadMap, buildLoadEwmaSeries } from "@/utils/trainingLoadSeries";
+import type { HRZoneNumber } from "@/utils/trainingLoad";
 import {
   formatHrZoneBpmLabel,
   hrZoneRangesBpm,
@@ -87,39 +68,12 @@ import {
 } from "@/utils/zones";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { type Vo2Entry } from "@/utils/vo2History";
-import { buildVo2TrendSeries, summarizeVo2Trend } from "@/utils/vo2Trend";
+import { readActivityReportReturn, rememberActivityReportReturn, restoreActivityReportPosition } from "@/utils/reporting/activityReportReturn";
+import { buildVo2TrendSeries, summarizeVo2Trend, type Vo2TrendSeries } from "@/utils/vo2Trend";
 import { isExperimentalHybridV11Enabled, isPhysiologyHydrationEnabled, isRacePerformanceDisplayEnabled, RACE_PERFORMANCE_UNAVAILABLE_REASON } from "@/lib/racePerformanceGate";
 import { CurrentFitnessEstimates } from "@/components/insights/CurrentFitnessTable";
 import { useEstimateDay } from "@/components/insights/RacePerformancePanel";
 import { usePhysiologyEvidence } from "@/hooks/usePhysiologyEvidence";
-
-// ─── Training Load KPI tooltip copy ───────────────────────────────────────────
-// Single source of truth so the four KPI cards and any future surfaces stay
-// in sync. Copy approved verbatim by product.
-const SELF_RELATIVE_NOTE =
-  " This is relative to your own training history — not a comparison to other people.";
-
-const KPI_TOOLTIP_COPY = {
-  ctl:
-    "Chronic Training Load — your 42-day rolling average of daily load. " +
-    "A proxy for accumulated fitness: it builds slowly with consistent " +
-    "training and reflects the workload your body is adapted to handle." +
-    SELF_RELATIVE_NOTE,
-  atl:
-    "Acute Training Load — your 7-day rolling average of daily load. A " +
-    "proxy for short-term fatigue: it rises fast after hard days and " +
-    "drops quickly with rest." +
-    SELF_RELATIVE_NOTE,
-  tsb:
-    "Training Stress Balance — Fitness minus Fatigue (CTL − ATL). Your " +
-    "freshness. Positive = rested and race-ready; negative = absorbing " +
-    "training load (normal and healthy mid-build); near zero = balanced." +
-    SELF_RELATIVE_NOTE,
-  peak:
-    "Your highest single-run training load over the last 30 days, with " +
-    "the date it happened — a reference point for your hardest recent " +
-    "effort.",
-} as const;
 
 // ─── Cardio Fitness (VO₂ max) — ACSM population norms for men 35–39 ──────────
 const VO2_NORMS = {
@@ -175,10 +129,6 @@ const WorkoutTrendsSection = dynamic(
       (m) => m.WorkoutTrendsSection,
     ),
   { ssr: false, loading: () => <ChartSkeleton height={300} /> },
-);
-const WeeklyLoadTile = dynamic(
-  () => import("@/components/charts/WeeklyLoadTile").then((m) => m.WeeklyLoadTile),
-  { ssr: false, loading: () => <ChartSkeleton height={400} /> },
 );
 const FitnessCurveChart = dynamic(
   () => import("./FitnessCurveChart").then((m) => m.FitnessCurveChart),
@@ -240,44 +190,6 @@ function formatTotalTime(totalSeconds: number): string {
 
 // ─── Training Load Section ───────────────────────────────────────────────────
 
-interface TrainingLoadSectionData {
-  displaySeries: Array<{
-    date: string;
-    load: number;
-    ctl: number;
-    atl: number;
-    tsb: number;
-  }>;
-  last: { ctl: number; atl: number; tsb: number } | null;
-  daysOfData: number;
-  peakRunLoad: number | null;
-  peakRunDate: Date | null;
-  // Self-relative context — last ~6 months of converged EWMA + per-session
-  // load distributions for runs vs non-run workouts.
-  sixMonthCtl: number[];
-  sixMonthAtl: number[];
-  ctl4wAgo: number | null;
-  atl4wAgo: number | null;
-  runSessionLoads: number[];
-  workoutSessionLoads: number[];
-  thisWeekRunAvg: number | null;
-  thisWeekWorkoutAvg: number | null;
-}
-
-function tsbBand(tsb: number): string {
-  if (tsb >= 5) return "Fresh";
-  if (tsb >= -10) return "Balanced";
-  return "Fatigued";
-}
-
-function signedRound(n: number): string {
-  const r = Math.round(n);
-  if (r > 0) return `+${r}`;
-  // Use a real minus sign for negative for typographic consistency.
-  if (r < 0) return `−${Math.abs(r)}`;
-  return "0";
-}
-
 // Zone palette — extends the TrainingLoadBadge low/moderate/hard/very-hard
 // family across 5 zones so colours read consistently with the badge.
 const ZONE_STYLES: Record<
@@ -296,459 +208,24 @@ function zoneBpmLabel(zone: HRZoneNumber, anchors: HrZoneAnchors): string {
   return formatHrZoneBpmLabel(hrZoneRangesBpm(anchors)[zone - 1]);
 }
 
-// ─── KPI context sub-components ─────────────────────────────────────────────
-
-/** Trend chip — ▲ / ▼ / →, with optional color. */
-function TrendChip({
-  trend,
-  colored,
+function RunningIntensity({
+  intensity, maxHr, restingHr,
 }: {
-  trend: Trend | null;
-  // colored=true → green up / red down. colored=false → neutral grey arrows.
-  // Per spec: only CTL gets coloring (rising fitness = positive). ATL and TSB
-  // direction is informational only.
-  colored: boolean;
-}) {
-  if (!trend) {
-    return (
-      <span className="text-[10px] text-textSecondary">— vs 4 wks ago</span>
-    );
-  }
-  const arrow =
-    trend.direction === "up" ? "▲" : trend.direction === "down" ? "▼" : "→";
-  let colorClass = "text-textSecondary";
-  if (colored) {
-    if (trend.direction === "up") colorClass = "text-success";
-    else if (trend.direction === "down") colorClass = "text-danger";
-  }
-  const pctLabel = `${Math.abs(Math.round(trend.pct))}%`;
-  return (
-    <span className={`text-[10px] font-medium tabular-nums ${colorClass}`}>
-      {arrow} {pctLabel} vs 4 wks ago
-    </span>
-  );
-}
-
-/** Small horizontal range bar with a marker for `current` within [min, max]. */
-function RangeBar({
-  pct,
-  label,
-}: {
-  // 0..1 position within the 6-month [min, max] range
-  pct: number;
-  label: string;
-}) {
-  const left = `${Math.round(pct * 100)}%`;
-  return (
-    <div className="mt-1.5">
-      <div className="relative h-1.5 rounded-full bg-surface overflow-visible">
-        <div
-          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-primary border border-card shadow-sm"
-          style={{ left }}
-        />
-      </div>
-      <p className="text-[10px] text-textSecondary mt-1">{label}</p>
-    </div>
-  );
-}
-
-/** Render a status line beneath the range bar. */
-function StatusLine({ label }: { label: string }) {
-  return (
-    <p className="text-[10px] font-medium text-textPrimary mt-1">{label}</p>
-  );
-}
-
-/**
- * Compare a current-week avg to a personal typical (median) and return a
- * short qualitative phrase. Bands chosen to be self-relative — no fixed
- * thresholds carry across users.
- */
-function compareVsTypical(current: number, median: number): string {
-  if (median <= 0) return "—";
-  const ratio = current / median;
-  if (ratio >= 1.25) return "well above your typical";
-  if (ratio >= 1.1) return "a bit above your typical";
-  if (ratio >= 0.9) return "right around your typical";
-  if (ratio >= 0.75) return "a bit below your typical";
-  return "well below your typical";
-}
-
-function TypicalLoadCard({
-  runTypical,
-  workoutTypical,
-  runSessionsCount,
-  workoutSessionsCount,
-  thisWeekRunAvg,
-  thisWeekWorkoutAvg,
-}: {
-  runTypical: TypicalLoad | null;
-  workoutTypical: TypicalLoad | null;
-  runSessionsCount: number;
-  workoutSessionsCount: number;
-  thisWeekRunAvg: number | null;
-  thisWeekWorkoutAvg: number | null;
-}) {
-  function renderRow(
-    label: string,
-    typical: TypicalLoad | null,
-    sessionsCount: number,
-    thisWeekAvg: number | null
-  ) {
-    // Thin-history empty state.
-    if (!typical) {
-      return (
-        <div className="flex items-center justify-between py-1.5">
-          <span className="text-sm font-medium text-textPrimary">{label}</span>
-          <span className="text-xs text-textSecondary">
-            Building your baseline ({sessionsCount} sessions)
-          </span>
-        </div>
-      );
-    }
-    const median = Math.round(typical.median);
-    const min = Math.round(typical.min);
-    const max = Math.round(typical.max);
-    return (
-      <div className="py-1.5">
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="text-sm font-medium text-textPrimary">{label}</span>
-          <span className="text-xs text-textSecondary tabular-nums">
-            typical <span className="font-semibold text-textPrimary">{median}</span> · range {min}–{max}
-          </span>
-        </div>
-        {thisWeekAvg != null && (
-          <p className="text-[11px] text-textSecondary mt-0.5">
-            This week avg <span className="tabular-nums font-medium text-textPrimary">
-              {Math.round(thisWeekAvg)}
-            </span>{" "}
-            → {compareVsTypical(thisWeekAvg, typical.median)}
-          </p>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <Card>
-      <h3 className="text-sm font-semibold text-textPrimary mb-1">
-        Your Typical Load
-      </h3>
-      <p className="text-xs text-textSecondary mb-1">
-        Median session load over the last 6 months — your personal reference
-        for the per-session scores you see throughout the app.
-      </p>
-      <p className="text-xs text-textSecondary mb-3">
-        Load reflects duration × intensity — so a long easy workout can score
-        the same as a short hard run.
-      </p>
-      <div className="flex flex-col divide-y divide-border/60">
-        {renderRow("Runs", runTypical, runSessionsCount, thisWeekRunAvg)}
-        {renderRow(
-          "Workouts",
-          workoutTypical,
-          workoutSessionsCount,
-          thisWeekWorkoutAvg
-        )}
-      </div>
-    </Card>
-  );
-}
-
-function ctlStatusLabel(trend: Trend | null): string {
-  if (!trend) return "—";
-  if (trend.direction === "up") return "Building";
-  if (trend.direction === "down") return "Detraining";
-  return "Maintaining";
-}
-
-function atlStatusLabel(
-  current: number,
-  values: number[]
-): string {
-  if (values.length === 0) return "—";
-  const sorted = [...values].sort((a, b) => a - b);
-  const below = sorted.filter((v) => v < current).length;
-  const percentile = (below / sorted.length) * 100;
-  if (percentile >= 70) return "Elevated";
-  if (percentile < 30) return "Low";
-  return "Typical";
-}
-
-function tsbStatusLabel(tsb: number): string {
-  const base = tsbBand(tsb);
-  if (tsb < 0) return `${base} (normal mid-build)`;
-  return base;
-}
-
-function TrainingLoadSection({
-  data,
-  workouts,
-  restingHr,
-  runTitleMap,
-  intensity,
-  intensityLoading,
-  maxHr,
-}: {
-  data: TrainingLoadSectionData;
-  workouts: HealthWorkout[];
-  restingHr: number;
-  runTitleMap: Map<string, RunTitleContext>;
-  intensity: {
-    zoneMiles: Record<HRZoneNumber, number>;
-    totalMiles: number;
-    runsCounted: number;
-  } | null;
-  intensityLoading: boolean;
+  intensity: AggregatedStatsDoc["hrZoneDistribution"] | null;
   maxHr: number;
+  restingHr: number;
 }) {
-  const {
-    displaySeries,
-    last,
-    daysOfData,
-    peakRunLoad,
-    peakRunDate,
-    sixMonthCtl,
-    sixMonthAtl,
-    ctl4wAgo,
-    atl4wAgo,
-    runSessionLoads,
-    workoutSessionLoads,
-    thisWeekRunAvg,
-    thisWeekWorkoutAvg,
-  } = data;
-  const hasLoadData = displaySeries.some((p) => p.load > 0);
-  const baselineBuilding = daysOfData < CTL_DAYS;
-
-  const ctlValue = last && hasLoadData ? Math.round(last.ctl) : null;
-  const atlValue = last && hasLoadData ? Math.round(last.atl) : null;
-  const tsbValue = last && hasLoadData ? last.tsb : null;
-
-  // ── Self-relative context for each KPI ──
-  const ctlTrend =
-    last && ctl4wAgo != null ? trendVsPast(last.ctl, ctl4wAgo) : null;
-  const atlTrend =
-    last && atl4wAgo != null ? trendVsPast(last.atl, atl4wAgo) : null;
-  // TSB trend is shown vs 4w-ago derived TSB. We don't store a tsb4wAgo
-  // explicitly; reconstruct it as ctl4w − atl4w.
-  const tsb4wAgo =
-    ctl4wAgo != null && atl4wAgo != null ? ctl4wAgo - atl4wAgo : null;
-  // For TSB, % vs past has degenerate semantics around 0; show only the
-  // absolute "vs" arrow + magnitude difference rather than a percentage.
-  // trendVsPast guards past <= 0 so we feed |tsb4wAgo| as a denominator
-  // surrogate; if 4w-ago tsb was 0 we skip the chip.
-  const tsbTrend =
-    last && tsb4wAgo != null && Math.abs(tsb4wAgo) > 0
-      ? trendVsPast(last.tsb, Math.abs(tsb4wAgo))
-      : null;
-
-  const ctlRange =
-    last && sixMonthCtl.length > 0 ? rangePosition(last.ctl, sixMonthCtl) : null;
-  const atlRange =
-    last && sixMonthAtl.length > 0 ? rangePosition(last.atl, sixMonthAtl) : null;
-  // TSB range — built from per-day tsb derived from CTL/ATL pairs in the
-  // 6-month tail.
-  const sixMonthTsb = sixMonthCtl.map((c, i) => c - (sixMonthAtl[i] ?? 0));
-  const tsbRange =
-    last && sixMonthTsb.length > 0 ? rangePosition(last.tsb, sixMonthTsb) : null;
-
-  // Typical run/workout load distributions (last 6 months, per session).
-  const MIN_SESSIONS_FOR_TYPICAL = 8;
-  const runTypical: TypicalLoad | null =
-    runSessionLoads.length >= MIN_SESSIONS_FOR_TYPICAL
-      ? typicalLoad(runSessionLoads)
-      : null;
-  const workoutTypical: TypicalLoad | null =
-    workoutSessionLoads.length >= MIN_SESSIONS_FOR_TYPICAL
-      ? typicalLoad(workoutSessionLoads)
-      : null;
-
-  // Quiet anchor under Peak Run Load: "vs ~N typical run".
-  const peakVsTypicalSubtext: string | null =
-    peakRunLoad != null && runTypical
-      ? `vs ~${Math.round(runTypical.median)} typical run`
-      : null;
-
-  // Recharts data — round CTL/ATL for chart readability; keep raw TSB for tooltip.
-  const chartData = displaySeries.map((p) => ({
-    date: p.date,
-    ctl: Math.round(p.ctl),
-    atl: Math.round(p.atl),
-    tsb: Math.round(p.tsb),
-  }));
-
-
   return (
-    <>
-      <Card>
-        {/* KPI row */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-2">
-          <div className="text-center">
-            <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-2 inline-flex items-center justify-center w-full">
-              <span>Fitness (CTL)</span>
-              <InfoTooltip
-                ariaLabel="What is Fitness (CTL)?"
-                content={KPI_TOOLTIP_COPY.ctl}
-              />
-            </p>
-            <p className="text-2xl font-bold text-textPrimary tabular-nums">
-              {ctlValue != null ? ctlValue : "—"}
-            </p>
-            <p className="text-xs text-textSecondary mt-1">42-day load</p>
-            {ctlValue != null && (
-              <>
-                <div className="mt-2">
-                  {/* CTL is the one metric where up=positive (fitness rising),
-                      so its trend arrow is colored. ATL/TSB direction is
-                      neutral grey. */}
-                  <TrendChip trend={ctlTrend} colored />
-                </div>
-                {ctlRange && (
-                  <RangeBar pct={ctlRange.pct} label={ctlRange.label} />
-                )}
-                <StatusLine label={ctlStatusLabel(ctlTrend)} />
-              </>
-            )}
-          </div>
-          <div className="text-center">
-            <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-2 inline-flex items-center justify-center w-full">
-              <span>Fatigue (ATL)</span>
-              <InfoTooltip
-                ariaLabel="What is Fatigue (ATL)?"
-                content={KPI_TOOLTIP_COPY.atl}
-              />
-            </p>
-            <p className="text-2xl font-bold text-textPrimary tabular-nums">
-              {atlValue != null ? atlValue : "—"}
-            </p>
-            <p className="text-xs text-textSecondary mt-1">7-day load</p>
-            {atlValue != null && (
-              <>
-                <div className="mt-2">
-                  <TrendChip trend={atlTrend} colored={false} />
-                </div>
-                {atlRange && (
-                  <RangeBar pct={atlRange.pct} label={atlRange.label} />
-                )}
-                <StatusLine
-                  label={atlStatusLabel(atlValue, sixMonthAtl)}
-                />
-              </>
-            )}
-          </div>
-          <div className="text-center">
-            <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-2 inline-flex items-center justify-center w-full">
-              <span>Form (TSB)</span>
-              <InfoTooltip
-                ariaLabel="What is Form (TSB)?"
-                content={KPI_TOOLTIP_COPY.tsb}
-              />
-            </p>
-            <p className="text-2xl font-bold text-textPrimary tabular-nums">
-              {tsbValue != null ? signedRound(tsbValue) : "—"}
-            </p>
-            <p className="text-xs text-textSecondary mt-1">
-              {tsbValue != null ? tsbBand(tsbValue) : "—"}
-            </p>
-            {tsbValue != null && (
-              <>
-                <div className="mt-2">
-                  <TrendChip trend={tsbTrend} colored={false} />
-                </div>
-                {tsbRange && (
-                  <RangeBar pct={tsbRange.pct} label={tsbRange.label} />
-                )}
-                <StatusLine label={tsbStatusLabel(tsbValue)} />
-              </>
-            )}
-          </div>
-          <div className="text-center">
-            <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-2 inline-flex items-center justify-center w-full">
-              <span>Peak Run Load</span>
-              <InfoTooltip
-                ariaLabel="What is Peak Run Load?"
-                content={KPI_TOOLTIP_COPY.peak}
-              />
-            </p>
-            <p className="text-2xl font-bold text-textPrimary tabular-nums">
-              {peakRunLoad != null ? Math.round(peakRunLoad) : "—"}
-            </p>
-            <p className="text-xs text-textSecondary mt-1">
-              {peakRunDate
-                ? peakRunDate.toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                  })
-                : "—"}
-            </p>
-            {peakVsTypicalSubtext && (
-              <p className="text-[10px] text-textSecondary mt-2">
-                {peakVsTypicalSubtext}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {baselineBuilding && hasLoadData && (
-          <p className="text-xs text-textSecondary text-center mt-3">
-            Baseline still building ({daysOfData} days)
-          </p>
-        )}
-      </Card>
-
-      {/* Your Typical Load — anchor card for the KPI values above. Placed
-          directly after the KPIs so the "vs typical" framing reads as a
-          reference, not a sidebar. */}
-      <TypicalLoadCard
-        runTypical={runTypical}
-        workoutTypical={workoutTypical}
-        runSessionsCount={runSessionLoads.length}
-        workoutSessionsCount={workoutSessionLoads.length}
-        thisWeekRunAvg={thisWeekRunAvg}
-        thisWeekWorkoutAvg={thisWeekWorkoutAvg}
-      />
-
-      {/* Fitness curve */}
-      <Card>
-        <h3 className="text-sm font-semibold text-textPrimary mb-1">
-          Fitness curve — last 16 weeks
-        </h3>
-        <p className="text-xs text-textSecondary mb-3">
-          Fitness (CTL) is your 42-day load average; Fatigue (ATL) is 7-day. The
-          gap is your form.
-        </p>
-        {hasLoadData ? (
-          <FitnessCurveChart data={chartData} />
-        ) : (
-          <p className="text-sm text-textSecondary text-center py-6">
-            Not enough HR-bearing activity yet to plot fitness and fatigue.
-          </p>
-        )}
-      </Card>
-
-      {/* Weekly Training Load tile (replaced the 16-week stacked bar chart) */}
-      <WeeklyLoadTile
-        workouts={workouts}
-        maxHr={maxHr}
-        restingHr={restingHr}
-        runTitleMap={runTitleMap}
-      />
-
-      {/* Running Intensity by HR Zone — distance-weighted share per zone */}
       <Card>
         <h3 className="text-sm font-semibold text-textPrimary mb-1">
           Running Intensity by HR Zone
         </h3>
         <p className="text-xs text-textSecondary mb-3">
           Percentage of running miles in each HR zone, weighted by distance.
-          Based on per-mile HR from your last 8 weeks of GPS runs.
+          Based on available per-mile HR from the last 8 weeks of GPS runs, using current HR reserve settings.
         </p>
 
-        {intensityLoading ? (
-          <p className="text-sm text-textSecondary text-center py-6">
-            Loading per-mile heart rate…
-          </p>
-        ) : !intensity || intensity.totalMiles <= 0 ? (
+        {!intensity || intensity.totalMiles <= 0 ? (
           <p className="text-sm text-textSecondary text-center py-6">
             Per-mile heart rate data not available yet.
           </p>
@@ -813,7 +290,6 @@ function TrainingLoadSection({
           </>
         )}
       </Card>
-    </>
   );
 }
 
@@ -831,10 +307,12 @@ function formatVo2DateShort(iso: string): string {
 }
 
 function CardioFitnessCard({
-  history,
+  series,
+  asOf,
   loading,
 }: {
-  history: Vo2Entry[];
+  series: Vo2TrendSeries;
+  asOf: string;
   loading: boolean;
 }) {
   if (loading) {
@@ -847,7 +325,7 @@ function CardioFitnessCard({
     );
   }
 
-  if (history.length === 0) {
+  if (series.points.length === 0) {
     return (
       <Card>
         <div className="flex items-center justify-between mb-3">
@@ -861,13 +339,13 @@ function CardioFitnessCard({
           </p>
         </div>
         <p className="text-sm text-textSecondary text-center py-10">
-          No Cardio Fitness data yet — generated by Apple Watch after outdoor workouts.
+          This trend needs cardio fitness readings in the history loaded for Personal Insights.
         </p>
       </Card>
     );
   }
 
-  const latest = history[history.length - 1];
+  const latest = series.points[series.points.length - 1];
   const currentVo2 = latest.value;
   const currentVo2Date = formatVo2DateShort(latest.date);
   const band = ratingBand(currentVo2);
@@ -875,8 +353,7 @@ function CardioFitnessCard({
   // Descriptive only (Phase 3L): the 28-day median is computed over the FULL
   // history so early chart points have their trailing window, and uses only
   // readings dated on or before each point. Nothing is interpolated.
-  const trendSeries = buildVo2TrendSeries(history);
-  const recentPoints = trendSeries.points.filter(
+  const recentPoints = series.points.filter(
     (p) => isDateOnlyWithinPastMonths(p.date, 12),
   );
   const chartData = recentPoints.map((p) => ({
@@ -885,8 +362,8 @@ function CardioFitnessCard({
     trend: p.median28 === null ? null : Number(p.median28.toFixed(1)),
   }));
   const recentLevel = summarizeVo2Trend(
-    { ...trendSeries, points: recentPoints },
-    toLocalIsoDate(new Date()),
+    { ...series, points: recentPoints },
+    asOf,
   );
 
   return (
@@ -960,7 +437,7 @@ function CardioFitnessCard({
       <div className="mt-5">
         {chartData.length === 0 ? (
           <p className="text-sm text-textSecondary text-center py-10">
-            No recent Cardio Fitness data — Apple Watch generates readings after outdoor workouts.
+            No recent readings in this trend window.
           </p>
         ) : (
           <Vo2TrendChart data={chartData} referenceLevel={recentLevel.referenceMedian} />
@@ -1003,31 +480,24 @@ function CardioFitnessCard({
 
 function FitnessInsightsTab({
   workouts,
-  plans,
   maxHr,
   restingHr,
   statsData,
+  cardioSeries,
+  asOf,
 }: {
   workouts: HealthWorkout[];
-  plans: ReturnType<typeof useAppData>["plans"];
   maxHr: number;
   restingHr: number;
   statsData: AggregatedStatsDoc | null;
+  cardioSeries: Vo2TrendSeries;
+  asOf: string;
 }) {
-  const activeRunningPlan = useMemo(
-    () => findActiveRunningPlan(plans),
-    [plans]
-  );
-  const trainingLoadData = useMemo<TrainingLoadSectionData>(() => {
+  const history = useMemo(() => {
     const DISPLAY_DAYS = 112;
-    const PEAK_RUN_LOAD_DAYS = 30;
     const SEED_DAYS = 180;
-
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const displayStart = new Date(today);
-    displayStart.setDate(today.getDate() - (DISPLAY_DAYS - 1));
-
     const earliestWorkoutTime = workouts.reduce(
       (min, workout) => Math.min(min, workout.startDate.getTime()),
       Infinity
@@ -1051,112 +521,24 @@ function FitnessInsightsTab({
     );
     const dailyMap = buildDailyLoadMap(seedableWorkouts, maxHr, restingHr);
     const fullSeries = buildLoadEwmaSeries(dailyMap, seedStart, today);
-    const displaySeries = fullSeries.slice(
-      Math.max(0, fullSeries.length - DISPLAY_DAYS)
-    );
-    const last = fullSeries[fullSeries.length - 1] ?? null;
-    const daysOfData = fullSeries.length;
-
-    const peakStart = new Date(today);
-    peakStart.setDate(today.getDate() - (PEAK_RUN_LOAD_DAYS - 1));
-    const peakStartTime = peakStart.getTime();
-    let peakRunLoad = 0;
-    let peakRunDate: Date | null = null;
-    for (const workout of workouts) {
-      if (!workout.isRunLike || workout.startDate.getTime() < peakStartTime) {
-        continue;
-      }
-      const score = resolveDisplayLoad(workout, maxHr, restingHr);
-      if (score == null) continue;
-      if (score > peakRunLoad) {
-        peakRunLoad = score;
-        peakRunDate = workout.startDate;
-      }
-    }
-
-    const SIXMO_DAYS = 180;
-    const sixMonthSeries = fullSeries.slice(
-      Math.max(0, fullSeries.length - SIXMO_DAYS)
-    );
-    const sixMonthCtl = sixMonthSeries.map((point) => point.ctl);
-    const sixMonthAtl = sixMonthSeries.map((point) => point.atl);
-    const ctl4wAgo = valueNWeeksAgo(fullSeries, 4, "ctl");
-    const atl4wAgo = valueNWeeksAgo(fullSeries, 4, "atl");
-
-    const sixMoCutoffMs = today.getTime() - SIXMO_DAYS * 86400 * 1000;
-    const runSessionLoads: number[] = [];
-    const workoutSessionLoads: number[] = [];
-    for (const workout of workouts) {
-      if (workout.startDate.getTime() < sixMoCutoffMs) continue;
-      if (workout.isRunLike) {
-        if (workout.distanceMiles < MIN_RUN_MILES_FOR_AVG) continue;
-      } else if (workout.durationSeconds < MIN_WORKOUT_SECONDS_FOR_AVG) {
-        continue;
-      }
-      const score = resolveDisplayLoad(workout, maxHr, restingHr);
-      if (score == null) continue;
-      if (workout.isRunLike) runSessionLoads.push(score);
-      else workoutSessionLoads.push(score);
-    }
-
-    const weekStartMonday = getWeekStart(today);
-    const weekStartMs = weekStartMonday.getTime();
-    const weekEndMs = weekStartMs + 7 * 86400 * 1000;
-    const thisWeekRuns: number[] = [];
-    const thisWeekWorkouts: number[] = [];
-    for (const workout of workouts) {
-      const timestamp = workout.startDate.getTime();
-      if (timestamp < weekStartMs || timestamp >= weekEndMs) continue;
-      if (workout.isRunLike) {
-        if (workout.distanceMiles < MIN_RUN_MILES_FOR_AVG) continue;
-      } else if (workout.durationSeconds < MIN_WORKOUT_SECONDS_FOR_AVG) {
-        continue;
-      }
-      const score = resolveDisplayLoad(workout, maxHr, restingHr);
-      if (score == null) continue;
-      if (workout.isRunLike) thisWeekRuns.push(score);
-      else thisWeekWorkouts.push(score);
-    }
-    const average = (values: number[]): number | null =>
-      values.length > 0
-        ? values.reduce((sum, value) => sum + value, 0) / values.length
-        : null;
-
-    return {
-      displaySeries,
-      last,
-      daysOfData,
-      peakRunLoad: peakRunDate ? peakRunLoad : null,
-      peakRunDate,
-      sixMonthCtl,
-      sixMonthAtl,
-      ctl4wAgo,
-      atl4wAgo,
-      runSessionLoads,
-      workoutSessionLoads,
-      thisWeekRunAvg: average(thisWeekRuns),
-      thisWeekWorkoutAvg: average(thisWeekWorkouts),
-    };
+    return fullSeries.slice(-DISPLAY_DAYS);
   }, [workouts, maxHr, restingHr]);
-  const runTitleMap = useMemo(
-    () => buildRunTitleMap(activeRunningPlan, workouts),
-    [activeRunningPlan, workouts]
-  );
+  const chart = history.map((point) => ({
+    date: point.date, ctl: Math.round(point.ctl), atl: Math.round(point.atl), tsb: Math.round(point.tsb),
+  }));
 
   return (
     <>
       <SectionHeader icon={Heart} title="Cardio Fitness (VO₂ max)" />
-      <CardioFitnessCard history={statsData?.vo2History ?? []} loading={false} />
-      <SectionHeader icon={Activity} title="Training Load" />
-      <TrainingLoadSection
-        data={trainingLoadData}
-        workouts={workouts}
-        restingHr={restingHr}
-        runTitleMap={runTitleMap}
-        intensity={statsData?.hrZoneDistribution ?? null}
-        intensityLoading={false}
-        maxHr={maxHr}
-      />
+      <CardioFitnessCard series={cardioSeries} asOf={asOf} loading={false} />
+      <RunningIntensity intensity={statsData?.hrZoneDistribution ?? null} maxHr={maxHr} restingHr={restingHr} />
+      <p className="text-sm text-textSecondary">Qualified provider exercise load is unavailable.</p>
+      <details className="rounded-2xl border border-border bg-card p-4">
+        <summary className="cursor-pointer text-sm font-semibold text-textPrimary">Historical Training Web fitness curve</summary>
+        <p className="my-3 text-xs text-textSecondary">Last 16 weeks · 42-day fitness, 7-day fatigue, and the difference between them.</p>
+        {history.some((point) => point.load > 0) ? <FitnessCurveChart data={chart} />
+          : <p className="text-sm text-textSecondary">Not enough recorded HR activity to plot the curve.</p>}
+      </details>
     </>
   );
 }
@@ -1344,6 +726,13 @@ function PerformanceTabScope({
   });
 }
 
+type PersonalInsightReturn = {
+  tab: InsightsTab;
+  year: number;
+  analysis?: RunAnalysisSelection;
+  physiologyRequested: boolean;
+};
+
 export default function PersonalInsightsPage() {
   const { user, sessionEpoch, isSessionCurrent } = useAuth();
   const uid = user?.uid ?? null;
@@ -1368,8 +757,7 @@ export default function PersonalInsightsPage() {
   );
 
   // ── Tab state (URL-synced) ────────────────────────────────────────────────
-  // Read the initial tab from ?tab=; anything missing/invalid falls back to
-  // "fitness" WITHOUT rewriting the URL. The URL is only written when the user
+  // Read the initial tab from ?tab=; absent or invalid values open Race Readiness. The URL is only written when the user
   // actively clicks a tab (see selectTab). Declared with the other page-level
   // hooks — above the loading early-return — to keep all hooks unconditional
   // (React #310 guard).
@@ -1379,11 +767,27 @@ export default function PersonalInsightsPage() {
     tabParam === "performance" ||
     tabParam === "workouts"
       ? tabParam
-      : "fitness";
-  const [activeTab, setActiveTab] = useState<InsightsTab>(initialTab);
+      : "performance";
+  const [saved] = useState(() => readActivityReportReturn<PersonalInsightReturn>("/personal-insights", uid));
+  const [activeTab, setActiveTab] = useState<InsightsTab>(saved?.scope.tab ?? initialTab);
+  const [physiologyRequested, setPhysiologyRequested] = useState(
+    saved?.scope.physiologyRequested ?? tabParam === "performance",
+  );
+  const [analysisReturn, setAnalysisReturn] = useState(() => saved?.scope.analysis
+    ? { selection: saved.scope.analysis, position: saved.position } : undefined);
+  const [retainedCardio, setRetainedCardio] = useState<{ uid: string | null; epoch: number; history: Vo2Entry[] } | null>(null);
+  const restored = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
 
   function selectTab(tab: InsightsTab) {
+    if (tab === activeTab) return;
+    restored.current = true;
+    setAnalysisReturn(undefined);
+    if (tab === "workouts" && stats.data?.vo2History.length) {
+      setRetainedCardio({ uid, epoch: sessionEpoch, history: stats.data.vo2History });
+    }
     setActiveTab(tab);
+    if (tab === "performance") setPhysiologyRequested(true);
     // This is client-only view state, so use Next's integrated native History
     // API instead of starting a route navigation. Preserve any unrelated query
     // parameters while keeping refresh/deep-link behavior deterministic.
@@ -1402,10 +806,10 @@ export default function PersonalInsightsPage() {
     workouts: rawWorkouts,
     overrides,
     races,
-    plans,
     maxHr,
     restingHr,
     workoutsLoading,
+    workoutsHistoryComplete,
     workoutsResolution,
     settingsResolution,
     racesResolution,
@@ -1460,11 +864,12 @@ export default function PersonalInsightsPage() {
   // stores Plan Insights uses, so both pages show identical half-marathon numbers. Nothing is read unless the experiment is enabled, this
   // tab is showing and the performance inputs have loaded.
   const hybridV11 = isExperimentalHybridV11Enabled();
+  const physiologyAllowed = isPhysiologyHydrationEnabled();
   const physiologyTimeZone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone, []);
   const physiologyDay = useEstimateDay(false, physiologyTimeZone);
   const performanceInputsLoaded = sourceHasLoaded.workouts && sourceHasLoaded.overrides && sourceHasLoaded.races;
   const physiology = usePhysiologyEvidence({
-    enabled: hybridV11 && activeTab === "performance" && pathname === "/personal-insights" && isPhysiologyHydrationEnabled(),
+    enabled: physiologyAllowed && physiologyRequested && activeTab === "performance" && pathname === "/personal-insights",
     uid, sessionEpoch, isSessionCurrent, races, workouts: rawWorkouts, overrides, timeZone: physiologyTimeZone, day: physiologyDay,
     ready: hybridV11 && performanceInputsLoaded,
   });
@@ -1499,16 +904,56 @@ export default function PersonalInsightsPage() {
   // Device-local year; advances at local midnight / on focus, and the PR year
   // selector follows it unless the user picked an earlier year.
   const currentYear = useCurrentLocalYear();
-  const [selectedYear, setSelectedYear] = useRollingSelectedYear(currentYear);
+  const [rollingYear, setRollingYear] = useRollingSelectedYear(currentYear);
+  const [returnYear, setReturnYear] = useState(saved?.scope.year);
+  const selectedYear = returnYear ?? rollingYear;
+  function setSelectedYear(year: number) {
+    setReturnYear(undefined);
+    setRollingYear(year);
+  }
+
+  const asOf = toLocalIsoDate(new Date());
+  const cardioHistory = stats.data?.vo2History ?? (retainedCardio?.uid === uid && retainedCardio.epoch === sessionEpoch
+    ? retainedCardio.history : undefined);
+  const cardioSeries = useMemo(() => buildVo2TrendSeries(cardioHistory ?? [], { asOf }), [cardioHistory, asOf]);
+  const cardio = summarizeVo2Trend(cardioSeries, asOf);
+  const workoutEvidenceReady = sourceHasLoaded.workouts && sourceHasLoaded.overrides &&
+    workoutsResolution === "success" && overridesResolution === "success";
+
+  const endurance = useMemo(() => {
+    if (!workoutEvidenceReady) return null;
+    const start = new Date(asOf + "T00:00:00");
+    start.setDate(start.getDate() - 27);
+    const end = new Date(asOf + "T00:00:00");
+    end.setDate(end.getDate() + 1);
+    return observedRunningStats(selectRuns(workouts).filter(run => run.startDate >= start && run.startDate < end));
+  }, [workoutEvidenceReady, workouts, asOf]);
+
+  function rememberInsightPosition(focusKey: string, analysis?: RunAnalysisSelection) {
+    rememberActivityReportReturn<PersonalInsightReturn>(uid, { tab: activeTab, year: selectedYear, analysis, physiologyRequested }, focusKey);
+  }
+
+  useEffect(() => {
+    if (!saved || restored.current || showInitialSkeleton || activeTab === "workouts" || saved.scope.analysis ||
+        workoutsResolution === "loading" || overridesResolution === "loading" || racesResolution === "loading") return;
+    restored.current = true;
+    restoreActivityReportPosition(saved.position, heading.current);
+  }, [saved, showInitialSkeleton, workoutsResolution, overridesResolution, racesResolution, activeTab]);
+
+  function restoreWorkoutWeek() {
+    if (!saved || restored.current || workoutsResolution === "loading" || overridesResolution === "loading") return;
+    restored.current = true;
+    restoreActivityReportPosition(saved.position, heading.current);
+  }
 
   if (showInitialSkeleton) {
     return <PersonalInsightsSkeleton />;
   }
 
   return (
-    <div className="flex flex-col gap-6 p-6 lg:p-6 max-w-5xl mx-auto">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-textPrimary">Personal Insights</h1>
+    <div className="flex w-full min-w-0 flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold text-textPrimary">Personal Insights</h1>
         <button
           onClick={() => askCoach(
             isRacePerformanceDisplayEnabled()
@@ -1518,23 +963,37 @@ export default function PersonalInsightsPage() {
             'predicted race times suggest about my fitness ' +
             'development over time?'
           )}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20 transition-colors"
+          className="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl bg-primary/10 px-3 text-sm font-semibold text-primary transition-colors hover:bg-primary/20"
         >
           <BotMessageSquare className="w-4 h-4" />
-          Ask AI Coach
+          <span className="max-sm:sr-only">Ask AI Coach</span>
         </button>
       </div>
 
+      <section aria-label="Cardio fitness evidence" className="rounded-2xl border border-border bg-card px-4 py-3">
+        <p className="text-sm font-semibold text-textPrimary">Running VO₂ max unavailable</p>
+        {cardio.latestValue !== null && cardio.latestDate ? (
+          <p className="mt-1 text-xs text-textSecondary">
+            Apple Health cardio fitness · {cardio.latestValue.toFixed(1)} mL/kg/min · {cardio.latestDate}
+            {cardio.stale ? ` · Last recorded ${cardio.daysSinceLatest} days ago` : ""}. Sport is unavailable for this estimate.
+          </p>
+        ) : (
+          <p className="mt-1 text-xs text-textSecondary">
+            {stats.loading ? "Loading Apple Health cardio fitness history…" : <>Personal Insights uses a limited history. <Link href="/health" prefetch={false} className="font-medium text-primary underline">View Apple Health records</Link> for dated estimates without a verified sport.</>}
+          </p>
+        )}
+      </section>
       <InsightsTabsBar value={activeTab} onChange={selectTab} />
 
       {/* ── Fitness & Load ───────────────────────────────── */}
       {activeTab === "fitness" && (
         <FitnessInsightsTab
           workouts={workouts}
-          plans={plans}
           maxHr={maxHr}
           restingHr={restingHr}
           statsData={stats.data}
+          cardioSeries={cardioSeries}
+          asOf={asOf}
         />
       )}
 
@@ -1568,12 +1027,17 @@ export default function PersonalInsightsPage() {
           }) => (
         <>
       {/* ── Predicted Race Times ─────────────────────────── */}
-      <SectionHeader icon={Timer} title={isRacePerformanceDisplayEnabled() && !hybridV11 ? "Race Performance" : "Predicted Race Times"} />
-
+      <section aria-labelledby="race-predictions" className="min-w-0 rounded-2xl border border-border bg-card p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="race-predictions" className="font-bold text-textPrimary">
+            {isRacePerformanceDisplayEnabled() && !hybridV11 ? "Race Performance" : "Predicted Race Times"}
+          </h2>
+          <span className="rounded-lg bg-primary/10 px-2 py-1 text-xs font-semibold text-primary">Training Web</span>
+        </div>
       {hybridV11 ? (
         // One table of Hybrid v1.1 current-fitness estimates (5K, 10 miles, half marathon, marathon). Replaces the legacy Riegel presentation here;
         // the Plan Insights official / HR-enhanced / race-day-forecast rows are separate and untouched.
-        <Card>
+        <>
           <CurrentFitnessEstimates
             races={races}
             workouts={rawWorkouts}
@@ -1581,6 +1045,10 @@ export default function PersonalInsightsPage() {
             sources={{ workouts: sourceHasLoaded.workouts, overrides: sourceHasLoaded.overrides, races: sourceHasLoaded.races }}
             physiology={physiology}
           />
+          {physiologyAllowed && !physiologyRequested && (
+            <button type="button" onClick={() => setPhysiologyRequested(true)}
+              className="mt-3 text-xs font-medium text-primary hover:underline">Include recorded physiology</button>
+          )}
           <button
             onClick={() => askCoach(
               'Based on my current-fitness race estimates, how realistic is ' +
@@ -1592,39 +1060,39 @@ export default function PersonalInsightsPage() {
             <BotMessageSquare className="w-3 h-3" />
             Ask about my race predictions
           </button>
-        </Card>
+        </>
       ) : isRacePerformanceDisplayEnabled() ? (
-        <Card>
+        <>
           <p className="font-semibold text-textPrimary">Numerical race predictions unavailable</p>
           <p className="text-sm text-textSecondary mt-2">{RACE_PERFORMANCE_UNAVAILABLE_REASON}</p>
           <button type="button" className="text-sm text-primary hover:underline mt-3" onClick={() => router.push('/plan-insights')}>
             Review race evidence and training progress
           </button>
-        </Card>
-      ) : <Card>
-        <div className="flex items-center justify-between mb-5">
+        </>
+      ) : <>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-textSecondary">Based on last 8 weeks of training</p>
           <MetricBadge label="Confidence" value={confidence} level={confidenceLevel} />
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {predictions.map((p) => (
-            <div key={p.label} className="text-center">
-              <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-2">
+            <div key={p.label} className="min-w-0">
+              <p className="mb-1 text-xs font-medium text-textSecondary">
                 {p.label}
               </p>
-              <p className="text-2xl font-bold text-textPrimary tabular-nums">
+              <p className="text-xl font-bold text-textPrimary tabular-nums">
                 {formatRaceTime(p.time)}
               </p>
               <p className="text-xs text-textSecondary mt-1">
-                {p.time ? formatRacePace(p.time, p.distance) : "—"}
+                {p.time ? formatRacePace(p.time, p.distance) : "Unavailable"}
               </p>
             </div>
           ))}
         </div>
 
         {!fit5k && !fitTen && !fitHalf && !fitMarathon && (
-          <p className="text-xs text-textSecondary mt-4 text-center">
+          <p className="text-xs text-textSecondary mt-3">
             Need 4+ qualifying runs in the last 8 weeks for predictions.
           </p>
         )}
@@ -1637,7 +1105,7 @@ export default function PersonalInsightsPage() {
           const modelFit = fitHalf ?? fitMarathon ?? fitTen;
           if (!modelFit) return null;
           return (
-            <p className="text-xs text-textSecondary mt-4 text-center">
+            <p className="text-xs text-textSecondary mt-3">
               Model: {modelFit.n} efforts, R² {modelFit.r2.toFixed(2)}, exponent{" "}
               {modelFit.k.toFixed(3)}
             </p>
@@ -1654,7 +1122,35 @@ export default function PersonalInsightsPage() {
           <BotMessageSquare className="w-3 h-3" />
           Ask about my race predictions
         </button>
-      </Card>}
+      </>}
+
+        <p className="mt-3 border-t border-border pt-2 text-xs text-textSecondary">Garmin race predictions unavailable.</p>
+      </section>
+      {activeRace && (
+        <section aria-label="Goal race" className="rounded-2xl border border-border bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-3">
+            <h2 className="min-w-0 font-bold text-textPrimary [overflow-wrap:anywhere]">
+              <Link href={`/races#race-${encodeURIComponent(activeRace.id)}`} prefetch={false}
+                data-activity-return="personal-goal-race" onNavigate={() => rememberInsightPosition("personal-goal-race")}
+                className="inline-flex min-h-11 items-center hover:underline">{activeRace.name}</Link>
+            </h2>
+            <Link href="/plan-insights" prefetch={false} data-activity-return="personal-plan-insights"
+              onNavigate={() => rememberInsightPosition("personal-plan-insights")}
+              className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline">Plan Insights</Link>
+          </div>
+          <p className="text-sm text-textSecondary">Goal race · {activeRace.raceDate} · {RACE_DISTANCE_LABELS[activeRace.raceDistance]}</p>
+          <dl className="mt-3 grid grid-cols-2 gap-3 text-xs text-textSecondary">
+            <div>
+              <dt>Goal pace</dt>
+              <dd className="mt-1 text-sm font-semibold text-textPrimary">
+                {activeRace.targetPaceSecondsPerMile !== undefined && Number.isFinite(activeRace.targetPaceSecondsPerMile) && activeRace.targetPaceSecondsPerMile > 0
+                  ? `${formatPaceLabel(activeRace.targetPaceSecondsPerMile)} /mi` : "Not set"}
+              </dd>
+            </div>
+            <div><dt>Garmin event prediction</dt><dd className="mt-1 text-sm font-semibold text-textPrimary">Unavailable</dd></div>
+          </dl>
+        </section>
+      )}
 
       {/* Best Efforts hidden per product decision (overlaps the PR table below).
           Calc + data retained (./BestEffortsSection); restore by uncommenting. */}
@@ -1665,10 +1161,28 @@ export default function PersonalInsightsPage() {
       */}
 
       {/* ── Run Analysis (merged metric trend by distance range) ──────── */}
+      <section aria-labelledby="endurance" className="rounded-2xl border border-border bg-card p-4">
+        <h2 id="endurance" className="text-lg font-semibold">Endurance preparation</h2>
+        <p className="mt-1 text-xs text-textSecondary">Recorded runs · 28 days through {asOf}</p>
+        {endurance && endurance.count > 0 ? <>
+          <dl className="mt-3 grid grid-cols-3 gap-2 text-xs text-textSecondary">
+            <div><dt>Runs</dt><dd className="text-base font-semibold text-textPrimary">{endurance.count}</dd></div>
+            <div><dt>Volume</dt><dd className="text-base font-semibold text-textPrimary">{endurance.miles === null ? "—" : endurance.miles.toFixed(1) + " mi"}</dd></div>
+            <div><dt>Longest run</dt><dd className="text-base font-semibold text-textPrimary">{endurance.longestMiles === null ? "—" : endurance.longestMiles.toFixed(1) + " mi"}</dd></div>
+          </dl>
+          {(!workoutsHistoryComplete || endurance.distanceCount !== endurance.count) &&
+            <p className="mt-2 text-xs text-textSecondary">Partial coverage · distance available for {endurance.distanceCount} of {endurance.count} observed runs.</p>}
+        </> : <p className="mt-2 text-sm text-textSecondary">Run volume and longest run unavailable in this period.</p>}
+      </section>
+
       <RunAnalysisSection
         workouts={runAnalysisWorkouts}
         restingHr={restingHr}
         maxHr={maxHr}
+        showLegacyLoad={false}
+        sourcePending={workoutsResolution === "loading" || overridesResolution === "loading"}
+        initialReturn={analysisReturn}
+        onRunNavigate={(selection, key) => rememberInsightPosition(key, selection)}
       />
 
       {/* ── Pace Trends (Last 8 Weeks) ───────────────────── */}
@@ -1859,7 +1373,7 @@ export default function PersonalInsightsPage() {
         </div>
 
         <p className="text-xs text-textSecondary mt-3 text-center">
-          {yearRuns.length} runs in {selectedYear}
+          {yearRuns.length} runs in {selectedYear}{workoutsHistoryComplete ? "" : " in the available history"}
         </p>
         </>
         )}
@@ -1883,7 +1397,9 @@ export default function PersonalInsightsPage() {
 
       {/* ── Workout Trends ───────────────────────────────── */}
       {activeTab === "workouts" && uid && (
-        <WorkoutTrendsSection workouts={workouts} />
+        <WorkoutTrendsSection workouts={workouts} completeHistory={workoutsHistoryComplete}
+          activityReady={workoutEvidenceReady} onWeekNavigate={rememberInsightPosition}
+          onWeekListReady={restoreWorkoutWeek} />
       )}
     </div>
   );
