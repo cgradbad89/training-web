@@ -172,7 +172,7 @@ function clickDot(i: number) {
 
 function tableRows(): HTMLElement[] {
   return Array.from(
-    container.querySelectorAll<HTMLElement>("div.cursor-pointer")
+    container.querySelectorAll<HTMLElement>('button[data-activity-return]')
   );
 }
 

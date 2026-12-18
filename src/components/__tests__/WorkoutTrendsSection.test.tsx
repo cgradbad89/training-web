@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { type Plan, type WorkoutPlan } from "@/types/plan";
+import type { HealthWorkout } from "@/types/healthWorkout";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -106,15 +107,17 @@ function workoutPlan(): WorkoutPlan {
 let container: HTMLDivElement;
 let root: Root;
 
-function render(show = true): void {
+function render(show = true, props: Partial<React.ComponentProps<typeof WorkoutTrendsSection>> = {}): void {
   act(() => {
     root.render(
-      show ? <WorkoutTrendsSection workouts={[]} /> : <div>Other tab</div>
+      show ? <WorkoutTrendsSection workouts={[]} {...props} /> : <div>Other tab</div>
     );
   });
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-10-21T17:00:00Z"));
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -127,48 +130,66 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.useRealTimers();
 });
 
-describe("WorkoutTrendsSection shared plans", () => {
-  it("uses already-loaded AppDataContext plans without issuing a plans query", () => {
+describe("Workout Trends evidence", () => {
+  it("does not present completed prescriptions as performed strength progression", () => {
     h.plans = [workoutPlan()];
     render();
-
-    expect(container.textContent).toContain("Bench Press");
+    expect(container.textContent).toContain("unavailable without verified performed sets");
+    expect(container.textContent).not.toContain("Bench Press");
     expect(h.fetchPlans).not.toHaveBeenCalled();
   });
 
-  it("shows the existing loading state while context plans are loading", () => {
-    h.plansLoading = true;
-    h.plansResolution = "loading";
+  it("unavailable recordings are distinct from a verified empty interval", () => {
+    render(true, { activityReady: false });
+    expect(container.textContent).toContain("Workout recordings or corrections are unavailable.");
+    render(true, { completeHistory: true });
+    expect(container.textContent).toContain("No non-running workouts logged in the last 8 weeks.");
     render();
+    expect(container.textContent).toContain("No workouts in the loaded history for these weeks.");
+  });
 
-    expect(container.textContent).toContain("Loading…");
+  it("links the displayed week and reports duration coverage for the same recordings", () => {
+    const recording = (id: string, options: Partial<HealthWorkout> = {}) => ({
+      workoutId: id, startDate: new Date("2026-10-20T13:00:00Z"), isRunLike: false,
+      activityType: "traditional_strength_training", durationSeconds: 1800, ...options,
+    }) as HealthWorkout;
+    render(true, { workouts: [
+      recording("apple"),
+      recording("manual", { activityType: "pilates", durationSeconds: undefined }),
+      recording("running", { isRunLike: true }),
+      recording("future", { startDate: new Date("2026-10-22T13:00:00Z") }),
+    ] });
+    expect(container.querySelector('a')?.getAttribute("href")).toBe("/workouts?week=2026-10-19");
+    expect(container.textContent).toContain("2 workouts · 30 min recorded (1/2)");
     expect(h.fetchPlans).not.toHaveBeenCalled();
   });
 
-  it("does not present a failed plans read as empty workout-plan history", () => {
-    h.plansResolution = "error";
-    render();
-
-    expect(container.textContent).toContain(
-      "Workout-plan trends are unavailable because plans could not be loaded."
-    );
-    expect(container.textContent).not.toContain(
-      "Complete workout sessions to see weight progression"
-    );
-    expect(container.textContent).not.toContain(
-      "Complete at least 2 weeks of workouts to see volume trends"
-    );
+  it("keeps observed zero, partial duration, missing duration and unavailable inputs distinct", () => {
+    const sample = (durationSeconds?: number) => ({
+      startDate: new Date("2026-10-20T13:00:00Z"), isRunLike: false,
+      activityType: "pilates", durationSeconds,
+    }) as HealthWorkout;
+    const totals = () => container.querySelector('[aria-label="Workout totals"]')?.textContent;
+    render(true, { workouts: [sample(0), sample()] });
+    expect(totals()).toContain("Duration0 minSessions2");
+    expect(container.textContent).toContain("1 of 2 with recorded duration");
+    render(true, { workouts: [sample(0), sample(4200), sample(-2), sample(NaN)] });
+    expect(totals()).toContain("Duration1 h 10 minSessions4");
+    expect(container.textContent).toContain("2 of 4 with recorded duration");
+    render(true, { workouts: [sample()] });
+    expect(totals()).toContain("DurationUnavailableSessions1");
+    render(true, { workouts: [sample(0)], activityReady: false });
+    expect(totals()).toBeUndefined();
   });
 
-  it("does not fetch plans when the section unmounts and mounts again", () => {
+  it("does not fetch plans on repeated mounting", () => {
     h.plans = [workoutPlan()];
     render();
     render(false);
     render();
-
-    expect(container.textContent).toContain("Bench Press");
     expect(h.fetchPlans).not.toHaveBeenCalled();
   });
 });

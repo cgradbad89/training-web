@@ -51,7 +51,7 @@ export function useManualActivityActions() {
       } else if (nextOverride !== undefined) {
         patchOverrides((prev) => ({ ...prev, [workoutId]: nextOverride }));
       }
-      result.plans.forEach(patchPlan);
+      result.plans.forEach((plan) => patchPlan(plan));
       return result;
     },
     [patchOverrides, patchPlan, publishWorkout, requireUid]
@@ -68,7 +68,7 @@ export function useManualActivityActions() {
           return next;
         });
       }
-      result.plans.forEach(patchPlan);
+      result.plans.forEach((plan) => patchPlan(plan));
     },
     [patchOverrides, patchPlan, removeWorkout, requireUid]
   );

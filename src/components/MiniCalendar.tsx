@@ -98,7 +98,7 @@ export function MiniCalendar({
           onClick={prevMonth}
           disabled={!canGoPrev}
           aria-label="Previous month"
-          className="p-1 rounded-md hover:bg-surface text-textSecondary disabled:opacity-30 transition-colors"
+          className="grid min-h-11 min-w-11 place-items-center rounded-md hover:bg-surface text-textSecondary disabled:opacity-30 transition-colors"
         >
           <ChevronLeft size={14} />
         </button>
@@ -107,7 +107,7 @@ export function MiniCalendar({
           onClick={nextMonth}
           disabled={!canGoNext}
           aria-label="Next month"
-          className="p-1 rounded-md hover:bg-surface text-textSecondary disabled:opacity-30 transition-colors"
+          className="grid min-h-11 min-w-11 place-items-center rounded-md hover:bg-surface text-textSecondary disabled:opacity-30 transition-colors"
         >
           <ChevronRight size={14} />
         </button>
@@ -136,7 +136,7 @@ export function MiniCalendar({
           const cellDate = new Date(year, month, dayNum);
           const isoDate = toLocalIsoDate(cellDate);
           const value = valuesByDate[isoDate];
-          const hasActivity = !!value;
+          const hasActivity = Number.isFinite(value) && value >= 0;
           const isToday =
             cellDate.getFullYear() === today.getFullYear() &&
             cellDate.getMonth() === today.getMonth() &&
@@ -148,8 +148,9 @@ export function MiniCalendar({
             <button
               key={i}
               onClick={() => hasActivity && onDayClick(wk)}
+              aria-label={hasActivity ? isoDate + " · " + formatTooltip(value) : isoDate}
               disabled={!hasActivity}
-              className={`flex flex-col items-center justify-center h-7 rounded-full transition-colors
+              className={`flex min-h-11 flex-col items-center justify-center rounded-lg transition-colors
                 ${hasActivity ? "cursor-pointer" : "cursor-default"}
               `}
               title={hasActivity ? formatTooltip(value) : undefined}
@@ -158,7 +159,7 @@ export function MiniCalendar({
                 className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-medium transition-colors
                   ${
                     hasActivity
-                      ? "bg-primary text-white"
+                      ? "bg-primary text-[color:var(--tw-card)]"
                       : "border border-border text-textSecondary"
                   }
                   ${isToday ? "ring-2 ring-primary ring-offset-1" : ""}

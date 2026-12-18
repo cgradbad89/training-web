@@ -1,6 +1,7 @@
 "use client";
 
 import React, {
+  Suspense,
   useState,
   useEffect,
   useMemo,
@@ -8,26 +9,24 @@ import React, {
   useCallback,
 } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, AlertTriangle, EyeOff, Download, RefreshCw } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { AlertTriangle, EyeOff, Download, RefreshCw } from "lucide-react";
 
 import { PilotRun, usePilotRun } from "@/components/runs/PilotRun";
-import { TrainingLoadBadge } from "@/components/ui/TrainingLoadBadge";
+import { RunHistoryTrends } from "@/components/runs/RunHistoryTrends";
+import { activitySourceLabel } from "@/utils/reporting/activitySource";
+import { ActivitySourceSelect } from "@/components/ui/redesign/ActivitySourceSelect";
 import { EfficiencyScoreBadge } from "@/components/runs/EfficiencyScoreBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { AddActivityButton } from "@/components/manualActivity/AddActivityButton";
-import { ManualSourceBadge } from "@/components/manualActivity/ManualSourceBadge";
 import { RunsSkeleton } from "./RunsSkeleton";
-import { MiniCalendar, toLocalIsoDateForCalendar } from "@/components/MiniCalendar";
+import { ActivityHistoryView } from "@/components/ui/redesign/ActivityHistoryView";
+import { toLocalIsoDateForCalendar } from "@/components/MiniCalendar";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { useEnrichTrainingLoads } from "@/hooks/useEnrichTrainingLoads";
 import { saveManualAssignments } from "@/services/shoes";
 
-import {
-  resolveDisplayLoad,
-  MIN_RUN_MILES_FOR_AVG,
-} from "@/utils/trainingLoad";
 import {
   buildEfficiencyBaseline,
   computeEfficiencyScore,
@@ -41,8 +40,10 @@ import {
   type RunTitleContext,
 } from "@/utils/runPlanTitle";
 import { type RunningPlan } from "@/types/plan";
-import { weekStart as getWeekStart } from "@/utils/dates";
-import { weeklyAvgDenominator } from "@/utils/weeklyAvgDenominator";
+import { weekStart as getWeekStart, weekEnd } from "@/utils/dates";
+import { isWorkoutInWeek, selectWeekRuns } from "@/utils/weekActivitySummary";
+import { activityReturnPosition, parseActivityWeek, restoreActivityPosition, type ActivityReturnPosition } from "@/utils/reporting/activityWeek";
+import { ActivityWeekScope } from "@/components/ui/redesign/weekly/ActivityWeekScope";
 import { useCurrentLocalYear, useRollingSelectedYear } from "@/hooks/useCurrentLocalYear";
 import {
   classifyRun,
@@ -144,50 +145,7 @@ function getPaceDisplay(w: HealthWorkout): string {
   return "—";
 }
 
-// ─── Year Navigator ───────────────────────────────────────────────────────────
-
-function YearNavigator({
-  years,
-  selected,
-  onChange,
-}: {
-  years: number[];
-  selected: number;
-  onChange: (y: number) => void;
-}) {
-  const idx = years.indexOf(selected);
-  // `years` is sorted DESC (newest at index 0), so older = higher index.
-  // ← goes older (idx + 1), → goes newer (idx - 1) — matches the standard
-  // timeline convention where left is earlier in time.
-  return (
-    <div className="flex items-center gap-1">
-      <button
-        onClick={() => { if (idx < years.length - 1) onChange(years[idx + 1]); }}
-        disabled={idx >= years.length - 1}
-        className="p-1.5 rounded-lg hover:bg-surface text-textSecondary disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        aria-label="Previous year"
-      >
-        <ChevronLeft className="w-4 h-4" />
-      </button>
-      <span className="text-sm font-bold text-textPrimary w-12 text-center">
-        {selected}
-      </span>
-      <button
-        onClick={() => { if (idx > 0) onChange(years[idx - 1]); }}
-        disabled={idx <= 0}
-        className="p-1.5 rounded-lg hover:bg-surface text-textSecondary disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        aria-label="Next year"
-      >
-        <ChevronRight className="w-4 h-4" />
-      </button>
-    </div>
-  );
-}
-
-// ─── Filter Pills ─────────────────────────────────────────────────────────────
-
 type DistanceFilter = "all" | "1-3" | "3-5" | "5-7" | "7-9" | "9+";
-type LoadFilter = "all" | "easy" | "medium" | "heavy";
 
 const DISTANCE_OPTIONS: { value: DistanceFilter; label: string }[] = [
   { value: "all", label: "All" },
@@ -196,13 +154,6 @@ const DISTANCE_OPTIONS: { value: DistanceFilter; label: string }[] = [
   { value: "5-7", label: "5–6.9 mi" },
   { value: "7-9", label: "7–8.9 mi" },
   { value: "9+", label: "9+ mi" },
-];
-
-const LOAD_OPTIONS: { value: LoadFilter; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "easy", label: "Easy (<80)" },
-  { value: "medium", label: "Medium (80–200)" },
-  { value: "heavy", label: "Heavy (200+)" },
 ];
 
 function matchesDistanceFilter(miles: number, f: DistanceFilter): boolean {
@@ -216,94 +167,9 @@ function matchesDistanceFilter(miles: number, f: DistanceFilter): boolean {
   }
 }
 
-/** Returns true if a run with `load` (null if not computable) matches the load
- *  filter. Runs with null load are excluded from any non-"All" load view. */
-function matchesLoadFilter(load: number | null, f: LoadFilter): boolean {
-  if (f === "all") return true;
-  if (load == null) return false;
-  switch (f) {
-    case "easy":   return load < 80;
-    case "medium": return load >= 80 && load < 200;
-    case "heavy":  return load >= 200;
-  }
-}
-
-function FilterPills<T extends string>({
-  label,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  options: { value: T; label: string }[];
-  value: T;
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-2">
-      <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-        {label}
-      </p>
-      <div className="flex flex-wrap gap-1.5">
-        {options.map((opt) => {
-          const active = opt.value === value;
-          return (
-            <button
-              key={opt.value}
-              onClick={() => onChange(opt.value)}
-              className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
-                active
-                  ? "bg-primary text-white border-primary"
-                  : "bg-surface text-textSecondary border-border hover:text-textPrimary"
-              }`}
-            >
-              {opt.label}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function PrTogglePill({
-  active,
-  onToggle,
-}: {
-  active: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <div className="flex flex-col gap-2">
-      <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-        PR
-      </p>
-      <button
-        onClick={onToggle}
-        aria-pressed={active}
-        className={`self-start px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
-          active
-            ? "bg-amber-500/15 text-amber-600 border-amber-500/40 dark:text-amber-400"
-            : "bg-surface text-textSecondary border-border hover:text-textPrimary"
-        }`}
-      >
-        {active ? "🏅 PRs only ✓" : "🏅 PRs only"}
-      </button>
-    </div>
-  );
-}
-
 // ─── Year Stats ───────────────────────────────────────────────────────────────
 
-interface YearStatsProps {
-  runs: HealthWorkout[];
-  /** Avg of weekly total run loads across elapsed weeks in the window. */
-  avgWeeklyLoad: number | null;
-  maxHr: number;
-  restingHr: number;
-}
-
-function YearStats({ runs, avgWeeklyLoad, maxHr, restingHr }: YearStatsProps) {
+function YearStats({ runs }: { runs: HealthWorkout[] }) {
   const count = runs.length;
   const totalMiles = runs.reduce((s, r) => s + r.distanceMiles, 0);
   const avgMiPerRun = count > 0 ? totalMiles / count : 0;
@@ -319,42 +185,17 @@ function YearStats({ runs, avgWeeklyLoad, maxHr, restingHr }: YearStatsProps) {
       ? hrVals.reduce((a, b) => a + b, 0) / hrVals.length
       : null;
 
-  // Training Load — same TRIMP-style score as the per-run badge:
-  //   computeTrainingLoad(duration, HR) → null if HR/duration invalid.
-  //   We aggregate the mean of valid scores so the summary tile shows
-  //   "average effort per run" rather than total load.
-  //   Short/aborted runs (< MIN_RUN_MILES_FOR_AVG) are excluded so warmups
-  //   and restarts don't drag the average down — their individual badges
-  //   still render in the list below.
-  const loadVals: number[] = [];
-  for (const r of runs) {
-    if (r.distanceMiles < MIN_RUN_MILES_FOR_AVG) continue;
-    const load = resolveDisplayLoad(r, maxHr, restingHr);
-    if (load != null) loadVals.push(load);
-  }
-  const avgLoad =
-    loadVals.length > 0
-      ? loadVals.reduce((a, b) => a + b, 0) / loadVals.length
-      : null;
-
-  // Dual Avg Load display — "perRun / weeklyAvg". Either side falls back
-  // to "—" if there's no data to compute it from.
-  const avgLoadPerRunStr = avgLoad != null ? String(Math.round(avgLoad)) : "—";
-  const avgWeeklyLoadStr =
-    avgWeeklyLoad != null ? String(Math.round(avgWeeklyLoad)) : "—";
-  const avgLoadValue = `${avgLoadPerRunStr} / ${avgWeeklyLoadStr}`;
-
   const tiles: { label: string; value: string; subtext?: string }[] = [
     { label: "Runs", value: String(count) },
     { label: "Miles", value: `${totalMiles.toFixed(1)} mi` },
     { label: "Avg Mi/Run", value: `${avgMiPerRun.toFixed(2)} mi` },
     { label: "Avg Pace", value: avgPaceSec > 0 ? `${formatPace(avgPaceSec)} /mi` : "—" },
     { label: "Avg HR", value: avgHR != null ? `${Math.round(avgHR)} bpm` : "—" },
-    { label: "Avg Load", value: avgLoadValue, subtext: "per run / weekly avg" },
+    { label: "Total duration", value: count > 0 ? formatDuration(totalTime) : "—" },
   ];
 
   return (
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
       {tiles.map(({ label, value, subtext }) => (
         <div key={label} className="flex flex-col gap-0.5">
           <span className="text-xs text-textSecondary">{label}</span>
@@ -382,9 +223,8 @@ interface RunRowProps {
   onToggleDropdown: () => void;
   onAssign: (shoeId: string | null) => void;
   onRowClick: () => void;
+  onDetailNavigate: () => void;
   isDuplicate?: boolean;
-  maxHr: number;
-  restingHr: number;
   /** Matched active-plan entry title context, or null when the run is off-plan. */
   matchedPlanEntry?: RunTitleContext | null;
   /** Precomputed efficiency score for this run (null → not computable). */
@@ -399,9 +239,8 @@ function RunRow({
   onToggleDropdown,
   onAssign,
   onRowClick,
+  onDetailNavigate,
   isDuplicate,
-  maxHr,
-  restingHr,
   matchedPlanEntry,
   efficiency,
 }: RunRowProps) {
@@ -431,14 +270,17 @@ function RunRow({
         {/* Col 2: Run info */}
         <div className="flex flex-col min-w-0 flex-1 gap-0.5">
           <div className="flex items-center gap-1.5">
-            <span className="text-sm font-medium text-textPrimary truncate max-w-[180px]">
+            <Link href={`/runs/${encodeURIComponent(run.workoutId)}`} prefetch={false}
+              onClick={(event) => event.stopPropagation()} onNavigate={onDetailNavigate}
+              data-activity-return={`run:${run.workoutId}`}
+              className="truncate rounded text-sm font-medium text-textPrimary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2">
               {resolveActivityTitle({
                 customTitle: run.customTitle,
                 activityType: run.displayType,
                 distanceMiles: run.distanceMiles,
                 matchedPlanEntry,
               })}
-            </span>
+            </Link>
             {isDuplicate && (
               <span className="text-warning" title="Possible duplicate — click to view and exclude if needed">
                 <AlertTriangle size={12} />
@@ -479,19 +321,6 @@ function RunRow({
         {/* Col 6: Duration — hidden on mobile */}
         <div className="hidden lg:block w-16 shrink-0 text-sm text-textSecondary tabular-nums text-right">
           {formatDuration(run.durationSeconds)}
-        </div>
-
-        {/* Col 7: Training Load */}
-        <div className="shrink-0">
-          <TrainingLoadBadge
-            score={resolveDisplayLoad(run, maxHr, restingHr)}
-            avgHeartRate={run.avgHeartRate}
-            activityType={run.activityType}
-            maxHr={maxHr}
-            restingHr={restingHr}
-            durationSeconds={run.durationSeconds}
-            trainingLoadMethod={run.trainingLoadMethod}
-          />
         </div>
 
         {/* Col 8: Shoe — hidden on mobile to prevent overflow */}
@@ -560,10 +389,8 @@ function RunRow({
         </span>
       </div>
 
-      {/* PR badges and Manual label — below the data row, aligned with Col 2 */}
-      {(prBadges.length > 0 || run.entrySource === "manual") && (
-        <div className="flex flex-wrap gap-1 mt-1 ml-12">
-          <ManualSourceBadge workout={run} />
+      <div className="flex flex-wrap items-center gap-1 mt-1 ml-12">
+          <span className="text-xs text-textSecondary">{activitySourceLabel(run)}</span>
           {prBadges.map((badge) => (
             <span
               key={badge}
@@ -572,8 +399,7 @@ function RunRow({
               🏅 {badge}
             </span>
           ))}
-        </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -590,9 +416,8 @@ interface WeekGroupProps {
   setOpenDropdown: (id: string | null) => void;
   onAssign: (workoutId: string, shoeId: string | null) => void;
   onRunClick: (workoutId: string) => void;
+  onRunNavigate: (workoutId: string) => void;
   duplicateIds: Set<string>;
-  maxHr: number;
-  restingHr: number;
   runTitleMap: Map<string, RunTitleContext>;
   efficiencyByRun: Map<string, RunEfficiency>;
 }
@@ -604,12 +429,11 @@ function WeekGroup({
   innerRef,
   shoes,
   openDropdown,
-  restingHr,
   setOpenDropdown,
   onAssign,
   duplicateIds,
   onRunClick,
-  maxHr,
+  onRunNavigate,
   runTitleMap,
   efficiencyByRun,
 }: WeekGroupProps) {
@@ -617,27 +441,17 @@ function WeekGroup({
   const weekLabel = wStart.toLocaleDateString("en-US", { month: "short", day: "numeric" });
   const totalMiles = runs.reduce((s, r) => s + r.distanceMiles, 0);
 
-  // Per-week summary additions: avg HR (across runs with a valid HR) and
-  // total load (sum of computeTrainingLoad scores, nulls dropped). Each
-  // segment is skipped if no qualifying runs contributed to it.
   const hrVals = runs
     .map((r) => r.avgHeartRate)
     .filter((v): v is number => typeof v === "number" && v > 0 && isFinite(v));
   const avgHR =
     hrVals.length > 0 ? hrVals.reduce((a, b) => a + b, 0) / hrVals.length : null;
 
-  const loadScores = runs
-    .map((r) => resolveDisplayLoad(r, maxHr, restingHr))
-    .filter((s): s is number => s != null);
-  const totalLoad =
-    loadScores.length > 0 ? loadScores.reduce((a, b) => a + b, 0) : null;
-
   const summaryParts = [
     `${totalMiles.toFixed(1)} mi`,
     `${runs.length} ${runs.length === 1 ? "run" : "runs"}`,
   ];
   if (avgHR != null) summaryParts.push(`avg ${Math.round(avgHR)}bpm`);
-  if (totalLoad != null) summaryParts.push(`load ${Math.round(totalLoad)}`);
 
   return (
     <div ref={innerRef} className="mb-6">
@@ -664,9 +478,8 @@ function WeekGroup({
             }
             onAssign={(shoeId) => onAssign(run.workoutId, shoeId)}
             onRowClick={() => onRunClick(run.workoutId)}
+            onDetailNavigate={() => onRunNavigate(run.workoutId)}
             isDuplicate={duplicateIds.has(run.workoutId)}
-            maxHr={maxHr}
-            restingHr={restingHr}
             matchedPlanEntry={runTitleMap.get(run.workoutId) ?? null}
             efficiency={efficiencyByRun.get(run.workoutId) ?? null}
           />
@@ -747,7 +560,32 @@ function ShoesUsed({ runs, shoes, manualAssignments }: ShoesUsedProps) {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
+type RunsListReturn = {
+  week: string | null;
+  year?: number;
+  month?: number | null;
+  documentTimeOrigin: number;
+  position: ActivityReturnPosition;
+  distance: DistanceFilter;
+  source?: string;
+  prOnly: boolean;
+};
+
+function savedRunsList(week: string | null): RunsListReturn | undefined {
+  if (typeof window === "undefined" || window.location.pathname !== "/runs") return;
+  const state = window.history.state?.runsWeekReturn as RunsListReturn | undefined;
+  if (state?.week === week && state.documentTimeOrigin === window.performance.timeOrigin) return state;
+}
+
 export default function RunsPage() {
+  return <Suspense fallback={<RunsSkeleton />}><Runs /></Suspense>;
+}
+
+function Runs() {
+  const weekParam = useSearchParams()?.get("week") ?? null;
+  const requestedWeek = useMemo(() => parseActivityWeek(weekParam), [weekParam]);
+  const requestedEnd = useMemo(() => requestedWeek && weekEnd(requestedWeek), [requestedWeek]);
+  const [saved] = useState(() => savedRunsList(requestedWeek ? weekParam : null));
   const router = useRouter();
   const { user } = useAuth();
   const uid = user?.uid ?? null;
@@ -834,26 +672,50 @@ export default function RunsPage() {
   // Device-local year that follows the calendar: the year filter advances at
   // local midnight Jan 1 only if it was on the old current year.
   const currentYear = useCurrentLocalYear();
-  const [selectedYear, setSelectedYear] = useRollingSelectedYear(currentYear);
+  const [selectedYear, setSelectedYear] = useRollingSelectedYear(currentYear, saved?.year);
   // null = "All months"; otherwise 0-indexed month within selectedYear.
-  // Resets when selectedYear changes (a chosen month may not exist in the
-  // new year).
-  const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
-  useEffect(() => {
-    setSelectedMonth(null);
-  }, [selectedYear]);
+  const [selectedMonth, setSelectedMonth] = useState<number | null>(saved?.month ?? null);
 
   // Combinable run filters — applied AFTER year/month windowing. Reset to
   // defaults when the time window changes so the user doesn't get stuck in
   // a filter that hides everything in a freshly-selected month.
-  const [distanceFilter, setDistanceFilter] = useState<DistanceFilter>("all");
-  const [loadFilter, setLoadFilter] = useState<LoadFilter>("all");
-  const [prOnly, setPrOnly] = useState<boolean>(false);
+  const [distanceFilter, setDistanceFilter] = useState<DistanceFilter>(() =>
+    DISTANCE_OPTIONS.find((option) => option.value === saved?.distance)?.value ?? "all");
+  const [sourceFilter, setSourceFilter] = useState(saved?.source ?? "");
+  const [prOnly, setPrOnly] = useState(saved?.prOnly === true);
+  const filterWindow = requestedWeek ? weekParam : `${selectedYear}:${selectedMonth}`;
+  const previousFilterWindow = useRef(filterWindow);
   useEffect(() => {
+    if (previousFilterWindow.current === filterWindow) return;
+    previousFilterWindow.current = filterWindow;
     setDistanceFilter("all");
-    setLoadFilter("all");
+    setSourceFilter("");
     setPrOnly(false);
-  }, [selectedYear, selectedMonth]);
+  }, [filterWindow]);
+
+  const restoredReturn = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (loading || restoredReturn.current) return;
+    restoredReturn.current = true;
+    if (saved?.position) {
+      if (!restoreActivityPosition(saved.position, { waitForFocus: true })) {
+        restoreActivityPosition(saved.position, { fallback: heading.current });
+        heading.current?.scrollIntoView?.({ block: "nearest" });
+      }
+    }
+  }, [loading, saved]);
+
+  function rememberRun(id: string) {
+    const position = activityReturnPosition();
+    position.focusKey = `run:${id}`;
+    const runsWeekReturn: RunsListReturn = {
+      week: requestedWeek ? weekParam : null, year: selectedYear, month: selectedMonth,
+      documentTimeOrigin: window.performance.timeOrigin, position,
+      distance: distanceFilter, source: sourceFilter, prOnly,
+    };
+    window.history.replaceState({ ...window.history.state, runsWeekReturn }, "");
+  }
 
   const weekRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -926,66 +788,48 @@ export default function RunsPage() {
   const availableMonths = useMemo(() => {
     const months = new Set<number>();
     for (const r of filteredRuns) months.add(getLocalDate(r).getMonth());
+    if (selectedMonth !== null) months.add(selectedMonth);
     return Array.from(months).sort((a, b) => a - b);
-  }, [filteredRuns]);
+  }, [filteredRuns, selectedMonth]);
 
   // Active window — runs feeding the summary tile, run list, calendar,
   // and shoes-used aggregation. With selectedMonth=null this equals
   // filteredRuns (preserving today's year-level behaviour). With a month
   // selected, narrows to that month within selectedYear.
   const windowRuns = useMemo(() => {
+    if (requestedWeek && requestedEnd) return selectWeekRuns(visibleRuns, requestedWeek, requestedEnd);
     if (selectedMonth === null) return filteredRuns;
     return filteredRuns.filter(
       (r) => getLocalDate(r).getMonth() === selectedMonth
     );
-  }, [filteredRuns, selectedMonth]);
+  }, [filteredRuns, selectedMonth, requestedWeek, requestedEnd, visibleRuns]);
 
-  // Distance / Load / PR filters applied on top of windowRuns. This is the
+  // Distance, source and PR filters applied on top of windowRuns. This is the
   // canonical "what the user sees" set — drives summary, week groups,
-  // calendar dots, and shoes-used aggregation.
+  // calendar dots, shoe usage, exports and trends.
   const displayedRuns = useMemo(() => {
     return windowRuns.filter((r) => {
       if (!matchesDistanceFilter(r.distanceMiles, distanceFilter)) return false;
-      const load = resolveDisplayLoad(r, maxHr, restingHr);
-      if (!matchesLoadFilter(load, loadFilter)) return false;
+      if (sourceFilter && activitySourceLabel(r) !== sourceFilter) return false;
       if (prOnly && !(r.prBadges && r.prBadges.length > 0)) return false;
       return true;
     });
-  }, [windowRuns, distanceFilter, loadFilter, prOnly, maxHr, restingHr]);
+  }, [windowRuns, distanceFilter, sourceFilter, prOnly]);
 
   const filtersActive =
-    distanceFilter !== "all" || loadFilter !== "all" || prOnly;
-
-  // Weekly avg load — sum of weekly run loads over the displayed (filtered)
-  // runs, divided by the number of elapsed weeks in the year/month window.
-  // "Elapsed weeks" uses Monday-anchored buckets, clamped to today so a
-  // partially-elapsed current month doesn't deflate the average. The time
-  // window comes from year/month only; distance/load/PR filters affect the
-  // numerator (which loads count) but NOT the denominator (calendar weeks
-  // elapsed) — otherwise an aggressive filter would inflate the avg.
-  const avgWeeklyLoad = useMemo<number | null>(() => {
-    const totalLoad = displayedRuns.reduce((sum, r) => {
-      const load = resolveDisplayLoad(r, maxHr, restingHr);
-      return sum + (load ?? 0);
-    }, 0);
-    if (totalLoad <= 0) return null;
-
-    // Shared Monday-anchored denominator (also used by the Workouts page).
-    const weeksSpanned = weeklyAvgDenominator(selectedYear, selectedMonth, new Date());
-    if (weeksSpanned <= 0) return null;
-
-    return totalLoad / weeksSpanned;
-  }, [displayedRuns, selectedYear, selectedMonth, maxHr, restingHr]);
+    distanceFilter !== "all" || sourceFilter !== "" || prOnly;
 
   const garminMirrorGroups = useMemo(() => {
     if (isRefreshing || workoutsResolution !== "success" || overridesResolution !== "success") return [];
     const candidates = rawRuns.filter(run =>
       !overrides[run.workoutId]?.isExcluded &&
-      run.startDate.getFullYear() === selectedYear &&
-      (selectedMonth === null || run.startDate.getMonth() === selectedMonth)
+      (requestedWeek && requestedEnd
+        ? isWorkoutInWeek(run, requestedWeek, requestedEnd)
+        : run.startDate.getFullYear() === selectedYear &&
+          (selectedMonth === null || run.startDate.getMonth() === selectedMonth))
     );
     return detectGarminMirrorGroups(candidates);
-  }, [isRefreshing, workoutsResolution, overridesResolution, rawRuns, overrides, selectedYear, selectedMonth]);
+  }, [isRefreshing, workoutsResolution, overridesResolution, rawRuns, overrides, selectedYear, selectedMonth, requestedWeek, requestedEnd]);
 
   // Detect duplicate pairs and derive badge IDs
   const duplicatePairs = useMemo(
@@ -1018,9 +862,10 @@ export default function RunsPage() {
       duplicatePairs.filter(
         (pair) =>
           !overrides[pair.otfWorkoutId]?.isExcluded &&
-          !dismissedPairIds.has(pair.otfWorkoutId)
+          !dismissedPairIds.has(pair.otfWorkoutId) &&
+          (!requestedWeek || windowRuns.some((run) => run.workoutId === pair.otfWorkoutId))
       ),
-    [duplicatePairs, overrides, dismissedPairIds]
+    [duplicatePairs, overrides, dismissedPairIds, requestedWeek, windowRuns]
   );
 
   const groupedWeeks = useMemo(() => {
@@ -1040,7 +885,9 @@ export default function RunsPage() {
   }, [displayedRuns]);
 
   const scrollToWeek = useCallback((wk: string) => {
-    weekRefs.current[wk]?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const target = weekRefs.current[wk];
+    target?.querySelector<HTMLElement>("a[href], button[data-activity-return]")?.focus({ preventScroll: true });
+    target?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
 
   // Per-day total miles for the shared MiniCalendar component. Uses the
@@ -1081,19 +928,21 @@ export default function RunsPage() {
           month: "long",
         })
       : null;
-  const summaryTitle =
-    monthName !== null
+  const summaryTitle = requestedWeek ? "Weekly summary"
+    : monthName !== null
       ? `${monthName} ${selectedYear} Summary`
       : `${selectedYear} Summary`;
 
   return (
-    <div className="flex flex-col lg:flex-row gap-6 p-4 lg:p-6 min-h-full max-w-5xl mx-auto">
-      {/* ── Left Sidebar ────────────────────────────────────── */}
-      <aside className="w-full lg:w-64 shrink-0 flex flex-col gap-5">
-        <div className="flex items-center justify-between">
-          <h1 className="text-lg font-bold text-textPrimary">Runs</h1>
-          <div className="flex items-center gap-1">
-            <AddActivityButton
+    <div className="flex min-w-0 flex-col gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+          <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Runs</h1>
+          <div className="flex flex-wrap items-center gap-1 [&>button]:min-h-11 [&>button.bg-primary]:text-[color:var(--tw-card)]">
+            <button type="button" title="Export Runs" aria-label="Export Runs" onClick={() => setIsExportModalOpen(true)}
+              className="grid w-11 place-items-center rounded-xl text-textSecondary hover:bg-card">
+              <Download size={18} />
+            </button>
+            <AddActivityButton label="Add run"
               defaultKind="outdoor_run"
               onCreated={(workout) => {
                 // Reveal a backdated entry. A workout saved from here lives on Workouts.
@@ -1116,22 +965,16 @@ export default function RunsPage() {
               />
             </button>
           </div>
-        </div>
-
-        {/* Year + Month selector */}
-        <div className="bg-card rounded-2xl border border-border p-4 flex flex-col gap-4">
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-            Year
-          </p>
-          <YearNavigator
-            years={availableYears}
-            selected={selectedYear}
-            onChange={setSelectedYear}
-          />
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-            Month
-          </p>
+      </header>
+      <section aria-label="Run filters" className="rounded-2xl border border-border bg-card p-4">
+        <div className="flex flex-wrap gap-2 [&>select]:min-h-11">
+          {requestedWeek ? <ActivityWeekScope week={requestedWeek} list="runs" /> : <>
+          <select aria-label="Year" value={selectedYear} onChange={event => setSelectedYear(Number(event.target.value))}
+            className="rounded-lg border border-border bg-card px-3 text-sm font-semibold text-primary">
+            {availableYears.map(year => <option key={year}>{year}</option>)}
+          </select>
           <select
+            aria-label="Month"
             value={selectedMonth ?? ""}
             onChange={(e) =>
               setSelectedMonth(
@@ -1149,28 +992,25 @@ export default function RunsPage() {
               </option>
             ))}
           </select>
+          </>}
 
-          {/* Additional filters — combinable with each other and with the
-              year/month window above. Reset on year/month change so a
-              freshly-selected window never starts empty. */}
-          <FilterPills
-            label="Distance"
-            options={DISTANCE_OPTIONS}
-            value={distanceFilter}
-            onChange={setDistanceFilter}
-          />
-          <FilterPills
-            label="Load"
-            options={LOAD_OPTIONS}
-            value={loadFilter}
-            onChange={setLoadFilter}
-          />
-          <PrTogglePill
-            active={prOnly}
-            onToggle={() => setPrOnly((v) => !v)}
-          />
         </div>
-
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3 text-sm font-medium text-textPrimary">
+          <ActivitySourceSelect compact activities={windowRuns} value={sourceFilter} onChange={setSourceFilter} />
+          <select aria-label="Distance" className="min-h-11 rounded-lg border border-border bg-card px-3"
+            value={distanceFilter} onChange={event => setDistanceFilter(event.target.value as DistanceFilter)}>
+            {DISTANCE_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{value === "all" ? "All distances" : label}</option>)}
+          </select>
+          <button type="button" aria-pressed={prOnly} onClick={() => setPrOnly(v => !v)}
+            className="min-h-11 rounded-lg border border-border px-3 aria-pressed:bg-primary/10 aria-pressed:text-primary">PRs only</button>
+          <button type="button" className="min-h-11 px-2 text-textSecondary hover:text-primary"
+            onClick={() => {
+              setDistanceFilter("all"); setSourceFilter(""); setPrOnly(false);
+              if (!requestedWeek) { setSelectedMonth(null); setSelectedYear(currentYear); }
+            }}>Clear filters</button>
+        </div>
+      </section>
+      {displayedRuns.length > 0 && <RunHistoryTrends runs={displayedRuns} />}
         {/* Summary tile */}
         <div className="bg-card rounded-2xl border border-border p-4 flex flex-col gap-4">
           <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
@@ -1181,54 +1021,19 @@ export default function RunsPage() {
               {pilot ? "No other runs in totals" : filtersActive ? "No runs match filters" : "No runs yet"}
             </p>
           ) : (
-            <YearStats
-              runs={displayedRuns}
-              avgWeeklyLoad={avgWeeklyLoad}
-              maxHr={maxHr}
-              restingHr={restingHr}
-            />
+            <YearStats runs={displayedRuns} />
           )}
         </div>
 
-        {/* Shoes used — sits between summary and calendar */}
-        <div className="bg-card rounded-2xl border border-border p-4 flex flex-col gap-3">
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
-            Shoes Used
-          </p>
+      {displayedRuns.length > 0 && <details className="rounded-xl border border-border bg-card px-4 py-2">
+        <summary className="cursor-pointer py-2 text-sm font-semibold text-textPrimary">Shoes Used</summary>
           <ShoesUsed
             runs={displayedRuns}
             shoes={shoes}
             manualAssignments={manualAssignments}
           />
-        </div>
-
-        {/* Mini calendar — hidden on mobile */}
-        <div className="hidden lg:block bg-card rounded-2xl border border-border p-4">
-          <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary mb-3">
-            Calendar
-          </p>
-          <MiniCalendar
-            year={selectedYear}
-            valuesByDate={runsByDate}
-            formatValue={(v) => v.toFixed(1)}
-            formatTooltip={(v) => `${v.toFixed(1)} mi`}
-            onDayClick={scrollToWeek}
-            lockedMonth={selectedMonth}
-          />
-        </div>
-
-        {/* Export Button */}
-        <button
-          onClick={() => setIsExportModalOpen(true)}
-          className="w-full flex items-center justify-center gap-2 py-2.5 bg-surface border border-border text-textPrimary text-sm font-semibold rounded-xl hover:bg-surface/80 transition-colors"
-        >
-          <Download className="w-4 h-4 text-textSecondary" />
-          Export Runs
-        </button>
-      </aside>
-
-      {/* ── Right Main Area ──────────────────────────────────── */}
-      <main className="flex-1 min-w-0">
+      </details>}
+      <section aria-label="Recorded runs" className="flex-1 min-w-0">
         {/* Controls row */}
         <div className="flex items-center justify-end gap-3 mb-4">
           {excludedRuns.length > 0 && (
@@ -1316,6 +1121,8 @@ export default function RunsPage() {
           </div>
         )}
 
+        <ActivityHistoryView key={weekParam ?? "annual"} kind="runs" year={selectedYear}
+          week={Boolean(requestedWeek)} values={runsByDate} month={selectedMonth} onWeek={scrollToWeek}>
         {/* Column headers — desktop only */}
         {groupedWeeks.length > 0 && (
           <div className="hidden md:flex items-center gap-3 px-4 mb-1">
@@ -1340,9 +1147,6 @@ export default function RunsPage() {
             <div className="hidden lg:block w-16 shrink-0 text-xs font-semibold uppercase tracking-widest text-textSecondary text-right">
               Time
             </div>
-            <div className="shrink-0 w-14 text-xs font-semibold uppercase tracking-widest text-textSecondary text-right">
-              Load
-            </div>
             <div className="w-28 shrink-0 text-xs font-semibold uppercase tracking-widest text-textSecondary">
               Shoe
             </div>
@@ -1362,12 +1166,13 @@ export default function RunsPage() {
             ) : filtersActive && windowRuns.length > 0 ? (
               <EmptyState
                 title="No runs match your filters"
-                description="Try widening the distance/load range or turning off PRs only."
+                description="Try another distance, source or period, or turn off PRs only."
               />
             ) : (
               <EmptyState
                 title={
-                  monthName !== null
+                  requestedWeek ? "No runs recorded this week"
+                    : monthName !== null
                     ? `No runs recorded in ${monthName} ${selectedYear}`
                     : `No runs recorded in ${selectedYear}`
                 }
@@ -1385,10 +1190,12 @@ export default function RunsPage() {
               openDropdown={openDropdown}
               setOpenDropdown={setOpenDropdown}
               onAssign={handleAssign}
-              onRunClick={(id) => router.push(`/runs/${id}`)}
+              onRunClick={(id) => {
+                rememberRun(id);
+                router.push(`/runs/${encodeURIComponent(id)}`);
+              }}
+              onRunNavigate={rememberRun}
               duplicateIds={duplicateIds}
-              maxHr={maxHr}
-              restingHr={restingHr}
               runTitleMap={runTitleMap}
               efficiencyByRun={efficiencyByRun}
               innerRef={(el) => {
@@ -1398,7 +1205,8 @@ export default function RunsPage() {
           ))
         )}
 
-      </main>
+        </ActivityHistoryView>
+      </section>
 
       {uid && (
         <ExcludedItemsModal
@@ -1421,7 +1229,8 @@ export default function RunsPage() {
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
         type="runs"
-        data={allRuns}
+        data={displayedRuns}
+        week={requestedWeek ? weekParam ?? undefined : undefined}
         uid={uid}
         maxHr={maxHr}
         restingHr={restingHr}

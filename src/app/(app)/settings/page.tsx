@@ -6,7 +6,10 @@ import { isRacePerformanceDisplayEnabled } from "@/lib/racePerformanceGate";
 import { isAuthorizedTrainingUser } from "@/lib/trainingAuthorization";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, HeartPulse, Save, Sparkles, Watch } from "lucide-react";
+import { Activity, HeartPulse, Save, ShieldCheck, Sparkles, Watch } from "lucide-react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { CoachContextNotice } from "@/components/CoachContextNotice";
 
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
@@ -100,7 +103,17 @@ function FieldLabel({
   );
 }
 
+const SETTINGS_SECTIONS = [
+  { id: "integrations", label: "Integrations" },
+  { id: "athlete-profile", label: "Athlete Profile" },
+  { id: "preferences", label: "Preferences" },
+  { id: "data-privacy", label: "Data & Privacy" },
+] as const;
+
 export default function SettingsPage() {
+  const searchParams = useSearchParams();
+  const section = SETTINGS_SECTIONS.find(({ id }) => id === searchParams.get("tab"))?.id ?? "integrations";
+  const editing = section === "athlete-profile" || section === "preferences";
   const { user } = useAuth();
   const uid = user?.uid ?? null;
   const {
@@ -378,6 +391,9 @@ export default function SettingsPage() {
   const recomputing = recomputeStatus.state === "running";
   const garminPreview = process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_GARMIN_SETTINGS_PREVIEW === "true";
   const garminOwnerPilot = process.env.NODE_ENV === "production" && isAuthorizedTrainingUser(user?.email, user?.emailVerified);
+  const training265Enabled = process.env.NEXT_PUBLIC_TRAINING_265_SETTINGS === "true" ||
+    (process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_TRAINING_265_SYNTHETIC === "true" &&
+      process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === "demo-training-265");
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -388,201 +404,241 @@ export default function SettingsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-2xl font-bold text-textPrimary">Settings</h1>
-        <p className="text-sm text-textSecondary mt-1">
-          Athlete profile values used to personalize zones and workout guidance.
-        </p>
+      <h1 className="text-2xl font-bold text-textPrimary">Settings</h1>
+      <nav aria-label="Settings sections" className="grid grid-cols-2 sm:grid-cols-4 gap-2 border-b border-border pb-3">
+        {SETTINGS_SECTIONS.map(({ id, label }) => {
+          const params = new URLSearchParams(searchParams.toString());
+          params.set("tab", id);
+          return (
+            <Link key={id} href={`/settings?${params}`} scroll={false} prefetch={false}
+              aria-current={section === id ? "page" : undefined}
+              className={`inline-flex min-h-11 items-center justify-center rounded-lg px-2 text-sm font-medium focus-visible:outline-2 ${section === id
+                ? "bg-primary/10 text-primary"
+                : "text-textSecondary hover:bg-card hover:text-textPrimary"}`}>
+              {label}
+            </Link>
+          );
+        })}
+      </nav>
+
+      <div hidden={section !== "integrations"}>
+        <div className="space-y-4">
+          {user && (garminPreview || garminOwnerPilot) ? (
+            <Card>
+              <SectionTitle icon={Activity} title="Garmin" subtitle={garminOwnerPilot ? "One-time workout import" : "Workout synchronization"} />
+              <GarminWorkoutControls key={user.uid} user={user} oneShot={garminOwnerPilot} />
+            </Card>
+          ) : null}
+          {user && training265Enabled ? (
+            <Card>
+              <SectionTitle icon={Watch} title="Training 265" subtitle="Pair and manage Training 265 watches" />
+              <Training265Controls key={user.uid} user={user} />
+            </Card>
+          ) : null}
+          <Card>
+            <SectionTitle icon={HeartPulse} title="Apple Health history"
+              subtitle="View saved health measurements and source labels." />
+            <Link href="/health" prefetch={false} className="text-sm font-medium text-primary underline">Open Health</Link>
+          </Card>
+        </div>
       </div>
 
-      {user && (garminPreview || garminOwnerPilot) ? (
-        <Card>
-          <SectionTitle icon={Activity} title="Garmin" subtitle={garminOwnerPilot ? "One-time workout import" : "Workout synchronization"} />
-          <GarminWorkoutControls key={user.uid} user={user} oneShot={garminOwnerPilot} />
-        </Card>
-      ) : null}
+      <div hidden={section !== "athlete-profile"}>
+        <div className="space-y-4">
+          <Card>
+            <SectionTitle
+              icon={HeartPulse}
+              title="Max Heart Rate"
+              subtitle="Used for heart-rate zones on run detail pages."
+            />
 
-      {user && (process.env.NEXT_PUBLIC_TRAINING_265_SETTINGS === "true" ||
-        (process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_TRAINING_265_SYNTHETIC === "true" &&
-          process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === "demo-training-265")) ? (
-        <Card>
-          <SectionTitle icon={Watch} title="Training 265" subtitle="Pair and manage Training 265 watches" />
-          <Training265Controls key={user.uid} user={user} />
-        </Card>
-      ) : null}
-
-      <Card>
-        <SectionTitle
-          icon={HeartPulse}
-          title="Max Heart Rate"
-          subtitle="Used for heart-rate zones on run detail pages."
-        />
-
-        <FieldLabel
-          htmlFor="max-heart-rate"
-          label="Max heart rate"
-          tooltip="Your highest sustainable heart rate, in beats per minute. Used to calculate your heart-rate training zones (Z1-Z5) shown on each run. Tap 'Suggest from my runs' to estimate it from the highest heart rates recorded in your recent runs, or enter it manually if you know it."
-        />
-        <div className="flex flex-col sm:flex-row gap-3">
-          <input
-            id="max-heart-rate"
-            type="number"
-            inputMode="numeric"
-            min={100}
-            max={230}
-            value={maxHeartRate}
-            onChange={(e) => setMaxHeartRate(e.target.value)}
-            className="input sm:max-w-40"
-            placeholder="185"
-          />
-          <button
-            type="button"
-            onClick={handleSuggestMaxHr}
-            disabled={suggestingHr}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary/10 text-primary px-4 py-2 text-sm font-semibold hover:bg-primary/20 disabled:opacity-50 transition-colors"
-          >
-            {suggestingHr ? <LoadingSpinner size="sm" /> : <Sparkles size={16} />}
-            Suggest from my runs
-          </button>
-        </div>
-
-        {suggestedMaxHeartRate ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-textSecondary">
-              Suggested:{" "}
-              <span className="font-semibold text-textPrimary">
-                {suggestedMaxHeartRate} bpm
-              </span>{" "}
-              based on your runs
-            </span>
-            <button
-              type="button"
-              onClick={() => setMaxHeartRate(String(suggestedMaxHeartRate))}
-              className="text-primary text-sm font-semibold hover:underline"
-            >
-              Accept
-            </button>
-          </div>
-        ) : null}
-
-        <div className="mt-6">
-          <FieldLabel
-            htmlFor="resting-heart-rate"
-            label="Resting heart rate (bpm)"
-            tooltip="Your heart rate at complete rest, in beats per minute (e.g. measured first thing in the morning). Used with your max heart rate to compute heart-rate reserve for the Training Load score. Defaults to 60 bpm if left blank."
-          />
-          <input
-            id="resting-heart-rate"
-            type="number"
-            inputMode="numeric"
-            min={30}
-            max={120}
-            value={restingHeartRate}
-            onChange={(e) => setRestingHeartRate(e.target.value)}
-            className="input sm:max-w-40"
-            placeholder="60"
-          />
-          <p className="mt-2 text-xs text-textSecondary">
-            Leave blank to use the default of 60 bpm.
-          </p>
-        </div>
-      </Card>
-
-      <Card>
-        <SectionTitle
-          icon={Activity}
-          title="Threshold Pace"
-          subtitle={isRacePerformanceDisplayEnabled() ? "Owner-entered threshold pace." : "Manual threshold pace, with a prediction-based suggestion."}
-        />
-
-        <FieldLabel
-          htmlFor="threshold-pace"
-          label="Threshold pace"
-          tooltip={isRacePerformanceDisplayEnabled() ? "Your owner-entered reference pace for pace-based training zones. Race-based threshold suggestions are unavailable until the method is validated." : "Roughly the fastest pace you could hold for about an hour (near 10-mile to half-marathon race effort). Used as the reference point for pace-based training zones. The suggested value comes from your predicted 10-mile pace; override it if you have a more accurate number."}
-        />
-        <input
-          id="threshold-pace"
-          type="text"
-          value={thresholdPace}
-          onChange={(e) => setThresholdPace(e.target.value)}
-          className="input sm:max-w-40"
-          placeholder="7:30"
-        />
-        <p className="text-xs text-textSecondary mt-1">Use m:ss per mile.</p>
-
-        {thresholdSuggestion ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-textSecondary">
-              Suggested:{" "}
-              <span className="font-semibold text-textPrimary">
-                {formatPace(thresholdSuggestion.paceSecPerMile)} /mi
-              </span>{" "}
-              from {sourceLabel(thresholdSuggestion.source)}
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                setThresholdPace(formatPace(thresholdSuggestion.paceSecPerMile))
-              }
-              className="text-primary text-sm font-semibold hover:underline"
-            >
-              Accept
-            </button>
-          </div>
-        ) : (
-          <p className="text-sm text-textSecondary mt-3">
-            {isRacePerformanceDisplayEnabled() ? "A numerical threshold suggestion is withheld until the race-based method is validated. You can still enter your own threshold pace." : "No prediction-based threshold suggestion is available yet."}
-          </p>
-        )}
-      </Card>
-
-      <Card>
-        <SectionTitle
-          icon={Save}
-          title="General Preferences"
-          subtitle="Basic display and default training values."
-        />
-
-        <div className="grid sm:grid-cols-2 gap-4">
-          <div>
             <FieldLabel
-              htmlFor="display-name"
-              label="Display name"
-              tooltip="The name shown for your profile within the app."
+              htmlFor="max-heart-rate"
+              label="Max heart rate"
+              tooltip="Your highest sustainable heart rate, in beats per minute. Used to calculate your heart-rate training zones (Z1-Z5) shown on each run. Tap 'Suggest from my runs' to estimate it from the highest heart rates recorded in your recent runs, or enter it manually if you know it."
+            />
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input
+                id="max-heart-rate"
+                type="number"
+                inputMode="numeric"
+                min={100}
+                max={230}
+                value={maxHeartRate}
+                onChange={(e) => setMaxHeartRate(e.target.value)}
+                className="input sm:max-w-40"
+                placeholder="185"
+              />
+              <button
+                type="button"
+                onClick={handleSuggestMaxHr}
+                disabled={suggestingHr}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary/10 text-primary px-4 py-2 text-sm font-semibold hover:bg-primary/20 disabled:opacity-50 transition-colors"
+              >
+                {suggestingHr ? <LoadingSpinner size="sm" /> : <Sparkles size={16} />}
+                Suggest from my runs
+              </button>
+            </div>
+
+            {suggestedMaxHeartRate ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+                <span className="text-textSecondary">
+                  Suggested:{" "}
+                  <span className="font-semibold text-textPrimary">
+                    {suggestedMaxHeartRate} bpm
+                  </span>{" "}
+                  based on your runs
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMaxHeartRate(String(suggestedMaxHeartRate))}
+                  className="text-primary text-sm font-semibold hover:underline"
+                >
+                  Review in field
+                </button>
+              </div>
+            ) : null}
+
+            <div className="mt-6">
+              <FieldLabel
+                htmlFor="resting-heart-rate"
+                label="Resting heart rate (bpm)"
+                tooltip="Your heart rate at complete rest, in beats per minute (e.g. measured first thing in the morning). Used with your max heart rate to compute heart-rate reserve for the Training Load score. Defaults to 60 bpm if left blank."
+              />
+              <input
+                id="resting-heart-rate"
+                type="number"
+                inputMode="numeric"
+                min={30}
+                max={120}
+                value={restingHeartRate}
+                onChange={(e) => setRestingHeartRate(e.target.value)}
+                className="input sm:max-w-40"
+                placeholder="60"
+              />
+              <p className="mt-2 text-xs text-textSecondary">
+                Leave blank to use the default of 60 bpm.
+              </p>
+            </div>
+          </Card>
+
+          <Card>
+            <SectionTitle
+              icon={Activity}
+              title="Threshold Pace"
+              subtitle={isRacePerformanceDisplayEnabled() ? "Owner-entered threshold pace." : "Manual threshold pace, with a prediction-based suggestion."}
+            />
+
+            <FieldLabel
+              htmlFor="threshold-pace"
+              label="Threshold pace"
+              tooltip={isRacePerformanceDisplayEnabled() ? "Your owner-entered reference pace for pace-based training zones. Race-based threshold suggestions are unavailable until the method is validated." : "Roughly the fastest pace you could hold for about an hour (near 10-mile to half-marathon race effort). Used as the reference point for pace-based training zones. The suggested value comes from your predicted 10-mile pace; override it if you have a more accurate number."}
             />
             <input
-              id="display-name"
+              id="threshold-pace"
               type="text"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              className="input"
-              placeholder="Name"
-            />
-          </div>
-          <div>
-            <FieldLabel
-              htmlFor="default-target-pace"
-              label="Default target pace"
-              tooltip="Your default goal pace, used to pre-fill pace targets when planning runs. This is a planning default, not a fitness measurement."
-            />
-            <input
-              id="default-target-pace"
-              type="text"
-              value={defaultTargetPace}
-              onChange={(e) => setDefaultTargetPace(e.target.value)}
-              className="input"
-              placeholder="10:00"
+              value={thresholdPace}
+              onChange={(e) => setThresholdPace(e.target.value)}
+              className="input sm:max-w-40"
+              placeholder="7:30"
             />
             <p className="text-xs text-textSecondary mt-1">Use m:ss per mile.</p>
-          </div>
+
+            {thresholdSuggestion ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+                <span className="text-textSecondary">
+                  Suggested:{" "}
+                  <span className="font-semibold text-textPrimary">
+                    {formatPace(thresholdSuggestion.paceSecPerMile)} /mi
+                  </span>{" "}
+                  from {sourceLabel(thresholdSuggestion.source)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setThresholdPace(formatPace(thresholdSuggestion.paceSecPerMile))
+                  }
+                  className="text-primary text-sm font-semibold hover:underline"
+                >
+                  Review in field
+                </button>
+              </div>
+            ) : (
+              <p className="text-sm text-textSecondary mt-3">
+                {isRacePerformanceDisplayEnabled() ? "A numerical threshold suggestion is withheld until the race-based method is validated. You can still enter your own threshold pace." : "No prediction-based threshold suggestion is available yet."}
+              </p>
+            )}
+          </Card>
+
         </div>
-      </Card>
+      </div>
+
+      <div hidden={section !== "preferences"}>
+        <Card>
+          <SectionTitle
+            icon={Save}
+            title="General Preferences"
+            subtitle="Basic display and default training values."
+          />
+
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <FieldLabel
+                htmlFor="display-name"
+                label="Display name"
+                tooltip="The name shown for your profile within the app."
+              />
+              <input
+                id="display-name"
+                type="text"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                className="input"
+                placeholder="Name"
+              />
+            </div>
+            <div>
+              <FieldLabel
+                htmlFor="default-target-pace"
+                label="Default target pace"
+                tooltip="Your default goal pace, used to pre-fill pace targets when planning runs. This is a planning default, not a fitness measurement."
+              />
+              <input
+                id="default-target-pace"
+                type="text"
+                value={defaultTargetPace}
+                onChange={(e) => setDefaultTargetPace(e.target.value)}
+                className="input"
+                placeholder="10:00"
+              />
+              <p className="text-xs text-textSecondary mt-1">Use m:ss per mile.</p>
+            </div>
+          </div>
+          <dl className="mt-4 grid gap-2 text-sm text-textSecondary sm:grid-cols-2">
+            <div><dt className="font-medium">Pace unit</dt><dd>Minutes per mile</dd></div>
+            <div><dt className="font-medium">Appearance</dt><dd>Follows your device appearance</dd></div>
+          </dl>
+        </Card>
+      </div>
+
+      <div hidden={section !== "data-privacy"}>
+        <Card>
+          <SectionTitle icon={ShieldCheck} title="Data & Privacy"
+            subtitle="Export your saved activities or review what is sent to Coach." />
+          <div className="mb-5 flex flex-wrap gap-4 text-sm font-medium text-primary">
+            <Link href="/runs" prefetch={false} className="underline">Run exports</Link>
+            <Link href="/workouts" prefetch={false} className="underline">Workout exports</Link>
+          </div>
+          <h3 className="mb-2 text-sm font-semibold text-textPrimary">AI Coach context</h3>
+          <CoachContextNotice />
+        </Card>
+      </div>
 
       {error || loadError ? (
-        <p className="text-sm font-medium text-danger">{error ?? loadError}</p>
+        <p role="alert" className="text-sm font-medium text-danger">{error ?? loadError}</p>
       ) : null}
       {message ? (
-        <p className="text-sm font-medium text-success">{message}</p>
+        <p role="status" className="text-sm font-medium text-success">{message}</p>
       ) : null}
       {recomputing ? (
         <p className="flex items-center gap-2 text-sm font-medium text-textSecondary">
@@ -594,7 +650,10 @@ export default function SettingsPage() {
         <p className="text-sm font-medium text-success">{recomputeMessage}</p>
       ) : null}
 
-      <div>
+      {editing && <div className="space-y-2">
+        <p className="text-sm text-textSecondary">
+          Review suggestions in the fields before saving. Saving changed heart-rate anchors updates existing workout training loads.
+        </p>
         <button
           type="button"
           onClick={handleSave}
@@ -612,7 +671,7 @@ export default function SettingsPage() {
               ? "Saving..."
               : "Save Settings"}
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

@@ -49,6 +49,7 @@ export interface RingCalendarProps {
   onVisibleRangeChange?: (startDate: string, endDate: string) => void;
   /** Ring tap inside the day detail panel — routes to the Trends tab. */
   onMetricClick?: (metric: RingMetric) => void;
+  onWakeDateClick?: (date: string) => void;
 }
 
 /** Daily rings (with value labels) for one calendar day. */
@@ -93,6 +94,7 @@ export function RingCalendar({
   goals,
   onVisibleRangeChange,
   onMetricClick,
+  onWakeDateClick,
 }: RingCalendarProps) {
   const todayIso = toIsoDate(new Date());
   const [view, setView] = useState<CalendarView>("week");
@@ -358,6 +360,12 @@ export function RingCalendar({
               Close
             </button>
           </div>
+          {onWakeDateClick && selectedDay <= todayIso && (
+            <button type="button" onClick={() => onWakeDateClick(selectedDay)}
+              className="mb-3 text-sm font-semibold text-primary hover:underline">
+              Inspect wake date
+            </button>
+          )}
           <ActivityRings
             rings={selectedDayRings}
             size={160}
@@ -382,6 +390,7 @@ interface DayCellProps {
 }
 
 function DayCell({
+  date,
   topLabel,
   dayNumber,
   isToday,
@@ -394,6 +403,7 @@ function DayCell({
     <button
       type="button"
       onClick={onSelect}
+      aria-label={formatDayTitle(date)}
       aria-pressed={selected}
       className={`flex flex-col items-center gap-0.5 py-1.5 px-0.5 rounded-xl transition-colors ${
         selected ? "bg-surface ring-2 ring-primary" : "hover:bg-surface"

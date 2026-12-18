@@ -543,6 +543,10 @@ describe("RunDetailPage GAP/elevation sublabels", () => {
 
       expect(getRoutePoints).not.toHaveBeenCalled();
       expect(saveRunDetailCaches).not.toHaveBeenCalled();
+      await act(async () => {
+        [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+          .find((button) => button.textContent === "Performance")?.click();
+      });
       expect(container.textContent).toContain(
         "max HR 185 bpm, resting 60 bpm, % of HR reserve"
       );

@@ -26,6 +26,7 @@ import { type AppDataResolution } from "@/contexts/AppDataContext";
 
 // ── Shared, hoisted handles the mocks read/write ──────────────────────────────
 const h = vi.hoisted(() => ({
+  generateCsv: vi.fn(() => ""),
   patchOverrides: vi.fn(),
   refreshWorkouts: vi.fn(),
   patchTrainingLoad: vi.fn(),
@@ -101,11 +102,15 @@ vi.mock("@/services/hrStream", () => ({
 vi.mock("next/dynamic", () => ({
   default: () => () => null,
 }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/workouts" }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), usePathname: () => "/workouts" }));
 
 // Imported after the mocks are registered.
 import WorkoutsPage from "../page";
-import { resolveDisplayLoad } from "@/utils/trainingLoad";
+vi.mock("@/utils/exportCsv", async importOriginal => ({
+  ...await importOriginal<typeof import("@/utils/exportCsv")>(),
+  generateWorkoutsCsv: h.generateCsv,
+  downloadCsv: vi.fn(),
+}));
 
 function buildWorkout(overrides: Partial<HealthWorkout> = {}): HealthWorkout {
   return {
@@ -176,7 +181,7 @@ function clickWorkoutRow() {
   // sidebar, rendered before the list), so scope to the WorkoutRow's root
   // <div> specifically rather than the first "cursor-pointer" match overall.
   const row = Array.from(
-    container.querySelectorAll<HTMLDivElement>("div.cursor-pointer")
+    container.querySelectorAll<HTMLButtonElement>('button[data-activity-return^="workout:"]')
   )[0];
   expect(row).toBeTruthy();
   act(() => { row!.click(); });
@@ -269,20 +274,24 @@ describe("WorkoutsPage — shared overrides wiring", () => {
       avgHeartRate: 160,
     });
     h.useAppDataReturn.workouts = [workout];
-    const initialLoad = resolveDisplayLoad(workout, 185, 60)!;
+    function exportSelection() {
+      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Export Workouts"]')!.click());
+      clickButtonByText("Export CSV");
+    }
     await mount();
 
     expect(h.fetchUserSettings).not.toHaveBeenCalled();
-    expect(container.textContent).toContain(String(initialLoad));
+    exportSelection();
+    expect(h.generateCsv).toHaveBeenLastCalledWith([workout], 185, 60, false);
 
     h.useAppDataReturn.maxHr = 210;
-    const updatedLoad = resolveDisplayLoad(workout, 210, 60)!;
-    expect(updatedLoad).not.toBe(initialLoad);
+
     await act(async () => {
       root.render(<WorkoutsPage />);
     });
     await flush();
-    expect(container.textContent).toContain(String(updatedLoad));
+    exportSelection();
+    expect(h.generateCsv).toHaveBeenLastCalledWith([workout], 210, 60, false);
   });
 
   it("reads overrides from the shared AppDataContext, not a page-local fetch", async () => {
@@ -296,8 +305,51 @@ describe("WorkoutsPage — shared overrides wiring", () => {
     // "Strength" itself is ambiguous — it's also a category-tab label — so
     // assert on the empty state that only appears when allWorkouts is empty,
     // i.e. the excluded workout was actually filtered out of the "All" list.
-    expect(container.textContent).toContain("No All workouts in 2026");
+    expect(container.textContent).toContain("No workouts in 2026");
     expect(container.querySelector("div.cursor-pointer")).toBeNull();
+  });
+
+  it("filters category, month and source together and reviews excluded records without exporting them", async () => {
+    h.useAppDataReturn.workouts = [
+      buildWorkout(), buildWorkout({ workoutId: "yoga", activityType: "yoga" }),
+      buildWorkout({ workoutId: "manual", entrySource: "manual" }),
+      buildWorkout({ workoutId: "old", startDate: new Date("2026-06-15T10:00:00") }),
+      buildWorkout({ workoutId: "hidden" }),
+    ];
+    h.useAppDataReturn.overrides = { hidden: buildOverride("hidden", true) };
+    await mount();
+    const rows = () => Array.from(container.querySelectorAll<HTMLElement>("[data-activity-return]"), n => n.dataset.activityReturn);
+    const change = (selector: string, value: string) => {
+      const el = container.querySelector<HTMLSelectElement>(selector)!;
+      act(() => { el.value = value; el.dispatchEvent(new Event("change", { bubbles: true })); });
+    };
+    change('[aria-label="Month"]', "1");
+    expect(container.textContent).toContain("No workouts in January 2026");
+    clickButtonByText("Excluded · 0");
+    expect(container.textContent).toContain("No excluded workouts in January 2026");
+    clickButtonByText("Excluded · 0");
+    change('[aria-label="Month"]', "8");
+    change('[aria-label="Category"]', "strength");
+    expect(rows().sort()).toEqual(["workout:manual", "workout:w1"]);
+    change("label select", "Manual Entry");
+    expect(rows()).toEqual(["workout:manual"]);
+    expect(buttonWithTitle("Export Workouts")).toBeTruthy();
+    clickButtonByText("Excluded · 0");
+    expect(rows()).toEqual([]);
+    expect(buttonWithTitle("Export Workouts")).toBeNull();
+    clickButtonByText("Clear filters");
+    expect(rows()).toHaveLength(4);
+    const dialog = container.querySelector("dialog")!;
+    dialog.showModal = vi.fn();
+    dialog.close = vi.fn();
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click());
+    expect(dialog.showModal).toHaveBeenCalledOnce();
+    clickButtonByText("View excluded workouts · 1");
+    expect(dialog.close).toHaveBeenCalledOnce();
+    expect(rows()).toEqual(["workout:hidden"]);
+    function buttonWithTitle(title: string) {
+      return container.querySelector<HTMLButtonElement>(`button[title="${title}"]`);
+    }
   });
 
   it("excluding a workout via WorkoutDetailModal calls the shared patchOverrides with isExcluded: true", async () => {
@@ -327,7 +379,7 @@ describe("WorkoutsPage — shared overrides wiring", () => {
     await mount();
 
     // The excluded workout only shows under the "Excluded" tab.
-    clickButtonByText("Excluded");
+    clickButtonByText("Excluded · 1");
     await flush();
     clickWorkoutRow();
     await flush();

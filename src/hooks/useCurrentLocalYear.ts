@@ -66,10 +66,11 @@ export function useCurrentLocalYear(): number {
  * an earlier year keeps their choice.
  */
 export function useRollingSelectedYear(
-  currentYear: number
+  currentYear: number,
+  initialYear = currentYear,
 ): [number, (year: number) => void] {
-  const [selected, setSelected] = useState<number>(currentYear);
-  const [previousCurrent, setPreviousCurrent] = useState<number>(currentYear);
+  const [selected, setSelected] = useState<number>(initialYear);
+  const [previousCurrent, setPreviousCurrent] = useState<number>(initialYear);
   if (previousCurrent !== currentYear) {
     setPreviousCurrent(currentYear);
     if (selected === previousCurrent) setSelected(currentYear);

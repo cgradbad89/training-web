@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { useParams, useRouter } from "next/navigation";
+import React, { useState, useEffect, useCallback, useId } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, CheckCircle, Circle, ChevronLeft, ChevronRight, Play } from "lucide-react";
 
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
@@ -60,6 +60,7 @@ function initLogs(exercises: PlanExercise[]): ExerciseLog[] {
 
 export default function WorkoutDetailPage() {
   const params = useParams();
+  const requestedEntryId = useSearchParams()?.get("entry") ?? null;
   const router = useRouter();
   const { user } = useAuth();
   const uid = user?.uid ?? null;
@@ -86,9 +87,12 @@ export default function WorkoutDetailPage() {
   // Start Workout mode
   const [activeMode, setActiveMode] = useState(false);
   const [currentExIdx, setCurrentExIdx] = useState(0);
+  const [indexOpen, setIndexOpen] = useState(false);
+  const exerciseIndexId = useId();
   const [logs, setLogs] = useState<ExerciseLog[]>([]);
   const [finishing, setFinishing] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [finishError, setFinishError] = useState(false);
 
   useEffect(() => {
     if (!uid || !planId) return;
@@ -117,8 +121,9 @@ export default function WorkoutDetailPage() {
       (e) => e.weekday === weekday && e.type === "workout"
     );
   })();
-  const session: PlannedWorkoutEntry | null =
-    sessionsOnDay[sessionIndex] ?? sessionsOnDay[0] ?? null;
+  const session: PlannedWorkoutEntry | null = requestedEntryId === null
+    ? sessionsOnDay[sessionIndex] ?? sessionsOnDay[0] ?? null
+    : sessionsOnDay.find((entry) => entry.id === requestedEntryId) ?? null;
 
   // All items in the session (exercises + section headers).
   // Normalize legacy items that lack the `kind` discriminator.
@@ -162,6 +167,7 @@ export default function WorkoutDetailPage() {
     if (exercises.length === 0) return;
     setLogs(initLogs(exercises));
     setCurrentExIdx(0);
+    setIndexOpen(false);
     setActiveMode(true);
   }, [exercises]);
 
@@ -189,6 +195,7 @@ export default function WorkoutDetailPage() {
   async function handleFinish() {
     if (!uid || !plan || !session) return;
     setFinishing(true);
+    setFinishError(false);
     try {
       const updatedWeeks = plan.weeks.map((w, wi) => {
         if (wi !== weekIndex) return w;
@@ -209,6 +216,7 @@ export default function WorkoutDetailPage() {
       setTimeout(() => router.back(), 2000);
     } catch (err) {
       console.error("[WorkoutDetail] finish failed:", err);
+      setFinishError(true);
     } finally {
       setFinishing(false);
     }
@@ -265,7 +273,12 @@ export default function WorkoutDetailPage() {
     const allSetsDone = exLog?.sets.every((s) => s.done) ?? false;
 
     return (
-      <div className="max-w-2xl mx-auto p-4 lg:p-6 flex flex-col gap-6 min-h-[80vh]">
+      <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3">
+        <header>
+          <h1 className="text-lg font-bold text-textPrimary">{session.label || plan.name}</h1>
+          <p className="text-sm text-textSecondary">{session.label && plan.name + " · "}Week {weekIndex + 1} · {sessionDate?.toLocaleDateString("en-US")}</p>
+          {session.notes && <p className="mt-2 text-sm text-textSecondary">{session.notes}</p>}
+        </header>
         {/* Progress */}
         <div className="flex items-center justify-between">
           <button
@@ -294,87 +307,128 @@ export default function WorkoutDetailPage() {
           />
         </div>
 
-        {/* Exercise card */}
-        <div className="bg-card rounded-2xl border border-border p-6 flex-1 flex flex-col gap-5">
-          <div>
-            {sectionForExercise.has(ex.id) && (
-              // TODO: review for dark mode — text-purple-600 workout section accent
-              <p className="text-xs font-semibold text-purple-600 uppercase tracking-wide mb-1">
-                {sectionForExercise.get(ex.id)}
-              </p>
-            )}
-            <h2 className="text-xl font-bold text-textPrimary">{ex.name}</h2>
-            <p className="text-sm text-textSecondary mt-1">
-              {ex.sets} sets × {ex.reps} reps
-              {ex.weight_lbs > 0 && ` @ ${ex.weight_lbs} lbs`}
-            </p>
-            {ex.notes?.trim() && (
-              <p className="text-xs text-textSecondary italic mt-1">
-                {ex.notes}
-              </p>
-            )}
-          </div>
+        <div className="grid min-w-0 flex-1 content-start gap-4 md:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] lg:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]">
+          <nav aria-label="Exercise index" className="self-start rounded-2xl border border-border bg-card p-2 md:p-3">
+            <button type="button" aria-expanded={indexOpen} aria-controls={exerciseIndexId}
+              onClick={() => setIndexOpen((shown) => !shown)}
+              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-sm font-semibold text-textPrimary md:hidden">
+              Exercise list
+              <ChevronRight aria-hidden="true" className={indexOpen ? "size-4 rotate-90" : "size-4"} />
+            </button>
+            <h2 className="hidden px-2 pb-1 text-sm font-semibold text-textPrimary md:block">Exercise list</h2>
+            <ol id={exerciseIndexId} className={indexOpen ? "grid gap-1" : "hidden gap-1 md:grid"}>
+              {exercises.map((exercise, index) => (
+                <li key={exercise.id}>
+                  <button type="button" aria-current={index === currentExIdx ? "step" : undefined}
+                    onClick={() => setCurrentExIdx(index)}
+                    className="flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-sm text-textPrimary hover:bg-surface aria-[current=step]:bg-primary/10 aria-[current=step]:text-primary">
+                    <span className="min-w-0">
+                      {sectionForExercise.get(exercise.id) && (
+                        <span className="block text-xs text-textSecondary">{sectionForExercise.get(exercise.id)}</span>
+                      )}
+                      <span className="block wrap-break-word font-medium">{exercise.name}</span>
+                    </span>
+                    <span className="shrink-0 text-xs tabular-nums text-textSecondary">
+                      <span className="sr-only">Sets completed </span>
+                      {logs[index]?.sets.filter((set) => set.done).length ?? 0}/{exercise.sets}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </nav>
 
-          {/* Set rows */}
-          <div className="flex flex-col gap-2">
-            {exLog?.sets.map((setLog, setIdx) => (
-              <div
-                key={setIdx}
-                className={`flex items-center gap-3 p-3 rounded-xl border transition-colors ${
-                  setLog.done
-                    ? "bg-success/5 border-success/20"
-                    : "bg-surface border-border"
-                }`}
-              >
-                <button
-                  onClick={() =>
-                    updateSetLog(currentExIdx, setIdx, {
-                      done: !setLog.done,
-                    })
-                  }
-                  className="shrink-0"
+          <div className="flex min-w-0 flex-col gap-5 rounded-2xl border border-border bg-card p-4 sm:p-6">
+            <div>
+              {sectionForExercise.has(ex.id) && (
+                // TODO: review for dark mode — text-purple-600 workout section accent
+                <p className="text-xs font-semibold text-purple-600 uppercase tracking-wide mb-1">
+                  {sectionForExercise.get(ex.id)}
+                </p>
+              )}
+              <h2 className="text-xl font-bold text-textPrimary">{ex.name}</h2>
+              <p className="text-sm text-textSecondary mt-1">
+                Prescribed: {ex.sets} sets × {ex.reps} reps
+                {ex.weight_lbs > 0 && ` @ ${ex.weight_lbs} lbs`}
+              </p>
+              {ex.notes?.trim() && (
+                <p className="text-xs text-textSecondary italic mt-1">
+                  {ex.notes}
+                </p>
+              )}
+            </div>
+
+            <h3 className="font-semibold text-textPrimary">Actual sets</h3>
+            <p className="text-xs text-textSecondary">Set entries are for this follow-along session only. Finish Workout records session completion.</p>
+            {/* Set rows */}
+            <div className="flex flex-col gap-2">
+              {exLog?.sets.map((setLog, setIdx) => (
+                <div
+                  key={setIdx}
+                  role="group"
+                  aria-label={"Set " + (setIdx + 1)}
+                  className={`grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 p-2 rounded-xl border transition-colors sm:flex sm:gap-3 sm:p-3 ${
+                    setLog.done
+                      ? "bg-success/5 border-success/20"
+                      : "bg-surface border-border"
+                  }`}
                 >
-                  {setLog.done ? (
-                    <CheckCircle className="w-5 h-5 text-success" />
-                  ) : (
-                    <Circle className="w-5 h-5 text-border" />
-                  )}
-                </button>
-                <span className="text-sm font-semibold text-textPrimary w-12 shrink-0">
-                  Set {setIdx + 1}
-                </span>
-                <div className="flex items-center gap-2 flex-1">
-                  <input
-                    type="number"
-                    value={setLog.reps}
-                    onChange={(e) =>
+                  <button
+                    type="button"
+                    aria-label={"Set " + (setIdx + 1) + " complete"}
+                    aria-pressed={setLog.done}
+                    onClick={() =>
                       updateSetLog(currentExIdx, setIdx, {
-                        reps: parseInt(e.target.value, 10) || 0,
+                        done: !setLog.done,
                       })
                     }
-                    className="w-16 text-sm text-center border border-border rounded-lg px-2 py-1.5 bg-card text-textPrimary"
-                    min={0}
-                  />
-                  <span className="text-xs text-textSecondary">reps</span>
-                  <input
-                    type="number"
-                    value={setLog.weight}
-                    onChange={(e) =>
-                      updateSetLog(currentExIdx, setIdx, {
-                        weight: parseFloat(e.target.value) || 0,
-                      })
-                    }
-                    className="w-20 text-sm text-center border border-border rounded-lg px-2 py-1.5 bg-card text-textPrimary"
-                    min={0}
-                    step={2.5}
-                  />
-                  <span className="text-xs text-textSecondary">lbs</span>
+                    className="grid size-11 shrink-0 place-items-center rounded-lg"
+                  >
+                    {setLog.done ? (
+                      <CheckCircle className="w-5 h-5 text-success" />
+                    ) : (
+                      <Circle className="w-5 h-5 text-border" />
+                    )}
+                  </button>
+                  <span className="text-sm font-semibold text-textPrimary w-12 shrink-0">
+                    Set {setIdx + 1}
+                  </span>
+                  <div className="col-span-2 grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[minmax(0,5rem)_auto_minmax(0,6rem)_auto] sm:justify-start">
+                    <input
+                      type="number"
+                      aria-label={`Set ${setIdx + 1} reps`}
+                      value={setLog.reps}
+                      onChange={(e) =>
+                        updateSetLog(currentExIdx, setIdx, {
+                          reps: parseInt(e.target.value, 10) || 0,
+                        })
+                      }
+                      className="min-h-11 w-full min-w-0 rounded-lg border border-border bg-card px-1 text-center text-sm text-textPrimary"
+                      min={0}
+                    />
+                    <span className="text-xs text-textSecondary">reps</span>
+                    <input
+                      type="number"
+                      aria-label={`Set ${setIdx + 1} weight in pounds`}
+                      value={setLog.weight}
+                      onChange={(e) =>
+                        updateSetLog(currentExIdx, setIdx, {
+                          weight: parseFloat(e.target.value) || 0,
+                        })
+                      }
+                      className="min-h-11 w-full min-w-0 rounded-lg border border-border bg-card px-1 text-center text-sm text-textPrimary"
+                      min={0}
+                      step={2.5}
+                    />
+                    <span className="text-xs text-textSecondary">lbs</span>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
 
+        {finishError && <p role="alert" className="text-sm text-danger">Could not finish updating this session. Try again.</p>}
         {/* Navigation */}
         <div className="flex items-center justify-between gap-3">
           <button
@@ -419,6 +473,7 @@ export default function WorkoutDetailPage() {
       {/* Header */}
       <div className="flex items-center gap-3">
         <button
+          aria-label="Back"
           onClick={() => router.back()}
           className="p-2 rounded-xl hover:bg-surface transition-colors text-textSecondary"
         >

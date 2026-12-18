@@ -11,13 +11,15 @@ const h = vi.hoisted(() => ({
   created: vi.fn(), save: vi.fn(), update: vi.fn(), delete: vi.fn(),
   preview: vi.fn(), images: vi.fn(), network: vi.fn(),
   intersections: [] as IntersectionObserverCallback[],
+  useRealDrawer: false,
+  drawerReady: null as Promise<void> | null,
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { uid: "synthetic-owner" } }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }) }));
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({
   workouts: h.workouts, workoutsLoading: false, workoutsResolution: "success",
-  settingsResolution: "success", maxHr: 185, restingHr: 60,
+  overrides: {}, overridesResolution: "success", settingsResolution: "success", maxHr: 185, restingHr: 60,
 }) }));
 vi.mock("firebase/firestore", () => ({
   collection: (_db: unknown, path: string) => path,
@@ -43,23 +45,31 @@ vi.mock("@/components/CreatedRouteDetailModal", () => ({
     route ? <button onClick={() => onEditRoute(route)}>Edit created route</button> : null,
 }));
 type DrawData = { name: string; waypoints: { lat: number; lng: number }[]; snappedPath: { lat: number; lng: number }[]; distanceMiles: number };
-vi.mock("next/dynamic", () => ({ default: (loader: () => unknown) => {
+vi.mock("next/dynamic", async () => {
+  const { RouteTrendDrawer } = await vi.importActual<typeof import("@/components/routes/RouteTrendDrawer")>("@/components/routes/RouteTrendDrawer");
+  return { default: (loader: () => unknown) => {
   const name = loader.toString();
   if (name.includes("RouteDrawModal")) return function MockRouteDrawModal({ initial, onSave }: { initial?: Pick<DrawData, "name" | "waypoints">; onSave: (data: DrawData) => void }) { return (
     <button data-testid="draw" data-initial={JSON.stringify(initial)} onClick={() => onSave({
       name: initial?.name ?? "New route", waypoints: initial?.waypoints ?? [], snappedPath: [], distanceMiles: 3,
     })}>Save route</button>
   ); };
-  if (name.includes("RouteTrendDrawer")) return function MockRouteTrendDrawer() { return <div data-testid="trend-drawer" />; };
+  if (name.includes("RouteTrendDrawer")) return function MockRouteTrendDrawer(props: React.ComponentProps<typeof RouteTrendDrawer>) {
+    const [ready, setReady] = React.useState(h.drawerReady === null);
+    React.useEffect(() => { void h.drawerReady?.then(() => setReady(true)); }, []);
+    if (!h.useRealDrawer) return <div data-testid="trend-drawer" />;
+    return ready ? <RouteTrendDrawer {...props} /> : null;
+  };
   if (name.includes("RouteTrendSparkline")) return function MockRouteTrendSparkline() { return <div data-testid="sparkline">Pace trend</div>; };
   return function MockRunMap({ points }: { points: RoutePoint[] }) { return <div data-testid="run-map" data-points={JSON.stringify(points)} />; };
-} }));
+  } };
+});
 
 import RoutesPage from "../page";
 import { clearRouteCache, getRoutePoints, setRouteCacheSession } from "@/utils/routeCache";
 
 let root: Root;
-let container: HTMLDivElement;
+let container: HTMLElement;
 const fixture = (id: string, miles = 3, pace = 600): HealthWorkout => ({
   workoutId: id, isRunLike: true, hasRoute: true, startDate: new Date(2026, 9, 20),
   distanceMiles: miles, durationSeconds: miles * pace, avgPaceSecPerMile: pace, avgHeartRate: 140,
@@ -95,6 +105,10 @@ beforeEach(() => {
   // Input order deliberately differs from pace/representative order.
   h.workouts = [fixture("slow", 3.2, 620), fixture("long", 8, 650), fixture("fast", 3, 500)];
   h.intersections = [];
+  h.useRealDrawer = false;
+  h.drawerReady = null;
+  h.push.mockReset();
+  window.history.replaceState(null, "", "/routes");
   h.starts.mockResolvedValue({ empty: false, docs: [{ data: () => ({ lat: 38, lng: -77 }) }] });
   h.gps.mockReset().mockResolvedValue(points());
   h.created.mockReset().mockResolvedValue([]);
@@ -105,7 +119,10 @@ beforeEach(() => {
   });
   vi.stubGlobal("Image", class { constructor() { h.images(); } });
   vi.stubGlobal("fetch", h.network);
-  container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
+  container = document.createElement("main");
+  container.className = "overflow-y-auto";
+  document.body.appendChild(container);
+  root = createRoot(container);
 });
 afterEach(() => {
   act(() => root.unmount()); container.remove(); clearRouteCache(); vi.unstubAllGlobals();
@@ -131,12 +148,22 @@ describe("Routes manual map acquisition", () => {
     expectNoMapAcquisition();
   });
 
+  it("keeps the member drawer available without plotting two paced runs", async () => {
+    await mount();
+    expect(container.querySelector('[data-testid="sparkline"]')).toBeNull();
+    expect(container.textContent).toContain("Pace trend needs at least three paced runs.");
+    await click("View pace trend and runs");
+    expect(container.querySelector('[data-testid="trend-drawer"]')).not.toBeNull();
+    expectNoMapAcquisition();
+  });
+
   it("keeps pace trends, similar-run expansion and individual run navigation independent of map loading", async () => {
+    h.workouts.push(fixture("third", 3, 580));
     await mount();
     await act(async () => container.querySelector<HTMLElement>('[data-testid="sparkline"]')!.click());
     expect(container.querySelector('[data-testid="trend-drawer"]')).not.toBeNull();
     expectNoMapAcquisition();
-    await click("1 similar run");
+    await click("2 similar runs");
     await click("10:20 /mi");
     expect(h.push).toHaveBeenCalledWith("/runs/slow");
     expectNoMapAcquisition();
@@ -227,10 +254,87 @@ describe("Routes manual map acquisition", () => {
     expect(h.gps).toHaveBeenCalledOnce();
   });
 
+  it("restores the exact filtered drawer row after Back and waits for the drawer to mount", async () => {
+    h.useRealDrawer = true;
+    h.push.mockImplementation((href: string) => window.history.pushState(null, "", href));
+    await mount();
+    const year = container.querySelector<HTMLSelectElement>("select")!;
+    await act(async () => {
+      year.value = "2026";
+      year.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click("3–5mi");
+    await click("View pace trend and runs");
+
+    const dialog = () => container.querySelector('[aria-label="Route pace trend"]');
+    const row = () => dialog()?.querySelector<HTMLButtonElement>('[data-activity-return="route-trend-run:slow"]');
+    const scroller = () => dialog()?.querySelector<HTMLElement>("[data-activity-report-scroll]");
+    const reveal = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    container.scrollTop = 125;
+    scroller()!.scrollTop = 180;
+    await act(async () => row()!.click());
+    expect(window.location.pathname).toBe("/runs/slow");
+    expectNoMapAcquisition();
+
+    await act(async () => root.render(<div>Run detail</div>));
+    container.scrollTop = 0;
+    const delay = deferred<void>();
+    h.drawerReady = delay.promise;
+    window.history.back();
+    await act(async () => root.render(<React.StrictMode><RoutesPage /></React.StrictMode>));
+    expect(dialog()).toBeNull();
+    expect(container.querySelector<HTMLSelectElement>("select")?.value).toBe("2026");
+    expect(button("3–5mi").getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => delay.resolve());
+    expect(container.scrollTop).toBe(125);
+    expect(scroller()?.scrollTop).toBe(180);
+    expect(document.activeElement).toBe(row());
+    expect(reveal.mock.contexts).toContain(row());
+    expectNoMapAcquisition();
+    reveal.mockRestore();
+  });
+
+  it("returns to the explicit map and focuses its originating row without another full GPS read", async () => {
+    h.push.mockImplementation((href: string) => window.history.pushState(null, "", href));
+    await mount();
+    await click("View Map");
+    const dialog = () => container.querySelector<HTMLElement>('[aria-label="Route Detail"]');
+    const row = () => dialog()?.querySelector<HTMLButtonElement>('[data-activity-return="route-map-run:slow"]');
+    dialog()!.scrollTop = 210;
+    await act(async () => row()!.click());
+    expect(window.location.pathname).toBe("/runs/slow");
+    expect(h.gps).toHaveBeenCalledOnce();
+    await act(async () => root.render(<div>Run detail</div>));
+    window.history.back();
+    await mount();
+    expect(mappedPoints()).toEqual(points());
+    expect(dialog()?.scrollTop).toBe(210);
+    expect(document.activeElement).toBe(row());
+    expect(h.gps).toHaveBeenCalledOnce();
+    expect(h.network).not.toHaveBeenCalled();
+  });
+
+  it("focuses the Routes heading when the original route no longer has members", async () => {
+    h.push.mockImplementation((href: string) => window.history.pushState(null, "", href));
+    await mount();
+    await click("View Map");
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-activity-return="route-map-run:slow"]')!.click());
+    await act(async () => root.render(<div>Run detail</div>));
+    h.workouts = [];
+    window.history.back();
+    await mount();
+    expect(container.querySelector('[aria-label="Route Detail"]')).toBeNull();
+    expect(document.activeElement).toBe(container.querySelector("h1"));
+    expect(h.gps).toHaveBeenCalledOnce();
+  });
+
   it("preserves created-route preview, edit and delete actions without acquiring run GPS", async () => {
     const created: CreatedRoute = { id: "created", name: "Custom loop", waypoints: [{ lat: 38, lng: -77 }], distanceMiles: 3, createdAt: new Date(), updatedAt: new Date() };
     h.created.mockResolvedValue([created]);
     await mount();
+    expect(container.querySelector('[data-testid="created-preview"]')).toBeNull();
+    await click("Created");
     expect(container.querySelector('[data-testid="created-preview"]')).not.toBeNull();
     await act(async () => container.querySelector<HTMLElement>('[data-testid="created-preview"]')!.click());
     await click("Edit created route"); await click("Save route");

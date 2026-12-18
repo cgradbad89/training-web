@@ -253,3 +253,52 @@ describe("buildCalendarEvents — complete Calendar activity", () => {
     expect(event).not.toHaveProperty("entryId");
   });
 });
+
+
+describe("Training Calendar's identifiable workout recordings", () => {
+  const report = (plans: WorkoutPlan[], recordings: HealthWorkout[]) =>
+    buildCalendarEvents(plans, recordings, undefined, { includeActualOnly: true, includeWorkoutRecordings: true });
+
+  it("leaves one same-day actual when two sessions claim it, without granting either a recording link", () => {
+    const session = (id: string) => ({ ...workoutEntry(0, 1, id, true), matchedWorkoutId: "shared" });
+    const recorded = nonRun("shared");
+    const plan = makeWorkoutPlan([session("one"), session("two")]);
+    const events = report([plan], [recorded, recorded]);
+    expect(events).toMatchObject([
+      { kind: "planned-workout", entryId: "one", completed: true },
+      { kind: "planned-workout", entryId: "two", completed: true },
+      { kind: "actual-workout", activity: recorded, date: recorded.startDate },
+    ]);
+    expect(events.slice(0, 2).map((event) => event.activity)).toEqual([undefined, undefined]);
+    expect(plan.weeks[0].entries.map((entry) => entry.matchedWorkoutId)).toEqual(["shared", "shared"]);
+  });
+
+  it("holds cross-day claims even when duplicate entry IDs overwrite the resolver's lookup", () => {
+    const plan = makeWorkoutPlan([
+      { ...workoutEntry(0, 1, "duplicate", true), matchedWorkoutId: "first" },
+      { ...workoutEntry(0, 2, "duplicate", true), matchedWorkoutId: "second" },
+      { ...workoutEntry(0, 3, "other-claim", true), matchedWorkoutId: "first" },
+    ]);
+    const first = { ...nonRun("first"), startDate: new Date(2026, 0, 22, 19) };
+    const second = { ...nonRun("second"), startDate: new Date(2026, 0, 23, 7) };
+    const events = report([plan], [first, second]);
+    const scheduled = events.filter((event) => event.kind === "planned-workout");
+    expect(scheduled.map((event) => [event.completed, event.activity])).toEqual([
+      [true, undefined], [true, undefined], [true, undefined],
+    ]);
+    expect(events.filter((event) => event.kind === "actual-workout")).toMatchObject([
+      { activity: first, date: first.startDate },
+      { activity: second, date: second.startDate },
+    ]);
+  });
+
+  it("keeps a verified cross-day match on its plan row and an unmatched actual on its recorded date", () => {
+    const plan = makeWorkoutPlan([{ ...workoutEntry(0, 1, "unique", true), matchedWorkoutId: "linked" }]);
+    const linked = { ...nonRun("linked"), startDate: new Date(2026, 0, 20, 19) };
+    const unlinked = { ...nonRun("unlinked"), startDate: new Date(2026, 0, 21, 9) };
+    expect(report([plan], [linked, unlinked])).toMatchObject([
+      { kind: "planned-workout", entryId: "unique", activity: linked, date: new Date(2026, 0, 19) },
+      { kind: "actual-workout", activity: unlinked, date: unlinked.startDate },
+    ]);
+  });
+});

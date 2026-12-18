@@ -236,6 +236,9 @@ export interface RacePerformancePanelProps {
   vo2Entries?: readonly Vo2Entry[];
   /** Bounded, session-scoped VO₂ max and HR-stream evidence acquired by the page (hook). The panel never fetches it. Overrides `vo2Entries`. */
   physiology?: PhysiologyEvidence;
+  /** Plan Insights can withhold training aggregates when its current source coverage is unresolved. */
+  trainingReportNotice?: string | null;
+  unsafePlanMileage?: boolean;
   /** Optional tile actions supplied by the authenticated Plan Insights page. */
   renderActions?: (estimateDetails: React.ReactNode) => React.ReactNode;
 }
@@ -440,7 +443,7 @@ export function RacePerformancePanel(props: RacePerformancePanelProps) {
     </Section>
 
     <Section title="Training Progress">
-      {training ? <>
+      {props.trainingReportNotice ? <p className="text-sm text-textSecondary" role="status">{props.trainingReportNotice}</p> : training ? <>
       <p className="text-sm text-textSecondary">Completed running only. Scheduled workouts contribute no performance credit. These summaries describe the loaded history; missing records do not prove no training.</p>
       <dl className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div><dt className="text-xs text-textSecondary">Recent 4 weeks</dt><dd className="text-2xl font-bold">{training.recentFourWeeks.miles.toFixed(1)} <span className="text-sm font-normal">mi</span></dd></div>
@@ -466,7 +469,8 @@ export function RacePerformancePanel(props: RacePerformancePanelProps) {
         <p>Consistency: runs recorded in {training.consistency.weeksWithRuns} of {training.consistency.totalWeeks} completed weeks.</p>
         <p>Long runs (≥{training.longRuns.thresholdMiles} mi): {training.longRuns.recentCount} in the recent 4 weeks; {training.longRuns.priorCount} in the prior 4 weeks.</p>
         <p>{training.longRuns.progressionMiles == null ? "Long-run distance comparison unavailable without long runs in both windows." : `Longest long-run distance change: ${training.longRuns.progressionMiles > 0 ? "+" : ""}${training.longRuns.progressionMiles.toFixed(1)} mi across the two windows.`}</p>
-        {planReady ? <>
+        {planReady && props.unsafePlanMileage && <p>Plan adherence is unavailable while workout assignments need review.</p>}
+        {planReady && !props.unsafePlanMileage ? <>
           <p>Recorded faster sessions: {training.fasterSessions.count}. Intent requires a supported completed plan match.</p>
           <p>{training.planAdherence ? `Plan adherence: ${training.planAdherence.completedSessions} of ${training.planAdherence.plannedSessions} elapsed sessions matched.` : "Plan adherence unavailable without a linked training plan."}</p>
         </> : null}

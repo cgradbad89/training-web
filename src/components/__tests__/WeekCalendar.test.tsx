@@ -119,8 +119,13 @@ describe("WeekCalendar", () => {
       prebuiltEvents={[actualRun, actualWorkout]} onEventClick={onEventClick} />);
     expect(container.textContent).toContain("3mi Run");
     expect(container.textContent).toContain("Strength Training");
-    act(() => (container.querySelectorAll("button")[0] as HTMLButtonElement).click());
+    expect(container.querySelectorAll("time")).toHaveLength(7);
+    const monday = container.querySelector('time[datetime="2026-09-21"]')?.parentElement;
+    const mondayEvents = [...(monday?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+    expect(mondayEvents.map((button) => button.dataset.activityReturn)).toEqual(["actual-run-r1", "actual-workout-w1"]);
+    act(() => mondayEvents[0].click());
     expect(onEventClick).toHaveBeenCalledWith(actualRun);
+    expect(document.activeElement).toBe(mondayEvents[0]);
   });
   it("remains planned-only when no prebuilt event array is supplied", () => {
     render(<WeekCalendar plans={[]} actualRuns={[activity("r1", true), activity("w1", false)]}

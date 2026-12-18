@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HealthWorkout } from "@/types/healthWorkout";
 import type { Race } from "@/types/race";
+import type { PlannedRunEntry, RunningPlan } from "@/types/plan";
 import type { UserSettings } from "@/types/userSettings";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -16,7 +17,22 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { uid: "u1" }, sessionEpoch: h.sessionEpoch, isSessionCurrent: h.isSessionCurrent }) }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => null, useRouter: () => ({ push: vi.fn() }), usePathname: () => h.pathname }));
-vi.mock("next/dynamic", () => ({ default: () => () => null }));
+vi.mock("next/dynamic", () => ({
+  default: (loader: () => unknown) => loader.toString().includes("PlanAdherenceChart")
+    ? function ObservedMileageChart({ data }: { data: { planned: number; actual: number | null }[] }) {
+        return <output aria-label="Weekly chart input">{JSON.stringify(data)}</output>;
+      }
+    : () => null,
+}));
+vi.mock("next/link", () => ({
+  default: ({ href, onNavigate, children, className, "data-activity-return": returnKey }: React.ComponentProps<"a"> & {
+    onNavigate?: () => void; "data-activity-return"?: string;
+  }) => <a href={href} className={className} data-activity-return={returnKey} onClick={(event) => {
+    event.preventDefault();
+    onNavigate?.();
+    if (href) window.history.pushState(null, "", href);
+  }}>{children}</a>,
+}));
 vi.mock("@/services/healthWorkouts", () => ({ fetchHealthWorkouts: h.workouts, fetchHealthWorkoutsInRange: vi.fn() }));
 vi.mock("@/services/plans", () => ({ fetchPlans: h.plans }));
 vi.mock("@/services/races", () => ({ fetchRaces: h.races }));
@@ -34,6 +50,7 @@ import PlanInsightsPage from "../page";
 import { currentFixture } from "@/utils/__tests__/fixtures/currentPerformanceFixture";
 import { AppDataProvider, useAppData, type AppDataContextValue } from "@/contexts/AppDataContext";
 import { buildBestEffortSegments } from "@/utils/bestEffortExtraction";
+import { buildPlanAdherence } from "@/utils/planAdherence";
 import { DEFAULT_MAX_HR, DEFAULT_RESTING_HR } from "@/utils/trainingLoad";
 
 let root: Root;
@@ -68,6 +85,7 @@ async function mount() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  window.history.replaceState(null, "", "/plan-insights");
   h.isSessionCurrent.mockImplementation(epoch => epoch === h.sessionEpoch);
   h.pathname = "/plan-insights";
   h.workouts.mockResolvedValue([run()]); h.plans.mockResolvedValue([]);
@@ -290,5 +308,204 @@ describe("Plan Insights demand-gated fast-finish hydration", () => {
     h.pathname = "/personal-insights";
     await mount();
     expect(h.hydrate).not.toHaveBeenCalled();
+  });
+});
+
+describe("Plan Insights session review entry point", () => {
+  function fixtures() {
+    const entry = (id: string, weekIndex: number, weekday: number, extra: Partial<PlannedRunEntry> = {}): PlannedRunEntry => ({
+      id, weekIndex, weekday, dayOfWeek: weekday - 1, runType: "outdoor",
+      description: id, distanceMiles: 5, targetHeartRate: 135, targetPaceSecondsPerMile: 600, ...extra,
+    });
+    const plan: RunningPlan = {
+      id: "linked", name: "October plan", status: "active", isActive: true,
+      startDate: "2026-10-12", createdAt: "", updatedAt: "",
+      weeks: [{ weekNumber: 1, entries: [
+        entry("Within grace", 0, 1), entry("Past partial", 0, 3), entry("Past missed", 0, 5),
+      ] }, { weekNumber: 2, entries: [
+        entry("Current HR", 1, 1), entry("Pending workout", 1, 3), entry("Scheduled long", 1, 6, { runType: "longRun" }),
+      ] }],
+    };
+    const recorded = (id: string, date: string, miles: number, seconds: number, hr: number): HealthWorkout => ({
+      ...run(), workoutId: id, startDate: new Date(date + "T12:00:00Z"),
+      distanceMiles: miles, durationSeconds: seconds, avgPaceSecPerMile: seconds / miles,
+      avgHeartRate: hr, sourceName: "Synthetic Apple Watch",
+    });
+    h.plans.mockResolvedValue([plan]);
+    h.races.mockResolvedValue([
+      race({ id: "default", name: "Other race" }),
+      race({ id: "report", name: "Review race", raceDate: "2026-11-01", linkedPlanId: plan.id, isActive: false }),
+    ]);
+    h.workouts.mockResolvedValue([
+      recorded("grace", "2026-10-12", 5, 3000, 137),
+      recorded("prior/run", "2026-10-14", 4, 2520, 138),
+      recorded("current", "2026-10-19", 5, 3000, 138),
+      recorded("excluded", "2026-10-16", 5, 3000, 150),
+    ]);
+    h.overrides.mockResolvedValue({
+      excluded: { workoutId: "excluded", isExcluded: true, updatedAt: "2026-10-17T12:00:00Z" },
+    });
+  }
+
+  it("shows exact current and earlier exceptions, selects the row, and restores its recording link on Back", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-21T16:00:00Z"));
+    fixtures();
+    await mount();
+    const picker = () => container.querySelector<HTMLSelectElement>("#race-picker")!;
+    await act(async () => {
+      picker().value = "report";
+      picker().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const review = () => container.querySelector<HTMLElement>('[aria-labelledby="sessions-to-review"]')!;
+    expect(review().textContent).toContain("Current HR");
+    expect(review().textContent).toContain("Avg 138");
+    expect(review().textContent).toContain("Pending today");
+    expect(review().textContent).toContain("Scheduled long");
+    expect(review().textContent).not.toContain("Within grace");
+    const earlier = review().querySelector("details")!;
+    expect(earlier.open).toBe(false);
+    expect(earlier.textContent).toContain("Past partial");
+    expect(earlier.textContent).toContain("Slower than target pace");
+    expect(earlier.textContent).toContain("Past missed");
+    expect(earlier.textContent).not.toContain("excluded");
+    await act(async () => { earlier.open = true; earlier.dispatchEvent(new Event("toggle", { bubbles: true })); });
+    const prior = Array.from(earlier.querySelectorAll("button")).find((button) => button.textContent?.includes("Past partial"))!;
+    await act(async () => prior.click());
+    const row = () => container.querySelector<HTMLElement>('[data-activity-return="plan-session:0:Past partial"]')!;
+    const link = () => row().querySelector<HTMLAnchorElement>("a")!;
+    expect(document.activeElement).toBe(row());
+    expect(link().getAttribute("href")).toBe("/runs/prior%2Frun");
+    expect(link().textContent).toContain("Synthetic Apple Watch");
+    await act(async () => link().click());
+    expect(window.location.pathname).toBe("/runs/prior%2Frun");
+    await act(async () => root.render(<div>Synthetic Run Detail</div>));
+    window.history.back();
+    await act(async () => root.render(<AppDataProvider uid="u1"><Page /></AppDataProvider>));
+    await flush();
+    expect(picker().value).toBe("report");
+    expect(review().querySelector("details")?.open).toBe(true);
+    expect(document.activeElement).toBe(link());
+  });
+});
+
+
+describe("Plan Insights verified mileage", () => {
+  const planEntry = (id: string, weekIndex: number, weekday: number, distanceMiles: number): PlannedRunEntry => ({
+    id, weekIndex, weekday, dayOfWeek: weekday - 1, runType: "outdoor", distanceMiles,
+    description: `Session ${weekIndex + 1}`, targetPaceSecondsPerMile: 600,
+  });
+  const observed = (id: string, date: string, distanceMiles: number, extra: Partial<HealthWorkout> = {}): HealthWorkout => ({
+    ...run(), workoutId: id, startDate: new Date(`${date}T12:00:00Z`), endDate: new Date(`${date}T13:00:00Z`),
+    distanceMiles, durationSeconds: distanceMiles * 600, ...extra,
+  });
+
+  function setReport({
+    workouts = [], raceDate = "2026-11-08",
+    entries = [planEntry("first", 0, 1, 5), planEntry("second", 1, 1, 7)],
+  }: { workouts?: HealthWorkout[]; raceDate?: string; entries?: PlannedRunEntry[] } = {}) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-21T16:00:00Z"));
+    vi.stubEnv("NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV", "production");
+    const plan: RunningPlan = {
+      id: "mileage-plan", name: "Synthetic mileage plan", status: "active", isActive: true,
+      startDate: "2026-10-12", createdAt: "", updatedAt: "",
+      weeks: [0, 1].map((weekIndex) => ({ weekNumber: weekIndex + 1, entries: entries.filter((entry) => entry.weekIndex === weekIndex) })),
+    };
+    h.plans.mockResolvedValue([plan]);
+    h.races.mockResolvedValue([race({ id: "mileage-race", name: "Synthetic mileage race", raceDate, linkedPlanId: plan.id })]);
+    h.workouts.mockResolvedValue(workouts);
+    return plan;
+  }
+
+  const report = () => container.querySelector<HTMLElement>('[aria-label="Linked plan report"]')!;
+  const chart = () => JSON.parse(report().querySelector('[aria-label="Weekly chart input"]')!.textContent!) as { planned: number; actual: number | null }[];
+  const week = (number: number) => [...report().querySelectorAll<HTMLButtonElement>("tbody button")]
+    .find((button) => button.textContent?.startsWith(`Week ${number}`))!.closest("tr")!;
+  function mileageCell(number: number) {
+    return week(number).cells[1].textContent?.trim();
+  }
+  const currentProgress = () => [...report().querySelectorAll("p")].find((item) => item.textContent?.includes("This Week to Date"))!.parentElement!.textContent;
+
+  it.each(["workouts", "overrides"] as const)("shows the plan and withholds actuals when the %s fetch fails", async (source) => {
+    setReport({ workouts: [observed("stale", "2026-10-12", 5)] });
+    h[source].mockRejectedValue(new Error("synthetic read failure"));
+    await mount();
+    expect(report().textContent).toContain("Actual mileage and comparisons are unavailable");
+    expect(currentProgress()).toContain("7.0 mi scheduled · actual unavailable");
+    expect(chart().map(({ planned, actual }) => [planned, actual])).toEqual([[5, null], [7, null]]);
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(mileageCell(2)).toBe("7.0 / —");
+    expect(report().textContent).not.toContain("· Missed");
+    expect(container.textContent).not.toContain("Recorded mileage change:");
+    expect(container.textContent).not.toContain("Completed sessions · 4 weeks0");
+  });
+
+  it("keeps partial-history observations separate from current and closed-week totals", async () => {
+    const workouts = [observed("recorded", "2026-10-19", 7),
+      ...Array.from({ length: 999 }, (_, i) => observed(`other-${i}`, "2026-10-18", 0, {
+        isRunLike: false, durationSeconds: 600, activityType: "yoga",
+      }))];
+    setReport({ workouts });
+    await mount();
+    expect(appData.workoutsHistoryComplete).toBe(false);
+    expect(report().textContent).toContain("loaded workout history is incomplete");
+    expect(report().textContent).toContain("Observed match");
+    expect(report().querySelector('a[href="/runs/recorded"]')).toBeTruthy();
+    expect(report().textContent).not.toContain("· Missed");
+    expect(chart().map((row) => row.actual)).toEqual([null, null]);
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(mileageCell(2)).toBe("7.0 / —");
+    expect(currentProgress()).toContain("actual unavailable");
+    expect(container.textContent).not.toContain("Recorded mileage change:");
+  });
+
+  it("retains scheduled values for a week cut short by a past race and weeks beyond it", async () => {
+    setReport({ raceDate: "2026-10-14", workouts: [observed("race-period", "2026-10-12", 5)] });
+    await mount();
+    expect(appData.workoutsHistoryComplete).toBe(true);
+    expect(chart().map(({ planned, actual }) => [planned, actual])).toEqual([[5, null], [7, null]]);
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(mileageCell(2)).toBe("7.0 / —");
+    expect(report().textContent).toContain("Outside race report");
+  });
+
+  it("withholds totals when the same raw match reaches two weeks through a duplicate entry ID", async () => {
+    const sunday = observed("shared", "2026-10-18", 5);
+    const plan = setReport({ workouts: [sunday], entries: [planEntry("duplicate", 0, 1, 5), planEntry("duplicate", 1, 1, 7)] });
+    expect(buildPlanAdherence(plan, [sunday], { maxHr: 185 }).weeks.map((row) => row.actualMiles)).toEqual([5, 5]);
+    await mount();
+    expect(report().textContent).toContain("assignments across plan weeks need review");
+    expect(chart().map((row) => row.actual)).toEqual([null, null]);
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(mileageCell(2)).toBe("7.0 / —");
+    expect(report().querySelector('a[href="/runs/shared"]')).toBeNull();
+  });
+
+  it("withholds a match-plus-bonus repeat when the matched entry is outside the race report", async () => {
+    const sunday = observed("boundary", "2026-10-18", 5);
+    const plan = setReport({ raceDate: "2026-10-18", workouts: [sunday] });
+    expect(buildPlanAdherence(plan, [sunday], { maxHr: 185 }).weeks.map((row) => row.actualMiles)).toEqual([5, 5]);
+    await mount();
+    expect(report().textContent).toContain("assignments across plan weeks need review");
+    expect(chart().map((row) => row.actual)).toEqual([null, null]);
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(report().textContent).toContain("Outside race report");
+  });
+
+  it("preserves healthy matched and bonus mileage and an actual zero, then withholds retained data on a failed refresh", async () => {
+    setReport({ workouts: [observed("matched", "2026-10-12", 6), observed("bonus", "2026-10-16", 2)] });
+    await mount();
+    expect(chart().map(({ planned, actual }) => [planned, actual])).toEqual([[5, 8], [7, 0]]);
+    expect(mileageCell(1)).toMatch(/5\.0 \/ 6\.0\s*\+1\.0/);
+    expect(mileageCell(2)).toBe("7.0 / 0.0");
+    expect(report().textContent).toContain("1 / 1");
+    expect(currentProgress()).toContain("0.0 / 7.0 mi");
+    h.workouts.mockRejectedValueOnce(new Error("synthetic refresh failure"));
+    await act(async () => appData.refreshWorkouts());
+    expect(appData.sourceHasLoaded.workouts).toBe(true);
+    expect(chart().map((row) => row.actual)).toEqual([null, null]);
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(currentProgress()).toContain("actual unavailable");
   });
 });

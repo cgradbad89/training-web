@@ -33,7 +33,7 @@ import {
   Copy,
   CalendarPlus,
 } from "lucide-react";
-import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
+import { usePlanNavigation } from "@/contexts/PlanNavigationContext";
 import { usePlanDraftEdit } from "@/hooks/usePlanDraftEdit";
 
 import {
@@ -48,13 +48,14 @@ import {
   normalizeExerciseItem,
   WORKOUT_CATEGORY_LABELS,
 } from "@/types/plan";
+import { PlanDiscardDialog } from "@/components/ui/redesign/PlanDiscardDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PlanDateEditor } from "@/components/PlanDateEditor";
 import { deepCopyWorkoutEntry } from "@/utils/planCopy";
 import { snapToMonday, upcomingMonday } from "@/utils/planDateEdit";
 import { formatCompletedAt } from "@/utils/planFormat";
 import { PlanCompletionSummary } from "@/components/PlanCompletionSummary";
-import { PlanEditor, type PlanEditorConfig } from "@/components/PlanEditor";
+import { PlanEditor, PlanWeekMetrics, type PlanEditorConfig } from "@/components/PlanEditor";
 import {
   makeNewWorkoutEntry,
   workoutWeekSummaryLabel,
@@ -508,7 +509,7 @@ function DayCard({
   return (
     <div
       className={`flex-1 border-l-4 border-purple-400 rounded-r-lg pl-3 pr-2 py-2 ${
-        completed ? "opacity-60" : ""
+        completed ? "bg-surface" : ""
       }`}
     >
       <div className="flex items-start gap-2">
@@ -689,6 +690,8 @@ function DayCard({
 // ─── Plan detail component ────────────────────────────────────────────────────
 
 interface CrossTrainingPlanDetailProps {
+  matchedEntryIds?: ReadonlySet<string>;
+  initialWeekIndex?: number;
   plan: WorkoutPlan;
   onUpdate: (plan: WorkoutPlan) => void | Promise<void>;
   onDelete: () => void;
@@ -703,11 +706,14 @@ interface CrossTrainingPlanDetailProps {
     planId: string,
     isEditing: boolean,
     isDirty: boolean,
-    discard: () => void
+    discard: () => void,
+    saving: boolean
   ) => void;
 }
 
 export function CrossTrainingPlanDetail({
+  matchedEntryIds,
+  initialWeekIndex,
   plan,
   onUpdate,
   onDelete,
@@ -739,6 +745,7 @@ export function CrossTrainingPlanDetail({
     isDirty,
     isSaving: isSavingDraft,
     saveError,
+    awaitingPriorSave,
     showDiscardConfirm,
     beginEdit,
     updateDraft,
@@ -749,7 +756,7 @@ export function CrossTrainingPlanDetail({
   } = usePlanDraftEdit({ plan, onSave: onUpdate, onEditSessionChange });
 
   const { showNavWarning, confirmNav, cancelNav } =
-    useUnsavedChanges(isDirty);
+    usePlanNavigation(isDirty, isSavingDraft);
   // ── Draft editing + view-mode completion writes ──────────────────────────
 
   function entriesForWeek(weekIndex: number): PlannedWorkoutEntry[] {
@@ -881,6 +888,11 @@ export function CrossTrainingPlanDetail({
     weekSummaryLabel: workoutWeekSummaryLabel,
     copyEntryToDay: deepCopyWorkoutEntry,
     isRest: (e) => e.type === "rest",
+    renderWeekMetrics: (entries) => {
+      const sessions = entries.filter(entry => entry.type !== "rest");
+      return <PlanWeekMetrics scheduled={sessions.length}
+        matched={!isEditMode && matchedEntryIds ? sessions.filter(entry => matchedEntryIds.has(entry.id)).length : null} />;
+    },
   };
 
   // ── Copy plan ───────────────────────────────────────────────────────────
@@ -904,6 +916,7 @@ export function CrossTrainingPlanDetail({
 
   const planEditor = (
     <PlanEditor
+      initialWeekIndex={initialWeekIndex}
       plan={editablePlan}
       entriesForWeek={entriesForWeek}
       config={editorConfig}
@@ -918,9 +931,9 @@ export function CrossTrainingPlanDetail({
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      {/* Header — compact padding below lg; desktop unchanged */}
-      <div className="px-4 py-3 lg:px-6 lg:py-4 border-b border-border bg-card flex items-start gap-4">
-        <div className="flex-1 min-w-0">
+      {/* Stack actions below the title until both fit alongside the plan selector. */}
+      <div className="px-4 py-3 lg:px-6 lg:py-4 border-b border-border bg-card flex flex-col items-start gap-3 xl:flex-row xl:gap-4">
+        <div className="w-full min-w-0 xl:flex-1">
           <div className="flex items-center gap-3 flex-wrap">
             {isEditMode ? (
               <input
@@ -938,13 +951,13 @@ export function CrossTrainingPlanDetail({
                 }}
                 placeholder="Plan name"
                 aria-label="Plan name"
-                className="text-lg font-bold text-textPrimary bg-transparent border-b border-primary outline-none min-w-0 max-w-xs"
+                className="w-full max-w-xs min-w-0 border-b border-primary bg-transparent text-lg font-bold text-textPrimary outline-none"
                 autoFocus
               />
             ) : (
-              <h1 className="text-lg font-bold text-textPrimary truncate">
+              <h2 className="text-lg font-bold text-textPrimary [overflow-wrap:anywhere]">
                 {editablePlan.name}
-              </h1>
+              </h2>
             )}
             <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">
               Workout Plan
@@ -996,7 +1009,7 @@ export function CrossTrainingPlanDetail({
               year: "numeric",
             })}
             {" · "}
-            {editablePlan.weeks.length} weeks
+            {editablePlan.weeks.length} {editablePlan.weeks.length === 1 ? "week" : "weeks"}
             {editablePlan.status === "completed" && formatCompletedAt(editablePlan.completedAt) && (
               <>
                 {" · "}
@@ -1011,7 +1024,7 @@ export function CrossTrainingPlanDetail({
               linkedRaceDate={linkedRaceDate}
             />
           )}
-          <div aria-live="polite" aria-atomic="true" className="mt-1 min-h-4">
+          <div aria-live="polite" aria-atomic="true" className="mt-1">
             {saveError || actionError ? (
               <p className="text-xs text-danger" role="alert">
                 {saveError ?? actionError}
@@ -1020,18 +1033,20 @@ export function CrossTrainingPlanDetail({
               <p className="text-xs text-textSecondary">
                 {isSavingDraft
                   ? "Saving plan…"
-                  : entryEditorOpen
-                    ? "Apply or cancel the open session before finishing."
-                    : isDirty
-                      ? "Unsaved changes"
-                      : "No unsaved changes"}
+                  : awaitingPriorSave
+                    ? "Waiting for the earlier save to finish."
+                    : entryEditorOpen
+                      ? "Apply or cancel the open session before finishing."
+                      : isDirty
+                        ? "Unsaved changes"
+                        : "No unsaved changes"}
               </p>
             ) : saveNotice ? (
               <p className="text-xs text-success">{saveNotice}</p>
             ) : null}
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+        <div className="flex max-w-full flex-wrap items-center gap-2 xl:max-w-[55%] xl:justify-end max-lg:[&>button]:min-h-11">
           {/* Plan-level actions that write or navigate stay out of the way until
               the edit transaction is either saved with Done or discarded. */}
           {!isEditMode && editablePlan.status !== "active" && (
@@ -1057,7 +1072,7 @@ export function CrossTrainingPlanDetail({
           <button
             ref={editButtonRef}
             onClick={() => void handleEditButton()}
-            disabled={isSavingDraft || entryEditorOpen}
+            disabled={isSavingDraft || (isEditMode && awaitingPriorSave) || entryEditorOpen}
             title={
               entryEditorOpen
                 ? "Apply or cancel the open session before saving the plan"
@@ -1123,12 +1138,12 @@ export function CrossTrainingPlanDetail({
       {/* ── Dialogs ── */}
 
       {/* Navigation warning */}
-      <ConfirmDialog
+      <PlanDiscardDialog
         isOpen={showNavWarning}
         title="Discard unsaved changes?"
         message="This plan has changes that haven't been saved. Leave without saving them?"
         confirmLabel="Discard & Leave"
-        confirmVariant="danger"
+        loading={isSavingDraft}
         onConfirm={() => {
           discardDraft();
           confirmNav();
@@ -1136,12 +1151,12 @@ export function CrossTrainingPlanDetail({
         onCancel={cancelNav}
       />
 
-      <ConfirmDialog
+      <PlanDiscardDialog
         isOpen={showDiscardConfirm}
         title="Discard plan changes?"
         message="This returns the plan to its last saved version."
         confirmLabel="Discard Changes"
-        confirmVariant="danger"
+        loading={isSavingDraft}
         onConfirm={discardDraft}
         onCancel={cancelDiscard}
       />

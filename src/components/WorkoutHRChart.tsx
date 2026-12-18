@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React from "react";
 import {
   ComposedChart,
   Line,
@@ -11,7 +11,6 @@ import {
   CartesianGrid,
 } from "recharts";
 import {
-  buildHRChartData,
   formatElapsedMMSS,
   HR_CHART_MIN_HR,
   HR_CHART_MAX_HR,
@@ -19,7 +18,7 @@ import {
 } from "@/utils/workoutHRChart";
 
 interface WorkoutHRChartProps {
-  samples: { timestamp: string; hr: number }[];
+  data: HRChartDatum[];
 }
 
 function HRTooltip({
@@ -43,18 +42,15 @@ function HRTooltip({
  * Full-workout heart-rate line for NON-ROUTE workouts (HIIT/OTF/strength),
  * sourced from the hrStream subcollection. RAW HR (no smoothing — interval
  * spikes are the point). Y-axis uses the fixed [40, 220] domain to match
- * RunOverlayChart's HR domain. Renders nothing when fewer than 2 valid samples
- * remain after filtering.
+ * RunOverlayChart's HR domain. Receives the same qualified samples used by
+ * the caller to decide whether the trace is available.
  */
-export default function WorkoutHRChart({ samples }: WorkoutHRChartProps) {
-  // Hook BEFORE any early return (React #310).
-  const data = useMemo(() => buildHRChartData(samples), [samples]);
-
+export default function WorkoutHRChart({ data }: WorkoutHRChartProps) {
   if (data.length < 2) return null;
 
   return (
     <div className="bg-card rounded-2xl border border-border p-5">
-      <h2 className="text-sm font-semibold text-textPrimary mb-3">Heart Rate</h2>
+      <h4 className="mb-3 text-sm font-semibold text-textPrimary">Heart rate</h4>
       <ResponsiveContainer width="100%" height={220}>
         <ComposedChart
           data={data}

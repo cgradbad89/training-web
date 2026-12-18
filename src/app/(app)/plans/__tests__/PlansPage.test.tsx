@@ -5,6 +5,8 @@ import { type HealthWorkout } from "@/types/healthWorkout";
 import { type WorkoutOverride } from "@/types/workoutOverride";
 import { type RunningPlan, type Plan } from "@/types/plan";
 import { type Race } from "@/types/race";
+import { rememberActivityReportReturn } from "@/utils/reporting/activityReportReturn";
+import type { CalendarReturnScope } from "@/utils/reporting/trainingCalendar";
 
 // React 19 requires this flag for act() to flush effects/microtasks in tests.
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -35,6 +37,7 @@ const h = vi.hoisted(() => ({
   patchPlan: vi.fn(),
   patchOverrides: vi.fn(),
   calendarViewProps: [] as unknown[],
+  goalInputs: [] as HealthWorkout[][],
   useAppDataReturn: {
     plans: [] as Plan[],
     plansLoading: false,
@@ -101,6 +104,7 @@ vi.mock("@/hooks/useGoals", () => ({
 }));
 
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
@@ -120,7 +124,7 @@ vi.mock("@/components/CalendarView", () => ({
 }));
 
 vi.mock("@/components/GoalsTab", () => ({
-  GoalsTab: () => null,
+  GoalsTab: ({ runs }: { runs: HealthWorkout[] }) => { h.goalInputs.push(runs); return null; },
 }));
 
 vi.mock("@/components/ConfirmDialog", () => ({
@@ -225,6 +229,8 @@ function buildSeptPlan(overrides: Partial<RunningPlan> = {}): RunningPlan {
 
 // Imported after the mocks are registered.
 import PlansPage from "../page";
+import { PlanDraftProvider } from "@/contexts/PlanDraftContext";
+import { usePlanDraftEdit } from "@/hooks/usePlanDraftEdit";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -253,6 +259,8 @@ function buttonWithText(text: string): HTMLButtonElement | undefined {
 }
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "/plans");
+  h.goalInputs.length = 0;
   h.refreshPlans.mockClear();
   h.patchPlan.mockClear();
   h.patchOverrides.mockClear();
@@ -359,8 +367,107 @@ describe("PlansPage — shared AppDataContext wiring", () => {
     });
 
     expect(h.updatePlan).toHaveBeenCalledWith("u1", changed);
-    expect(h.patchPlan).toHaveBeenCalledWith(saved);
+    expect(h.patchPlan).toHaveBeenCalledWith(saved, props.plan);
     expect(h.refreshPlans).not.toHaveBeenCalled();
+  });
+
+  it("refuses overlapping direct transport calls on the same plan until settlement", async () => {
+    await mount();
+    const { plan, onUpdate } = h.runningPlanDetailProps.at(-1) as {
+      plan: RunningPlan;
+      onUpdate: (next: RunningPlan) => Promise<void>;
+    };
+    let finish!: () => void;
+    h.updatePlan.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(plan); }));
+    const first = onUpdate(plan);
+    await expect(onUpdate(plan)).rejects.toThrow("still pending");
+    expect(h.updatePlan).toHaveBeenCalledTimes(1);
+    finish();
+    await first;
+    await onUpdate(plan);
+    expect(h.updatePlan).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["success", "rejection", "discard", "new session"])(
+    "does not publish a superseded Done receipt through the page (%s)", async scenario => {
+      // Exercise the actual draft hook and the page's real onUpdate together.
+      let editor!: ReturnType<typeof usePlanDraftEdit<RunningPlan>>;
+      function Probe({ plan }: { plan: RunningPlan }) {
+        const state = usePlanDraftEdit({ plan, onSave: next => {
+          const props = h.runningPlanDetailProps.at(-1) as { onUpdate: (p: RunningPlan) => Promise<void> };
+          return props.onUpdate(next);
+        } });
+        React.useLayoutEffect(() => { editor = state; });
+        return null;
+      }
+      const show = async (plan: RunningPlan, session: string) => {
+        h.useAppDataReturn.plans = [plan];
+        await act(async () => root.render(
+          <PlanDraftProvider key={session} plans={h.useAppDataReturn.plans} resolved>
+            <PlansPage />
+            <Probe plan={plan} />
+          </PlanDraftProvider>
+        ));
+        await flush();
+      };
+      const edit = (name: string) => {
+        act(() => editor.beginEdit());
+        act(() => editor.updateDraft(plan => ({ ...plan, name })));
+      };
+      container = document.createElement("div");
+      document.body.appendChild(container);
+      root = createRoot(container);
+      const first = buildSeptPlan();
+      await show(first, "u1:1");
+      let settle!: () => void;
+      h.updatePlan.mockImplementationOnce((_uid, plan) => new Promise((resolve, reject) => {
+        settle = () => scenario === "rejection" ? reject(new Error("Rejected")) : resolve(plan);
+      }));
+      edit("Old edit");
+      let pending!: Promise<unknown>;
+      act(() => { pending = editor.saveAndFinish(); });
+      expect(h.updatePlan).toHaveBeenCalledTimes(1);
+      const fresh = scenario === "new session" ? first : { ...first, updatedAt: "2026-12-12" };
+      await show(fresh, scenario === "new session" ? "u1:2" : "u1:1");
+      edit("Replacement edit");
+      if (scenario !== "new session") {
+        expect(await editor.saveAndFinish()).toBe(false);
+        expect(h.updatePlan).toHaveBeenCalledTimes(1);
+      }
+      if (scenario === "discard") act(() => editor.discardDraft());
+      await act(async () => { settle(); expect(await pending).toBe(false); });
+      expect(h.patchPlan).not.toHaveBeenCalled();
+      expect(h.refreshPlans).not.toHaveBeenCalled();
+      if (scenario === "discard") {
+        expect(editor.isEditMode).toBe(false);
+        expect(editor.editablePlan).toEqual(fresh);
+        return;
+      }
+      expect(editor.saveError).toBeNull();
+      await act(async () => { expect(await editor.saveAndFinish()).toBe("saved"); });
+      expect(h.updatePlan).toHaveBeenCalledTimes(2);
+      expect(h.patchPlan).toHaveBeenCalledExactlyOnceWith({ ...fresh, name: "Replacement edit" }, fresh);
+    }
+  );
+
+  it("does not switch tabs or discard while saving and still guards the draft after failure", async () => {
+    await mount();
+    const session = (h.runningPlanDetailProps.at(-1) as {
+      onEditSessionChange: (id: string, editing: boolean, dirty: boolean, discard: () => void, saving: boolean) => void;
+    }).onEditSessionChange;
+    const discard = vi.fn();
+    act(() => session("sept1", true, true, discard, true));
+    expect(buttonWithText("Calendar")?.disabled).toBe(true);
+    act(() => buttonWithText("Calendar")?.click());
+    expect(container.querySelector("dialog")).toBeNull();
+    expect(buttonWithText("Plans")?.getAttribute("aria-pressed")).toBe("true");
+    act(() => session("sept1", true, true, discard, false));
+    act(() => buttonWithText("Calendar")?.click());
+    const modal = container.querySelector("dialog")!;
+    expect(modal.getAttribute("aria-label")).toBe("Discard plan changes?");
+    act(() => modal.querySelector("button")!.click());
+    expect(discard).not.toHaveBeenCalled();
+    expect(buttonWithText("Plans")?.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("requires confirmation and discards the draft before changing tabs", async () => {
@@ -380,7 +487,7 @@ describe("PlansPage — shared AppDataContext wiring", () => {
       buttonWithText("Calendar")?.click();
     });
 
-    expect(container.querySelector('[role="dialog"]')?.getAttribute("aria-label"))
+    expect(container.querySelector("dialog")?.getAttribute("aria-label"))
       .toBe("Discard plan changes?");
     expect(container.querySelector('[data-testid="running-plan-detail"]')).toBeTruthy();
     expect(discard).not.toHaveBeenCalled();
@@ -410,6 +517,31 @@ describe("PlansPage — shared AppDataContext wiring", () => {
     expect(h.seedSeptHMPlan).not.toHaveBeenCalled();
     expect(h.buildSeptTravelMigration).not.toHaveBeenCalled();
     expect(h.refreshPlans).not.toHaveBeenCalled();
+  });
+
+  it("groups both plan types by status and opens even the initial selection without writing", async () => {
+    const running = buildSeptPlan({ id: "run", name: "Base", status: "active" });
+    const strength = { ...running, id: "lift", planType: "workout" as const, weeks: [], name: "Strength" };
+    h.useAppDataReturn.plans = [
+      { ...running, id: "old", name: "Past", status: "completed" },
+      running, { ...strength, id: "next", name: "Next", status: "draft" }, strength,
+    ];
+    await mount();
+    const groups = [...container.querySelectorAll('section[aria-labelledby^="plans-"]')];
+    expect(groups.map(group => group.getAttribute("aria-labelledby"))).toEqual(["plans-active", "plans-draft", "plans-completed"]);
+    expect(groups.map(group => [...group.querySelectorAll("button")].map(button => button.textContent?.split("week")[0].trim()))).toEqual([
+      [expect.stringContaining("Base"), expect.stringContaining("Strength")], [expect.stringContaining("Next")], [expect.stringContaining("Past")],
+    ]);
+    const active = groups[0].querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!;
+    await act(async () => active.click());
+    expect(document.activeElement).toBe(container.querySelector("#selected-plan"));
+    await act(async () => groups[1].querySelector("button")!.click());
+    expect(groups[1].querySelector('button[aria-pressed="true"]')?.textContent).toContain("Next");
+    expect(document.activeElement).toBe(container.querySelector("#selected-plan"));
+    await act(async () => groups[2].querySelector("button")!.click());
+    expect(container.querySelector('[data-testid="plan-name"]')?.textContent).toBe("Past");
+    expect(h.updatePlan).not.toHaveBeenCalled();
+    expect(h.setActivePlan).not.toHaveBeenCalled();
   });
 
   it("mounting with zero plans leaves the account empty and performs no seed write", async () => {
@@ -634,5 +766,53 @@ describe("Plans Calendar wiring", () => {
     expect(props).toMatchObject({ userId: "u1", maxHr: 177, restingHr: 62 });
     props.onWorkoutExcludeChange("effective", { ...props.overrides.effective, isExcluded: true });
     expect(h.patchOverrides).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Calendar and goal entry points", () => {
+  it("opens the requested Monday from Dashboard and leaves the plans unmodified", async () => {
+    window.history.replaceState(null, "", "/plans?calendar=2026-11-30");
+    await mount();
+    expect(h.calendarViewProps.at(-1)).toMatchObject({ initialAnchor: new Date(2026, 10, 30) });
+    expect(buttonWithText("Calendar")?.getAttribute("aria-pressed")).toBe("true");
+    expect(h.updatePlan).not.toHaveBeenCalled();
+  });
+
+  it("ignores a malformed calendar anchor", async () => {
+    window.history.replaceState(null, "", "/plans?calendar=2026-11-31");
+    await mount();
+    expect(buttonWithText("Plans")?.getAttribute("aria-pressed")).toBe("true");
+    expect(h.calendarViewProps).toHaveLength(0);
+  });
+
+  it("restores the calendar tab and exact day context, then opens the selected plan without writes", async () => {
+    const scope: CalendarReturnScope = { view: "month", anchor: "2026-09-12", category: "running", day: "2026-09-12" };
+    const key = "calendar-day:planned-running-sept1-long-run";
+    rememberActivityReportReturn("u1", scope, key);
+    await mount();
+    const props = h.calendarViewProps.at(-1) as React.ComponentProps<typeof import("@/components/CalendarView").CalendarView>;
+    expect(props.initialReturn).toMatchObject({ scope, position: { focusKey: key } });
+    expect(buttonWithText("Calendar")?.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => props.onOpenPlan?.("sept1", 0, props.initialReturn!));
+    expect(container.querySelector('[data-testid="plan-name"]')?.textContent).toContain("Half Marathon");
+    await act(async () => buttonWithText("Back to Calendar")?.click());
+    expect(h.calendarViewProps.at(-1)).toMatchObject({ initialReturn: { scope, position: { focusKey: key } } });
+    expect(h.updatePlan).not.toHaveBeenCalled();
+  });
+
+  it("keeps running goals scoped to effective runs and passes a recorded correction through", async () => {
+    h.useAppDataReturn.workouts = [
+      buildWorkout({ workoutId: "run" }),
+      buildWorkout({ workoutId: "excluded" }),
+      buildWorkout({ workoutId: "bike", isRunLike: false, activityType: "cycling" }),
+    ];
+    h.useAppDataReturn.overrides = {
+      run: { ...buildOverride("run", false), distanceMilesOverride: 4 },
+      excluded: buildOverride("excluded", true),
+    };
+    await mount();
+    await act(async () => buttonWithText("Goals")?.click());
+    expect(h.goalInputs.at(-1)?.map(({ workoutId, distanceMiles }) => [workoutId, distanceMiles])).toEqual([["run", 4]]);
+    expect(h.updatePlan).not.toHaveBeenCalled();
   });
 });
