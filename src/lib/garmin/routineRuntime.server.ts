@@ -1,7 +1,7 @@
 import type { KeyObject } from "node:crypto";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
 import { bounded, readReference, select } from "@/app/api/garmin/workouts/manual/routeComposition";
-import { check, requireR1, type Context } from "./routineContracts.server";
+import { check, requireR1, supervisedTarget, type Context } from "./routineContracts.server";
 import type { createDiscovery } from "./routineDiscovery.server";
 import type { createStatus } from "./routineStatus.server";
 import type { createRoutineRead } from "./routineRead.server";
@@ -112,7 +112,7 @@ export function routineRoute(action: Action, r?: RoutineRegistry) {
         !(c.trust
           ? Object.isFrozen(c.trust) &&
             c.trust.releaseHash === p.deploymentHash &&
-            p.database === "training-garmin-private" &&
+            (p.database === "training-garmin-private" || p.database === supervisedTarget.database) &&
             origin === c.trust.webOrigin &&
             new URL(origin).origin === origin &&
             origin.startsWith("https://")

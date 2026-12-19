@@ -1,7 +1,7 @@
 import { scopeKey } from "../../src/lib/garmin/stagingCodec";
 import { scope } from "../../src/lib/garmin/routineObjectWitness.server";
 import { request } from "node:https";
-import { requireR1 } from "../../src/lib/garmin/routineContracts.server";
+import { requireR1, supervisedTarget } from "../../src/lib/garmin/routineContracts.server";
 import { contentType, type Reader, type Writer } from "../../src/lib/garmin/routineObjectWitness.server";
 import type { Policy } from "../../src/lib/garmin/routineContracts.server";
 export type Transport = (q: {
@@ -70,7 +70,8 @@ export function singleAttempt(
 export function routineObjects(p: Policy, read: Transport, create: Transport) {
   requireR1(
     (p.bucket === "demo-bucket" && p.database === "r1-fixture") ||
-      (p.bucket === "malignant-metro-training-garmin-private" && p.database === "training-garmin-private"),
+      (p.bucket === "malignant-metro-training-garmin-private" && p.database === "training-garmin-private") ||
+      (p.bucket === supervisedTarget.bucket && p.database === supervisedTarget.database && p.prefix === supervisedTarget.prefix),
   );
   const base = "/storage/v1/b/" + p.bucket + "/o",
     origin = "https://storage.googleapis.com";

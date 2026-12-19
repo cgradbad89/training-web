@@ -64,7 +64,9 @@ const scan = (docs, observe = async () => proof) =>
     () => w.opensAt,
   )();
 test("one epoch charge even after day rollover", () => {
-  pinned(Object.freeze({ ...w, grantExpiry: w.endsAt, limits }));
+  pinned(
+    Object.freeze({ ...w, ...supervisedTarget, grantExpiry: w.endsAt, limits }),
+  );
   assert.throws(() =>
     pinned(
       Object.freeze({
@@ -119,11 +121,15 @@ test("wrong target, pending writer or changed evidence", async () => {
 });
 
 import { generateKeyPairSync, randomUUID } from "node:crypto";
-import { digest } from "../../src/lib/garmin/routineContracts.server.ts";
+import {
+  digest,
+  supervisedTarget,
+} from "../../src/lib/garmin/routineContracts.server.ts";
 import { seal } from "../../src/lib/garmin/routineIssuer.server.ts";
 import {
   keySetHash,
   policyRoot,
+  verifyDeployment,
 } from "../../src/lib/garmin/routineDeployment.server.ts";
 
 test("local signed release, fixed discovery, ambiguity, revision drift and expiry", async (suite) => {
@@ -136,7 +142,7 @@ test("local signed release, fixed discovery, ambiguity, revision drift and expir
   );
   keys.root = root.publicKey;
   const intent = randomUUID(),
-    project = "malignant-metro",
+    project = supervisedTarget.project,
     p = {
       accountLineage: "test",
       bindingRevision: "demo",
@@ -146,9 +152,9 @@ test("local signed release, fixed discovery, ambiguity, revision drift and expir
       endsAt: w.endsAt,
       grantExpiry: w.endsAt,
       limits,
-      database: "training-garmin-private",
-      bucket: project + "-training-garmin-private",
-      prefix: "r1/demo/",
+      database: supervisedTarget.database,
+      bucket: supervisedTarget.bucket,
+      prefix: supervisedTarget.prefix,
       ownerUid: "demo",
       accountDigest: digest("demo"),
       target: "r1-supervised-demo",
@@ -161,8 +167,8 @@ test("local signed release, fixed discovery, ambiguity, revision drift and expir
     region: "us-east1",
     service: "r1-supervised",
     revision: p.target,
-    runtimePrincipal: "demo-worker@malignant-metro.iam.gserviceaccount.com",
-    invokerPrincipal: "demo-caller@malignant-metro.iam.gserviceaccount.com",
+    runtimePrincipal: supervisedTarget.runtimePrincipal,
+    invokerPrincipal: supervisedTarget.invokerPrincipal,
     audience: "https://demo.run.app",
     issuer: "https://accounts.google.com",
     subject: "12345678901",
@@ -403,6 +409,56 @@ test("local signed release, fixed discovery, ambiguity, revision drift and expir
       assert.equal(credentials, 0);
     },
   );
+  await suite.test(
+    "signed supervised release refuses alternate stores, roles and repeat imports",
+    () => {
+      for (const [policyChange, releaseChange] of [
+        [{ database: "(default)" }, {}],
+        [{ bucket: "malignant-metro-training-garmin-private" }, {}],
+        [{ prefix: "r1/other/" }, {}],
+        [{ limits: { ...p.limits, imports: 2 } }, {}],
+        [
+          {},
+          {
+            runtimePrincipal:
+              "other@tw-r1-qual-jf-261218.iam.gserviceaccount.com",
+          },
+        ],
+        [{}, { service: "alias" }],
+      ]) {
+        const policy = { ...p, ...policyChange };
+        const release = {
+          ...d,
+          ...releaseChange,
+          policyRoot: policyRoot(policy),
+          storeBindingHash: digest([
+            d.project,
+            policy.database,
+            policy.bucket,
+            policy.prefix,
+          ]),
+        };
+        policy.deploymentHash = digest(release);
+        const c = {
+          ...reg.context,
+          policy,
+          store: { database: policy.database },
+          trust: Object.freeze({
+            ...reg.context.trust,
+            releaseHash: digest(release),
+          }),
+        };
+        assert.throws(() =>
+          verifyDeployment(
+            c,
+            seal("deployment", release, root.privateKey),
+            keys,
+            release,
+          ),
+        );
+      }
+    },
+  );
   now = w.endsAt;
   await assert.rejects(reg.search.discover(intent, signal));
   assert.equal(forwarded, 1);
@@ -598,4 +654,69 @@ test("FIT milliseconds define exact supervised coverage even when the timer even
   assert.equal(await issue(pin, approved.end), approved.end);
   assert.throws(() => issue(pin, approved.end - 848));
   assert.throws(() => issue(pin, approved.end + 152));
+});
+
+test("isolated transports bind the physical database and the exact object prefix", async () => {
+  const { routineFirestore } = await import(
+    "../garmin-private-worker/routineFirestore.mts"
+  );
+  const { routineObjects } = await import(
+    "../garmin-private-worker/routineTransport.mts"
+  );
+  const seen = [];
+  const broker = routineFirestore(
+    "demo",
+    supervisedTarget.project,
+    supervisedTarget.database,
+    async ({ url }) => {
+      seen.push(url);
+      return Buffer.from(
+        url.endsWith(":beginTransaction")
+          ? '{"transaction":"synthetic"}'
+          : "{}",
+      );
+    },
+  );
+  assert.equal(await broker.transact(false, async () => "ok"), "ok");
+  assert.deepEqual(
+    seen,
+    ["beginTransaction", "rollback"].map(
+      (method) =>
+        "https://firestore.googleapis.com/v1/projects/" +
+        supervisedTarget.project +
+        "/databases/" +
+        supervisedTarget.database +
+        "/documents:" +
+        method,
+    ),
+  );
+  assert.throws(() =>
+    routineFirestore("demo", supervisedTarget.project, "(default)", async () =>
+      Buffer.from("{}"),
+    ),
+  );
+  const unused = async () => {
+    throw Error("unexpected object request");
+  };
+  assert.throws(() =>
+    routineObjects(
+      { ...supervisedTarget, prefix: "r1/wrong/" },
+      unused,
+      unused,
+    ),
+  );
+  const { reader } = routineObjects(supervisedTarget, unused, unused);
+  assert.throws(
+    () =>
+      reader.metadata(
+        {
+          bucket: supervisedTarget.bucket,
+          key: "r1/wrong/manifest/" + "1".repeat(64),
+          generation: "10",
+          ifGenerationMatch: "10",
+        },
+        AbortSignal.timeout(1000),
+      ),
+    /Routine sync held/,
+  );
 });

@@ -1,5 +1,6 @@
 import {
   digest,
+  supervisedTarget,
   requireR1,
 } from "../../src/lib/garmin/routineContracts.server.ts";
 import { verifyDeployment } from "../../src/lib/garmin/routineDeployment.server.ts";
@@ -40,7 +41,7 @@ export function assembleWorker(
       context.policy,
       routineFirestore(
         context.policy.ownerUid,
-        "malignant-metro",
+        supervisedTarget.project,
         context.policy.database,
         firestore,
       ),

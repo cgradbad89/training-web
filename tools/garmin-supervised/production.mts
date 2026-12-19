@@ -2,6 +2,7 @@ import type { KeyObject } from "node:crypto";
 import { composeRoutine } from "../../src/lib/garmin/routineComposition.server.ts";
 import {
   digest,
+  supervisedTarget,
   requireR1,
   type Context,
 } from "../../src/lib/garmin/routineContracts.server.ts";
@@ -30,9 +31,7 @@ type Compose = Parameters<typeof composeRoutine>[0];
 type Token = Parameters<typeof singleAttempt>[1];
 type Snapshot = ReturnType<Target["legacySnapshot"]>;
 
-const project = "malignant-metro";
-const bucket = "malignant-metro-training-garmin-private";
-const database = "training-garmin-private";
+const { project, bucket, database } = supervisedTarget;
 
 function namedStore(policy: Context["policy"], access: Token) {
   requireR1(policy.bucket === bucket && policy.database === database);

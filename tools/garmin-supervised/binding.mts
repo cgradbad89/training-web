@@ -1,6 +1,7 @@
 import {
   digest,
   requireR1,
+  supervisedTarget,
   type Context,
 } from "../../src/lib/garmin/routineContracts.server.ts";
 import { firstRoutineManualLimits } from "../../src/lib/garmin/routineManualAdmission.server.ts";
@@ -73,7 +74,10 @@ export function completedRun(
   });
   function pinned(p: Context["policy"]) {
     requireR1(
-      p.ownerUid === ownerUid &&
+      p.database === supervisedTarget.database &&
+        p.bucket === supervisedTarget.bucket &&
+        p.prefix === supervisedTarget.prefix &&
+        p.ownerUid === ownerUid &&
         p.accountLineage === accountLineage &&
         p.epoch === windowPin.epoch &&
         p.cutoverMs === windowPin.cutoverMs &&
