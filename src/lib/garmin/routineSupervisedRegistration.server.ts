@@ -70,9 +70,10 @@ export const SUPERVISED_VERCEL_TEAM_ID = "team_tsBCiUJBISkxn8eXQuT6EXkx";
 export const SUPERVISED_VERCEL_PROJECT_ID = "prj_4SL79DFdWu56fzRrLSzxCQeA8fRd";
 
 // Compiled-in Ed25519 SPKI DER (base64url, 59 chars) for the offline root key.
-// Intentionally empty in Prompt 4 so production stays fail-closed with zero I/O.
-// Populated ONLY in Prompt 5 after the owner generates keys on their Mac.
-export const SUPERVISED_ROOT_PUBLIC_KEY_SPKI = "";
+// Pinned in Prompt 5 from the owner's public key; runtime stays fail-closed
+// until a root-signed r1Control/registration and open r1Control/admission exist.
+export const SUPERVISED_ROOT_PUBLIC_KEY_SPKI =
+  "MCowBQYDK2VwAyEAw7AhchHQ0qdjfiQXucc9jPlPFQ8KiFnYB9qtx8spYRo";
 
 const STS_ENDPOINT = "https://sts.googleapis.com/v1/token";
 const IAM_ACCOUNTS_BASE = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/";

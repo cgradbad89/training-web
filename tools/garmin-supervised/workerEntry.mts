@@ -28,9 +28,10 @@ import { routineFirestore } from "../garmin-private-worker/routineFirestore.mts"
 import { singleAttempt } from "../garmin-private-worker/routineTransport.mts";
 
 // Compiled-in Ed25519 SPKI DER (base64url, 59 chars) for the offline root key.
-// Intentionally empty in Prompt 4 so production stays fail-closed / dormant.
-// Populated ONLY in Prompt 5 after the owner generates keys on their Mac.
-export const SUPERVISED_WORKER_ROOT_PUBLIC_KEY_SPKI = "";
+// Pinned in Prompt 5 from the owner's public key; worker stays dormant/fail-closed
+// until a root-signed r1Control/registration and open r1Control/admission exist.
+export const SUPERVISED_WORKER_ROOT_PUBLIC_KEY_SPKI =
+  "MCowBQYDK2VwAyEAw7AhchHQ0qdjfiQXucc9jPlPFQ8KiFnYB9qtx8spYRo";
 
 export const WORKER_PROJECT_NUMBER = "725145536328";
 export const WORKER_WEB_ORIGIN = "https://training-web-rho.vercel.app";

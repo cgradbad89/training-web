@@ -7,6 +7,7 @@ import {
   createSupervisedOidcTokens,
   createSupervisedSendOnce,
   createSupervisedTargetBinding,
+  decodeEd25519Spki,
   evaluateAdmissionSwitch,
   parseDiscoverySecretPayload,
   parseDispatchKeysSecretPayload,
@@ -39,6 +40,7 @@ import { seal } from "../routineIssuer.server";
 import { routineRoute } from "../routineRuntime.server";
 import { maxDuration as freshnessMaxDuration } from "@/app/api/garmin/workouts/manual/freshness/route";
 import { completedRun } from "../../../../tools/garmin-supervised/binding.mts";
+import { SUPERVISED_WORKER_ROOT_PUBLIC_KEY_SPKI } from "../../../../tools/garmin-supervised/workerEntry.mts";
 
 const ROLE_NAMES = [
   "root",
@@ -1048,8 +1050,24 @@ describe("dispatcher, OIDC federation, and Secret Manager helpers", () => {
 });
 
 describe("default disabled baseline & route segment limits", () => {
-  it("keeps compiled root key empty in Prompt 4 and returns undefined/disabled 404 with zero network calls", async () => {
-    expect(SUPERVISED_ROOT_PUBLIC_KEY_SPKI).toBe("");
+  it("loads the pinned Ed25519 root key matching worker, rejects a different key, and stays fail-closed disabled 404", async () => {
+    expect(SUPERVISED_ROOT_PUBLIC_KEY_SPKI).toHaveLength(59);
+    expect(SUPERVISED_ROOT_PUBLIC_KEY_SPKI).toBe(SUPERVISED_WORKER_ROOT_PUBLIC_KEY_SPKI);
+    const pinnedKey = decodeEd25519Spki(SUPERVISED_ROOT_PUBLIC_KEY_SPKI);
+    expect(pinnedKey.type).toBe("public");
+    expect(pinnedKey.asymmetricKeyType).toBe("ed25519");
+
+    // Registration signed by a different throwaway root key MUST be rejected under the pinned key
+    const fx = buildTestFixture();
+    expect(() =>
+      verifySupervisedRegistration(
+        fx.envelope,
+        SUPERVISED_ROOT_PUBLIC_KEY_SPKI,
+        { webSha: "1".repeat(40), ociDigest: "sha256:" + "2".repeat(64), revision: "r1-supervised-v1" },
+        fx.opensAt + 1_000,
+      ),
+    ).toThrow("Routine sync held");
+
     vi.stubEnv("VERCEL", "1");
     vi.stubEnv("VERCEL_ENV", "production");
     vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "1".repeat(40));

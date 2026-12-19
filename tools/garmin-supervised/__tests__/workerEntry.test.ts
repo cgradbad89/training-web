@@ -16,6 +16,7 @@ import {
   crc32c,
   createGoogleJwksVerifier,
   createWorkerGarminTransport,
+  decodeEd25519Spki,
   evaluateWorkerAdmissionSwitch,
   FORBIDDEN_SECRET_ENV_VARS,
   parseClaimHmacSecretPayload,
@@ -37,6 +38,7 @@ import { digest, supervisedTarget, type Policy, type Release } from "../../../sr
 import { keySetHash, policyRoot, type Keys } from "../../../src/lib/garmin/routineDeployment.server";
 import { seal } from "../../../src/lib/garmin/routineIssuer.server";
 import { firstRoutineManualLimits } from "../../../src/lib/garmin/routineManualAdmission.server";
+import { SUPERVISED_ROOT_PUBLIC_KEY_SPKI } from "../../../src/lib/garmin/routineSupervisedRegistration.server";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 
@@ -266,8 +268,22 @@ function buildWorkerFixture() {
 }
 
 describe("workerEntry boot gates, secrets, and Option A dormant mode", () => {
-  it("keeps compiled worker root public key empty in Prompt 4", () => {
-    expect(SUPERVISED_WORKER_ROOT_PUBLIC_KEY_SPKI).toBe("");
+  it("loads the pinned Ed25519 worker root public key matching Web and rejects registrations signed by a different key", () => {
+    expect(SUPERVISED_WORKER_ROOT_PUBLIC_KEY_SPKI).toHaveLength(59);
+    expect(SUPERVISED_WORKER_ROOT_PUBLIC_KEY_SPKI).toBe(SUPERVISED_ROOT_PUBLIC_KEY_SPKI);
+    const key = decodeEd25519Spki(SUPERVISED_WORKER_ROOT_PUBLIC_KEY_SPKI);
+    expect(key.type).toBe("public");
+    expect(key.asymmetricKeyType).toBe("ed25519");
+
+    const fx = buildWorkerFixture();
+    expect(() =>
+      verifyWorkerRegistration(
+        fx.envelope,
+        SUPERVISED_WORKER_ROOT_PUBLIC_KEY_SPKI,
+        fx.metadata,
+        fx.now,
+      ),
+    ).toThrow("Routine sync held");
   });
 
   it("starts cleanly on full pass and never reads process.env for any secret", async () => {
