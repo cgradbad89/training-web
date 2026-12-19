@@ -13,7 +13,7 @@ import { expect, it } from "vitest";
 import { TRAINING_WEB_OWNER_EMAIL } from "@/lib/trainingAuthorization";
 import { effectiveRunHistory, qualifyRun } from "@/utils/effectiveRunHistory";
 import { activity, jwt } from "./fixtures";
-import { decoded, startMs as baseStart } from "./publicationFixtures";
+import { decoded, sourceTimeZone, startMs as baseStart } from "./publicationFixtures";
 import { normalizeFitProjection } from "../fitNormalization";
 import { digest, type Context, type Release, type Policy } from "../routineContracts.server";
 import { seal } from "../routineIssuer.server";
@@ -220,8 +220,9 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
       })(),
     };
   }
-  const stamp = (offset = 0) =>
-    new Date(f.start - (offset ? new Date(f.start).getTimezoneOffset() * 60000 : 0)).toISOString().slice(0, 19);
+  // Garmin's local timestamp follows the activity zone, even on a UTC runner.
+  const localStamp = () => new Date(f.start).toLocaleString("sv-SE", { timeZone: sourceTimeZone });
+  const utcStamp = () => new Date(f.start).toISOString().slice(0, 19);
   function provider(
     role: "discovery" | "import",
     handle: (step: string, start: number, signal: AbortSignal) => Promise<ReturnType<typeof response>>,
@@ -256,14 +257,14 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
     const q = { step, start };
     f.searches++;
     if (q.step === "token") return response(token());
-    const run = activity(f.id, stamp(18000000).replace("T", " "), stamp().replace("T", " "));
+    const run = activity(f.id, localStamp(), utcStamp().replace("T", " "));
     return response(
       (q.start && f.fail !== "repeat") || f.fail === "empty"
         ? "[]"
         : "[" +
             run +
             (f.fail === "multi"
-              ? "," + activity("444", stamp(18000000).replace("T", " "), stamp().replace("T", " "))
+              ? "," + activity("444", localStamp(), utcStamp().replace("T", " "))
               : "") +
             "]",
     );
@@ -292,14 +293,14 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
             JSON.stringify({
               activityId: Number(f.id),
               summaryDTO: {
-                startTimeLocal: stamp(18000000) + ".000",
-                startTimeGMT: stamp() + ".000",
+                startTimeLocal: localStamp().replace(" ", "T") + ".000",
+                startTimeGMT: utcStamp() + ".000",
                 distance: 1609.344,
                 elapsedDuration: 600,
                 duration: 600,
               },
               metadataDTO: { manualActivity: false, isOriginal: true },
-              timeZoneUnitDTO: { timeZone: "America/New_York" },
+              timeZoneUnitDTO: { timeZone: sourceTimeZone },
               activityTypeDTO: { typeKey: "running" },
             }),
           );
