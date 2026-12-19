@@ -1,3 +1,4 @@
+import { qualifyRun } from "@/utils/effectiveRunHistory";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +15,7 @@ const h = vi.hoisted(() => ({
   bestEfforts: vi.fn(), weather: vi.fn(), cluster: vi.fn(), backfill: vi.fn(),
   hydrate: vi.fn(), impact: vi.fn(), fetchRaces: vi.fn(),
 }));
-vi.mock("next/navigation", () => ({ useParams: () => ({ id: "synthetic-run" }), usePathname: () => h.path, useRouter: () => ({ back: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useParams: () => ({ id: h.workout?.workoutId ?? "synthetic-run" }), usePathname: () => h.path, useRouter: () => ({ back: vi.fn() }) }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { uid: "synthetic-owner" }, sessionEpoch: h.epoch, isSessionCurrent: h.sessionGuard }) }));
 // Stable identities, as the real provider publishes them (the page derives from them in memos).
@@ -22,7 +23,7 @@ const appData = vi.hoisted(() => ({
   value: {
     workouts: [] as unknown[], races: [] as unknown[], overrides: {} as Record<string, unknown>, patchOverrides: () => {},
     sourceHasLoaded: { workouts: true, overrides: true, races: true, plans: true, settings: true },
-    workoutsResolution: "success", racesResolution: "success", overridesResolution: "success",
+    workoutsHistoryComplete: true, workoutsResolution: "success", racesResolution: "success", overridesResolution: "success",
   },
 }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => appData.value }));
@@ -82,6 +83,31 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe("Run Detail operation ownership at page boundaries", () => {
+  it("shows verified R1 timer and elapsed on remount, then hides a withdrawn run without native telemetry", async () => {
+    vi.stubEnv("NEXT_PUBLIC_GARMIN_R1_FIXTURE", "true");
+    vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "demo-training");
+    const workoutId = "230b44e4-1fbc-4785-9603-85ae0df3b500";
+    const run = qualifyRun({workoutId, activeGeneration: "a".repeat(64), publicationRevision: 1,
+      startMs: +new Date(2026, 9, 22, 9), importedMs: +new Date(2026, 9, 22, 10),
+      distanceMeters: 1609.344, timerSeconds: 510, elapsedSeconds: 540});
+    h.path = "/runs/" + workoutId;
+    h.workout = run;
+    const prior = appData.value;
+    try {
+      appData.value = {...prior, workouts: [run]};
+      await render();
+      expect(container.textContent).toContain("Garmin · Timer");
+      expect(container.textContent).toContain("Active energy unavailable");
+      await act(async () => root.render(null));
+      await render();
+      expect(container.textContent).toContain("Elapsed");
+      appData.value = {...prior, workouts: []};
+      await render();
+      expect(container.textContent).not.toContain("Garmin · Timer");
+      for (const fn of [h.splitRead, h.routeRead, h.cacheWrite, h.splitWrite, h.bestEfforts, h.weather, h.cluster])
+        expect(fn).not.toHaveBeenCalled();
+    } finally { appData.value = prior; }
+  });
   it("exposes four keyboard-accessible views and keeps exact record evidence in its panel", async () => {
     await render();
     const overview = tab("Overview");

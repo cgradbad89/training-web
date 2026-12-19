@@ -107,9 +107,11 @@ export interface HealthWorkout extends WorkoutSourceFields {
    *  this workout. Drives the streamed-load path for non-route workouts.
    *  Absent/false ⇒ no stream (fall back to avg HR). */
   hasHRStream?: boolean;
+  /** For qualified runs this is the verified server publication instant. */
   syncedAt: Date;
+  elapsedSeconds?: number;
   sourceBundle?: string;
-  calories: number;
+  calories: number | null;
   avgHeartRate: number | null;
   distanceMiles: number;
   /** Browser read projection. Distinguishes a stored mileage value from a missing field defaulted to zero. */

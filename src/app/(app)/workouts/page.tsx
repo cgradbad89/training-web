@@ -234,7 +234,7 @@ function YearSummary({ workouts, summaryTitle }: { workouts: HealthWorkout[]; su
       ? totalDuration / count
       : 0;
 
-  const calorieWorkouts = workouts.filter((w) => w.calories > 0);
+  const calorieWorkouts = workouts.filter((w): w is HealthWorkout & { calories: number } => w.calories != null && w.calories > 0);
   const avgCalories =
     calorieWorkouts.length > 0
       ? Math.round(
@@ -344,7 +344,7 @@ function WorkoutRow({
 
       {/* Col 5: Calories — hidden on mobile */}
       <div className="hidden @min-[38rem]:block w-20 shrink-0 text-sm text-textSecondary tabular-nums text-right">
-        {workout.calories > 0
+        {workout.calories != null && workout.calories > 0
           ? `${Math.round(workout.calories).toLocaleString()} kcal`
           : "—"}
       </div>

@@ -258,7 +258,7 @@ export function formValuesFromWorkout(workout: HealthWorkout): ManualActivityFor
     seconds: String(total % 60),
     distanceMiles: workout.distanceMiles > 0 ? String(workout.distanceMiles) : "",
     avgHeartRate: workout.avgHeartRate != null ? String(workout.avgHeartRate) : "",
-    calories: workout.calories > 0 ? String(workout.calories) : "",
+    calories: workout.calories != null && workout.calories > 0 ? String(workout.calories) : "",
     title: workout.customTitle ?? "",
     notes: workout.notes ?? "",
   };

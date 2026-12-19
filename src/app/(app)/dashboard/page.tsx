@@ -460,7 +460,7 @@ function WorkoutSummaryCard({
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-textSecondary">
                     <span>{formatDuration(w.durationSeconds)}</span>
-                    {w.calories > 0 && (
+                    {w.calories != null && w.calories > 0 && (
                       <>
                         <span className="text-border">·</span>
                         <span>{Math.round(w.calories).toLocaleString()} kcal</span>

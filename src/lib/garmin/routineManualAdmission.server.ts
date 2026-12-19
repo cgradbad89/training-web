@@ -50,8 +50,11 @@ export interface RoutineManualAdmissionStore {
   // Trusted exact snapshot read; false if not active, wrong fence, or missing any immutable receipt.
   readCurrent(ticket: RoutineManualTicket, signal: AbortSignal): Promise<boolean>;
 }
-type Result =
-  | Readonly<{ status: "denied" | "review" | "busy" | "quota" | "replay" | "conflict" }>
+export type RoutineDefiniteNoDispatch =
+  | Readonly<{ status: "quota" }>
+  | Readonly<{ status: "replay"; prior: RoutineManualTicket }>;
+type Refusal = Readonly<{ status: "denied" | "review" | "busy" | "conflict" }>;
+type Result = RoutineDefiniteNoDispatch | Refusal
   | Readonly<{ status: "admitted"; ticket: RoutineManualTicket }>;
 const integer = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 const commandFields = ["ownerUid", "requestId", "dispatchId", "activityId", "workoutStartMs"] as const;
@@ -75,22 +78,40 @@ const matches = (value: unknown, expression: RegExp): value is string =>
 const hash = (domain: string, ...fields: string[]) =>
   createHash("sha256").update(JSON.stringify(["training-web-routine-manual-v1", domain, ...fields])).digest("hex");
 const activity = (s: string) => typeof s === "string" && /^[1-9][0-9]{0,18}$/.test(s) && (s.length < 19 || s <= i64);
-const status = (value: Exclude<Result["status"], "admitted">): Result => Object.freeze({ status: value });
+const status = (value: Refusal["status"]): Refusal => Object.freeze({ status: value });
 const sameClaim = (x: RoutineManualTicket, c: Command) => x.ownerUid === c.ownerUid &&
   x.activityId === c.activityId && x.workoutStartMs === c.workoutStartMs;
 const sameCommand = (x: RoutineManualTicket, c: Command) => sameClaim(x, c) &&
   x.requestId === c.requestId && x.dispatchId === c.dispatchId;
 
-function dayAt(t: number) {
+export function routineEasternDay(t: number) {
   const p = eastern.formatToParts(t);
   const field = (type: Intl.DateTimeFormatPartTypes) => p.find(x => x.type === type)?.value;
   const day = [field("year"), field("month"), field("day")].join("-");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw Error("Invalid local day");
   return day;
 }
+export function routineAdmissionCutoff(start: number, ceiling: number) {
+  const day = routineEasternDay(start);
+  if (routineEasternDay(ceiling) === day) return ceiling;
+  let lo = start, hi = ceiling;
+  while (hi - lo > 1) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    if (routineEasternDay(mid) === day) lo = mid; else hi = mid;
+  }
+  return hi;
+}
 function add(current: number, extra: number, max: number) {
   if (!integer(current) || extra > max || current > max - extra) return undefined;
   return current + extra;
+}
+export function nextRoutineCharges(used: Counters, dayCount: number, limits: Limits) {
+  const imports = add(used.imports, 1, limits.imports);
+  const requests = add(used.requests, limits.requestsPerImport, limits.requests);
+  const bytes = add(used.bytes, limits.bytesPerImport, limits.bytes);
+  const daily = add(dayCount, 1, limits.perEasternDay);
+  if (imports === undefined || requests === undefined || bytes === undefined || daily === undefined) return;
+  return { counters: { imports, requests, bytes }, daily };
 }
 
 /**
@@ -139,7 +160,7 @@ export function createRoutineManualAdmission({ policy, store, now = Date.now }: 
     return next;
   }
   return Object.freeze({
-    async admit(input: Command, signal: AbortSignal): Promise<Result> {
+    async admit(input: Command, signal: AbortSignal, ceiling = endsAt): Promise<Result> {
       try {
         if (!exactData(input, commandFields)) return status("denied");
         const { ownerUid: uid, requestId, dispatchId, activityId, workoutStartMs } = input;
@@ -148,18 +169,10 @@ export function createRoutineManualAdmission({ policy, store, now = Date.now }: 
             workoutStartMs < minStart || signal.aborted) return status("denied");
         const c: Command = Object.freeze({ ownerUid: uid, requestId, dispatchId, activityId, workoutStartMs });
         const acceptedAt = time();
-        if (c.workoutStartMs > acceptedAt) return status("denied");
+        if (c.workoutStartMs > acceptedAt || !integer(ceiling) || ceiling <= acceptedAt) return status("denied");
         if (unresolved.size) return status("review");
-        const day = dayAt(acceptedAt);
-        let cutoff = Math.min(acceptedAt + limits.cutoffMs, endsAt);
-        if (dayAt(cutoff) !== day) {
-          let lo = acceptedAt, hi = cutoff;
-          while (hi - lo > 1) {
-            const mid = lo + Math.floor((hi - lo) / 2);
-            if (dayAt(mid) === day) lo = mid; else hi = mid;
-          }
-          cutoff = hi;
-        }
+        const day = routineEasternDay(acceptedAt);
+        const cutoff = routineAdmissionCutoff(acceptedAt, Math.min(acceptedAt + limits.cutoffMs, endsAt, ceiling));
         const commandKey = hash("command", ownerUid, c.requestId);
         const claimKey = claimKeyFor(c.activityId);
         const dayKey = hash("date", ownerUid, day); // Never reset by epoch/credential changes.
@@ -168,26 +181,22 @@ export function createRoutineManualAdmission({ policy, store, now = Date.now }: 
         try {
           const result = await store.transactionOnce<Result>(tx => {
             const before = time();
-            if (workSignal.aborted || before >= cutoff || dayAt(before) !== day) return status("review");
+            if (workSignal.aborted || before >= cutoff || routineEasternDay(before) !== day) return status("review");
             const previous = tx.command(commandKey);
-            if (previous) return status(sameCommand(previous, c) ? "replay" : "conflict");
+            if (previous) return sameCommand(previous, c) ? Object.freeze({ status: "replay", prior: previous }) : status("conflict");
             const claim = tx.claim(claimKey);
-            if (claim) return status(sameClaim(claim, c) ? "replay" : "conflict");
+            if (claim) return sameClaim(claim, c) ? Object.freeze({ status: "replay", prior: claim }) : status("conflict");
             const slot = tx.slot(ownerKey) ?? { active: null, fence: 0 };
             if (!integer(slot.fence) || slot.fence === Number.MAX_SAFE_INTEGER) return status("review");
             if (slot.active !== null) return status("busy");
-            const used = tx.epoch(epochKey) ?? { imports: 0, requests: 0, bytes: 0 };
-            const imports = add(used.imports, 1, limits.imports);
-            const requests = add(used.requests, limits.requestsPerImport, limits.requests);
-            const bytes = add(used.bytes, limits.bytesPerImport, limits.bytes);
-            const daily = add(tx.day(dayKey) ?? 0, 1, limits.perEasternDay);
-            if (imports === undefined || requests === undefined || bytes === undefined || daily === undefined) return status("quota");
+            const charges = nextRoutineCharges(tx.epoch(epochKey) ?? { imports: 0, requests: 0, bytes: 0 }, tx.day(dayKey) ?? 0, limits);
+            if (!charges) return Object.freeze({ status: "quota" });
             const ticket: RoutineManualTicket = Object.freeze({ ...c, epoch, epochKey, ownerKey, commandKey,
               claimKey, day, dayKey, acceptedAt, cutoff, fence: slot.fence + 1,
               maxRequests: limits.requestsPerImport, maxBytes: limits.bytesPerImport });
             const beforeStage = time();
-            if (workSignal.aborted || beforeStage >= cutoff || dayAt(beforeStage) !== day) return status("review");
-            tx.admit(ticket, { imports, requests, bytes }, daily);
+            if (workSignal.aborted || beforeStage >= cutoff || routineEasternDay(beforeStage) !== day) return status("review");
+            tx.admit(ticket, charges.counters, charges.daily);
             return { status: "admitted", ticket };
           }, workSignal, cutoff);
           if (workSignal.aborted || time() >= cutoff) return status("review");
@@ -206,10 +215,10 @@ export function createRoutineManualAdmission({ policy, store, now = Date.now }: 
       if (!localAuthority.delete(ticket) || signal.aborted) return false;
       try {
         const start = time();
-        if (start >= ticket.cutoff || dayAt(start) !== ticket.day) return false;
+        if (start >= ticket.cutoff || routineEasternDay(start) !== ticket.day) return false;
         const readSignal = AbortSignal.any([signal, AbortSignal.timeout(ticket.cutoff - start)]);
         const valid = await store.readCurrent(ticket, readSignal);
-        return valid === true && !readSignal.aborted && time() < ticket.cutoff && dayAt(clock) === ticket.day;
+        return valid === true && !readSignal.aborted && time() < ticket.cutoff && routineEasternDay(clock) === ticket.day;
       } catch { return false; }
     },
   });

@@ -78,9 +78,11 @@ async function timed<T>(run: () => Promise<T>): Promise<{ value: T; ms: number }
   return { value, ms: Date.now() - started };
 }
 
+import {registeredMileage,includeMileage,type MileageScope} from "@/lib/garmin/routineMileage.server";
 export async function readHubWeek(
   uid: string,
-  week: Pick<ZonedWeek, "startInstant" | "endExclusiveInstant">
+  week: Pick<ZonedWeek, "startInstant" | "endExclusiveInstant">,
+  mileage:MileageScope|undefined=registeredMileage
 ): Promise<HubWeekRead> {
   try {
     const { getFirestore } = await import("@/lib/firebaseAdmin");
@@ -117,7 +119,8 @@ export async function readHubWeek(
       plansStage,
       racesStage,
     ]);
-    const workouts = workoutsResult.value;
+    const direct=await mileage?.(uid,+week.startInstant,+week.endExclusiveInstant,AbortSignal.timeout(5000));
+    const workouts = direct?includeMileage(workoutsResult.value,direct.rows,HUB_WORKOUT_LIMIT):workoutsResult.value;
 
     const overridesResult = await timed(async () => {
       const ids = [...new Set(workouts.map((w) => w.workoutId))].filter(
@@ -134,6 +137,7 @@ export async function readHubWeek(
       return overrides;
     });
 
+    await direct?.verify();
     return {
       workouts,
       overrides: overridesResult.value,

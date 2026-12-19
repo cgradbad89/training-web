@@ -1,3 +1,4 @@
+import { routineById } from "./routineRuns";
 import { getIdTokenResult, type User } from "firebase/auth";
 import { doc, getDocFromServer, runTransaction, serverTimestamp } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
@@ -47,6 +48,7 @@ export async function saveRaceConfirmation(uid: string, supplied: SaveRaceConfir
   if (token.claims.sub !== uid || !isAuthorizedTrainingUser(
     typeof token.claims.email === "string" ? token.claims.email : null, token.claims.email_verified === true,
   )) throw new Error("Race confirmation requires a refreshed verified owner token.");
+  if(await routineById(uid,input.details.linkedWorkoutId))throw new RaceConfirmationConflictError("Direct run race linking is unavailable.");
   const reference = doc(db, "users", uid, "halfMarathonRaces", input.raceId);
   await runTransaction(db, async transaction => {
     assertSession(uid, user);

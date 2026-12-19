@@ -1,5 +1,6 @@
 'use client'
 
+import { guardedDerived,guardedWrites } from "@/services/workoutDerivedClient";
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { writeBatch, doc } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
@@ -71,6 +72,7 @@ export default function PRComputerRunner() {
 
         // Compare every source row so excluded and displaced holders lose old badges.
         for (const workout of source) {
+          if(workout.sourceProvider==="garmin")continue;
           const key = `${uid}/${workout.workoutId}`
           const stored = workout.prBadges ?? []
           const committed = committedBadges.current.get(key)
@@ -80,6 +82,12 @@ export default function PRComputerRunner() {
           const before = committed ?? stored
           const after = winners.get(workout.workoutId) ?? []
           if ([...before].sort().join('|') === [...after].sort().join('|')) continue
+          if(guardedWrites()){
+            if(!isCurrent())return;
+            await guardedDerived(uid,workout.workoutId,"badges",{prBadges:after});
+            committedBadges.current.set(key,after);
+            continue;
+          }
           batch.update(doc(db, 'users', uid, 'healthWorkouts', workout.workoutId), { prBadges: after })
           changed.set(key, after)
         }

@@ -86,7 +86,7 @@ it("durably commits one exact named-database five-row reservation and reads its 
   if (result.status !== "admitted") throw Error(result.status);
   expect(f.rows.size).toBe(5);
   expect(await admission.claimDispatch(result.ticket, signal())).toBe(true);
-  expect(await f.admission().admit(command, signal())).toEqual({ status: "replay" });
+  expect(await f.admission().admit(command, signal())).toMatchObject({ status: "replay", prior: { requestId: command.requestId } });
   expect(f.counts()).toEqual([3, 1]);
   for (const p of f.paths) expect(p).toMatch(/^projects\/malignant-metro\/databases\/training-garmin-private\/documents\/garminPrivateRoutineOwners\/[0-9a-f]{64}\/(authority|claims|commands|epochs|days|active)\//);
   const claim = [...f.rows.values()].find(w => w.name.includes("/claims/"))!;

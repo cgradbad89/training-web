@@ -63,6 +63,12 @@ export type GarminPageReceipt = Readonly<{
   completeAt: number;
 }>;
 
+export type GarminAcknowledgedPage = Readonly<{
+  receipt: GarminPageReceipt;
+  rows: readonly GarminActivityCandidate[];
+  candidates: readonly GarminCandidateReceipt[];
+}>;
+
 type WriteAuthority = Readonly<{ authority: GarminAuthority; binding: GarminBinding; deadline: number }>;
 
 export interface GarminCandidateReceipts {
@@ -142,7 +148,7 @@ function initialJob(execution: GarminExecution, request: GarminDiscoveryRequest)
   };
 }
 
-function preparePage(job: GarminDiscoveryJob, rows: readonly GarminActivityCandidate[]) {
+export function preparePage(job: GarminDiscoveryJob, rows: readonly GarminActivityCandidate[]) {
   // The provider sorts by local wall time and supplies no secondary sort key.
   // A tie crossing an offset boundary leaves page membership ambiguous.
   if (job.lastStartLocal !== undefined && rows[0]?.startTimeLocal >= job.lastStartLocal) {
@@ -161,6 +167,55 @@ function preparePage(job: GarminDiscoveryJob, rows: readonly GarminActivityCandi
     previous = row.startTimeLocal;
   }
   return { pageDigest: digest(ordered), unique, lastStartLocal: previous };
+}
+
+function matchesPage(job: GarminDiscoveryJob, receipt: GarminPageReceipt, pageKey: string, pageSize: number) {
+  return receipt.pageKey === pageKey && receipt.requestBasis === job.requestBasis &&
+    receipt.cursor === job.cursor && receipt.pageOrdinal === job.pageOrdinal && receipt.pageDigest === job.inFlightDigest &&
+    Number.isSafeInteger(receipt.returnedCount) && receipt.returnedCount >= 0 && receipt.returnedCount <= pageSize &&
+    receipt.terminal === (receipt.returnedCount === 0) && receipt.nextCursor === job.cursor + receipt.returnedCount;
+}
+
+/** Reconstruct membership from the exact ordered observed rows and every acknowledged
+ * receipt. Digests or a terminal flag alone cannot prove complete membership. */
+export function readGarminDiscoveryMembership(job: GarminDiscoveryJob, pages: readonly GarminAcknowledgedPage[],
+  pageCap: number, candidateCap: number, throughMs: number, now: number): readonly GarminActivityCandidate[] | undefined {
+  if (job.lastCompleteAt === undefined || job.inFlightDigest !== undefined || pages.length < 1 ||
+      pages.length > pageCap || pages.length !== job.pageOrdinal || job.basis.initialCursor !== 0 ||
+      job.requestBasis !== digest(job.basis) || job.jobKey !== digest(["garmin-discover",
+        job.basis.uid, job.basis.accountKey, job.basis.namespace, job.basis.category, job.basis.requestEpoch])) return;
+  let current: GarminDiscoveryJob = { ...job, cursor: 0, pageOrdinal: 0, lastStartLocal: undefined };
+  const members = new Map<GarminActivityId, GarminActivityCandidate>();
+  const totals = emptyDispositions();
+  let lastAcknowledged = throughMs;
+  for (const { receipt, rows, candidates } of pages) {
+    const terminal = current.pageOrdinal === pages.length - 1;
+    if (rows.length !== receipt.returnedCount || current.cursor + rows.length > candidateCap ||
+        rows.length > job.basis.pageSize || receipt.terminal !== terminal ||
+        !Number.isSafeInteger(receipt.completeAt) || receipt.completeAt < lastAcknowledged || receipt.completeAt > now ||
+        candidates.length !== receipt.uniqueClaimCount || candidates.length > rows.length) return;
+    const observed = preparePage(current, rows);
+    const pageKey = digest([current.requestBasis, current.cursor]);
+    if (!matchesPage({ ...current, inFlightDigest: observed.pageDigest }, receipt, pageKey, job.basis.pageSize) ||
+        observed.unique.size !== candidates.length || receipt.lastStartLocal !== observed.lastStartLocal) return;
+    const counts = emptyDispositions();
+    for (const row of candidates) {
+      const item = observed.unique.get(row.activityId);
+      if (!item || members.has(row.activityId) || row.cursor !== current.cursor ||
+          row.identityDigest !== item.identityDigest || !Object.hasOwn(counts, row.disposition)) return;
+      counts[row.disposition]++;
+      members.set(row.activityId, item.candidate);
+    }
+    for (const key of Object.keys(counts) as GarminDisposition[]) {
+      if (counts[key] !== receipt.dispositions[key]) return;
+      totals[key] += counts[key];
+    }
+    lastAcknowledged = receipt.completeAt;
+    current = { ...current, cursor: receipt.nextCursor, pageOrdinal: current.pageOrdinal + 1, lastStartLocal: receipt.lastStartLocal };
+  }
+  if (job.cursor !== current.cursor || job.lastCompleteAt !== lastAcknowledged || job.lastStartLocal !== current.lastStartLocal ||
+      (Object.keys(totals) as GarminDisposition[]).some(key => totals[key] !== job.dispositions[key])) return;
+  return [...members.values()];
 }
 
 function progressOf(job: GarminDiscoveryJob | undefined): Progress | undefined {
@@ -247,12 +302,7 @@ export async function discoverGarminActivities(
         await write(writer => state.acknowledgePage(writer, pinned, acknowledged, durable));
       }
 
-      if (receipt.pageKey !== pageKey || receipt.requestBasis !== job.requestBasis ||
-          receipt.cursor !== job.cursor || receipt.pageOrdinal !== job.pageOrdinal ||
-          receipt.pageDigest !== job.inFlightDigest || !Number.isSafeInteger(receipt.returnedCount) ||
-          receipt.returnedCount < 0 || receipt.returnedCount > initial.basis.pageSize ||
-          receipt.terminal !== (receipt.returnedCount === 0) ||
-          receipt.nextCursor !== job.cursor + receipt.returnedCount) throw new GarminFailure("state");
+      if (!matchesPage(job, receipt, pageKey, initial.basis.pageSize)) throw new GarminFailure("state");
       const expected: GarminDiscoveryJob = job;
       const durableReceipt = receipt;
       const advanced = await write(writer => state.advance(writer, expected, durableReceipt));

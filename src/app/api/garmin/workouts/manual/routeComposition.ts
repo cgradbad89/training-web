@@ -8,6 +8,7 @@ const refPattern = /^[A-Za-z0-9_-]{32,96}$/;
 const label = /^[A-Za-z0-9_-]{1,128}$/;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[a-f0-9]{12}$/;
 const maxBody = 144;
+const maxRequestMs = 5000;
 const maxSelectionMs = 30_000;
 
 export type RoutineRouteCommand = Readonly<{
@@ -36,7 +37,7 @@ type Runtime = Readonly<{
   /** Reviewed routine worker only: recheck absolute deadline on each side effect,
    * return completed only with durable acceptance. No generic HTTP retry. */
   dispatch: (command: RoutineRouteCommand, signal: AbortSignal) => Promise<RoutineRouteResult>;
-  owner?: (request: Request) => Promise<HubOwnerAuthResult>;
+  owner?: (request: Request, signal: AbortSignal) => Promise<HubOwnerAuthResult>;
   now?: () => number;
 }>;
 
@@ -45,7 +46,7 @@ function reply(status: number, outcome: string) {
     headers: { "cache-control": "private, no-store, max-age=0", "x-content-type-options": "nosniff" } });
 }
 const disabled = () => reply(404, "disabled");
-function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+export function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const abort = () => reject(Error("Manual request ended"));
     if (signal.aborted) abort();
@@ -55,7 +56,7 @@ function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 const safeTime = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
-async function readReference(request: Request, signal: AbortSignal) {
+export async function readReference(request: Request, signal: AbortSignal) {
   if (request.headers.get("content-type") !== "application/json" || request.headers.has("content-encoding")) return;
   const length = request.headers.get("content-length");
   if (length !== null && (!/^\d{1,3}$/.test(length) || Number(length) > maxBody)) return;
@@ -79,7 +80,7 @@ async function readReference(request: Request, signal: AbortSignal) {
   } finally { void reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
-function select(envelope: unknown, reference: string, pinned: Runtime, at: number): RoutineRouteCommand | undefined {
+export function select(envelope: unknown, reference: string, pinned: Omit<Runtime,"resolveSelection"|"dispatch">, at: number): RoutineRouteCommand | undefined {
   if (typeof envelope !== "string" || envelope.length > 1200 || !refPattern.test(reference)) return;
   const parts = /^([A-Za-z0-9_-]{1,1100})\.([A-Za-z0-9_-]{86})$/.exec(envelope);
   if (!parts) return;
@@ -108,7 +109,7 @@ function select(envelope: unknown, reference: string, pinned: Runtime, at: numbe
 export function createRoutineManualRoute(config?: Runtime): (request: Request) => Promise<Response> {
   if (!config) return async () => disabled();
   const pinned = Object.freeze({ ...config });
-  const { origin, owner = verifyHubOwner, now = Date.now, resolveSelection, dispatch } = pinned;
+  const { origin, owner = (request: Request) => verifyHubOwner(request), now = Date.now, resolveSelection, dispatch } = pinned;
   const exactOrigin = new URL(origin);
   if (exactOrigin.origin !== origin || exactOrigin.protocol !== "https:" || !label.test(pinned.ownerUid) ||
       !label.test(pinned.accountLineage) || !label.test(pinned.epoch) || !label.test(pinned.executionTarget) ||
@@ -126,23 +127,27 @@ export function createRoutineManualRoute(config?: Runtime): (request: Request) =
           (request.headers.has("sec-fetch-site") && request.headers.get("sec-fetch-site") !== "same-origin")) return reply(403, "denied");
       const start = now();
       if (!safeTime(start) || start < pinned.epochOpensAt || start >= pinned.epochEndsAt || request.signal.aborted) return disabled();
-      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(Math.min(5000, pinned.epochEndsAt - start))]);
+      const requestBefore = Math.min(start + maxRequestMs, pinned.epochEndsAt);
+      const parsing = AbortSignal.any([request.signal, AbortSignal.timeout(requestBefore - start)]);
       if (!/^Bearer [A-Za-z0-9_.~-]{1,8192}$/.test(request.headers.get("authorization") ?? "")) return reply(401, "denied");
-      const auth = await bounded(owner(request), signal);
+      const auth = await bounded(owner(request, parsing), parsing);
+      parsing.throwIfAborted();
       if (!auth.ok) return reply(auth.status, auth.status === 500 ? "unavailable" : "denied");
       if (auth.uid !== pinned.ownerUid) return reply(403, "denied");
-      const reference = await readReference(request, signal);
+      const reference = await readReference(request, parsing);
+      parsing.throwIfAborted();
       if (!reference) return reply(400, "selection-required");
-      const envelope = await bounded(resolveSelection(reference, signal), signal);
+      const envelope = await bounded(resolveSelection(reference, parsing), parsing);
       const at = now();
-      if (!safeTime(at) || at < start || signal.aborted) return reply(409, "review");
+      if (!safeTime(at) || at < start || at >= requestBefore || parsing.aborted) return reply(409, "review");
       const selected = select(envelope, reference, pinned, at);
       if (!selected) return reply(409, "review");
-      const operationSignal = AbortSignal.any([signal, AbortSignal.timeout(selected.deadline - at)]);
       const beforeDispatch = now();
-      if (!safeTime(beforeDispatch) || beforeDispatch < at || beforeDispatch >= selected.deadline || operationSignal.aborted) {
+      if (!safeTime(beforeDispatch) || beforeDispatch < at || beforeDispatch >= Math.min(requestBefore, selected.deadline) || parsing.aborted) {
         return reply(409, "review");
       }
+      const operationSignal = AbortSignal.any([request.signal, AbortSignal.timeout(selected.deadline - beforeDispatch)]);
+      operationSignal.throwIfAborted();
       dispatched = true;
       const result = await bounded(dispatch(selected, operationSignal), operationSignal);
       const observed = now();

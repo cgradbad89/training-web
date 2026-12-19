@@ -369,3 +369,7 @@ Synthetic version 1 uses two distance observations exactly ten minutes apart. Th
   "complete": true
 }
 ```
+
+## GAR-R1-02B disabled runtime
+
+Only settled heads contribute. The typed projection exposes elapsed and timer seconds separately, recorded meters and nullable energy. Store generation and normalized generation are distinct. See the [disabled implementation contract](GAR-R1-02.md).

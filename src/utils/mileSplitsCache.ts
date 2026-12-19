@@ -1,3 +1,4 @@
+import { guardedWrites,guardedDerived } from "@/services/workoutDerivedClient";
 import {
   collection,
   query,
@@ -95,11 +96,15 @@ export async function saveMileSplitCache(
   if (writes.length === 0) return;
   const base = `users/${uid}/healthWorkouts/${workoutId}/mileSplits`;
 
+  if(guardedWrites()){
+    await guardedDerived(uid,workoutId,"splits",{splits:writes});
+  }else{
   const batch = writeBatch(db);
   for (const w of writes) {
     batch.set(doc(db, base, w.docId), w.data, { merge: true });
   }
   await batch.commit();
+  }
 
   // Merge into the in-memory cache (matching by doc id; add new docs).
   const cacheKey = `${uid}/${workoutId}`;

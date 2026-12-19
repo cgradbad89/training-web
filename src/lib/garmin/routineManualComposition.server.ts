@@ -1,9 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { RoutineRouteCommand, RoutineRouteResult } from "@/app/api/garmin/workouts/manual/routeComposition";
-import { createRoutineManualAdmission, type RoutineManualAdmissionStore, type RoutineManualPolicy,
+import { createRoutineManualAdmission, type RoutineDefiniteNoDispatch, type RoutineManualAdmissionStore, type RoutineManualPolicy,
   type RoutineManualTicket } from "./routineManualAdmission.server";
 
-type DispatchPin = Readonly<{ ticket: RoutineManualTicket; executionTarget: string; deadline: number }>;
+export type RoutineDispatchPin = Readonly<{ ticket: RoutineManualTicket; executionTarget: string; deadline: number }>;
 export type RoutinePublicationWitness = Readonly<{
   state: "accepted";
   executionTarget: string;
@@ -18,9 +18,10 @@ type Ports = Readonly<{
   executionTarget: string;
   store: RoutineManualAdmissionStore;
   /** The dedicated worker must honor the absolute deadline on every provider/commit dispatch. */
-  dispatchOnce: (pin: DispatchPin, signal: AbortSignal) => Promise<void>;
+  dispatchOnce: (pin: RoutineDispatchPin, signal: AbortSignal) => Promise<void>;
   /** Exact authenticated durable publication read; NOT a worker response or fallback lookup. */
-  verifyAcceptance: (pin: DispatchPin, signal: AbortSignal) => Promise<RoutinePublicationWitness | undefined>;
+  verifyAcceptance: (pin: RoutineDispatchPin, signal: AbortSignal) => Promise<RoutinePublicationWitness | undefined>;
+  settleNoDispatch?: (command: RoutineRouteCommand, outcome: RoutineDefiniteNoDispatch, signal: AbortSignal) => Promise<void>;
   now?: () => number;
 }>;
 
@@ -41,7 +42,7 @@ function bounded<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
 
 /** Detached reviewed-port composition; no live configuration, transport or release. */
 export function createRoutineManualComposition({ policy: input, executionTarget, store, dispatchOnce,
-  verifyAcceptance, now = Date.now }: Ports): (command: RoutineRouteCommand, caller: AbortSignal) => Promise<RoutineRouteResult> {
+  verifyAcceptance, settleNoDispatch, now = Date.now }: Ports): (command: RoutineRouteCommand, caller: AbortSignal) => Promise<RoutineRouteResult> {
   const policy = Object.freeze({ ...input, ...(input.limits ? { limits: Object.freeze({ ...input.limits }) } : {}) });
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(executionTarget)) throw Error("Invalid routine execution target");
   const operation = new AsyncLocalStorage<{ deadline: number }>();
@@ -100,7 +101,11 @@ export function createRoutineManualComposition({ policy: input, executionTarget,
       if (at < policy.opensAt || at >= deadline || deadline - at > 30_000) return denied;
       const requestSignal = AbortSignal.any([caller, AbortSignal.timeout(deadline - at)]);
       const reserved = await bounded(operation.run({ deadline }, () => admission.admit(
-        { ownerUid, requestId, dispatchId, activityId, workoutStartMs }, requestSignal)), requestSignal);
+        { ownerUid, requestId, dispatchId, activityId, workoutStartMs }, requestSignal, deadline)), requestSignal);
+      if (settleNoDispatch && (reserved.status === "replay" || reserved.status === "quota")) {
+        if (requestSignal.aborted || observed() >= deadline) return review;
+        await bounded(settleNoDispatch(command, reserved, requestSignal), requestSignal);
+      }
       if (reserved.status !== "admitted") return reserved.status === "busy" ? pending : review;
       const { ticket } = reserved;
       const cutoff = Math.min(deadline, ticket.cutoff, policy.endsAt);

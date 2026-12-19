@@ -1,0 +1,78 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { watchRuns, combinedRuns, incompleteRuns, invalidateRoutineRuns, routineById } from "./routineRuns";
+const identity = vi.hoisted(() => ({ currentUser: { uid: "test", getIdToken: async () => "synthetic" } }));
+vi.mock("@/lib/firebase", () => ({ auth: identity }));
+const workoutId = "230b44e4-1fbc-4785-9603-85ae0df3b500";
+const run = {
+  workoutId,
+  activeGeneration: "a".repeat(64),
+  publicationRevision: 1,
+  startMs: 1780000000000,
+  importedMs: 1780001000000,
+  timerSeconds: 510,
+  elapsedSeconds: 560,
+  distanceMeters: 1609.344,
+};
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+it("blocks stale owner responses, missing pages, old generations and reappearing withdrawn IDs", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GARMIN_R1_FIXTURE", "true");
+  vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "demo-training");
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  let push!: (version: number) => void;
+  send.mockResolvedValueOnce(
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          push = (version) =>
+            controller.enqueue(
+              new TextEncoder().encode(JSON.stringify({ version, until: Date.now() + 19000 }) + "\n"),
+            );
+        },
+      }),
+      { headers: { "content-type": "application/x-ndjson" } },
+    ),
+  );
+  const changed = vi.fn();
+  const stop = watchRuns("test", changed);
+  push(1);
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledWith(true));
+  const page = (version: number, rows = [run], next: number | null = null) =>
+    Response.json({ version, rows, next });
+  send
+    .mockResolvedValueOnce(page(1))
+    .mockResolvedValueOnce(page(1))
+    .mockResolvedValueOnce(page(0))
+    .mockResolvedValueOnce(page(2, [{ ...run, activeGeneration: "b".repeat(64) }]))
+    .mockResolvedValueOnce(page(2, [run], 20))
+    .mockResolvedValueOnce(page(2, []))
+    .mockResolvedValueOnce(page(3));
+  const load = () => combinedRuns("test", []);
+  expect(await load()).toHaveLength(1);
+  expect(incompleteRuns()).toBe(false);
+  expect((await routineById("test", workoutId))?.distanceMiles).toBe(1);
+  await expect(load()).rejects.toThrow();
+  expect(incompleteRuns()).toBe(true);
+  push(2);
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(3));
+  await expect(load()).rejects.toThrow();
+  await expect(load()).rejects.toThrow();
+  expect(await load()).toEqual([]);
+  push(3);
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(4));
+  await expect(load()).rejects.toThrow();
+  send.mockImplementationOnce(async () => {
+    identity.currentUser = { ...identity.currentUser };
+    return page(4);
+  });
+  await expect(load()).rejects.toThrow();
+  send.mockImplementationOnce(async () => {
+    invalidateRoutineRuns();
+    return page(5);
+  });
+  await expect(load()).rejects.toThrow();
+  stop();
+});

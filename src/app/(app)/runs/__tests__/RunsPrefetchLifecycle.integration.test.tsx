@@ -1,3 +1,4 @@
+import { qualifyRun, joinRuns } from "@/utils/effectiveRunHistory";
 import { PilotRunSource } from "@/components/runs/PilotRun";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -154,6 +155,34 @@ describe("Runs page without automatic full-route prefetch", () => {
     expect(h.routes).toHaveBeenCalledOnce();
     expect(h.routes).toHaveBeenCalledWith("synthetic-owner", "synthetic-0", expect.any(Object));
     expect(h.prefetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("R1 shared membership on Runs", () => {
+  it("counts and navigates a qualified run once, then drops it on replacement without a pilot fetch", async () => {
+    const request = vi.fn();
+    vi.stubGlobal("fetch", request);
+    try {
+      const workoutId = "230b44e4-1fbc-4785-9603-85ae0df3b500";
+      const run = qualifyRun({ workoutId, activeGeneration: "a".repeat(64), publicationRevision: 1,
+        startMs: +new Date(2026, 9, 22, 9), importedMs: +new Date(2026, 9, 22, 10),
+        distanceMeters: 1609.344, timerSeconds: 510, elapsedSeconds: 540 });
+      const native = h.workouts.map(w => ({ ...w, endDate: new Date(+w.startDate + 2400000) }));
+      h.workouts = joinRuns(native, [run]);
+      const list = () => container.querySelector('[aria-label="Recorded runs"]')!;
+      await mount();
+      expect(list().textContent).toContain("10 runs · 37.0 miles");
+      await act(async () => list().querySelector<HTMLElement>("div.group.cursor-pointer")!.click());
+      expect(h.push).toHaveBeenCalledWith("/runs/" + workoutId);
+      await act(async () => root.render(null));
+      await mount();
+      expect(list().textContent).toContain("10 runs · 37.0 miles");
+      h.workouts = native;
+      await mount();
+      expect(list().textContent).toContain("9 runs · 36.0 miles");
+      expect(request).not.toHaveBeenCalled();
+      expectNoPrefetch();
+    } finally { vi.unstubAllGlobals(); }
   });
 });
 

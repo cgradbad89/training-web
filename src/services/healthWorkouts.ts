@@ -1,3 +1,5 @@
+import { combinedRuns,routineById,routineEnabled,invalidateRoutineRuns } from "./routineRuns";
+import { guardedDerived, guardedWrites } from "./workoutDerivedClient";
 /**
  * HealthWorkout service.
  *
@@ -216,7 +218,11 @@ export async function fetchHealthWorkouts(
     ...constraints
   );
   const snap = await (opts.serverOnly ? getDocsFromServer(q) : getDocs(q));
-  return visibleWorkoutDocuments(snap.docs);
+  if(routineEnabled() && opts.limitCount && snap.docs.length>=opts.limitCount){
+    invalidateRoutineRuns();
+    throw Error("Incomplete native history");
+  }
+  return combinedRuns(uid,visibleWorkoutDocuments(snap.docs));
 }
 
 /**
@@ -244,7 +250,7 @@ export async function fetchHealthWorkoutsInRange(
     ...constraints
   );
   const snap = await (options.serverOnly ? getDocsFromServer(q) : getDocs(q));
-  return visibleWorkoutDocuments(snap.docs);
+  return combinedRuns(uid,visibleWorkoutDocuments(snap.docs),+start,end?+end+1:Number.MAX_SAFE_INTEGER);
 }
 
 
@@ -253,6 +259,8 @@ export async function fetchHealthWorkout(
   uid: string,
   workoutId: string
 ): Promise<HealthWorkout | null> {
+  const qualified=await routineById(uid,workoutId);
+  if(qualified)return qualified;
   const snap = await getDoc(
     doc(db, "users", uid, "healthWorkouts", workoutId)
   );
@@ -463,6 +471,7 @@ export async function computeAndStoreBestEfforts(
   routeComplete: boolean,
   options: { isCurrent?: () => boolean; facts?: WorkoutRouteFacts; existing?: BestEffortsMap; routeGrew?: boolean } = {}
 ): Promise<BestEffortsMap> {
+  if(guardedWrites()){if(options.isCurrent?.()===false)return EMPTY_BEST_EFFORTS;return (await guardedDerived(uid,workoutId,"bestEfforts")).bestEfforts;}
   const key = bestEffortsKey(uid, workoutId);
   const running = bestEffortsInFlight.get(key);
   if (running) return running;
@@ -509,6 +518,7 @@ export async function saveWeatherForWorkout(
   workoutId: string,
   weather: WeatherSnapshot
 ): Promise<void> {
+  if(guardedWrites()){await guardedDerived(uid,workoutId,"weather",{weather});return;}
   const ref = doc(db, "users", uid, "healthWorkouts", workoutId);
   await setDoc(ref, stripUndefined({ weather }), { merge: true });
 }
@@ -530,6 +540,7 @@ export async function saveWeatherForWorkoutIfAbsent(
   workoutId: string,
   weather: WeatherSnapshot
 ): Promise<SaveWeatherOutcome> {
+  if(guardedWrites())return (await guardedDerived(uid,workoutId,"weatherIfAbsent",{weather})).weather?"saved":"preserved";
   const ref = doc(db, "users", uid, "healthWorkouts", workoutId);
   return runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
@@ -577,6 +588,7 @@ export async function computeAndStoreTrainingLoad(
   // Explicit backfill/recompute callers retain the default uninterrupted writer.
   const isCurrent = () => options.isCurrent?.() ?? true;
   if (!isCurrent()) return null;
+  if(guardedWrites()){const patch=await guardedDerived(uid,workoutId,"trainingLoad");return isCurrent()?{workoutId,...patch}:null;}
   const ref = doc(db, "users", uid, "healthWorkouts", workoutId);
   const snap = await getDoc(ref);
   if (!isCurrent() || !snap.exists()) return null;
@@ -701,9 +713,7 @@ export async function backfillTrainingLoad(
     where("isRunLike", "==", true),
     orderBy("startDate", "desc")
   );
-  const snap = await getDocs(q);
-
-  for (const workoutDoc of snap.docs) {
+  for await (const workoutDoc of recomputeRows(q)) {
     const result = await computeAndStoreTrainingLoad(
       uid,
       workoutDoc.id,
@@ -753,9 +763,7 @@ export async function recomputeAllTrainingLoad(
     collection(db, "users", uid, "healthWorkouts"),
     orderBy("startDate", "desc")
   );
-  const snap = await getDocs(q);
-
-  for (const workoutDoc of snap.docs) {
+  for await (const workoutDoc of recomputeRows(q)) {
     const data = workoutDoc.data() as Record<string, unknown>;
     const hasRoute = (data.hasRoute as boolean) ?? false;
     const hasHRStream = (data.hasHRStream as boolean) ?? false;
@@ -841,7 +849,7 @@ export async function enrichTrainingLoads(
   const enriched: EnrichedTrainingLoadResult[] = [];
   for (const workout of workouts) {
     if (!isCurrent()) break;
-    if (!shouldEnrichLoad(workout, maxHr, restingHr)) continue;
+    if (requiresPublishedDetail(workout) || !shouldEnrichLoad(workout, maxHr, restingHr)) continue;
     try {
       const result = await computeAndStoreTrainingLoad(
         uid,
@@ -882,11 +890,23 @@ export async function fetchWorkoutsByRouteCluster(
 }
 
 /** Merge-write the deterministic cluster ID (same pattern as best efforts). */
+async function* recomputeRows(base:import("firebase/firestore").Query<DocumentData>){
+  if(!guardedWrites()){yield* (await getDocs(base)).docs;return;}
+  let last:QueryDocumentSnapshot<DocumentData>|undefined;
+  for(let n=0;;n++){
+    const page=await getDocsFromServer(query(base,...(last?[startAfter(last)]:[]),limit(100)));
+    if(n>=32 && page.docs.length)throw Error("Workout recompute limit reached");
+    yield* page.docs;
+    if(page.docs.length<100)return;
+    last=page.docs.at(-1);
+  }
+}
 export async function saveRouteClusterId(
   uid: string,
   workoutId: string,
   routeClusterId: string
 ): Promise<void> {
+  if(guardedWrites()){await guardedDerived(uid,workoutId,"cluster",{routeClusterId});return;}
   const ref = doc(db, "users", uid, "healthWorkouts", workoutId);
   await setDoc(ref, { routeClusterId }, { merge: true });
 }
@@ -897,6 +917,7 @@ export async function saveOverlayChartCache(
   workoutId: string,
   cache: OverlayChartCache
 ): Promise<void> {
+  if(guardedWrites()){await guardedDerived(uid,workoutId,"overlay",{overlayChartCache:cache});return;}
   const ref = doc(db, "users", uid, "healthWorkouts", workoutId);
   await setDoc(ref, stripUndefined({ overlayChartCache: cache }), {
     merge: true,
@@ -935,6 +956,7 @@ export async function saveRunDetailCaches(
 ): Promise<boolean> {
   const payload = stripUndefined(writes);
   if (Object.keys(payload).length === 0) return false;
+  if(guardedWrites()){await guardedDerived(uid,workoutId,"detail",payload);return true;}
   const ref = doc(db, "users", uid, "healthWorkouts", workoutId);
   return runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
@@ -992,6 +1014,14 @@ export async function backfillRouteClusterIds(
   let written = 0;
   for (let i = 0; i < entries.length; i += 400) {
     if (!isCurrent()) return written;
+    if (guardedWrites()) {
+      for(const [id,cluster] of entries.slice(i,i+400)) {
+        if (!isCurrent()) return written;
+        await saveRouteClusterId(uid,id,cluster);
+        written++;
+      }
+      continue;
+    }
     const batch = writeBatch(db);
     for (const [workoutId, routeClusterId] of entries.slice(i, i + 400)) {
       batch.set(
@@ -1025,9 +1055,7 @@ export async function backfillBestEfforts(uid: string): Promise<{
     where("hasRoute", "==", true),
     orderBy("startDate", "desc")
   );
-  const snap = await getDocs(q);
-
-  for (const workoutDoc of snap.docs) {
+  for await (const workoutDoc of recomputeRows(q)) {
     stats.scanned++;
     const data = workoutDoc.data() as Record<string, unknown>;
 

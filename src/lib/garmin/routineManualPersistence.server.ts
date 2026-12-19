@@ -1,20 +1,9 @@
 import { createHash } from "node:crypto";
-import type { RoutineManualAdmissionStore, RoutineManualAdmissionTx, RoutineManualTicket } from "./routineManualAdmission.server";
+import type { RoutineManualAdmissionStore, RoutineManualAdmissionTx } from "./routineManualAdmission.server";
+import { derive, hash, integer, label, obj, pattern, readRoutineCounters, readRoutineDailyCount, readRoutineSlot, readRoutineTicket,
+  routineTicketFields, unavailable } from "./routinePrivateRows.server";
 
 const database = "projects/malignant-metro/databases/training-garmin-private/documents";
-const label = /^[A-Za-z0-9_-]{1,128}$/;
-const hash = /^[a-f0-9]{64}$/;
-const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const eastern = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
-});
-function dayAt(timestamp: number) {
-  const parts = eastern.formatToParts(timestamp);
-  return ["year", "month", "day"].map(type => parts.find(part => part.type === type)?.value).join("-");
-}
-const derive = (...values: string[]) => createHash("sha256")
-  .update(JSON.stringify(["training-web-routine-manual-v1", ...values])).digest("hex");
-const unavailable = () => new Error("Routine private reservation storage unavailable");
 type Row = Readonly<{ name: string; version: string; value: unknown }>;
 type Change = Readonly<{ name: string; expectedVersion: string | null; value: object }>;
 
@@ -48,35 +37,6 @@ type Counters = Parameters<RoutineManualAdmissionTx["admit"]>[1];
 class NeedRead {
   constructor(readonly name: string) {}
 }
-function obj(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw unavailable();
-  return value as Record<string, unknown>;
-}
-function integer(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-const exact = (o: Record<string, unknown>, fields: readonly string[]) =>
-  Object.keys(o).length === fields.length && fields.every(k => Object.hasOwn(o, k));
-const pattern = (value: unknown, re: RegExp): value is string => typeof value === "string" && re.test(value);
-const fields = ["ownerUid", "requestId", "dispatchId", "activityId", "workoutStartMs", "epoch", "day", "epochKey", "dayKey",
-  "ownerKey", "commandKey", "claimKey", "acceptedAt", "cutoff", "fence", "maxRequests", "maxBytes"] as const;
-function readTicket(value: unknown, uid: string): RoutineManualTicket {
-  const row = obj(value);
-  if (!exact(row, fields) || row.ownerUid !== uid || !pattern(row.epoch, label) || !pattern(row.day, /^\d{4}-\d\d-\d\d$/) ||
-      !pattern(row.requestId, uuid) || !pattern(row.dispatchId, uuid) || row.requestId === row.dispatchId ||
-      !pattern(row.activityId, /^[1-9][0-9]{0,18}$/) || BigInt(row.activityId) > BigInt("9223372036854775807") ||
-      ![row.epochKey, row.dayKey, row.ownerKey, row.commandKey, row.claimKey].every(v => pattern(v, hash)) ||
-      !integer(row.workoutStartMs) || !integer(row.acceptedAt) || !integer(row.cutoff) || row.workoutStartMs > row.acceptedAt ||
-      row.cutoff <= row.acceptedAt || row.cutoff - row.acceptedAt > 30_000 || !integer(row.fence) || row.fence < 1 ||
-      !integer(row.maxRequests) || row.maxRequests < 1 || row.maxRequests > 4 ||
-      !integer(row.maxBytes) || row.maxBytes < 1 || row.maxBytes > 8 * 1024 * 1024) throw unavailable();
-  if (dayAt(row.acceptedAt) !== row.day ||
-      row.epochKey !== derive("epoch", uid, row.epoch as string) ||
-      row.dayKey !== derive("date", uid, row.day as string) ||
-      row.commandKey !== derive("command", uid, row.requestId as string)) throw unavailable();
-  return row as RoutineManualTicket;
-}
-
 export function createRoutineManualPersistence({ ownerUid, epoch, documents, verifyOperationalGuard, now = Date.now }: Config): RoutineManualAdmissionStore {
   if (!pattern(ownerUid, label) || !pattern(epoch, label)) throw unavailable();
   const ownerHash = createHash("sha256").update(JSON.stringify(["routine-manual-owner-v1", ownerUid])).digest("hex");
@@ -92,16 +52,12 @@ export function createRoutineManualPersistence({ ownerUid, epoch, documents, ver
   };
   function receipt(row: Row | null, key: string, side: "commandKey" | "claimKey") {
     if (!row) return;
-    const ticket = readTicket(row.value, ownerUid);
+    const ticket = readRoutineTicket(row.value, ownerUid);
     if (ticket[side] !== key || ticket.ownerKey !== ownerKey) throw unavailable();
     return ticket;
   }
   function slot(row: Row | null) {
-    if (!row) return;
-    const value = obj(row.value);
-    const { fence, active } = value;
-    if (!exact(value, ["fence", "active"]) || !integer(fence) || (active !== null && !pattern(active, hash))) throw unavailable();
-    return { fence, active };
+    return row ? readRoutineSlot(row.value) : undefined;
   }
   async function snapshot<T>(mode: "reserve" | "read-only", signal: AbortSignal, commitBefore: number,
     evaluate: (read: (name: string) => Row | null, stage: (changes: readonly Change[]) => void, guard: Guard) => T) {
@@ -150,18 +106,11 @@ export function createRoutineManualPersistence({ ownerUid, epoch, documents, ver
       return snapshot("reserve", signal, commitBefore, (read, stage, guard) => run({
         epoch(key) {
           const row = read(path("epochs", key));
-          if (!row) return;
-          const value = obj(row.value);
-          const { imports, requests, bytes } = value;
-          if (!exact(value, ["imports", "requests", "bytes"]) || !integer(imports) || !integer(requests) || !integer(bytes)) throw unavailable();
-          return { imports, requests, bytes };
+          return row ? readRoutineCounters(row.value) : undefined;
         },
         day(key) {
           const row = read(path("days", key));
-          if (!row) return;
-          const value = obj(row.value);
-          if (!exact(value, ["count"]) || !integer(value.count)) throw unavailable();
-          return value.count;
+          return row ? readRoutineDailyCount(row.value) : undefined;
         },
         slot: key => slot(read(path("active", key))),
         command: key => {
@@ -173,7 +122,7 @@ export function createRoutineManualPersistence({ ownerUid, epoch, documents, ver
           return receipt(read(path("claims", key)), key, "claimKey");
         },
         admit(raw, counters: Counters, day) {
-          const t = readTicket(raw, ownerUid);
+          const t = readRoutineTicket(raw, ownerUid);
           if (t.epoch !== epoch || commitBefore > t.cutoff || t.ownerKey !== ownerKey ||
               guard.commandKey !== t.commandKey || guard.claimKey !== t.claimKey ||
               !integer(day) || !integer(counters.imports) || !integer(counters.requests) || !integer(counters.bytes)) throw unavailable();
@@ -206,14 +155,14 @@ export function createRoutineManualPersistence({ ownerUid, epoch, documents, ver
     },
     async readCurrent(input, signal) {
       try {
-        const t = readTicket(input, ownerUid);
+        const t = readRoutineTicket(input, ownerUid);
         if (t.ownerKey !== ownerKey || t.epoch !== epoch) return false;
         return await snapshot("read-only", signal, t.cutoff, (read, _stage, guard) => {
           if (guard.commandKey !== t.commandKey || guard.claimKey !== t.claimKey) return false;
           const command = receipt(read(path("commands", t.commandKey)), t.commandKey, "commandKey");
           const claim = receipt(read(path("claims", t.claimKey)), t.claimKey, "claimKey");
           const active = slot(read(path("active", t.ownerKey)));
-          return !!command && !!claim && fields.every(k => command[k] === t[k] && claim[k] === t[k]) &&
+          return !!command && !!claim && routineTicketFields.every(k => command[k] === t[k] && claim[k] === t[k]) &&
             active?.active === t.commandKey && active.fence === t.fence;
         });
       } catch { return false; }

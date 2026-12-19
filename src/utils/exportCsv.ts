@@ -66,7 +66,7 @@ export function generateWorkoutsCsv(
       w.displayType,
       w.name,
       formatDuration(w.durationSeconds),
-      Math.round(w.calories),
+      w.calories == null ? "" : Math.round(w.calories),
       w.avgHeartRate ? Math.round(w.avgHeartRate) : "",
       load !== null ? Math.round(load) : "",
     ];
@@ -138,7 +138,7 @@ export function generateRunsCsv(
       run.startDate.toISOString(),
       run.distanceMiles.toFixed(2),
       run.avgPaceSecPerMile ? formatPace(run.avgPaceSecPerMile) : "",
-      Math.round(run.calories),
+      run.calories == null ? "" : Math.round(run.calories),
       run.avgHeartRate ? Math.round(run.avgHeartRate) : "",
       load !== null ? Math.round(load) : "",
       run.weather?.tempF ?? "",
