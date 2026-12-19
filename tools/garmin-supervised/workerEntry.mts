@@ -1322,11 +1322,23 @@ export async function startSupervisedWorkerProcess(
     const rawRegistration = await readControl(WORKER_REGISTRATION_DOC, bootSignal);
     if (rawRegistration !== undefined) {
       // If a registration document IS present, it MUST verify cleanly or startup fails (exit 78).
+      // Verify cryptographic signatures, target/revision pins, policy invariants, and window
+      // bounds at the registration's own opensAt so a valid pre-window (e.g. signed 15m early)
+      // or post-window registration stays dormant instead of exiting 78; live temporal checks
+      // remain enforced by evaluateWorkerAdmissionSwitch and bootWorkerRuntime.
+      const rawPayload = isPlainObject(rawRegistration) ? rawRegistration.payload : undefined;
+      const rawPolicy = isPlainObject(rawPayload) ? rawPayload.policy : undefined;
+      const structuralNow =
+        isPlainObject(rawPolicy) &&
+        typeof rawPolicy.opensAt === "number" &&
+        Number.isSafeInteger(rawPolicy.opensAt)
+          ? rawPolicy.opensAt
+          : now();
       const registration = verifyWorkerRegistration(
         rawRegistration,
         ports.rootPublicKeySpki,
         observed,
-        now(),
+        structuralNow,
       );
       const rawAdmission = await readControl(WORKER_ADMISSION_DOC, bootSignal);
       const alreadyConsumed = ports.readAlreadyConsumed
