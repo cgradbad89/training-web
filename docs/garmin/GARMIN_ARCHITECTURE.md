@@ -187,3 +187,7 @@ The [validation plan](GARMIN_VALIDATION_PLAN.md#validation-gate-register) owns g
 ## GAR-HOST-03 hosted execution boundary
 
 The protected Vercel gateway authenticates the owner and forwards a bounded dispatch to the existing Cloud Run worker. Every transaction attempt authorizes against the current Firestore binding and execution fence strictly before the cutoff. Firestore's serial order determines whether a pre-authorized effect can commit after expiry or whether durable revocation wins. The canonical private projection, journal and tracked candidate outcome commit together. GCS exact-generation reads continue to verify the generation referenced by the private projection. The production application route remains disabled. [Storage contract](GARMIN_PHYSICAL_STORAGE.md#gar-host-03-authorization-cutoff) · [Hosted activation](GARMIN_PRIVATE_HOSTED_ACTIVATION.md)
+
+## GAR-R1-02B disabled runtime
+
+A reusable R1 HTTP listener separates stable deployment identity from per-command authorization. The existing pilot startup is separate. The direct publisher never creates a native parent. See the [disabled implementation contract](GAR-R1-02.md).

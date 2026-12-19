@@ -17,7 +17,8 @@ import {
 import { isManualActivity, type HealthWorkout } from "@/types/healthWorkout";
 import { ManualActivityModal } from "@/components/manualActivity/ManualActivityModal";
 import { ManualSourceBadge } from "@/components/manualActivity/ManualSourceBadge";
-import { useManualActivityActions } from "@/hooks/useManualActivityActions";
+import { GuardedManualDelete } from "@/components/manualActivity/GuardedManualDelete";
+import { guardedManualActivity, useManualActivityActions } from "@/hooks/useManualActivityActions";
 import { resolveActivityTitle } from "@/utils/resolveActivityTitle";
 import { type WorkoutOverride } from "@/types/workoutOverride";
 import { formatDuration, formatMiles, formatPace } from "@/utils/pace";
@@ -60,11 +61,23 @@ export function WorkoutDetailModal({
   useActivityDialogFocus(true, dialog);
   const [saving, setSaving] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
-  const isExcluded = override?.isExcluded === true;
-  // Callers hold a snapshot of the selected workout; show an edit straight away.
-  const [editedWorkout, setEditedWorkout] = useState<HealthWorkout | null>(null);
-  const workout =
-    editedWorkout?.workoutId === workoutProp.workoutId ? editedWorkout : workoutProp;
+  // The caller may still hold the selected row and its previous override.
+  // Bridge until a new prop arrives; never pin this readback over later
+  // authoritative override changes or carry it between owner/workout scopes.
+  const [edited, setEdited] = useState<{
+    owner: string;
+    workout: HealthWorkout;
+    readback?: { replaced: WorkoutOverride | null; value: WorkoutOverride | null };
+  } | null>(null);
+  const sameSelection = edited?.owner === userId && edited.workout.workoutId === workoutProp.workoutId;
+  const workout = sameSelection ? edited.workout : workoutProp;
+  const readback = sameSelection ? edited.readback : undefined;
+  if (edited && !sameSelection) setEdited(null);
+  else if (edited && readback && override !== readback.replaced) {
+    setEdited({ ...edited, readback: undefined });
+  }
+  const effectiveOverride = readback && override === readback.replaced ? readback.value : override;
+  const isExcluded = effectiveOverride?.isExcluded === true;
   const isManual = isManualActivity(workout);
   const { remove: removeManualActivity } = useManualActivityActions();
   const [isEditingManual, setIsEditingManual] = useState(false);
@@ -303,7 +316,7 @@ export function WorkoutDetailModal({
                 <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
                   <dt className="flex items-center gap-2 text-textSecondary"><Flame size={14} aria-hidden="true" /> Activity calories</dt>
                   <dd className="font-medium text-textPrimary">
-                    {Number.isFinite(workout.calories) && workout.calories > 0
+                    {Number.isFinite(workout.calories) && workout.calories != null && workout.calories > 0
                       ? Math.round(workout.calories) + " kcal"
                       : "Unavailable"}
                   </dd>
@@ -357,7 +370,10 @@ export function WorkoutDetailModal({
                   {deleteError}
                 </p>
               )}
-              {showDeleteConfirm ? (
+              {showDeleteConfirm && guardedManualActivity() ? (
+                <GuardedManualDelete key={workout.workoutId} workoutId={workout.workoutId}
+                  onCancel={() => setShowDeleteConfirm(false)} onDeleted={onClose} />
+              ) : showDeleteConfirm ? (
                 <div className="bg-danger/5 border border-danger/20 rounded-xl p-4">
                   <div className="flex items-start gap-2 mb-3">
                     <AlertTriangle size={16} className="text-danger mt-0.5 shrink-0" />
@@ -465,10 +481,14 @@ export function WorkoutDetailModal({
         // Stops the backdrop click-to-close above from also closing this modal.
         <div onClick={(event) => event.stopPropagation()}>
           <ManualActivityModal
+            key={JSON.stringify([userId, workout.workoutId])}
             mode={{ type: "edit", workout }}
             onClose={() => setIsEditingManual(false)}
-            onSaved={(saved) => {
-              setEditedWorkout(saved);
+            onSaved={(saved, confirmedOverride) => {
+              if (saved.workoutId !== workout.workoutId) return;
+              setEdited({ owner: userId, workout: saved,
+                ...(confirmedOverride !== undefined
+                  ? { readback: { replaced: override, value: confirmedOverride } } : {}) });
               setIsEditingManual(false);
             }}
           />

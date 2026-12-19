@@ -7,6 +7,7 @@ import { type HealthWorkout } from "@/types/healthWorkout";
 
 const h = vi.hoisted(() => ({ remove: vi.fn() }));
 vi.mock("@/hooks/useManualActivityActions", () => ({
+  guardedManualActivity: () => false, // Exercise the legacy/default writer contract.
   useManualActivityActions: () => ({ create: vi.fn(), update: vi.fn(), remove: h.remove }),
 }));
 vi.mock("@/services/workoutOverrides", () => ({ excludeWorkout: vi.fn(), restoreWorkout: vi.fn() }));

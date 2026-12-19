@@ -16,7 +16,7 @@ export function garminClaimAlias(scope: GarminScope, id: GarminActivityId, versi
 }
 
 export function resolveGarminClaim(
-  tx: GarminCanonicalTransaction, context: GarminStagingContext, id: GarminActivityId, keys: GarminClaimKeys,
+  tx: Pick<GarminCanonicalTransaction,"claimKeyVersions"|"resolveAlias"|"getClaim"|"workoutClaim">, context: Pick<GarminStagingContext,"scope"|"binding">, id: GarminActivityId, keys: GarminClaimKeys,
 ) {
   const versions = [...tx.claimKeyVersions()];
   const current = context.binding.claimKeyVersion;
@@ -45,7 +45,7 @@ export function resolveGarminClaim(
 }
 
 export function allocateGarminClaim(
-  tx: GarminCanonicalTransaction, scope: GarminScope, activityId: GarminActivityId,
+  tx: Pick<GarminCanonicalTransaction,"workoutClaim"|"suppressedBy"|"getHistoricalWorkout">, scope: GarminScope, activityId: GarminActivityId,
   canonicalKey: string, now: number, directId: string, nativeId?: string,
 ): GarminClaim | null {
   const workoutId = nativeId ?? directId;

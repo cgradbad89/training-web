@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   fetchRange: vi.fn(),
 }));
 vi.mock("@/hooks/useManualActivityActions", () => ({
+  guardedManualActivity: () => false, // Exercise the legacy/default writer contract.
   useManualActivityActions: () => ({ create: h.create, update: h.update, remove: vi.fn() }),
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { uid: "owner" } }) }));

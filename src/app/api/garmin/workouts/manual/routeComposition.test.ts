@@ -37,14 +37,17 @@ function fixture() {
   let caller = ownerUid;
   let resolves = 0;
   let auths = 0;
+  let authSignal: AbortSignal | undefined;
+  let onResolve = () => {};
   const dispatched: RoutineRouteCommand[] = [];
   let work: (signal: AbortSignal) => Promise<RoutineRouteResult> = async () => ({ status: "completed" });
   const route = createRoutineManualRoute({ origin, ownerUid, accountLineage, epoch, epochOpensAt, epochEndsAt, executionTarget,
     authorityKey: keys.publicKey, now: () => time,
-    owner: async () => { auths++; return { ok: true, uid: caller }; },
+    owner: async (_request, signal) => { auths++; authSignal = signal; return { ok: true, uid: caller }; },
     resolveSelection: async (reference, signal) => {
       expect(signal.aborted).toBe(false);
       resolves++;
+      onResolve();
       return reference === ref ? stored : undefined;
     },
     dispatch: async (selected, signal) => {
@@ -55,6 +58,7 @@ function fixture() {
   });
   return { route, dispatched, counts: () => [auths, resolves, dispatched.length],
     time: (value: number) => { time = value; }, owner: (value: string) => { caller = value; },
+    requestSignal: () => authSignal, onResolve: (callback: () => void) => { onResolve = callback; },
     selection: (value: unknown) => { stored = value; }, work: (body: typeof work) => { work = body; } };
 }
 
@@ -120,9 +124,47 @@ describe("separate dormant routine owner POST", () => {
     f.work(async () => { f.time(deadline); return { status: "completed" }; });
     expect(await (await f.route(request())).json()).toEqual({ status: "pending" });
     expect(f.dispatched).toHaveLength(1);
+    expect((await f.route(request())).status).toBe(409);
+    expect(f.dispatched).toHaveLength(1);
     const uncertain = fixture();
     uncertain.work(async () => { throw Error("synthetic unknown commit with private data"); });
     expect(await (await uncertain.route(request())).json()).toEqual({ status: "pending" });
     expect(uncertain.dispatched).toHaveLength(1);
+  });
+
+  it("finishes a signed six-second execution even after the five-second parsing and auth signal expires", async () => {
+    const f = fixture();
+    const signedDeadline = at + 12_000;
+    f.selection(envelope(11, signedDeadline));
+    f.work(async signal => {
+      await new Promise(resolve => setTimeout(resolve, 5100));
+      f.time(at + 6000);
+      expect(f.requestSignal()?.aborted).toBe(true);
+      expect(signal.aborted).toBe(false);
+      return { status: "completed" };
+    });
+    expect(await (await f.route(request())).json()).toEqual({ status: "completed" });
+    expect(f.dispatched).toMatchObject([{ deadline: signedDeadline }]);
+  }, 9000);
+
+  it("refuses a selection that finishes parsing too late even with a later signed deadline", async () => {
+    const f = fixture();
+    f.selection(envelope(11, at + 12_000));
+    f.onResolve(() => f.time(at + 5000));
+    expect(await (await f.route(request())).json()).toEqual({ status: "review" });
+    expect(f.dispatched).toHaveLength(0);
+  });
+
+  it("keeps the signed timer and caller disconnect on the execution signal", async () => {
+    for (const abort of ["signed-deadline", "disconnect"]) {
+      const f = fixture(), caller = new AbortController();
+      f.selection(envelope(11, at + 30));
+      f.work(signal => new Promise(resolve => {
+        signal.addEventListener("abort", () => resolve({ status: "completed" }), { once: true });
+        if (abort === "disconnect") caller.abort();
+      }));
+      expect(await (await f.route(request(undefined, { signal: caller.signal }))).json()).toEqual({ status: "pending" });
+      expect(f.dispatched).toHaveLength(1);
+    }
   });
 });

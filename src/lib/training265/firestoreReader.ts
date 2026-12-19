@@ -8,7 +8,8 @@ export const TW265_PLAN_LIMIT = 32;
 export const TW265_RACE_LIMIT = 64;
 const overrideBatchSize = 200;
 
-export function firestoreTraining265Reader(db: Firestore): Training265Reader {
+import {registeredMileage,includeMileage,type MileageScope} from "@/lib/garmin/routineMileage.server";
+export function firestoreTraining265Reader(db: Firestore,mileage:MileageScope|undefined=registeredMileage): Training265Reader {
   return {
     async readPlans(uid, signal) {
       signal.throwIfAborted();
@@ -23,21 +24,24 @@ export function firestoreTraining265Reader(db: Firestore): Training265Reader {
     async readMatchingInputs(uid, signal) {
       signal.throwIfAborted();
       const user = db.collection("users").doc(uid);
-      return db.runTransaction(async (tx) => {
+      const direct=await mileage?.(uid,0,Number.MAX_SAFE_INTEGER,signal);
+      const result=await db.runTransaction(async (tx) => {
         const snapshot = await tx.get(user.collection("healthWorkouts")
-          .orderBy("startDate", "desc").limit(APP_DATA_WORKOUTS_LIMIT)
+          .orderBy("startDate", "desc").limit(direct?3201:APP_DATA_WORKOUTS_LIMIT)
           .select("workoutId", "startDate", "isRunLike", "distanceMiles", "distanceMeters",
             "durationSeconds", "displayType", "activityType", "avgPaceSecPerMile",
             "sourceProvider", "activeGeneration", "publicationRevision", "publicationStatus"));
         signal.throwIfAborted();
         // Limit before filtering, just as AppData does. Use the existing provider
         // guard even for non-running records, but only fetch overrides for runs.
-        const workouts = snapshot.docs.flatMap((doc) => {
+        if(direct&&snapshot.docs.length>3200)throw Error("Incomplete history");
+        const native = snapshot.docs.flatMap((doc) => {
           const data = doc.data();
           if (data.publicationStatus === "withdrawn") return [];
           const workout = toHubWorkout(doc.id, data);
           return workout.isRunLike ? [workout] : [];
         });
+        const workouts=direct?includeMileage(native,direct.rows,6400):native;
         const ids = [...new Set(workouts.map((row) => row.workoutId))];
         if (ids.some((id) => !id || id.includes("/"))) throw new TypeError("Invalid matcher workout ID");
         const overrides: Record<string, WorkoutOverride> = Object.create(null);
@@ -55,6 +59,8 @@ export function firestoreTraining265Reader(db: Firestore): Training265Reader {
         signal.throwIfAborted();
         return { workouts, overrides };
       }, { readOnly: true });
+      await direct?.verify();
+      return result;
     },
     async readRaces(uid, signal) {
       signal.throwIfAborted();

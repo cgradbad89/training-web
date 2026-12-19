@@ -1,0 +1,72 @@
+import { check, requireR1 } from "./routineContracts.server";
+import type { RoutineRegistry } from "./routineRuntime.server";
+import { qualifyRun } from "@/utils/effectiveRunHistory";
+import type { HubWorkout } from "@/lib/hubTrainingWeek";
+
+// Internal matching input only. Consumers apply their existing per-ID override
+// and exclusion projections once. Neither endpoint gets an object reader,
+// provider identity, raw activity, location, heart rate, or provider credentials.
+export function mileageScope(r: RoutineRegistry) {
+  return async (uid: string, from: number, through: number, signal: AbortSignal) => {
+    const c = r.context;
+    function current() {
+      const flags = r.flags();
+      requireR1(
+        uid === c.policy.ownerUid && flags.GARMIN_R1_READ && flags.GARMIN_R1_WEB && r.current() && c.enabled(),
+      );
+      signal.throwIfAborted();
+    }
+    const rows: HubWorkout[] = [];
+    let offset = 0,
+      version: number | undefined;
+    for (;;) {
+      current();
+      const page = await r.read(signal, { from, through, offset, version });
+      requireR1(version === undefined || page.version === version);
+      version = page.version;
+      for (const wire of page.rows) {
+        const {
+          workoutId,
+          startDate,
+          distanceMiles,
+          distanceMeters,
+          durationSeconds,
+          avgPaceSecPerMile,
+          displayType,
+          activityType,
+        } = qualifyRun(wire);
+        rows.push({
+          workoutId,
+          startDate,
+          distanceMiles,
+          distanceMeters,
+          durationSeconds,
+          avgPaceSecPerMile,
+          displayType,
+          activityType,
+          isRunLike: true,
+        });
+      }
+      if (page.next === null) break;
+      requireR1(page.next === offset + 20 && page.next <= 3200);
+      offset = page.next;
+    }
+    return {
+      rows,
+      async verify() {
+        current();
+        const control = await c.store.read({ controlOnly: true });
+        check(c, control, signal, Infinity, true);
+        requireR1(!control.barrier && version === control.version);
+        current();
+      },
+    };
+  };
+}
+export type MileageScope = ReturnType<typeof mileageScope>;
+export const registeredMileage: MileageScope | undefined = undefined;
+export function includeMileage(native: HubWorkout[], direct: HubWorkout[], limit: number) {
+  const rows = [...native, ...direct];
+  requireR1(rows.length <= limit && new Set(rows.map((w) => w.workoutId)).size === rows.length);
+  return rows.sort((a, b) => +b.startDate - +a.startDate || a.workoutId.localeCompare(b.workoutId));
+}

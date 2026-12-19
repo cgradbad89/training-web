@@ -510,3 +510,7 @@ Local application checks used synthetic Firebase configuration, US Eastern time 
 | Cost | Existing project-only USD 5 alert at 50/90/100%. Three days ending December 10 at 8:36 p.m. Eastern showed 53 worker requests, 299.12 billable instance-seconds, 5,006 Firestore reads and 659 writes. These are baseline counts across the pilot. Posted dollars were unavailable. Empty secrets incur zero version storage. About USD 0.009/month for image storage if every compressed layer were newly billable for 730 hours. Shared layers and billing-account allowances affect the actual charge. Build, startup, verification transfer and logging charges were not separately measurable. Existing plan and scaling retained. [Registry pricing](https://cloud.google.com/artifact-registry/pricing) · [Secret Manager pricing](https://cloud.google.com/secret-manager/pricing) |
 
 Independent changed-configuration review passed for scoped production isolation, minimum pilot IAM and configured Google erasure feasibility. The owner still needs to establish the real pilot account, exact binding, immutable numeric pins and a staffed erasure window. No exercise of the future live admission or erasure took place.
+
+## GAR-R1-02B disabled runtime
+
+Separate generated gateway, worker, process replay, emulator transaction and component checks from real object storage, licensed Linux build, hosted restart and hard browser reload. The local decision packet records actual results and exclusions. See the [disabled implementation contract](GAR-R1-02.md).

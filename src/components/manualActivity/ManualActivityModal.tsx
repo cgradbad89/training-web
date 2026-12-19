@@ -1,9 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import { useAppData } from "@/contexts/AppDataContext";
-import { useManualActivityActions } from "@/hooks/useManualActivityActions";
+import { readManualActivityReview } from "@/services/manualActivityMediationClient";
+import { readConfirmedManualEdit } from "@/services/manualEditReadback";
+import type { WorkoutOverride } from "@/types/workoutOverride";
+import type { ManualReview } from "@/services/manualActivityReview.server";
+import { guardedManualActivity, useManualActivityActions } from "@/hooks/useManualActivityActions";
 import { fetchHealthWorkoutsInRange } from "@/services/healthWorkouts";
 import { type HealthWorkout } from "@/types/healthWorkout";
 import {
@@ -34,7 +38,8 @@ export type ManualActivityModalMode =
 interface ManualActivityModalProps {
   mode: ManualActivityModalMode;
   onClose: () => void;
-  onSaved: (workout: HealthWorkout) => void;
+  onSaved: (workout: HealthWorkout, confirmedOverride?: WorkoutOverride | null) => void;
+  isDetailCurrent?: () => boolean;
 }
 
 const inputClass =
@@ -75,10 +80,10 @@ function dayBefore(date: Date, days: number): Date {
   return shifted;
 }
 
-export function ManualActivityModal({ mode, onClose, onSaved }: ManualActivityModalProps) {
-  const { user } = useAuth();
-  const { workouts, workoutsHistoryComplete } = useAppData();
-  const { create, update } = useManualActivityActions();
+export function ManualActivityModal({ mode, onClose, onSaved, isDetailCurrent }: ManualActivityModalProps) {
+  const { user, sessionEpoch, isSessionCurrent } = useAuth();
+  const { workouts, workoutsHistoryComplete, captureOverrideReadback } = useAppData();
+  const { create, createGuarded, update, updateReviewed } = useManualActivityActions();
   const isEdit = mode.type === "edit";
   const editing = isEdit ? mode.workout : null;
 
@@ -87,6 +92,37 @@ export function ManualActivityModal({ mode, onClose, onSaved }: ManualActivityMo
       ? formValuesFromWorkout(mode.workout)
       : emptyManualActivityForm(mode.defaultKind)
   );
+  const guardedCreation = !isEdit && guardedManualActivity();
+  const createAttempted = useRef(false);
+  const createSignal = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    createSignal.current = controller;
+    return () => controller.abort();
+  }, [user?.uid]);
+  const reviewedEdit = isEdit && guardedManualActivity();
+  const editingId = editing?.workoutId;
+  const [review, setReview] = useState<{ uid: string; epoch: number; data: ManualReview; signal: AbortSignal }>();
+  useLayoutEffect(() => {
+    if (!reviewedEdit || !editingId || !user?.uid) return;
+    const controller = new AbortController();
+    void readManualActivityReview(editingId, () => user.getIdToken(), controller.signal).then(data => {
+      if (controller.signal.aborted || !isSessionCurrent(sessionEpoch)) return;
+      const { input } = data;
+      const total = Math.round(input.durationSeconds);
+      setValues({ kind: input.kind, date: input.localDate, time: input.localTime,
+        hours: String(Math.floor(total / 3600)), minutes: String(Math.floor(total % 3600 / 60)),
+        seconds: String(total % 60), distanceMiles: input.distanceMiles?.toString() ?? "",
+        calories: input.calories?.toString() ?? "", avgHeartRate: input.avgHeartRate?.toString() ?? "",
+        title: input.title ?? "", notes: input.notes ?? "" });
+      setReview({ uid: user.uid, epoch: sessionEpoch, data, signal: controller.signal });
+    }).catch(() => { if (!controller.signal.aborted) setSaveError("Manual review unavailable. Close and reopen."); });
+    return () => controller.abort();
+  }, [reviewedEdit, editingId, user, sessionEpoch, isSessionCurrent]);
+  const activeReview = review && !review.signal.aborted && review.uid === user?.uid && review.epoch === sessionEpoch && review.data.workoutId === editingId ? review : undefined;
+  const detailGuard = useRef(isDetailCurrent);
+  useLayoutEffect(() => { detailGuard.current = isDetailCurrent; }, [isDetailCurrent]);
+
   const [errors, setErrors] = useState<ManualActivityErrors>({});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -192,6 +228,33 @@ export function ManualActivityModal({ mode, onClose, onSaved }: ManualActivityMo
   );
 
   const persist = async (input: ManualActivityInput) => {
+    if (guardedCreation) {
+      const signal = createSignal.current?.signal;
+      if (!signal || signal.aborted || createAttempted.current) throw Error("Refresh your activities before starting a new draft.");
+      createAttempted.current = true;
+      await createGuarded(input, idempotencyId, signal);
+      if (!signal.aborted) onClose();
+      return;
+    }
+    if (reviewedEdit) {
+      const current = () => !!activeReview && !activeReview.signal.aborted &&
+        isSessionCurrent(sessionEpoch) && detailGuard.current?.() !== false;
+      if (!activeReview || !current()) throw Error("Open a fresh manual review before saving.");
+      await updateReviewed(activeReview.data, input, activeReview.signal);
+      if (!current()) return;
+      try {
+        const publishOverride = captureOverrideReadback(activeReview.uid, activeReview.data.workoutId);
+        const saved = await readConfirmedManualEdit(
+          activeReview.uid, activeReview.data.workoutId, activeReview.signal, current
+        );
+        if (!current()) return;
+        if (!publishOverride(saved.override, current)) throw Error("Override changed during readback.");
+        onSaved(saved.workout, saved.override);
+      } catch {
+        if (current()) throw Error("Your edit was saved, but the latest details could not be verified. Reload before making another change.");
+      }
+      return;
+    }
     const saved = editing
       ? (await update(editing.workoutId, input)).workout
       : await create(input, idempotencyId);
@@ -199,7 +262,7 @@ export function ManualActivityModal({ mode, onClose, onSaved }: ManualActivityMo
   };
 
   const submit = async (skipDuplicateCheck: boolean) => {
-    if (savingRef.current) return;
+    if (savingRef.current || (reviewedEdit && !activeReview)) return;
     const parsed = parseManualActivityForm(values);
     if (!parsed.ok) {
       setErrors(parsed.errors);
@@ -225,6 +288,7 @@ export function ManualActivityModal({ mode, onClose, onSaved }: ManualActivityMo
       }
       await persist(parsed.input);
     } catch (err) {
+      if (reviewedEdit) setReview(undefined);
       setDuplicates(null);
       setSaveError(err instanceof Error ? err.message : "Nothing was saved. Please try again.");
     } finally {
@@ -264,7 +328,7 @@ export function ManualActivityModal({ mode, onClose, onSaved }: ManualActivityMo
           </button>
         </div>
 
-        <form
+        {reviewedEdit && !activeReview ? <p role="status">{saveError ?? "Loading current activity for review…"}</p> : <form
           noValidate
           className="flex min-h-0 flex-1 flex-col"
           onSubmit={(event) => {
@@ -504,7 +568,7 @@ export function ManualActivityModal({ mode, onClose, onSaved }: ManualActivityMo
               </button>
             )}
           </div>
-        </form>
+        </form>}
       </div>
     </div>
   );

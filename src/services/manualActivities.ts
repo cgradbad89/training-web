@@ -1,3 +1,4 @@
+import { guardedWrites } from "./workoutDerivedClient";
 /**
  * Create, edit and delete manually entered activities.
  *
@@ -173,6 +174,7 @@ export async function createManualActivity(
   input: ManualActivityInput,
   idempotencyId: string
 ): Promise<HealthWorkout> {
+  if(guardedWrites())throw new ManualActivityError("write_failed","Guarded activity required.");
   assertOwner(uid);
   assertValidInput(input);
   assertManualId(idempotencyId);
@@ -214,6 +216,7 @@ export async function updateManualActivity(
   workoutId: string,
   input: ManualActivityInput
 ): Promise<ManualActivityUpdateResult> {
+  if(guardedWrites())throw new ManualActivityError("write_failed","Guarded activity required.");
   assertOwner(uid);
   assertValidInput(input);
   assertManualId(workoutId);
@@ -331,6 +334,7 @@ export async function deleteManualActivity(
   uid: string,
   workoutId: string
 ): Promise<ManualActivityDeleteResult> {
+  if(guardedWrites())throw new ManualActivityError("write_failed","Guarded activity required.");
   assertOwner(uid);
   assertManualId(workoutId);
   const ref = workoutRef(uid, workoutId);

@@ -49,6 +49,8 @@
 
 ## Section 2 — Page Inventory
 
+**[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Settings has an opt-in generated-data Sync Now flow for one new outdoor run. Production registration is absent. Existing Runs and Plans navigation remains in place.
+
 | Page | Route | Status | Summary |
 |---|---|---|---|
 | Root | `/` | Done | Redirects to `/dashboard`; the app authentication guard directs unauthenticated users to `/login`. |
@@ -112,6 +114,8 @@ Per-source mutation versions reject a pre-write P/R/O/H snapshot when a successf
 The Plan Insights **Current Performance** tile keeps the experimental half-marathon estimate, pace, basis and dates. **View Estimate Details** opens its methodology and race-evidence diagnostics. **Retired 2026-11-08:** the **Performance Analysis** button/dialog, the Saved Performance Analysis section, **Update Performance**, the run-selection review, the read budget, the "new/unprocessed/potentially changed" freshness prompts and `PerformanceEvidenceProvider` mounting in the app shell. The old query `/plan-insights?performance-analysis=1` (and the `#performance-analysis` hash on Personal Insights) now shows a dismissible notice, then removes the query; no focus is moved and nothing is read. `PerformanceAnalysisPanel`, `PerformanceEvidenceStatus`, `PerformanceEvidenceContext`, `services/manualPerformance.ts`, `services/performancePersistence.ts` and every saved document are **preserved unmounted** (reversible; see §4 #17). See §4 #13 and #16 and `docs/shared-performance-evidence-phase-b.md`.
 
 ## Section 3 — Data Model
+
+**[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Separate versioned rows in the named private database and exact object generations hold a stable direct UUID, reverse claim, compact V1 and separate normalized manifest, publication journal and completion receipt. The default workout collection retains native and manual parents.
 
 **Prospective validation storage (2026-11-10):** no new Firestore collections or writes. Compact append-only bundles and bounded attempt/failure receipts reuse the existing private retained capture bucket under `prediction-validation/v1/<sha256>.json`. Weekly and pre-race logical records share one hydrated evaluation. Model/feature-policy hashes, application SHA, intended/actual timestamps, classification, physiology/weather diagnostics and usage are preserved; no raw workouts/GPS/HR samples. See [operations and measured resources](docs/automated-prediction-validation.md).
 
@@ -263,6 +267,8 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 ## Section 4 — Domain Invariants
 
+**[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — One effective contribution requires exact coverage, a timely publication, signed witness and settled head. Uncertainty retains the claim and spend. Incomplete history blocks derived writeback.
+
 1. **User scoping**: All data lives under `users/{uid}/…`. The only exception is `stravaActivities`, a legacy single-user global collection.
 2. **Week boundaries**: Monday-start throughout. `weekStart()` in `src/utils/dates.ts` uses `(day + 6) % 7`. Matches iOS `WorkoutViewHelpers` convention. **Plan start dates are Monday-normalized**: `RunningPlan.startDate` by long-standing contract for **all** creation paths (as of the 2026-08-20 session, matching WorkoutPlan below), and `WorkoutPlan.startDate` for **newly created** plans (as of a same-day 2026-08-20 session) too (`snapToMonday` in `src/utils/planDateEdit.ts`, the same helper the copy/slide paths already use). Existing plan documents of either type were NOT migrated; see §6 #41. **"Which plan week is this" is derived by exactly one helper**, `planWeekIndexFor(startDate, referenceDate)` in `src/utils/planMatching.ts` — never re-implemented inline, and never with `new Date(plan.startDate)` (see invariant #12). That helper diffs whole calendar days (DST-immune) before flooring by 7, not a raw millisecond difference — see §6 #41(b).
 3. **Workout overrides are non-destructive**: `workoutOverrides` docs layer on top of `healthWorkouts` at display time via `applyOverride()`. The source document is never written by the web app.
@@ -296,6 +302,8 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 ---
 
 ## Section 5 — Key Calculations & Business Logic
+
+**[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Direct distance uses recorded meters divided by 1609.344. Timer seconds determine pace and elapsed seconds determine overlap. Energy remains unavailable. Exact detail may supply measured HR, cadence, gain, geometry and device laps. Derived splits require suitable route evidence. Existing override and exclusion calculations apply once.
 
 1. **Pace formatting** (`src/utils/pace.ts`): `formatPace(secPerMile)` rounds total seconds first (`Math.round(secPerMile)`), then extracts minutes/seconds with integer arithmetic. Fixes the "10:60" rounding bug. Same pattern in `formatDuration`.
 
@@ -494,6 +502,8 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 56. **Supplementary marathon equivalent from race performance (owner approved 2026-11-12; `experimental-marathon-equivalent-v1`).** Immediately below Personal Insights → Race Readiness → Predicted Race Times, a separate named section shows **Estimated equivalent**, **Low confidence · Performance extrapolation**, and: “This is a race-performance equivalent, not a prediction of your current marathon readiness. Your recent endurance training may not support this result.” It never replaces the marathon cell or supplies a goal/forecast. The pure read-only selector `src/utils/performance/marathonPerformanceEquivalent.ts` reuses the official marathon row's exact retained `estimate.combination.baseSeconds`, before physiology/endurance-change adjustments and final readiness withholding. React only formats the output. `CurrentFitness` adds nullable `marathonEquivalent`, versioning its output as `experimental-hybrid-v1.1-targets-2`; target policy, row contracts and estimator versions stay unchanged. Eligibility requires an available, finite positive marathon base, **known endurance readiness**, no contradictory within-group evidence, and a genuinely confirmed half-marathon race in BOTH qualified independent evidence and the actual combination with positive effective share. Confirmed hard/nonmaximal races count only when admitted by the active maximal-assumption or demonstrated-race policy; no alternative calculation bypasses rollback. Unconfirmed-only, invalid, conflicting, future, expired (>180 days), superseded or zero-weight half evidence cannot establish eligibility. Unknown readiness omits the section rather than using the optimistic default exponent. Existing integrity, expiry, precision/recency weighting, deduplication and effective shares stay authoritative. Shared finish/pace formatters show nearest-minute time and five-second pace. Visible attribution names an actual contributing half date; expandable sources show kind, date, age, achieved time, distance and effective share for every contributor. Assumptions disclose the actual readiness-dependent conversion exponent, active confirmation policy and unvalidated engineering choices. No subjective effort discount, new formula, physiology adjustment, future-training/taper credit, probability interval or accuracy range is added. The benchmark may exist while the official marathon prediction is withheld; it never changes official confidence, explanations or gates. It inherits existing display/hybrid/v1.1 gates and source-loading state, using loaded data with no new Firestore read/write, schema, rule, index, ingestion or service change. The separate November 12 current-fitness explanation-improvement proposal remains **deferred**.
 
 ## Section 6 — Known Sharp Edges
+
+**[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — An ambiguous write or late settlement can leave a durable hold. Never retry acquisition to clear it. A blanket client write fence could interrupt native non-run history, derived writes and delayed health coverage.
 
 **Prospective capture limitations (2026-11-10):** Hobby cron precision is an hour, so intended 09:00 Eastern is not an exact-minute guarantee. The extension is disabled until new server-only settings and authenticated hosted/write verification are complete. Read-only production measurement found existing confirmation-observation mismatches (`endDate`, `syncedAt`); existing model integrity rules return unavailable predictions. Never repair by rewriting confirmation history or backfilling old predictions. Missing pre-race invocations cannot be reconstructed after race deletion/rescheduling. See [verification report](docs/automated-prediction-validation.md).
 
@@ -751,6 +761,8 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 ## Section 7 — Feature Backlog
 
+**[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Qualification still requires generated hosted and browser evidence, effective permissions, retention, backup and native drain decisions. Keep Garmin Sync disabled.
+
 **Automated prospective Hybrid validation (2026-11-10):** implemented behind `PREDICTION_VALIDATION_ENABLED`; pending production activation/first-write verification. Reuses the existing capture route, keyless readers, private GCS writer/verifier and race-outcome qualification. Weekly Sundays and automatic saved-active-race day-before checkpoints target 09 Eastern; one added 14 UTC invocation complements existing 13 UTC across DST. Four distances, Plan Insights capability/forecast/v2/HR estimates, private reports and bounded two-attempt claims; formulas/UI/uploader unchanged. Exact-minute timing on Hobby, invalid historical confirmation observations and owner-hosted activation are outstanding.
 
 | Feature | Priority | Status | Notes |
@@ -838,6 +850,8 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 ---
 
 ## Section 8 — External Services & Keys
+
+**[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Web, read, dispatch, worker, publication and guarded write controls have no live registration. The isolated R1 entry verifies separate signed deployment and command evidence. An authenticated visibility stream expires closed. Guarded writes recheck source revisions. No provider credentials or SDK are required.
 
 `NEXT_PUBLIC_GARMIN_SETTINGS_PREVIEW=true` exposes the disabled Garmin Settings panel in local development only. The route has independent server authorization and deliberately lacks a hosted runtime composition. No Garmin secret configuration is delivered in P12.
 

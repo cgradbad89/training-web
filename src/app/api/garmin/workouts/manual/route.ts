@@ -1,7 +1,4 @@
-import { createRoutineManualRoute } from "./routeComposition";
-
+import { registeredRoutine, routineRoute } from "@/lib/garmin/routineRuntime.server";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-// No registered routine runtime. The separate one-shot route is not a fallback.
-export const POST = createRoutineManualRoute();
+export const POST = routineRoute("manual", registeredRoutine);

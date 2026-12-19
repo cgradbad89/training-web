@@ -166,3 +166,7 @@ For hosted P13 validation, reverify controls using the exact runtime and identit
 Use explicit Pause and wait for acknowledgement of durable revocation. Observable browser disconnect may initiate a bounded, authenticated cancellation for that dispatch. A missing response leaves its outcome unknown until the receipt is checked. Preserve and report an already committed private publication or completion. Resume with a fresh command and dispatch, the current verified binding and a new fence. Keep the prior publication journal and its exact generation available to reconciliation. Record actual authorization, submission, commit and acknowledgement instants when the interface exposes them.
 
 During the existing pilot's synthetic window, allow only the verified fixture identity and generated inputs. At shutdown, turn off both admission switches, restore the fixtures-off gateway, revoke temporary access, and verify the protected gateway, worker revision and disabled admission. Keep live A1 at the separate owner checkpoint. [Owner controls](GARMIN_MANUAL_WORKOUT_SYNC.md#hosted-browser-disconnect-and-pause) · [Hosted procedure](GARMIN_PRIVATE_HOSTED_ACTIVATION.md)
+
+## GAR-R1-02B disabled runtime
+
+The production registry stays absent. Generated tests use synthetic identity and outbound denial. Activation requires a separate effective rules and IAM review, backup and cross-client drain. Withdrawal hides an exact revision while retaining evidence. See the [disabled implementation contract](GAR-R1-02.md).

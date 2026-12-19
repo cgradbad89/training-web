@@ -58,6 +58,8 @@ import { ExcludedItemsModal } from "@/components/ExcludedItemsModal";
 import { ExportModal } from "@/components/ExportModal";
 import { applyOverride } from "@/types/workoutOverride";
 import { withPersistedOverride } from "@/types/workoutOverride";
+import {computeAllPRs,buildPRBadgeMap} from "@/utils/prComputation";
+import {routineEnabled} from "@/services/routineRuns";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import {
   detectDuplicatePairs,
@@ -616,7 +618,12 @@ function Runs() {
 
   const rawRuns = useMemo(() => workouts.filter((w) => w.isRunLike), [workouts]);
   const allRuns = useMemo(
-    () => selectEffectiveWorkouts(rawRuns, overrides),
+    () => {
+      const rows=selectEffectiveWorkouts(rawRuns,overrides);
+      if(!routineEnabled())return rows;
+      const badges=buildPRBadgeMap(computeAllPRs(rows));
+      return rows.map(row=>({...row,prBadges:badges.get(row.workoutId)??[]}));
+    },
     [rawRuns, overrides]
   );
   const activeRunningPlan = useMemo<RunningPlan | null>(

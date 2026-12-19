@@ -30,6 +30,17 @@ export type WorkoutOverrideFields = Pick<
   "distanceMilesOverride" | "durationSecondsOverride" | "runTypeOverride"
 >;
 
+/** Server refreshes deserialize new objects even when the same row is read.
+ * The current override schema has only scalar fields; an unknown non-scalar
+ * field with a different identity conservatively counts as a change. */
+export function sameOverride(left: WorkoutOverride | null, right: WorkoutOverride | null): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  const keys = Object.keys(left) as (keyof WorkoutOverride)[];
+  return keys.length === Object.keys(right).length &&
+    keys.every(key => Object.hasOwn(right, key) && Object.is(left[key], right[key]));
+}
+
 export function withPersistedOverride(
   overrides: Record<string, WorkoutOverride>,
   workoutId: string,

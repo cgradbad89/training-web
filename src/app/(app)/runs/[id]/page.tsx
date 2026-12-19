@@ -12,7 +12,11 @@ import { ZoneBreakdown } from "@/components/ZoneBreakdown";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ManualActivityModal } from "@/components/manualActivity/ManualActivityModal";
 import { ManualSourceBadge } from "@/components/manualActivity/ManualSourceBadge";
-import { useManualActivityActions } from "@/hooks/useManualActivityActions";
+import {hrTimedSamplesFromStream} from "@/utils/hrTarget";
+import {computeAllPRs,buildPRBadgeMap} from "@/utils/prComputation";
+import { routineEnabled } from "@/services/routineRuns";
+import { GuardedManualDelete } from "@/components/manualActivity/GuardedManualDelete";
+import { guardedManualActivity, useManualActivityActions } from "@/hooks/useManualActivityActions";
 import { StatBlock } from "@/components/ui/StatBlock";
 import { MetricBadge } from "@/components/ui/MetricBadge";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
@@ -489,6 +493,7 @@ export default function RunDetailPage() {
         setUserSettings(settings);
         core = { w, o, settings };
       } catch (err) {
+        if(routineEnabled() && isCurrent())setWorkout(null);
         console.error(err);
       } finally {
         if (isCurrent()) setLoading(false);
@@ -502,6 +507,12 @@ export default function RunDetailPage() {
 
       // A manual activity has no telemetry by definition: no route, split, or
       // cache reads, and nothing route-derived to back-fill onto the doc.
+      if(routineEnabled()&&w.sourceProvider==="garmin"){
+        const projection=(w as import("@/utils/effectiveRunHistory").QualifiedRun).projection;
+        if(projection?.altitudeRoute.status==="available" && !projection.distanceBreaks.length)setRoutePoints(projection.altitudeRoute.values);
+        setRouteLoading(false);
+        return;
+      }
       if (w.entrySource === "manual") {
         setRouteLoading(false);
         return;
@@ -837,10 +848,13 @@ export default function RunDetailPage() {
     const recentSince = recentImpactWindowStart(new Date());
     const planWin = planTitleWindow(new Date(runStartMs));
 
+    if(routineEnabled() && (!workoutsHistoryComplete||workoutsResolution!=="success")){
+      setAllWorkoutsRaw([]);setPlanWindowWorkouts([]);return;
+    }
     Promise.all([
-      fetchHealthWorkoutsInRange(uid, recentSince),
+      routineEnabled()?Promise.resolve(sharedWorkouts.filter(w=>w.startDate>=recentSince)):fetchHealthWorkoutsInRange(uid, recentSince),
       fetchRaces(uid),
-      fetchHealthWorkoutsInRange(uid, planWin.start, planWin.end),
+      routineEnabled()?Promise.resolve(sharedWorkouts.filter(w=>w.startDate>=planWin.start&&w.startDate<=planWin.end)):fetchHealthWorkoutsInRange(uid, planWin.start, planWin.end),
     ])
       .then(([recent, fetchedRaces, planWorkouts]) => {
         if (!isCurrent()) return;
@@ -865,7 +879,7 @@ export default function RunDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [uid, runStartMs, isCurrentPage]);
+  }, [uid, runStartMs, isCurrentPage,sharedWorkouts,workoutsHistoryComplete,workoutsResolution]);
 
   // Route Performance membership — one narrow equality query on the current
   // run's deterministic routeClusterId (typically a handful of docs) instead
@@ -952,7 +966,7 @@ export default function RunDetailPage() {
   const wroteMileCacheFor = useRef<string | null>(null);
   useEffect(() => {
     if (!uid || !workout || workout.workoutId !== workoutId || !displayWorkoutForSplits || !isCurrentPage()) return;
-    if (workout.routeComplete === false) return;
+    if (workout.sourceProvider==="garmin"||workout.routeComplete === false) return;
     if (mileSplitDocs === null || mileSplits.length === 0) return;
     const basisMiles = displayWorkoutForSplits.distanceMiles;
     const splitsCached =
@@ -1178,11 +1192,18 @@ export default function RunDetailPage() {
   const hrTarget = planMatch ? resolveHrTarget(planMatch.entry) : null;
   const timeAboveEligible =
     planMatch != null && isTimeAboveCapEligible(planMatch.entry, hrTarget);
-  const { samples: hrTimedSamples, loading: hrSamplesLoading } =
+  const { samples: nativeSamples, loading: hrSamplesLoading } =
     useHrTimedSamples(
       workoutId,
-      timeAboveEligible && workout?.hasHRStream === true
+      timeAboveEligible && workout?.sourceProvider!=="garmin" && workout?.hasHRStream === true
     );
+  const direct=workout?.sourceProvider==="garmin"?workout as import("@/utils/effectiveRunHistory").QualifiedRun:undefined;
+  const hrTimedSamples=useMemo(()=>{
+    const hr=direct?.projection?.hrStream;
+    return direct?(hr?.status==="available"?hrTimedSamplesFromStream(hr.values):null):nativeSamples;
+  },[direct,nativeSamples]);
+  const currentBadges=useMemo(()=>routineEnabled()&&workoutsHistoryComplete?
+    buildPRBadgeMap(computeAllPRs(effectiveSharedWorkouts)).get(workoutId)??[]:undefined,[workoutsHistoryComplete,effectiveSharedWorkouts,workoutId]);
   const timeAbove = useMemo(() => {
     if (!timeAboveEligible || hrTarget?.maxBpm == null || !hrTimedSamples) {
       return null;
@@ -1199,7 +1220,7 @@ export default function RunDetailPage() {
     );
   }
 
-  if (!workout) {
+  if (!workout || (routineEnabled() && workout.sourceProvider==="garmin" && (!sharedParent || !workoutsHistoryComplete || workoutsResolution==="error"))) {
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-3">
         <p className="text-textSecondary">Workout not found</p>
@@ -1214,7 +1235,7 @@ export default function RunDetailPage() {
   }
 
   // Apply override for display
-  const displayWorkout = applyOverride(workout, override);
+  const displayWorkout = applyOverride(currentBadges?{...workout,prBadges:currentBadges}:workout, override);
   const matchedPlanEntry = runTitleMap.get(displayWorkout.workoutId) ?? null;
   // Cached simplified map path (>= 2 pts). Present ⇒ the route existed and was
   // read on an earlier view, so it also proves route availability on a
@@ -1383,6 +1404,8 @@ export default function RunDetailPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-[1100px] min-w-0 flex-col gap-4 py-2">
+      {displayWorkout.sourceProvider==="garmin" && displayWorkout.elapsedSeconds!=null &&
+        <p className="text-sm text-textSecondary">Garmin · Timer {formatDuration(workout.durationSeconds)} · Elapsed {formatDuration(displayWorkout.elapsedSeconds)} · Active energy unavailable</p>}
       {routeError && <p role="alert" className="rounded-xl border border-border p-3 text-sm text-textSecondary">Route details unavailable: {routeError} No partial route cache was saved.</p>}
       <header className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-3">
         <button
@@ -1476,7 +1499,10 @@ export default function RunDetailPage() {
           {manualDeleteError}
         </p>
       )}
-      <ConfirmDialog
+      {showManualDeleteConfirm && guardedManualActivity() ? (showManualDeleteConfirm && workout?.entrySource === "manual" ? (
+        <GuardedManualDelete key={"delete-"+workoutId} workoutId={workoutId}
+          onCancel={() => setShowManualDeleteConfirm(false)} onDeleted={() => router.replace("/runs")} />
+      ) : null) : <ConfirmDialog
         isOpen={showManualDeleteConfirm}
         title="Delete this run?"
         message="This manually entered run will be permanently deleted. This can't be undone."
@@ -1498,16 +1524,22 @@ export default function RunDetailPage() {
         }}
         onCancel={() => setShowManualDeleteConfirm(false)}
         loading={deletingManual}
-      />
-      {isEditingManual && (
+      />}
+      {isEditingManual && workout?.workoutId === workoutId && (
         <ManualActivityModal
-          mode={{ type: "edit", workout: workout! }}
+          key={"edit-"+workoutId}
+          isDetailCurrent={isCurrentPage}
+          mode={{ type: "edit", workout }}
           onClose={() => setIsEditingManual(false)}
-          onSaved={(saved) => {
+          onSaved={(saved, confirmedOverride) => {
+            if (!isCurrentPage() || saved.workoutId !== workoutId) return;
             setWorkout(saved);
             setIsEditingManual(false);
-            // The save clears any field override that would have hidden this edit.
-            fetchOverride(uid!, workoutId).then(setOverride).catch(console.error);
+            // Apply the guarded readback together, including cleared overrides.
+            if (confirmedOverride !== undefined) {
+              setOverride(confirmedOverride);
+            }
+            else fetchOverride(uid!, workoutId).then(setOverride).catch(console.error);
           }}
         />
       )}
@@ -1994,7 +2026,11 @@ export default function RunDetailPage() {
               </p>}
               <section className="rounded-xl border border-border bg-card p-4">
                 <h2 className="font-semibold">Device laps</h2>
-                <p className="mt-1 text-sm text-textSecondary">Device lap evidence is unavailable for this recording.</p>
+                {direct?.laps?.length?<ol>{direct.laps.map(lap=><li key={lap.lapIndex}>
+                  Lap {lap.lapIndex+1} · Timer {formatDuration(lap.timerSeconds)} · Elapsed {formatDuration(lap.elapsedSeconds)}
+                  {lap.distanceM!=null&&" · "+(lap.distanceM/1609.344).toFixed(2)+" mi"}
+                  {lap.avgHeartRate!=null&&" · "+lap.avgHeartRate+" bpm"}
+                </li>)}</ol>:<p className="mt-1 text-sm text-textSecondary">Device lap evidence is unavailable for this recording.</p>}
               </section>
             </>),
         comparisons: (

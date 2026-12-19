@@ -14,6 +14,7 @@ import {
   restoreActivityReportPosition,
 } from "@/utils/reporting/activityReportReturn";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import {routineEnabled} from "@/services/routineRuns";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { useShoeData } from "@/contexts/ShoeDataContext";
@@ -1254,7 +1255,7 @@ export default function ShoesPage() {
 
   // The shared list has a cap. Include older saved assignments in lifetime mileage.
   useEffect(() => {
-    if (!uid || workoutsLoading || workoutsHistoryComplete !== false || older?.uid === uid) return;
+    if (routineEnabled() || !uid || workoutsLoading || workoutsHistoryComplete !== false || older?.uid === uid) return;
     let current = true;
     fetchHealthWorkouts(uid, { serverOnly: true }).then((all) => {
       if (current) setOlder({ uid, workouts: all });
@@ -1268,7 +1269,7 @@ export default function ShoesPage() {
 
   const activities = useMemo(() => {
     const complete = new Map(
-      (older && older.uid === uid ? older.workouts : []).map((run) => [run.workoutId, run]),
+      (!routineEnabled() && older && older.uid === uid ? older.workouts : []).map((run) => [run.workoutId, run]),
     );
     for (const run of workouts) complete.set(run.workoutId, run);
     return selectEffectiveWorkouts([...complete.values()].sort((a, b) => b.startDate.getTime() - a.startDate.getTime()), overrides);

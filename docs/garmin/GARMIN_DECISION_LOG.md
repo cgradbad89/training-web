@@ -296,3 +296,7 @@ The owner confirmed that the accepted Garmin Personal API terms and applicable F
 | R1-D06 | The product owner operates cleanup. Target day five and verify before day seven from the earliest in-scope real pilot copy. Erasure needs separate approval of the actual itemized inventory. |
 
 The private processing and SDK terms confirmation from A1-D01/D02 remains effective. Real enrollment, activation, any live request, Resume and erasure require later authority. G11, G12, G17, G20 and G22 remain open. [R1 evidence](GARMIN_VALIDATION_PLAN.md#gar-a1-01a-r1-operational-evidence) · [Owner checkpoint](GARMIN_PRIVATE_HOSTED_ACTIVATION.md#gar-a1-01b-private-owner-checkpoint)
+
+## GAR-R1-02B disabled runtime
+
+Local generated work only. The proposed ceilings, proof issuers, prospective cutoff and retention have no new operational approval. The decision to enable remains with John. See the [disabled implementation contract](GAR-R1-02.md).

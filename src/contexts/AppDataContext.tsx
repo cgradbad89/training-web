@@ -60,7 +60,8 @@ import {
 } from "@/types/healthWorkout";
 import { type Plan } from "@/types/plan";
 import { type Race } from "@/types/race";
-import { type WorkoutOverride } from "@/types/workoutOverride";
+import { routineEnabled,invalidateRoutineRuns,watchRuns,routineGeneration } from "@/services/routineRuns";
+import { sameOverride, withPersistedOverride, type WorkoutOverride } from "@/types/workoutOverride";
 import { type UserSettings } from "@/types/userSettings";
 
 /** Shared workouts read limit. Raised from 500 to 1000 when workouts/page.tsx
@@ -137,7 +138,7 @@ export interface AppDataContextValue {
    *  re-evaluate due sessions after an old-dated delayed insert. */
   workoutsFullReconciliationVersion: number;
   /** Explicit user refresh: always a full top-1000 reconciliation. */
-  refreshWorkouts: () => Promise<void>;
+  refreshWorkouts: (options?: AppDataRefreshOptions) => Promise<void>;
   plans: Plan[];
   plansLoading: boolean;
   plansResolution: AppDataResolution;
@@ -171,6 +172,10 @@ export interface AppDataContextValue {
   patchOverrides: (
     updater: (prev: Record<string, WorkoutOverride>) => Record<string, WorkoutOverride>
   ) => void;
+  /** Compare and publish only this verified readback; returns false if a
+   * different authoritative override arrived since the read began. */
+  captureOverrideReadback: (owner: string, workoutId: string) =>
+    (confirmed: WorkoutOverride | null, current: () => boolean) => boolean;
   /** Persistence-first publication of a saved manual activity (add or replace),
    *  so backdated records outside the focus-delta window still appear at once. */
   publishWorkout: (workout: HealthWorkout) => void;
@@ -268,6 +273,13 @@ function AppDataProviderGeneration({
   const racesMutationVersionRef = useRef(0);
   const racesQueuedRefreshRef = useRef<Promise<void> | null>(null);
   const [overrides, setOverrides] = useState<Record<string, WorkoutOverride>>({});
+  // Keep the authoritative rows current synchronously, including when React
+  // has not committed a refresh yet. Every override ingress updates both.
+  const overridesRef = useRef(overrides);
+  const replaceOverrides = useCallback((next: Record<string, WorkoutOverride>) => {
+    overridesRef.current = next;
+    setOverrides(next);
+  }, []);
   const [overridesLoading, setOverridesLoading] = useState(trainingActive);
   const [overridesResolution, setOverridesResolution] =
     useState<AppDataResolution>("loading");
@@ -381,6 +393,7 @@ function AppDataProviderGeneration({
       lastAutomaticWorkoutRefreshRef.current = Date.now();
       workoutsPendingPatchesRef.current.clear();
       workoutsPendingMutationsRef.current.clear();
+      const revision=routineEnabled()?routineGeneration():0;
       const isInitialLoad = !workoutsLoadedRef.current;
       if (isInitialLoad) setWorkoutsLoading(true);
       else setWorkoutsRefreshing(true);
@@ -388,18 +401,19 @@ function AppDataProviderGeneration({
 
       const promise = (async () => {
         try {
-          if (mode === "full") {
+          if (mode === "full" || routineEnabled()) {
             const loaded = await fetchHealthWorkouts(requestUid, {
-              limitCount: APP_DATA_WORKOUTS_LIMIT,
+              limitCount: routineEnabled()?3201:APP_DATA_WORKOUTS_LIMIT,
               serverOnly: true,
             });
             if (!isCurrentRequest(requestUid, generation)) return;
+            if(routineEnabled()&&revision!==routineGeneration())return;
             setWorkouts(applyWorkoutMutations(loaded.map(workout => {
               const patch = workoutsPendingPatchesRef.current.get(workout.workoutId);
               return patch ? { ...workout, ...patch } : workout;
             }), workoutsPendingMutationsRef.current));
             setWorkoutsHistoryComplete(
-              loaded.length < APP_DATA_WORKOUTS_LIMIT
+              routineEnabled() || loaded.length < APP_DATA_WORKOUTS_LIMIT
             );
             lastSuccessfulFullDateRef.current = toLocalIsoDate(new Date());
             setWorkoutsFullReconciliationVersion((current) => current + 1);
@@ -425,6 +439,12 @@ function AppDataProviderGeneration({
           setWorkoutsResolution("success");
         } catch (err) {
           if (!isCurrentRequest(requestUid, generation)) return;
+          if(routineEnabled()){
+            if(revision!==routineGeneration())return;
+            invalidateRoutineRuns();
+            setWorkouts([]);
+            setWorkoutsHistoryComplete(false);
+          }
           setWorkoutsResolution("error");
           console.error(
             mode === "full"
@@ -455,13 +475,13 @@ function AppDataProviderGeneration({
   );
 
   const requestWorkoutRefresh = useCallback(
-    (mode: WorkoutRefreshMode): Promise<void> => {
+    (mode: WorkoutRefreshMode, afterMutation = false): Promise<void> => {
       const active = workoutsInFlightRef.current;
       if (!active) return startWorkoutRefresh(mode);
 
       // A full request already satisfies either caller. A delta caller can
       // reuse any active read. Only full-behind-delta needs queued promotion.
-      if (active.mode === "full" || mode === "delta") {
+      if (!afterMutation && (active.mode === "full" || mode === "delta")) {
         return active.promise;
       }
       if (workoutsQueuedFullRef.current) {
@@ -472,6 +492,7 @@ function AppDataProviderGeneration({
       const generation = requestGenerationRef.current;
       const queued = active.promise.then(() => {
         if (!isCurrentRequest(requestUid, generation)) return;
+        if(workoutsQueuedFullRef.current===queued)workoutsQueuedFullRef.current=null;
         return startWorkoutRefresh("full");
       });
       workoutsQueuedFullRef.current = queued;
@@ -488,10 +509,24 @@ function AppDataProviderGeneration({
 
   // Public/manual action: always reconcile the authoritative shared top 1000.
   const refreshWorkouts = useCallback(
-    (): Promise<void> => requestWorkoutRefresh("full"),
+    (options?: AppDataRefreshOptions): Promise<void> => requestWorkoutRefresh("full",options?.afterMutation),
     [requestWorkoutRefresh]
   );
 
+  useEffect(()=>{
+    if(!routineEnabled()||!trainingActive)return;
+    function reset(fresh:boolean){
+      workoutsRef.current=[];
+      setWorkouts([]);
+      setWorkoutsHistoryComplete(false);
+      setWorkoutsResolution(fresh?"loading":"error");
+      if(fresh)void refreshWorkouts({afterMutation:true});
+    }
+    const stop=watchRuns(uid,reset);
+    function invalidate(){invalidateRoutineRuns();reset(true);}
+    window.addEventListener("routine-runs-invalidated",invalidate);
+    return ()=>{window.removeEventListener("routine-runs-invalidated",invalidate);stop();};
+  },[uid,refreshWorkouts,trainingActive]);
   // Same-day focus stays on the seven-day overlap delta. The first eligible
   // focus after the local date rolls over performs one full reconciliation;
   // only a successful full advances the provider-lifetime in-memory marker.
@@ -607,7 +642,7 @@ function AppDataProviderGeneration({
         const loaded = uid ? await fetchAllOverrides(requestUid) : {};
         if (!isCurrentRequest(requestUid, generation)) return;
         if (overridesMutationVersionRef.current !== mutationVersion) return;
-        setOverrides(loaded);
+        replaceOverrides(loaded);
         overridesLoadedRef.current = true;
         setOverridesResolution("success");
       } catch (err) {
@@ -626,7 +661,7 @@ function AppDataProviderGeneration({
     };
     void promise.then(clearRequest, clearRequest);
     return promise;
-  }, [isCurrentRequest, uid]);
+  }, [isCurrentRequest, uid, replaceOverrides]);
 
   const refreshOverrides = useCallback((options?: AppDataRefreshOptions) =>
     requestSourceRefresh(loadOverrides, overridesInFlightRef, overridesQueuedRefreshRef, overridesMutationVersionRef, options?.afterMutation),
@@ -706,10 +741,25 @@ function AppDataProviderGeneration({
       const generation = requestGenerationRef.current;
       if (!isCurrentRequest(uid, generation)) return;
       if (overridesInFlightRef.current) void refreshOverrides({ afterMutation: true });
-      setOverrides(updater);
+      replaceOverrides(updater(overridesRef.current));
     },
-    [isCurrentRequest, refreshOverrides, uid]
+    [isCurrentRequest, refreshOverrides, replaceOverrides, uid]
   );
+
+  const captureOverrideReadback = useCallback((owner: string, workoutId: string) => {
+    const generation = requestGenerationRef.current;
+    const expected = overridesRef.current[workoutId] ?? null;
+    return (confirmed: WorkoutOverride | null, current: () => boolean) => {
+      if (uid !== owner || !isCurrentRequest(owner, generation) || !current()) return false;
+      const latest = overridesRef.current[workoutId] ?? null;
+      // A concurrently completed refresh of the exact same committed row is
+      // fine. Do not replay an older readback over a different server value.
+      if (sameOverride(latest, confirmed)) return true;
+      if (!sameOverride(latest, expected)) return false;
+      patchOverrides(previous => withPersistedOverride(previous, workoutId, confirmed));
+      return true;
+    };
+  }, [isCurrentRequest, patchOverrides, uid]);
 
   const patchRaces = useCallback(
     (updater: (prev: Race[]) => Race[]) => {
@@ -853,6 +903,7 @@ function AppDataProviderGeneration({
       refreshSettings,
       patchRaces,
       patchOverrides,
+      captureOverrideReadback,
       publishWorkout,
       removeWorkout,
       workoutsMutationVersion,
@@ -894,6 +945,7 @@ function AppDataProviderGeneration({
       refreshSettings,
       patchRaces,
       patchOverrides,
+      captureOverrideReadback,
       publishWorkout,
       removeWorkout,
       workoutsMutationVersion,
@@ -903,8 +955,10 @@ function AppDataProviderGeneration({
 
   return (
     <AppDataContext.Provider value={value}>
+      {routineEnabled() && workoutsResolution==="error" && <p role="alert" className="p-3 text-sm text-danger">Workout history is incomplete. Mileage and plan totals are unavailable.</p>}
       <PlanDraftProvider plans={plans} resolved={effectivePlansResolution === "success"}>
-        {children}
+        {routineEnabled()&&trainingActive&&(!workoutsHistoryComplete||workoutsResolution==="error")?
+          <p role="status" className="p-3 text-sm text-textSecondary">{workoutsResolution==="error"?"Refresh to verify workout history.":"Verifying workout history…"}</p>:children}
       </PlanDraftProvider>
     </AppDataContext.Provider>
   );
