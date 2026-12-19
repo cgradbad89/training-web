@@ -11,6 +11,7 @@ import {
   parseDiscoverySecretPayload,
   parseDispatchKeysSecretPayload,
   readSupervisedLedgerDebitState,
+  readSupervisedLedgerDebitStateOrFailClosed,
   readSupervisedWebSecretVersion,
   resolveSupervisedMileage,
   resolveSupervisedRoutine,
@@ -292,6 +293,7 @@ describe("admission switch (r1Control/admission)", () => {
       targetDatabase: supervisedTarget.database,
       expectedRegistrationHash: fx.registrationHash,
       policyWindow: { opensAt: fx.opensAt, endsAt: fx.endsAt },
+      debited: false,
     };
 
     const cases: Array<[string, unknown, number, typeof opts, string]> = [
@@ -356,6 +358,7 @@ describe("admission switch (r1Control/admission)", () => {
 
   it("rejects opening with a window > 45 minutes or ending past 2026-12-21T05:00:00Z", () => {
     const fx = buildTestFixture();
+    const policyWindow = { opensAt: fx.opensAt, endsAt: fx.endsAt };
     const over45 = validateAdmissionSwitchOpenInput({
       database: supervisedTarget.database,
       activityId: SUPERVISED_PINNED_ACTIVITY.activityId,
@@ -364,6 +367,7 @@ describe("admission switch (r1Control/admission)", () => {
       generation: 1,
       registrationHash: fx.registrationHash,
       updatedAt: fx.opensAt,
+      policyWindow,
     });
     expect(over45).toEqual({ ok: false, reason: "invalid-window" });
 
@@ -375,6 +379,10 @@ describe("admission switch (r1Control/admission)", () => {
       generation: 1,
       registrationHash: fx.registrationHash,
       updatedAt: SUPERVISED_WINDOW_DEADLINE_MS - 10 * 60_000,
+      policyWindow: {
+        opensAt: SUPERVISED_WINDOW_DEADLINE_MS - SUPERVISED_MAX_WINDOW_MS,
+        endsAt: SUPERVISED_WINDOW_DEADLINE_MS,
+      },
     });
     expect(pastDeadline).toEqual({ ok: false, reason: "past-deadline" });
 
@@ -386,8 +394,65 @@ describe("admission switch (r1Control/admission)", () => {
       generation: 1,
       registrationHash: fx.registrationHash,
       updatedAt: SUPERVISED_WINDOW_DEADLINE_MS - SUPERVISED_MAX_WINDOW_MS,
+      policyWindow: {
+        opensAt: SUPERVISED_WINDOW_DEADLINE_MS - SUPERVISED_MAX_WINDOW_MS,
+        endsAt: SUPERVISED_WINDOW_DEADLINE_MS,
+      },
     });
     expect(exactBoundary.ok).toBe(true);
+  });
+
+  it("closes the switch when policyWindow is omitted, malformed, wider than 45 min, or does not contain the switch window", () => {
+    const fx = buildTestFixture();
+    const now = fx.opensAt + 60_000;
+
+    // Omitted policyWindow in validateAdmissionSwitchOpenInput
+    const omittedValidate = validateAdmissionSwitchOpenInput({
+      database: supervisedTarget.database,
+      activityId: SUPERVISED_PINNED_ACTIVITY.activityId,
+      opensAt: fx.opensAt,
+      endsAt: fx.endsAt,
+      generation: 1,
+      registrationHash: fx.registrationHash,
+      updatedAt: fx.opensAt,
+      policyWindow: undefined as unknown as { opensAt: number; endsAt: number },
+    });
+    expect(omittedValidate).toEqual({ ok: false, reason: "outside-policy-window" });
+
+    // Omitted or invalid policyWindow in evaluateAdmissionSwitch
+    const badPolicyWindows: Array<[string, unknown]> = [
+      ["omitted undefined", undefined],
+      ["null", null],
+      ["shifted later", { opensAt: fx.opensAt + 60_000, endsAt: fx.endsAt + 60_000 }],
+      ["shifted earlier", { opensAt: fx.opensAt - 60_000, endsAt: fx.endsAt - 60_000 }],
+      ["wider than 45 min", { opensAt: fx.opensAt, endsAt: fx.opensAt + SUPERVISED_MAX_WINDOW_MS + 1 }],
+      ["past deadline", { opensAt: SUPERVISED_WINDOW_DEADLINE_MS - 60_000, endsAt: SUPERVISED_WINDOW_DEADLINE_MS + 1 }],
+      ["inverted", { opensAt: fx.endsAt, endsAt: fx.opensAt }],
+      ["non-integer", { opensAt: NaN, endsAt: fx.endsAt }],
+    ];
+    for (const [label, policyWindow] of badPolicyWindows) {
+      const res = evaluateAdmissionSwitch(fx.openSwitch, now, {
+        targetDatabase: supervisedTarget.database,
+        expectedRegistrationHash: fx.registrationHash,
+        policyWindow: policyWindow as { opensAt: number; endsAt: number },
+        debited: false,
+      });
+      expect(res.open, label).toBe(false);
+      expect(res.readOpen, label).toBe(false);
+      expect(res.admitOpen, label).toBe(false);
+      expect(res.reason, label).toBe("outside-policy-window");
+    }
+
+    // Omitted debited boolean also fails closed at runtime
+    const omittedDebited = evaluateAdmissionSwitch(fx.openSwitch, now, {
+      targetDatabase: supervisedTarget.database,
+      expectedRegistrationHash: fx.registrationHash,
+      policyWindow: { opensAt: fx.opensAt, endsAt: fx.endsAt },
+      debited: undefined as unknown as boolean,
+    });
+    expect(omittedDebited.open).toBe(false);
+    expect(omittedDebited.admitOpen).toBe(false);
+    expect(omittedDebited.reason).toBe("malformed");
   });
 
   it("has zero effect on training-garmin-private, malignant-metro, or any other database ID", () => {
@@ -397,6 +462,8 @@ describe("admission switch (r1Control/admission)", () => {
       const res = evaluateAdmissionSwitch(fx.openSwitch, now, {
         targetDatabase: otherDb,
         expectedRegistrationHash: fx.registrationHash,
+        policyWindow: { opensAt: fx.opensAt, endsAt: fx.endsAt },
+        debited: false,
       });
       expect(res.open).toBe(false);
       expect(res.readOpen).toBe(false);
@@ -516,6 +583,7 @@ describe("admission switch (r1Control/admission)", () => {
     const openEval = evaluateAdmissionSwitch(fx.openSwitch, now, {
       targetDatabase: supervisedTarget.database,
       expectedRegistrationHash: fx.registrationHash,
+      policyWindow: { opensAt: fx.opensAt, endsAt: fx.endsAt },
       debited: false,
     });
     const openRuntime = buildSupervisedWebRuntime({
@@ -915,6 +983,67 @@ describe("dispatcher, OIDC federation, and Secret Manager helpers", () => {
       },
     );
     expect(debitedRes.debited).toBe(true);
+  });
+
+  it("treats ledger batchGet failures, HTTP errors, and timeouts as debited (admitOpen false)", async () => {
+    const fx = buildTestFixture();
+    const now = fx.opensAt + 60_000;
+
+    // 1. Network error / rejection
+    const onThrow = await readSupervisedLedgerDebitStateOrFailClosed(
+      "test-owner-0001",
+      "gar-r1-03-completed-20261219",
+      "test-lineage-0001",
+      async () => "fake-firestore-token",
+      new AbortController().signal,
+      async () => {
+        throw new Error("ECONNRESET");
+      },
+    );
+    expect(onThrow).toEqual({ debited: true, activeCommandKey: null });
+
+    // 2. HTTP 500 error from Firestore batchGet
+    const onHttp500 = await readSupervisedLedgerDebitStateOrFailClosed(
+      "test-owner-0001",
+      "gar-r1-03-completed-20261219",
+      "test-lineage-0001",
+      async () => "fake-firestore-token",
+      new AbortController().signal,
+      async () => new Response("internal error", { status: 500 }),
+    );
+    expect(onHttp500).toEqual({ debited: true, activeCommandKey: null });
+
+    // 3. Timeout on hung Firestore batchGet
+    const onTimeout = await readSupervisedLedgerDebitStateOrFailClosed(
+      "test-owner-0001",
+      "gar-r1-03-completed-20261219",
+      "test-lineage-0001",
+      async () => "fake-firestore-token",
+      new AbortController().signal,
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+            once: true,
+          });
+        }),
+      20,
+    );
+    expect(onTimeout).toEqual({ debited: true, activeCommandKey: null });
+
+    // Feeding any of these fail-closed states into evaluateAdmissionSwitch sets admitOpen: false
+    for (const state of [onThrow, onHttp500, onTimeout]) {
+      const evaluated = evaluateAdmissionSwitch(fx.openSwitch, now, {
+        targetDatabase: supervisedTarget.database,
+        expectedRegistrationHash: fx.registrationHash,
+        policyWindow: { opensAt: fx.opensAt, endsAt: fx.endsAt },
+        debited: state.debited,
+      });
+      expect(evaluated.admitOpen).toBe(false);
+      expect(evaluated.reason).toBe("debited");
+      expect(supervisedFlagsFromSwitch(evaluated).GARMIN_R1_DISPATCH).toBe(false);
+      expect(supervisedFlagsFromSwitch(evaluated).GARMIN_R1_PUBLISH).toBe(false);
+      expect(supervisedFlagsFromSwitch(evaluated).GARMIN_R1_WORKER).toBe(false);
+    }
   });
 });
 

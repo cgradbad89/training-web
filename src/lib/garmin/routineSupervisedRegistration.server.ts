@@ -806,7 +806,7 @@ export function validateAdmissionSwitchOpenInput(input: {
   generation: unknown;
   registrationHash: unknown;
   updatedAt: unknown;
-  policyWindow?: Readonly<{ opensAt: number; endsAt: number }>;
+  policyWindow: Readonly<{ opensAt: number; endsAt: number }>;
 }): { ok: true; record: AdmissionSwitchRecord } | { ok: false; reason: AdmissionSwitchReason } {
   if (input.database !== supervisedTarget.database) {
     return { ok: false, reason: "wrong-database" };
@@ -843,12 +843,18 @@ export function validateAdmissionSwitchOpenInput(input: {
   if (typeof registrationHash !== "string" || !HEX_64.test(registrationHash)) {
     return { ok: false, reason: "malformed" };
   }
+  const pw = input.policyWindow;
   if (
-    input.policyWindow &&
-    (input.policyWindow.endsAt <= input.policyWindow.opensAt ||
-      input.policyWindow.endsAt - input.policyWindow.opensAt > SUPERVISED_MAX_WINDOW_MS ||
-      opensAt < input.policyWindow.opensAt ||
-      endsAt > input.policyWindow.endsAt)
+    !pw ||
+    typeof pw !== "object" ||
+    !Number.isSafeInteger(pw.opensAt) ||
+    !Number.isSafeInteger(pw.endsAt) ||
+    pw.opensAt <= SUPERVISED_EARLIEST_OPEN_MS ||
+    pw.endsAt <= pw.opensAt ||
+    pw.endsAt - pw.opensAt > SUPERVISED_MAX_WINDOW_MS ||
+    pw.endsAt > SUPERVISED_WINDOW_DEADLINE_MS ||
+    opensAt < pw.opensAt ||
+    endsAt > pw.endsAt
   ) {
     return { ok: false, reason: "outside-policy-window" };
   }
@@ -874,8 +880,8 @@ export function evaluateAdmissionSwitch(
   options: Readonly<{
     targetDatabase: string;
     expectedRegistrationHash: string;
-    policyWindow?: Readonly<{ opensAt: number; endsAt: number }>;
-    debited?: boolean;
+    policyWindow: Readonly<{ opensAt: number; endsAt: number }>;
+    debited: boolean;
   }>,
 ): AdmissionSwitchEvaluation {
   const closed = (reason: AdmissionSwitchReason): AdmissionSwitchEvaluation =>
@@ -886,7 +892,7 @@ export function evaluateAdmissionSwitch(
   if (options.targetDatabase !== supervisedTarget.database) {
     return closed("wrong-database");
   }
-  if (!Number.isSafeInteger(now) || now <= 0) {
+  if (!Number.isSafeInteger(now) || now <= 0 || typeof options.debited !== "boolean") {
     return closed("malformed");
   }
   if (raw === null || raw === undefined) {
@@ -933,7 +939,7 @@ export function evaluateAdmissionSwitch(
   if (now >= record.endsAt) {
     return closed("expired");
   }
-  if (options.debited === true) {
+  if (options.debited) {
     // One-use debit automatically closes new admissions without requiring Web
     // or Worker to mutate r1Control/admission (only the owner CLI writes it).
     return Object.freeze({
@@ -1621,6 +1627,33 @@ export async function readSupervisedLedgerDebitState(
   return Object.freeze({ debited, activeCommandKey });
 }
 
+// Fail-closed wrapper for callers of evaluateAdmissionSwitch: if the ledger
+// batchGet fails, returns an HTTP error, rejects, or times out, treat the
+// supervised run as debited (admitOpen: false) so a second admission cannot slip through.
+export async function readSupervisedLedgerDebitStateOrFailClosed(
+  ownerUid: string,
+  epoch: string,
+  accountLineage: string,
+  accessToken: (signal: AbortSignal) => Promise<string>,
+  signal: AbortSignal,
+  transport: typeof fetch = fetch,
+  timeoutMs = 5_000,
+): Promise<Readonly<{ debited: boolean; activeCommandKey: string | null }>> {
+  try {
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+    return await readSupervisedLedgerDebitState(
+      ownerUid,
+      epoch,
+      accountLineage,
+      accessToken,
+      bounded,
+      transport,
+    );
+  } catch {
+    return Object.freeze({ debited: true, activeCommandKey: null });
+  }
+}
+
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
@@ -1960,7 +1993,7 @@ export async function resolveSupervisedWeb(
     });
     if (!preCheck.open) return undefined;
 
-    const debitState = await readSupervisedLedgerDebitState(
+    const debitState = await readSupervisedLedgerDebitStateOrFailClosed(
       registration.policy.ownerUid,
       registration.policy.epoch,
       registration.policy.accountLineage,

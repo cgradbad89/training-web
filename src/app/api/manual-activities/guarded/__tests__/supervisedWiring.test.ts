@@ -18,10 +18,13 @@ vi.mock("@/lib/hubOwnerAuth", () => ({
 }));
 
 import { GET, POST } from "../route";
+import { createManualActivityReview } from "@/services/manualActivityReview.server";
+import { createManualActivityRoute } from "../routeComposition";
 
 const ORIGIN = "https://training-web-rho.vercel.app";
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.resetAllMocks();
 });
 
@@ -44,6 +47,62 @@ describe("/api/manual-activities/guarded supervised route wiring", () => {
     expect(postRes.status).toBe(404);
     expect(await postRes.json()).toEqual({ status: "disabled" });
 
+    expect(hoisted.getFirestore).not.toHaveBeenCalled();
+    expect(hoisted.verifyHubOwner).not.toHaveBeenCalled();
+  });
+
+  it("matches baseline disabled GET and POST byte-for-byte when switch is closed even with GARMIN_GUARDED_WORKOUT_WRITES env or false flag", async () => {
+    vi.stubEnv("GARMIN_GUARDED_WORKOUT_WRITES", "true");
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("VERCEL_ENV", "production");
+    hoisted.resolveSupervisedWeb.mockResolvedValue(undefined);
+
+    const getReq = () =>
+      new Request(ORIGIN + "/api/manual-activities/guarded?workoutId=manual_11111111-1111-4111-8111-111111111111");
+    const postReq = () =>
+      new Request(ORIGIN + "/api/manual-activities/guarded", {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json" },
+        body: "{}",
+      });
+
+    const baselineGet = await createManualActivityReview()(getReq());
+    const closedGet = await GET(getReq());
+    expect(closedGet.status).toBe(baselineGet.status);
+    expect(await closedGet.text()).toBe(await baselineGet.text());
+    expect(closedGet.headers.get("cache-control")).toBe(baselineGet.headers.get("cache-control"));
+    expect(closedGet.headers.get("x-content-type-options")).toBe(
+      baselineGet.headers.get("x-content-type-options"),
+    );
+
+    const baselinePost = await createManualActivityRoute()(postReq());
+    const closedPost = await POST(postReq());
+    expect(closedPost.status).toBe(baselinePost.status);
+    expect(await closedPost.text()).toBe(await baselinePost.text());
+    expect(closedPost.headers.get("cache-control")).toBe(baselinePost.headers.get("cache-control"));
+    expect(closedPost.headers.get("x-content-type-options")).toBe(
+      baselinePost.headers.get("x-content-type-options"),
+    );
+
+    // Also when resolver returns a runtime whose GARMIN_GUARDED_WORKOUT_WRITES flag is false
+    hoisted.resolveSupervisedWeb.mockResolvedValue({
+      registry: {
+        flags: () => ({
+          GARMIN_R1_WEB: false,
+          GARMIN_R1_READ: false,
+          GARMIN_R1_DISPATCH: false,
+          GARMIN_R1_PUBLISH: false,
+          GARMIN_R1_WORKER: false,
+          GARMIN_GUARDED_WORKOUT_WRITES: false,
+        }),
+      },
+    });
+    const flagClosedGet = await GET(getReq());
+    expect(flagClosedGet.status).toBe(404);
+    expect(await flagClosedGet.json()).toEqual({ review: null });
+    const flagClosedPost = await POST(postReq());
+    expect(flagClosedPost.status).toBe(404);
+    expect(await flagClosedPost.json()).toEqual({ status: "disabled" });
     expect(hoisted.getFirestore).not.toHaveBeenCalled();
     expect(hoisted.verifyHubOwner).not.toHaveBeenCalled();
   });
