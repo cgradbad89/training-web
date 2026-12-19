@@ -25,7 +25,11 @@ export function boundRoutineContext(base: Context, authority: WebAuthority): Con
   return { ...base, enabled };
 }
 import { freshness, type Subscribe } from "./routineFreshness.server";
+import { resolveSupervisedRoutine } from "./routineSupervisedRegistration.server";
 type Action = "freshness" | "manual" | "discover" | "select" | "status" | "pause" | "history" | "detail";
+export type RoutineRegistration =
+  | RoutineRegistry
+  | ((signal: AbortSignal) => Promise<RoutineRegistry | undefined>);
 export type RoutineRegistry = {
   origin: string;
   context: Context;
@@ -80,11 +84,15 @@ async function body(request: Request, signal: AbortSignal) {
     void reader.cancel().catch(() => {});
   }
 }
-export function routineRoute(action: Action, r?: RoutineRegistry) {
+export function routineRoute(action: Action, registration?: RoutineRegistration) {
   const disabled = () => reply(404, action === "manual" ? { status: "disabled" } : { state: "disabled" });
   return async (request: Request) => {
     let sent = false;
     try {
+      const r =
+        typeof registration === "function"
+          ? await registration(AbortSignal.any([request.signal, AbortSignal.timeout(5000)])).catch(() => undefined)
+          : registration;
       if (!r) return disabled();
       const { context: c, origin, authorityKey } = r,
         p = c.policy;
@@ -272,5 +280,7 @@ export function routineRoute(action: Action, r?: RoutineRegistry) {
     }
   };
 }
-// Deliberately absent. Neither environment variables nor a browser can register a runtime.
-export const registeredRoutine: RoutineRegistry | undefined = undefined;
+// Fail-closed lazy resolver. Stays disabled (404) unless production, compiled root
+// key, signed r1Control/registration, and open r1Control/admission all verify.
+export const registeredRoutine: RoutineRegistration | undefined = (signal) =>
+  resolveSupervisedRoutine(signal);

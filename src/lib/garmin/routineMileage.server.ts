@@ -1,5 +1,6 @@
 import { check, requireR1 } from "./routineContracts.server";
 import type { RoutineRegistry } from "./routineRuntime.server";
+import { resolveSupervisedMileage } from "./routineSupervisedRegistration.server";
 import { qualifyRun } from "@/utils/effectiveRunHistory";
 import type { HubWorkout } from "@/lib/hubTrainingWeek";
 
@@ -65,8 +66,14 @@ export function mileageScope(r: RoutineRegistry) {
     };
   };
 }
-export type MileageScope = ReturnType<typeof mileageScope>;
-export const registeredMileage: MileageScope | undefined = undefined;
+export type MileageScope = (
+  uid: string,
+  from: number,
+  through: number,
+  signal: AbortSignal,
+) => Promise<Awaited<ReturnType<ReturnType<typeof mileageScope>>> | undefined>;
+export const registeredMileage: MileageScope | undefined = (uid, from, through, signal) =>
+  resolveSupervisedMileage(uid, from, through, signal);
 export function includeMileage(native: HubWorkout[], direct: HubWorkout[], limit: number) {
   const rows = [...native, ...direct];
   requireR1(rows.length <= limit && new Set(rows.map((w) => w.workoutId)).size === rows.length);
