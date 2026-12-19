@@ -28,7 +28,7 @@ export function firestoreTraining265Reader(db: Firestore,mileage:MileageScope|un
       const result=await db.runTransaction(async (tx) => {
         const snapshot = await tx.get(user.collection("healthWorkouts")
           .orderBy("startDate", "desc").limit(direct?3201:APP_DATA_WORKOUTS_LIMIT)
-          .select("workoutId", "startDate", "isRunLike", "distanceMiles", "distanceMeters",
+          .select("workoutId", "startDate", ...(direct ? ["endDate"] : []), "isRunLike", "distanceMiles", "distanceMeters",
             "durationSeconds", "displayType", "activityType", "avgPaceSecPerMile",
             "sourceProvider", "activeGeneration", "publicationRevision", "publicationStatus"));
         signal.throwIfAborted();

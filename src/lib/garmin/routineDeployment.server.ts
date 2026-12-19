@@ -3,6 +3,7 @@ import {
   digest,
   exact,
   requireR1,
+  supervisedTarget,
   type Release,
   type Signed,
   type Context,
@@ -54,16 +55,26 @@ export function verifyDeployment(c: Context, proof: Signed<Release>, keys: Keys,
         Object.isFrozen(c.trust) &&
         c.trust.releaseHash === digest(r) &&
         c.trust.keysHash === keySetHash(keys) &&
-        r.project === "malignant-metro" &&
-        p.database === "training-garmin-private" &&
-        p.bucket === "malignant-metro-training-garmin-private" &&
+        ((r.project === "malignant-metro" &&
+          p.database === "training-garmin-private" &&
+          p.bucket === "malignant-metro-training-garmin-private" &&
+          [r.runtimePrincipal, r.invokerPrincipal].every((email) =>
+            /^[a-z0-9-]+@malignant-metro\.iam\.gserviceaccount\.com$/.test(email),
+          )) ||
+          (r.project === supervisedTarget.project &&
+            r.service === supervisedTarget.service &&
+            r.region === supervisedTarget.region &&
+            r.runtimePrincipal === supervisedTarget.runtimePrincipal &&
+            r.invokerPrincipal === supervisedTarget.invokerPrincipal &&
+            p.database === supervisedTarget.database &&
+            p.bucket === supervisedTarget.bucket &&
+            p.prefix === supervisedTarget.prefix &&
+            p.limits?.imports === 1 && p.limits.requests === 4 && p.limits.bytes === 8388608 &&
+            p.endsAt - p.opensAt <= 2700000 && p.endsAt <= Date.parse("2026-12-21T05:00:00Z"))) &&
         /^https:\/\/[a-z0-9-]+\.[a-z0-9.-]*run\.app$/.test(r.audience) &&
         r.issuer === "https://accounts.google.com" &&
         /^\d{10,30}$/.test(r.subject) &&
-        r.runtimePrincipal !== r.invokerPrincipal &&
-        [r.runtimePrincipal, r.invokerPrincipal].every((email) =>
-          /^[a-z0-9-]+@malignant-metro\.iam\.gserviceaccount\.com$/.test(email),
-        )) &&
+        r.runtimePrincipal !== r.invokerPrincipal) &&
       typeof p.accountDigest === "string" &&
       /^[a-f0-9]{64}$/.test(p.accountDigest) &&
       r.v === "r1-deployment-1" &&

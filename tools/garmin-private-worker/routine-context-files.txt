@@ -42,3 +42,4 @@ tools/garmin-private-worker/routineFirestore.mts
 tools/garmin-private-worker/routineProvider.mts
 tools/garmin-private-worker/routineStartup.mts
 tools/garmin-private-worker/routineTransport.mts
+tools/garmin-supervised/workerEntry.mts

@@ -1,7 +1,7 @@
 import type { KeyObject } from "node:crypto";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
 import { bounded, readReference, select } from "@/app/api/garmin/workouts/manual/routeComposition";
-import { check, requireR1, type Context } from "./routineContracts.server";
+import { check, requireR1, supervisedTarget, type Context } from "./routineContracts.server";
 import type { createDiscovery } from "./routineDiscovery.server";
 import type { createStatus } from "./routineStatus.server";
 import type { createRoutineRead } from "./routineRead.server";
@@ -25,7 +25,11 @@ export function boundRoutineContext(base: Context, authority: WebAuthority): Con
   return { ...base, enabled };
 }
 import { freshness, type Subscribe } from "./routineFreshness.server";
+import { resolveSupervisedRoutine } from "./routineSupervisedRegistration.server";
 type Action = "freshness" | "manual" | "discover" | "select" | "status" | "pause" | "history" | "detail";
+export type RoutineRegistration =
+  | RoutineRegistry
+  | ((signal: AbortSignal) => Promise<RoutineRegistry | undefined>);
 export type RoutineRegistry = {
   origin: string;
   context: Context;
@@ -80,11 +84,15 @@ async function body(request: Request, signal: AbortSignal) {
     void reader.cancel().catch(() => {});
   }
 }
-export function routineRoute(action: Action, r?: RoutineRegistry) {
+export function routineRoute(action: Action, registration?: RoutineRegistration) {
   const disabled = () => reply(404, action === "manual" ? { status: "disabled" } : { state: "disabled" });
   return async (request: Request) => {
     let sent = false;
     try {
+      const r =
+        typeof registration === "function"
+          ? await registration(AbortSignal.any([request.signal, AbortSignal.timeout(5000)])).catch(() => undefined)
+          : registration;
       if (!r) return disabled();
       const { context: c, origin, authorityKey } = r,
         p = c.policy;
@@ -112,7 +120,7 @@ export function routineRoute(action: Action, r?: RoutineRegistry) {
         !(c.trust
           ? Object.isFrozen(c.trust) &&
             c.trust.releaseHash === p.deploymentHash &&
-            p.database === "training-garmin-private" &&
+            (p.database === "training-garmin-private" || p.database === supervisedTarget.database) &&
             origin === c.trust.webOrigin &&
             new URL(origin).origin === origin &&
             origin.startsWith("https://")
@@ -272,5 +280,7 @@ export function routineRoute(action: Action, r?: RoutineRegistry) {
     }
   };
 }
-// Deliberately absent. Neither environment variables nor a browser can register a runtime.
-export const registeredRoutine: RoutineRegistry | undefined = undefined;
+// Fail-closed lazy resolver. Stays disabled (404) unless production, compiled root
+// key, signed r1Control/registration, and open r1Control/admission all verify.
+export const registeredRoutine: RoutineRegistration | undefined = (signal) =>
+  resolveSupervisedRoutine(signal);

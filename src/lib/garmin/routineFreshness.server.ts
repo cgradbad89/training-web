@@ -1,6 +1,6 @@
 import type { Firestore } from "firebase-admin/firestore";
 import { ownerRoot } from "./routineStore.server";
-import { check, requireR1, type Context } from "./routineContracts.server";
+import { check, requireR1, supervisedTarget, type Context } from "./routineContracts.server";
 export type Subscribe = (update: () => void, lost: () => void) => () => void;
 
 // The browser learns only an owner-scoped invalidation revision. The watch
@@ -10,7 +10,8 @@ export function controlWatch(c: Context, db: Firestore): Subscribe {
     "projectId" in db &&
       db.databaseId === c.policy.database &&
       (c.trust
-        ? db.projectId === "malignant-metro" && db.databaseId === "training-garmin-private"
+        ? ((db.projectId === "malignant-metro" && db.databaseId === "training-garmin-private") ||
+          (db.projectId === supervisedTarget.project && db.databaseId === supervisedTarget.database))
         : db.projectId === "demo-training" && db.databaseId === "r1-fixture"),
   );
   const path = ownerRoot(c.policy.ownerUid) + "/authority/control";

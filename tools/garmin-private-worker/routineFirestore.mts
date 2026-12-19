@@ -1,4 +1,4 @@
-import { requireR1 } from "../../src/lib/garmin/routineContracts.server";
+import { requireR1, supervisedTarget } from "../../src/lib/garmin/routineContracts.server";
 import { ownerRoot, type Broker, type Row } from "../../src/lib/garmin/routineStore.server";
 import { firestoreRevisionInstant } from "../../src/lib/garmin/routineFirestoreTime.server";
 import type { Transport } from "./routineTransport.mts";
@@ -9,7 +9,8 @@ export function routineFirestore(uid: string, project: string, database: string,
   requireR1(
     /^[\w-]{1,128}$/.test(uid) &&
       ((project === "demo-training" && database === "r1-fixture") ||
-        (project === "malignant-metro" && database === "training-garmin-private")),
+        (project === "malignant-metro" && database === "training-garmin-private") ||
+        (project === supervisedTarget.project && database === supervisedTarget.database)),
   );
   const base = "projects/" + project + "/databases/" + database + "/documents";
   function name(path: string) {

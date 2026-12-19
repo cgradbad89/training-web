@@ -1,5 +1,6 @@
 import { check, requireR1 } from "./routineContracts.server";
 import type { RoutineRegistry } from "./routineRuntime.server";
+import { resolveSupervisedMileage } from "./routineSupervisedRegistration.server";
 import { qualifyRun } from "@/utils/effectiveRunHistory";
 import type { HubWorkout } from "@/lib/hubTrainingWeek";
 
@@ -16,7 +17,7 @@ export function mileageScope(r: RoutineRegistry) {
       );
       signal.throwIfAborted();
     }
-    const rows: HubWorkout[] = [];
+    const rows: (HubWorkout & { endDate: Date })[] = [];
     let offset = 0,
       version: number | undefined;
     for (;;) {
@@ -28,6 +29,7 @@ export function mileageScope(r: RoutineRegistry) {
         const {
           workoutId,
           startDate,
+          endDate,
           distanceMiles,
           distanceMeters,
           durationSeconds,
@@ -38,6 +40,7 @@ export function mileageScope(r: RoutineRegistry) {
         rows.push({
           workoutId,
           startDate,
+          endDate,
           distanceMiles,
           distanceMeters,
           durationSeconds,
@@ -63,10 +66,33 @@ export function mileageScope(r: RoutineRegistry) {
     };
   };
 }
-export type MileageScope = ReturnType<typeof mileageScope>;
-export const registeredMileage: MileageScope | undefined = undefined;
+export type MileageScope = (
+  uid: string,
+  from: number,
+  through: number,
+  signal: AbortSignal,
+) => Promise<Awaited<ReturnType<ReturnType<typeof mileageScope>>> | undefined>;
+export const registeredMileage: MileageScope | undefined = (uid, from, through, signal) =>
+  resolveSupervisedMileage(uid, from, through, signal);
 export function includeMileage(native: HubWorkout[], direct: HubWorkout[], limit: number) {
   const rows = [...native, ...direct];
   requireR1(rows.length <= limit && new Set(rows.map((w) => w.workoutId)).size === rows.length);
+  // Different devices may assign different IDs to the same time interval.
+  // Fail the projection on ambiguity, without changing either source record.
+  if (direct.length) {
+    const interval = (row: HubWorkout & { endDate?: Date }) => {
+      const start = row.startDate?.getTime(), end = row.endDate?.getTime();
+      requireR1(end !== undefined && Number.isSafeInteger(start) && Number.isSafeInteger(end) && start > 0 && start < end);
+      return { start, end };
+    };
+    const ordered = direct.map(interval).sort((a, b) => a.start - b.start);
+    for (let i = 1; i < ordered.length; i++) requireR1(ordered[i - 1].end <= ordered[i].start);
+    const legacy = native.map(interval).sort((a, b) => a.start - b.start);
+    let i = 0;
+    for (const row of legacy) {
+      while (i < ordered.length && ordered[i].end <= row.start) i++;
+      requireR1(i === ordered.length || row.end <= ordered[i].start);
+    }
+  }
   return rows.sort((a, b) => +b.startDate - +a.startDate || a.workoutId.localeCompare(b.workoutId));
 }

@@ -23,6 +23,17 @@ export function exact(value: unknown, fields: string) {
   );
 }
 export type Signed<T> = { kid: string; payload: T; signature: string };
+// Exact physical target for the one supervised production grant.
+export const supervisedTarget = Object.freeze({
+  project: "tw-r1-qual-jf-261218",
+  database: "training-garmin-r1-supervised",
+  bucket: "tw-r1-qual-jf-261218-workouts",
+  prefix: "r1/supervised-20261219/",
+  service: "r1-supervised",
+  region: "us-east1",
+  runtimePrincipal: "gar-r1-worker@tw-r1-qual-jf-261218.iam.gserviceaccount.com",
+  invokerPrincipal: "gar-r1-invoker@tw-r1-qual-jf-261218.iam.gserviceaccount.com",
+});
 export type Release = {
   v: "r1-deployment-1";
   mode: "fixture" | "production";
