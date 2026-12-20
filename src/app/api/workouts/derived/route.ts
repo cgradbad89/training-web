@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 const disabledPost = derivedRoute();
 
 // Fail-closed: activates ONLY when the signed supervised registration and open
-// admission switch in training-garmin-r1-supervised verify in production.
+// admission switch in training-garmin-r1-supervised-b verify in production.
 export async function POST(request: Request) {
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5000)]);
   const supervised = await resolveSupervisedWeb(signal).catch(() => undefined);

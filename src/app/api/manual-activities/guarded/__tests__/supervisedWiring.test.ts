@@ -107,7 +107,7 @@ describe("/api/manual-activities/guarded supervised route wiring", () => {
     expect(hoisted.verifyHubOwner).not.toHaveBeenCalled();
   });
 
-  it("activates guarded review when supervised switch is open for training-garmin-r1-supervised", async () => {
+  it("activates guarded review when supervised switch is open for training-garmin-r1-supervised-b", async () => {
     const workoutId = "manual_11111111-1111-4111-8111-111111111111";
     const trust = Object.freeze({
       releaseHash: "a".repeat(64),
@@ -159,7 +159,7 @@ describe("/api/manual-activities/guarded supervised route wiring", () => {
           enabled: () => true,
           policy: {
             ownerUid: "test-owner-0001",
-            database: "training-garmin-r1-supervised",
+            database: "training-garmin-r1-supervised-b",
             deploymentHash: "a".repeat(64),
           },
         },

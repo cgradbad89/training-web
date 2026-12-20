@@ -115,7 +115,7 @@ describe("/api/workouts/derived supervised route wiring", () => {
           enabled: () => true,
           policy: {
             ownerUid: "test-owner-0001",
-            database: "training-garmin-r1-supervised",
+            database: "training-garmin-r1-supervised-b",
             deploymentHash: "a".repeat(64),
           },
         },

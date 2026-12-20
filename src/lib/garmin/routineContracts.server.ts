@@ -26,7 +26,7 @@ export type Signed<T> = { kid: string; payload: T; signature: string };
 // Exact physical target for the one supervised production grant.
 export const supervisedTarget = Object.freeze({
   project: "tw-r1-qual-jf-261218",
-  database: "training-garmin-r1-supervised",
+  database: "training-garmin-r1-supervised-b",
   bucket: "tw-r1-qual-jf-261218-workouts",
   prefix: "r1/supervised-20261219/",
   service: "r1-supervised",
