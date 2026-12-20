@@ -1773,6 +1773,25 @@ export function createSupervisedMailboxClients(ports: {
 
 let cachedSupervisedFirestore: Firestore | undefined;
 
+// Auth v10 returns Fetch Headers. Firestore's gRPC adapter enumerates own
+// keys, so normalize only the listener's headers, after each credential refresh.
+function listenerAuthClient(client: {
+  getRequestHeaders(url?: string): Promise<Headers | Record<string, string>>;
+}) {
+  return new Proxy(client, {
+    get(target, property) {
+      if (property === "getRequestHeaders") {
+        return async (url?: string): Promise<Record<string, string>> => {
+          const headers = await target.getRequestHeaders(url);
+          return headers instanceof Headers ? Object.fromEntries(headers.entries()) : headers;
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 function getSupervisedFirestoreClient(readOidcToken: () => string | Promise<string>): Firestore {
   if (cachedSupervisedFirestore) return cachedSupervisedFirestore;
   const authClient = ExternalAccountClient.fromJSON({
@@ -1790,7 +1809,7 @@ function getSupervisedFirestoreClient(readOidcToken: () => string | Promise<stri
   cachedSupervisedFirestore = new Firestore({
     projectId: supervisedTarget.project,
     databaseId: supervisedTarget.database,
-    authClient,
+    authClient: listenerAuthClient(authClient),
   });
   return cachedSupervisedFirestore;
 }

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildSupervisedWebRuntime,
   crc32c,
+  createSupervisedMailboxClients,
   createSupervisedOidcTokens,
   createSupervisedSendOnce,
   createSupervisedTargetBinding,
@@ -33,11 +34,17 @@ import {
   verifySupervisedRegistration,
   type AdmissionSwitchRecord,
   type SupervisedRegistrationPayload,
+  type WriterExclusionProof,
 } from "../routineSupervisedRegistration.server";
 import { digest, supervisedTarget, type Policy, type Release } from "../routineContracts.server";
 import { keySetHash, policyRoot, type Keys } from "../routineDeployment.server";
 import { seal } from "../routineIssuer.server";
 import { routineRoute } from "../routineRuntime.server";
+import { controlWatch } from "../routineFreshness.server";
+import { ownerRoot, routineStore } from "../routineStore.server";
+import { consumeRevisions } from "@/services/routineFreshness";
+import { TRAINING_WEB_OWNER_EMAIL } from "@/lib/trainingAuthorization";
+import { routineFirestore } from "../../../../tools/garmin-private-worker/routineFirestore.mts";
 import { maxDuration as freshnessMaxDuration } from "@/app/api/garmin/workouts/manual/freshness/route";
 import { completedRun } from "../../../../tools/garmin-supervised/binding.mts";
 import { SUPERVISED_WORKER_ROOT_PUBLIC_KEY_SPKI } from "../../../../tools/garmin-supervised/workerEntry.mts";
@@ -1049,6 +1056,183 @@ describe("dispatcher, OIDC federation, and Secret Manager helpers", () => {
   });
 });
 
+describe("supervised freshness with a simulated control listener", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  async function watch() {
+    const fx = buildTestFixture();
+    const stop = new AbortController();
+    const start = fx.opensAt + 60_000;
+    vi.useFakeTimers({ now: start });
+    const registration = verifySupervisedRegistration(
+      fx.envelope, fx.rootSpki, { webSha: fx.release.sourceTree }, start,
+    );
+    const { policy } = registration;
+    const unused = async (): Promise<never> => { throw Error("Unexpected capability"); };
+    const proof = (checkedAt = Date.now(), revision = "initial") =>
+      seal<WriterExclusionProof>("completed-run-writers", {
+        ownerUid: policy.ownerUid,
+        targetHash: fx.target.windowPin.targetHash,
+        checkedAt,
+        expiresAt: checkedAt + 25_000,
+        sourcesIsolated: true,
+        queuesDrained: true,
+        writersGuarded: true,
+        claimsClear: true,
+        revision,
+        reconciledThrough: checkedAt,
+        retirementDigest: "b".repeat(64),
+      }, fx.evidencePair.privateKey);
+    const readControl = vi.fn(async (): Promise<unknown> => proof());
+    const mailbox = createSupervisedMailboxClients({ readControl, writeMailbox: unused });
+    const scans = vi.fn((path: string) => makeThrowOnWriteLegacyDb([], Date.now()).collection(path));
+    const owner = { uid: policy.ownerUid, email: TRAINING_WEB_OWNER_EMAIL, email_verified: true };
+    const verifyIdToken = vi.fn(async () => owner);
+    const { registry } = buildSupervisedWebRuntime({
+      registration,
+      evaluation: evaluateAdmissionSwitch(fx.openSwitch, start, {
+        targetDatabase: policy.database,
+        expectedRegistrationHash: fx.registrationHash,
+        policyWindow: { opensAt: policy.opensAt, endsAt: policy.endsAt },
+        debited: false,
+      }),
+      legacyDb: { ...makeThrowOnWriteLegacyDb(), collection: scans },
+      observeWriterProof: () => mailbox.observeWriterProof(stop.signal),
+      dispatcherKey: fx.keyPairs.dispatch.privateKey,
+      selectionKey: fx.keyPairs.selection.privateKey,
+      auth: async () => ({ verifyIdToken }),
+      readManualCurrent: unused,
+      firestoreAccess: unused,
+      objectReadAccess: unused,
+      identityToken: unused,
+      sendOnce: unused,
+      coverage: unused,
+      grants: unused,
+      witness: unused,
+    });
+
+    // Exercise the real empty-ledger transaction sequence with an in-memory transport.
+    const requests: string[] = [];
+    const broker = routineFirestore(policy.ownerUid, supervisedTarget.project, policy.database, async (q) => {
+      const method = q.url.split(":").at(-1)!;
+      requests.push(method);
+      if (method === "beginTransaction") return Buffer.from('{"transaction":"fixture"}');
+      if (method === "rollback") return Buffer.from("{}");
+      if (method !== "batchGet") throw Error("Unexpected write");
+      const { documents } = JSON.parse(q.bytes!.toString());
+      return Buffer.from(JSON.stringify(documents.map((missing: string) => ({ missing }))));
+    });
+    vi.spyOn(registry.context.store, "read").mockImplementation(routineStore(policy, broker).read);
+
+    const detach = vi.fn();
+    type Snapshot = { exists: boolean; get?: () => string };
+    let notify!: (row: Snapshot) => void;
+    let lost!: () => void;
+    const db = {
+      projectId: supervisedTarget.project,
+      databaseId: supervisedTarget.database,
+      doc(path: string) {
+        expect(path).toBe(ownerRoot(policy.ownerUid) + "/authority/control");
+        return {
+          onSnapshot(next: typeof notify, error: typeof lost) {
+            notify = next;
+            lost = error;
+            return detach;
+          },
+        };
+      },
+    };
+    registry.subscribe = controlWatch(registry.context, db as unknown as Parameters<typeof controlWatch>[1]);
+    const response = await routineRoute("freshness", registry)(
+      new Request(SUPERVISED_WEB_ORIGIN + "/api/garmin/workouts/manual/freshness", {
+        method: "POST",
+        headers: { origin: SUPERVISED_WEB_ORIGIN, "content-type": "application/json", authorization: "Bearer fixture" },
+        body: "{}",
+        signal: stop.signal,
+      }),
+    );
+    expect(response.status).toBe(200);
+    return { start, response, stop, notify, lost, detach, owner, verifyIdToken, readControl, proof, scans, requests };
+  }
+
+  it("leases version zero for missing control, revokes on change and detaches on abort", async () => {
+    const w = await watch();
+    const reader = w.response.body!.getReader();
+    const frame = async () => JSON.parse(new TextDecoder().decode((await reader.read()).value));
+    w.notify({ exists: false });
+    expect(await frame()).toEqual({ version: 0, until: w.start + 20_000 });
+    expect(w.requests).toEqual(Array(3).fill(["beginTransaction", "batchGet", "batchGet", "rollback"]).flat());
+    expect(w.scans).toHaveBeenCalledTimes(2);
+    expect(w.readControl).toHaveBeenCalledTimes(4);
+    w.notify({ exists: true, get: () => JSON.stringify({ data: { version: 1 } }) });
+    expect(await frame()).toEqual({ version: -1, until: 0 });
+    w.stop.abort();
+    expect((await reader.read()).done).toBe(true);
+    expect(w.detach).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("closes without a lease on listener loss or denied owner recheck", async () => {
+    for (const reason of ["lost", "denied"]) {
+      const w = await watch();
+      if (reason === "lost") w.lost();
+      else {
+        w.verifyIdToken.mockResolvedValueOnce({ ...w.owner, email_verified: false });
+        w.notify({ exists: false });
+      }
+      expect(await w.response.text()).toBe("");
+      expect(w.scans).not.toHaveBeenCalled();
+      expect(w.detach).toHaveBeenCalledOnce();
+    }
+  });
+
+  it.each(["missing", "expired", "changed during scan"])("rejects a writer proof that is %s", async (reason) => {
+    const w = await watch();
+    if (reason === "missing") w.readControl.mockResolvedValueOnce(undefined);
+    if (reason === "expired") w.readControl.mockResolvedValueOnce(w.proof(w.start - 25_000));
+    if (reason === "changed during scan") {
+      w.readControl.mockResolvedValueOnce(w.proof()).mockResolvedValueOnce(w.proof(w.start, "changed"));
+    }
+    w.notify({ exists: false });
+    expect(await w.response.text()).toBe("");
+    expect(w.scans).toHaveBeenCalledTimes(reason === "changed during scan" ? 1 : 0);
+    expect(w.detach).toHaveBeenCalledOnce();
+  });
+
+  it("checks five seconds before reconciliation and again after a stalled proof resolves", async () => {
+    for (const phase of ["owner", "proof"]) {
+      const w = await watch();
+      let resume!: () => void;
+      const wait = new Promise<void>((resolve) => { resume = resolve; });
+      if (phase === "owner") w.verifyIdToken.mockImplementationOnce(() => wait.then(() => w.owner));
+      else w.readControl.mockImplementationOnce(() => wait.then(() => w.proof()));
+      w.notify({ exists: false });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(w.verifyIdToken).toHaveBeenCalledTimes(2);
+      expect(w.readControl).toHaveBeenCalledTimes(phase === "owner" ? 0 : 1);
+      expect(w.detach).not.toHaveBeenCalled();
+      resume();
+      expect(await w.response.text()).toBe("");
+      expect(w.scans).toHaveBeenCalledTimes(phase === "owner" ? 0 : 2);
+      expect(w.detach).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("requests stream renewal at four minutes and removes the watch", async () => {
+    const w = await watch();
+    const accept = vi.fn();
+    const renewal = consumeRevisions(w.response, w.stop.signal, accept);
+    w.notify({ exists: false });
+    await vi.advanceTimersByTimeAsync(239_999);
+    expect(accept).toHaveBeenCalledWith(0, w.start + 20_000);
+    expect(w.detach).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await renewal).toBe(true);
+    expect(w.detach).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe("default disabled baseline & route segment limits", () => {
   it("loads the pinned Ed25519 root key matching worker, rejects a different key, and stays fail-closed disabled 404", async () => {
     expect(SUPERVISED_ROOT_PUBLIC_KEY_SPKI).toHaveLength(59);
@@ -1090,6 +1274,11 @@ describe("default disabled baseline & route segment limits", () => {
     );
     expect(statusRes.status).toBe(404);
     expect(await statusRes.json()).toEqual({ state: "disabled" });
+
+    const freshnessRes = await routineRoute("freshness", resolveSupervisedRoutine)(
+      new Request(SUPERVISED_WEB_ORIGIN + "/api/garmin/workouts/manual/freshness", { method: "POST" }),
+    );
+    expect(freshnessRes.status).toBe(404);
   });
 
   it("exports maxDuration = 300 on the freshness route", () => {
