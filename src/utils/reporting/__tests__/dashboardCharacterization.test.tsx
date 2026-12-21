@@ -1,3 +1,4 @@
+import type { HealthMetric } from "@/services/healthMetrics";
 import { act, type AnchorHTMLAttributes } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -8,6 +9,7 @@ import { computeWeekScore } from "@/utils/weekScore";
 import { activity } from "./fixtures";
 
 const mocks = vi.hoisted(() => ({
+  health: [] as HealthMetric[],
   workouts: [] as HealthWorkout[],
   plans: [] as (RunningPlan | WorkoutPlan)[],
   workoutsLoading: false,
@@ -34,7 +36,8 @@ vi.mock("@/contexts/AppDataContext", () => ({
     patchOverrides: vi.fn(), refreshWorkouts: vi.fn(),
   }),
 }));
-vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRange: async () => [] }));
+vi.mock("@/utils/routeCache", () => ({ getRoutePoints: async () => [] }));
+vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRange: async () => mocks.health }));
 vi.mock("@/services/healthGoals", () => ({ fetchHealthGoals: async () => [] }));
 vi.mock("@/components/WorkoutDetailModal", () => ({ WorkoutDetailModal: () => null }));
 vi.mock("@/components/manualActivity/AddActivityButton", () => ({ AddActivityButton: () => null }));
@@ -47,7 +50,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 11, 7, 12));
   Object.assign(mocks, {
-    workouts: [], plans: [], workoutsLoading: false, settingsLoading: false, plansResolution: "success",
+    health: [], workouts: [], plans: [], workoutsLoading: false, settingsLoading: false, plansResolution: "success",
     workoutsResolution: "success", settingsResolution: "success", overridesLoading: false, overridesResolution: "success",
   });
   window.history.replaceState(null, "", "/dashboard");
@@ -150,4 +153,144 @@ it("reproduces the through-day memo remaining on Monday until the view is remoun
   await act(async () => root.render(null));
   await render();
   expect(container.textContent).toContain("vs plan through Tue");
+});
+
+it("keeps measured zero distinct from missing ring data and withholds future recovery", async () => {
+  mocks.health = [{ date: "2026-12-07", steps: 0, sleep_total_hours: 0, resting_hr: 58 }];
+  await render();
+  expect(container.textContent).toContain("0.0 h · Dec 7");
+  const ring = (label: string) => [...container.querySelectorAll("button")]
+    .find((button) => button.querySelector("strong")?.textContent === label);
+  expect(ring("Steps")?.textContent).toContain("0 / ");
+  expect(ring("Move")?.textContent).toContain("No observation");
+  expect(ring("Move")?.textContent).not.toContain("0%");
+  expect(container.querySelector('a[href="/health?tab=recovery&date=2026-12-07"]')).toBeTruthy();
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Next week"]')!.click());
+  expect(container.textContent).toContain("Recovery is unavailable for a future week.");
+  expect(container.textContent).not.toContain("58 bpm");
+  expect(ring("Steps")?.textContent).toContain("Upcoming week");
+  expect(container.querySelector('a[href*="tab=recovery"]')).toBeNull();
+});
+
+it("preserves additional runs, source and detail links without inventing mileage in a plan-free week", async () => {
+  mocks.workouts = [activity("absent", new Date(2026, 11, 7, 8), {
+    distanceMiles: 0, distanceMeters: null, distanceMilesRecorded: false,
+  })];
+  await render();
+  const run = container.querySelector('a[href="/runs/absent"]');
+  expect(run?.textContent).toContain("Synthetic watch");
+  expect(run?.textContent).toContain("Distance unavailable");
+  expect(container.textContent).not.toContain("0.00 mi");
+  expect(container.textContent).toContain("No sessions planned this week.");
+  expect(container.querySelector('[data-activity-return="actual-run-absent"]')?.textContent).toContain("Additional activity");
+  expect(container.querySelector('a[href="/plans?calendar=2026-12-07"]')).toBeTruthy();
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Previous week"]')!.click());
+  expect(container.querySelector("#dashboard-week")?.textContent).toBe("Last Week");
+  expect(container.textContent).toContain("No runs this week");
+  expect(container.textContent).toContain("No sleep or resting heart rate observations");
+  expect(container.querySelector('a[href="/runs/absent"]')).toBeNull();
+});
+
+it("shows every next-day prescription with exact targets and a separate opener per session", async () => {
+  const notes = "Warm up.\n2 × 1 mi @ 8:00/mi.\nRecover 2 min.\n".repeat(8);
+  const plan = { name: "December", startDate: "2026-12-07", status: "active", isActive: true,
+    createdAt: "", updatedAt: "" } as const;
+  mocks.plans = [
+    { ...plan, id: "run", planType: "running", weeks: [{ weekNumber: 1, entries: [
+      { id: "tempo", weekIndex: 0, dayOfWeek: 1, weekday: 2, runType: "outdoor",
+        distanceMiles: 5, description: "Tempo", notes, paceTarget: "8:00/mi", targetHeartRate: 150 },
+    ] }] },
+    { ...plan, id: "work", planType: "workout", weeks: [{ weekNumber: 1, entries: [
+      { id: "core", weekIndex: 0, dayOfWeek: 1, weekday: 2, type: "workout", label: "Core", duration_mins: 25 },
+    ] }] },
+  ];
+  await render();
+  const sessions = container.querySelectorAll('button[data-activity-return^="session:"]');
+  expect(sessions).toHaveLength(2);
+  expect(sessions[0].closest("li")?.textContent).toContain(notes);
+  expect(sessions[0].closest("li")?.textContent).toContain("5.00 mi · 8:00/mi");
+  expect(sessions[0].closest("li")?.textContent).toContain("150 bpm");
+  expect(sessions[1].closest("li")?.textContent).toContain("25 min");
+  expect(container.querySelector("[data-week-review]")).toBeNull();
+  expect(container.querySelector('a[href="/workout/work/0/2/0"]')).toBeTruthy();
+});
+
+it("restores a historical review opener inside its disclosure and retains the calendar match", async () => {
+  const date = new Date(2026, 10, 30, 8);
+  mocks.workouts = [activity("matched", date), activity("extra", new Date(2026, 11, 6, 9))];
+  mocks.plans = [{
+    id: "base", name: "Base", planType: "running", startDate: "2026-11-30", status: "active",
+    isActive: true, createdAt: "", updatedAt: "",
+    weeks: [{ weekNumber: 1, entries: [
+      { id: "mon", weekIndex: 0, dayOfWeek: 0, weekday: 1, runType: "outdoor", distanceMiles: 4 },
+      { id: "thu", weekIndex: 0, dayOfWeek: 3, weekday: 4, runType: "outdoor", distanceMiles: 10 },
+    ] }],
+  }];
+  window.history.replaceState({ dashboardRunReturn: {
+    weekStart: "2026-11-30", documentTimeOrigin: window.performance.timeOrigin,
+    position: { scrollTop: 0, focusKey: "review:session:base:thu" },
+  } }, "", "/dashboard");
+  await render();
+  expect(container.querySelector("#dashboard-week")?.textContent).toBe("Last Week");
+  expect(container.querySelector<HTMLDetailsElement>("details[data-week-review]")?.open).toBe(true);
+  expect(document.activeElement?.getAttribute("data-activity-return")).toBe("review:session:base:thu");
+  expect(container.querySelector('[data-activity-return="planned-running-base-mon"]')).toBeTruthy();
+  expect(container.querySelector('[data-activity-return="actual-run-matched"]')).toBeNull();
+  expect(container.querySelector('[data-activity-return="actual-run-extra"]')).toBeTruthy();
+  const planRow = container.querySelector<HTMLElement>('[data-activity-return="plan-run:mon"]')!;
+  planRow.focus();
+  await act(async () => { planRow.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  expect(document.querySelector('[role="dialog"] a[href="/runs/matched"]')).toBeTruthy();
+});
+
+it("preserves all five Apple definitions and the period denominator with a missing day", async () => {
+  vi.setSystemTime(new Date(2026, 11, 8, 12));
+  mocks.health = [{ date: "2026-12-08", steps: 8000, move_calories: 350, sleep_total_hours: 7, stand_hours: 9, exercise_mins: 20 }];
+  await render();
+  const labels = [...container.querySelectorAll("button strong")].map(label => label.textContent);
+  expect(labels).toEqual(["Steps", "Exercise", "Move", "Stand", "Sleep"]);
+  const steps = () => [...container.querySelectorAll("button")].find(button => button.querySelector("strong")?.textContent === "Steps")!;
+  expect(steps().textContent).toContain("8,000 / 20,000");
+  expect(steps().textContent).toContain("Partial · 1/2 days");
+  await act(async () => findButton("Daily average")!.click());
+  expect(steps().textContent).toContain("avg 4,000 / 10,000");
+  await act(async () => findButton("Today")!.click());
+  expect(steps().textContent).toContain("8,000 / 10,000");
+  expect(findButton("Daily average")).toBeUndefined();
+  expect(container.textContent).not.toContain("Intensity Minutes");
+});
+
+it("keeps totals, average denominators and week-scoped destinations together", async () => {
+  const date = new Date(2026, 11, 7, 8);
+  mocks.workouts = [
+    activity("river", date, { avgHeartRate: 145 }),
+    activity("short", date, { isRunLike: false, durationSeconds: 300, avgHeartRate: 110 }),
+    activity("long", date, { isRunLike: false, durationSeconds: 1200, avgHeartRate: 120 }),
+  ];
+  await render();
+  const running = container.querySelector('section[aria-label="Running"]')!;
+  const workouts = container.querySelector('section[aria-label="Workouts"]')!;
+  expect(running.textContent).toContain("Runs1Average pace7:30 /miAverage HR145 bpm");
+  expect(workouts.textContent).toContain("Workouts2Average duration20:00Average HR115 bpm");
+  expect(running.querySelector('a[href="/runs?week=2026-12-07"]')).toBeTruthy();
+  expect(running.querySelector('[data-activity-return="run:river"]')).toBeTruthy();
+  expect(workouts.querySelector('a[href="/workouts?week=2026-12-07"]')).toBeTruthy();
+  expect(workouts.querySelectorAll('[data-activity-return^="workout:"]')).toHaveLength(2);
+});
+
+it("opens the plan before restoring focus to the matched session", async () => {
+  mocks.plans = [{
+    id: "base", name: "Base", planType: "running", startDate: "2026-12-07", status: "active", isActive: true,
+    createdAt: "", updatedAt: "", weeks: [{ weekNumber: 1, entries: [
+      { id: "run-1", weekIndex: 0, dayOfWeek: 0, weekday: 1, runType: "outdoor", distanceMiles: 4 },
+    ] }],
+  }];
+  window.history.replaceState({ dashboardRunReturn: {
+    weekStart: "2026-12-07", documentTimeOrigin: window.performance.timeOrigin,
+    position: { scrollTop: 0, focusKey: "plan-run:run-1" },
+  } }, "", "/dashboard");
+  await render();
+  expect(container.querySelector<HTMLDetailsElement>('details[data-week-plan="running"]')?.open).toBe(true);
+  expect(document.activeElement?.getAttribute("data-activity-return")).toBe("plan-run:run-1");
+  expect(container.querySelector('section[aria-label="Running"]')?.textContent).toContain("of 4.0 mi");
 });

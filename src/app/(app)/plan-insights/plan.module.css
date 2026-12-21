@@ -1,0 +1,980 @@
+.report {
+  --muted: var(--color-textSecondary);
+  --line: var(--color-border);
+  --blue: var(--color-chart-primary);
+  --purple: var(--color-chart-secondary);
+  color: var(--color-textPrimary);
+  container-type: inline-size;
+  min-width: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.report header {
+  margin-bottom: 1rem;
+}
+.report :is(button, a, summary, select, tr[tabindex]) {
+  scroll-margin-block: 1rem 6rem;
+}
+.report :is(button, a, summary, select, tr[tabindex]):focus-visible,
+.report tr:focus {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.report a,
+.session button,
+.total button {
+  color: var(--blue);
+  font-weight: 600;
+}
+.report h2 a {
+  color: inherit;
+}
+.report :is(a, summary, button):hover {
+  text-decoration: underline;
+}
+.report :is(button, summary) {
+  cursor: pointer;
+  min-height: 2.5rem;
+}
+.report :is(h2, h3) {
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.report h2 {
+  font-size: 1.0625rem;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.report h2 svg {
+  flex-shrink: 0;
+  color: var(--blue);
+}
+.report h3 {
+  font-size: 0.9375rem;
+}
+.card {
+  border-radius: 1rem;
+  background: var(--color-card);
+  border: 1px solid var(--line);
+  padding: clamp(13px, 1.7vw, 21px);
+  min-width: 0;
+}
+.card > p,
+.card small,
+.line > p,
+.line > span,
+.table td p,
+.total span,
+.intensity div,
+.intensity p,
+.stats dt,
+.report label,
+.legend {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.card > p {
+  margin: 0.32rem 0;
+}
+.card small {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+.line,
+.controls,
+.chips,
+.legend,
+.zones,
+.total,
+.intensity summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+  justify-content: space-between;
+}
+.controls {
+  justify-content: flex-start;
+  max-width: 100%;
+  gap: 0.5rem;
+}
+.controls label {
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  align-items: center;
+}
+.controls select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.47rem 0.6rem;
+  min-height: 2.6rem;
+  border-radius: 0.65rem;
+  background: var(--color-card);
+  color: var(--color-textPrimary);
+  border: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+.controls label:has(select) {
+  position: relative;
+}
+.controls label:has(select)::after {
+  content: "⌄";
+  position: absolute;
+  right: 0.7rem;
+  bottom: 0.7rem;
+  pointer-events: none;
+  color: var(--muted);
+}
+.controls select {
+  appearance: none;
+  padding-right: 1.7rem;
+}
+.card .controls {
+  margin: 0.75rem 0;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin: 1rem 0;
+}
+.stats dd {
+  font-size: 1.28rem;
+  font-weight: 680;
+  letter-spacing: -0.035em;
+}
+.stats dt {
+  font-weight: 500;
+}
+.line .tag,
+.chips span {
+  padding: 0.18rem 0.5rem;
+  border-radius: 0.4rem;
+  font-weight: 550;
+  font-size: 0.75rem;
+}
+.line .tag {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+  color: var(--blue);
+}
+.chips {
+  justify-content: flex-start;
+  margin-bottom: 0.8rem;
+  gap: 0.45rem;
+}
+.card progress {
+  width: 100%;
+  height: 6px;
+  border: none;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--color-surface);
+  accent-color: var(--blue);
+}
+.card progress::-webkit-progress-bar {
+  background: var(--color-surface);
+}
+.card progress::-webkit-progress-value {
+  background: var(--blue);
+}
+.chart {
+  margin-top: 0.7rem;
+}
+.legend {
+  gap: 0.32rem;
+}
+.legend i,
+.zones i {
+  display: inline-block;
+  width: 0.68rem;
+  height: 0.68rem;
+  border-radius: 3px;
+  margin-left: 0.35rem;
+}
+.legend i:first-child,
+.bars i {
+  background: var(--blue);
+}
+.legend i:last-child,
+.bars i:last-child {
+  background: var(--purple);
+}
+.plot {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  margin: 0.6rem 0;
+  line-height: 1;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 9.5rem;
+}
+.bars {
+  display: flex;
+  overflow-x: auto;
+  gap: 2px;
+  background: linear-gradient(to bottom, var(--line) 1px, transparent 1px) 0 0.25rem / 100% 4.5rem;
+  scrollbar-width: thin;
+  padding: 0.25rem;
+}
+.bars button {
+  flex: 1 0 1.19rem;
+  padding: 0 0.1rem;
+  min-height: 0;
+  scroll-margin: 0;
+}
+.bars button > span {
+  display: flex;
+  width: 100%;
+  height: 9rem;
+  align-items: flex-end;
+  gap: 1px;
+}
+.bars button small {
+  padding: 0.35rem 0;
+}
+.bars button[data-active="true"] {
+  background: color-mix(in srgb, var(--blue) 8%, transparent);
+}
+.bars button[data-partial="true"] small {
+  font-weight: 750;
+  color: var(--blue);
+  text-decoration: underline;
+}
+.bars i {
+  border-radius: 4px 4px 0 0;
+  width: 50%;
+}
+.bars i:last-child {
+  margin-left: auto;
+}
+.readout {
+  font-weight: 550;
+  padding: 0.4rem 0.55rem;
+  border-radius: 0.45rem;
+  background: var(--color-surface);
+  font-size: 0.8rem;
+}
+.report details {
+  border-top: 1px solid var(--line);
+  margin-top: 0.5rem;
+}
+.report summary {
+  font-weight: 600;
+  padding: 0.6rem 0;
+  list-style: none;
+}
+.report summary::-webkit-details-marker {
+  display: none;
+}
+.report summary:after {
+  content: "⌄";
+  float: right;
+  color: var(--muted);
+  font-weight: bold;
+}
+.report details[open] > summary:after {
+  content: "⌃";
+}
+.session {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.35rem;
+}
+.session button:first-child {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1.55fr 1fr;
+  gap: 0.25rem 0.8rem;
+  padding: 0.6rem 0;
+  text-align: left;
+  align-items: center;
+}
+.session button > span:last-child {
+  text-align: right;
+}
+.session button b {
+  font-weight: 550;
+}
+.session > div {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.upcoming {
+  margin-top: 0.8rem;
+}
+.upcoming p {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.mobileHeader,
+.mobile {
+  display: none;
+}
+.table {
+  margin-top: 0.75rem;
+  width: 100%;
+  table-layout: fixed;
+  font-size: 0.8125rem;
+  text-align: left;
+}
+.table :is(th, td) {
+  padding: 0.4rem 0.5rem;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--line);
+}
+.table th {
+  color: var(--muted);
+  font-weight: 500;
+}
+.table th:first-child {
+  width: 32%;
+}
+.table th:nth-child(2) {
+  width: 12%;
+}
+.table th:nth-child(4) {
+  width: 24%;
+}
+.table :is(th, td):nth-last-child(-n + 3) {
+  text-align: right;
+}
+.table tr:focus,
+.subtotal {
+  background: var(--color-surface);
+}
+.subtotal button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 0.4rem;
+  text-align: left;
+  min-height: 2.15rem;
+  font-weight: 650;
+  width: 100%;
+}
+.subtotal button span {
+  font-weight: 400;
+  color: var(--muted);
+}
+.subtotal button small {
+  margin-left: auto;
+}
+.table td span[data-tone] {
+  margin-left: 0.25rem;
+  font-size: 0.75rem;
+  white-space: normal;
+}
+.table [data-tone="positive"] {
+  color: var(--color-success);
+}
+.table [data-tone="negative"] {
+  color: var(--color-danger);
+}
+.table td details {
+  border: 0;
+  margin: 0;
+}
+.table summary {
+  min-height: 2rem;
+  padding: 0.35rem 0;
+  color: var(--blue);
+}
+.table td a {
+  padding: 0.3rem 0;
+}
+.band summary {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1.2fr 1fr 1fr 1fr 1rem;
+  gap: 0.4rem;
+}
+
+.zones {
+  justify-content: flex-start;
+  margin-top: 0.75rem;
+  font-size: 0.8125rem;
+}
+.zones i {
+  margin: 0 0.32rem 0 0;
+}
+.card [data-zone="1"] {
+  background: var(--color-chart-primary-muted);
+}
+.card [data-zone="2"] {
+  background: var(--color-chart-teal);
+}
+.card [data-zone="3"] {
+  background: var(--blue);
+}
+.card [data-zone="4"] {
+  background: var(--purple);
+}
+.card [data-zone="5"] {
+  background: var(--color-chart-hr);
+}
+.intensity summary {
+  font-size: 0.8125rem;
+  gap: 0.5rem 1.1rem;
+}
+.strip {
+  display: flex;
+  border-radius: 0.2rem;
+  overflow: hidden;
+  flex: 1 1 7rem;
+}
+.strip i {
+  height: 0.75rem;
+}
+.evidence {
+  display: grid;
+  gap: 0.8rem;
+}
+.evidence :is(.flex, dl > div) {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.evidence :is(section, div, span) {
+  max-width: 100%;
+}
+@container (max-width:42rem) {
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .session button:first-child {
+    grid-template-columns: 1fr auto;
+  }
+  .session button > span:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .session button > span:last-child {
+    max-width: 10rem;
+    font-size: 0.8125rem;
+  }
+  .table,
+  .table tbody {
+    display: block;
+  }
+  .table {
+    margin-top: 0;
+    position: relative;
+  }
+  .table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 100%;
+    left: 0;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .mobile {
+    display: inline;
+  }
+  .table .desktop {
+    display: none;
+  }
+  .mobileHeader,
+  .table tr {
+    display: grid;
+    align-items: center;
+    grid-template-columns: 1fr 1.1fr 1.12fr 0.67fr;
+    gap: 0.125rem 0.25rem;
+    padding: 0.35rem 0.25rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .mobileHeader {
+    font-weight: 600;
+    color: var(--muted);
+    font-size: 0.75rem;
+    margin-top: 0.5rem;
+  }
+  .mobileHeader span:last-child {
+    text-align: right;
+  }
+  .table tr :is(td, td:nth-last-child(-n + 3)) {
+    padding: 0;
+    border: none;
+    text-align: left;
+    min-width: 0;
+  }
+  .table tr td:last-child {
+    text-align: right;
+  }
+  .subtotal button {
+    gap: 0 0.12rem;
+    min-height: 2.75rem;
+  }
+  .subtotal button span {
+    flex-basis: 100%;
+    text-wrap: balance;
+    font-size: 0.75rem;
+  }
+  .subtotal button small {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .subtotal strong {
+    color: var(--blue);
+    font-size: 0.75rem;
+  }
+  .table td span[data-tone] {
+    display: block;
+    margin: 0;
+  }
+  .table tr:not(.subtotal) {
+    grid-template-columns: 1fr 1fr 1fr;
+    padding: 0.45rem 0.25rem;
+  }
+  .table tr:not(.subtotal) td:first-child {
+    grid-column: 1/-1;
+  }
+  .sessionHead {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.25rem;
+    flex-wrap: wrap;
+  }
+  .sessionHead a {
+    display: flex;
+    align-items: center;
+  }
+  .table td[data-label="Avg HR"]:before {
+    content: "Avg HR ";
+    color: var(--muted);
+    font-size: 0.75rem;
+  }
+  .table summary {
+    display: flex;
+    align-items: center;
+    gap: 0.2rem;
+    flex-wrap: wrap;
+  }
+  .table summary:after {
+    margin-left: auto;
+  }
+  .table summary .mobile {
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .band summary {
+    grid-template-columns: 1fr 1fr;
+    position: relative;
+  }
+  .band summary:after {
+    position: absolute;
+    right: 0;
+    top: 0.5rem;
+  }
+  .intensity summary {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .strip {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .intensity summary:after {
+    display: none;
+  }
+  .evidence section {
+    padding: 0.65rem;
+  }
+  .evidence dl {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@container (max-width:30rem) {
+  .stats dd {
+    font-size: 1.1rem;
+  }
+  .stats dt,
+  .card > p,
+  .card .line {
+    font-size: 0.8rem;
+  }
+  .session button:first-child {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .session button > span:last-child {
+    text-align: left;
+    max-width: 100%;
+  }
+  .controls,
+  .controls label,
+  .controls select {
+    width: 100%;
+  }
+  .report header {
+    display: grid;
+    grid-template-columns: 1fr auto;
+  }
+  .report header .controls {
+    display: contents;
+  }
+  .report header label {
+    grid-column: 1/-1;
+  }
+  .report header button {
+    font-size: 0.75rem;
+    padding: 0.4rem 0.55rem;
+  }
+  .evidence dl {
+    grid-template-columns: 1fr;
+  }
+}
+@container (max-width:18rem) {
+  .report header {
+    display: flex;
+  }
+  .stats,
+  .band summary,
+  .intensity summary {
+    grid-template-columns: 1fr;
+  }
+}
+
+.report .session button b {
+  color: var(--color-textPrimary);
+}
+.report .session button b:global(.text-warning),
+.report .chips span:global(.text-warning) {
+  color: light-dark(#944400, #fac55a);
+}
+.report .table [data-tone="positive"] {
+  color: light-dark(#167343, #4ade80);
+}
+.report .table [data-tone="negative"],
+.report .chips span:global(.text-danger) {
+  color: light-dark(#b42330, #ff9393);
+}
+.report {
+  color-scheme: light dark;
+}
+@container (max-width:30rem) {
+  .report .bars button {
+    flex-basis: 1.06rem;
+  }
+  .report .bars button small {
+    font-size: 0.69rem;
+  }
+}
+
+.report select {
+  text-overflow: ellipsis;
+}
+.report .table summary {
+  min-height: 2.4rem;
+}
+.report .table a {
+  min-height: 2.25rem;
+}
+.report .intensity summary:after {
+  display: block;
+}
+.report .table [data-label="Avg HR"] {
+  font-weight: 500;
+}
+.report .line > p {
+  max-width: 100%;
+}
+@container (max-width:42rem) {
+  .intensity summary:after {
+    grid-row: 1;
+    grid-column: 2;
+    justify-self: end;
+  }
+  .intensity summary > span:nth-child(3) {
+    grid-row: 1;
+    grid-column: 2;
+  }
+}
+
+.report :is(h1, h2, h3, [id="weekly-mileage"]) {
+  scroll-margin-block: 1.25rem 7rem;
+}
+.report :is(h1, h2, h3, [id="weekly-mileage"]):focus {
+  outline: 3px solid var(--blue);
+  outline-offset: 3px;
+  border-radius: 0.25rem;
+}
+.report .jump {
+  position: relative;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+  background: var(--color-card);
+  color: var(--blue);
+}
+.jump summary {
+  padding: 0.6rem 0.7rem;
+  font-size: 0.8125rem;
+}
+.jump summary:after {
+  margin-left: 0.45rem;
+}
+.jump nav {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.3rem);
+  width: min(17rem, 85vw);
+  z-index: 5;
+  display: grid;
+  background: var(--color-card);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  padding: 0.4rem;
+  max-height: 55dvh;
+  overflow-y: auto;
+  box-shadow: 0 8px 24px #0002;
+}
+.jump button,
+.back {
+  text-align: left;
+  padding: 0.55rem 0.65rem;
+  color: var(--blue);
+  font-weight: 550;
+}
+.jump button:hover,
+.jump button:focus {
+  background: var(--color-surface);
+}
+.back {
+  margin-top: 0.6rem;
+}
+.stats.raceStats {
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  margin: 0.8rem 0 0.5rem;
+  gap: 0.65rem;
+}
+.raceStats > div {
+  padding: 0.3rem 0;
+}
+.raceStats dt {
+  font-weight: 600;
+  color: var(--color-textPrimary);
+}
+.raceStats > div:first-child dd {
+  color: var(--blue);
+  font-size: 1.45rem;
+}
+.raceStats .forecast {
+  border-left: 3px solid var(--purple);
+  padding-left: 0.75rem;
+}
+.other {
+  margin-bottom: 0.3rem;
+}
+.other summary,
+.enduranceSummary button,
+.progression button {
+  color: var(--blue);
+}
+.enduranceSummary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: 0.5rem;
+  margin: 0.55rem 0 1rem;
+}
+.enduranceSummary div {
+  padding: 0.6rem 0.75rem;
+  background: var(--color-surface);
+  border-radius: 0.6rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.enduranceSummary :is(a, button),
+.progression :is(a, button) {
+  display: flex;
+  align-items: center;
+  min-height: 2.6rem;
+  font-weight: 600;
+  text-align: left;
+}
+.progression {
+  margin: 0.6rem 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(28rem, 100%), 1fr));
+  column-gap: 2rem;
+}
+.progression li {
+  display: grid;
+  grid-template-columns: 4rem 1fr 9rem 5rem;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8125rem;
+  border-top: 1px solid var(--line);
+}
+.progression li > span:nth-child(3) {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.progression i {
+  display: block;
+  background: var(--blue);
+  height: 0.45rem;
+  border-radius: 0.2rem;
+  margin: 0.15rem 0;
+}
+.progression i[data-planned="true"] {
+  background: var(--muted);
+  opacity: 0.6;
+}
+@container (max-width:32rem) {
+  .progression li {
+    grid-template-columns: 3.25rem 1fr auto;
+    gap: 0 0.4rem;
+  }
+  .progression li > small {
+    grid-column: 3;
+    grid-row: 2;
+    margin-top: -0.2rem;
+    padding-bottom: 0.25rem;
+  }
+  .enduranceSummary {
+    grid-template-columns: 1fr;
+    gap: 0;
+    background: var(--color-surface);
+    border-radius: 0.65rem;
+  }
+  .enduranceSummary div {
+    display: grid;
+    grid-template-columns: 35% 1fr;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.2rem 0.55rem;
+  }
+  .stats.raceStats {
+    grid-template-columns: 1fr 1fr;
+  }
+  .raceStats .forecast {
+    grid-column: 1/-1;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    column-gap: 0.3rem;
+  }
+  .forecast small:last-child:not(:only-of-type) {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .forecast small:first-of-type {
+    grid-column: 2;
+    grid-row: 2;
+    text-align: right;
+  }
+  .forecast dd {
+    text-align: right;
+  }
+}
+@container (max-width:30rem) {
+  .report header {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .report header label {
+    grid-column: 1;
+  }
+  .jump summary {
+    padding: 0.65rem 0.5rem;
+    font-size: 0.75rem;
+  }
+}
+@container (max-width:21.5rem) {
+  .mobileHeader,
+  .table .subtotal {
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 0.2rem;
+  }
+  .mobileHeader span:last-child {
+    display: none;
+  }
+  .table .subtotal td:last-child {
+    display: none;
+  }
+  .subtotal button small {
+    position: static;
+    clip-path: none;
+    width: auto;
+    height: auto;
+    margin: 0;
+  }
+  .sessionHead {
+    gap: 0;
+  }
+  .table tr:not(.subtotal) {
+    grid-template-columns: 1fr 1fr;
+  }
+  .table tr:not(.subtotal) td:last-child {
+    grid-column: 1/-1;
+    text-align: left;
+  }
+}
+@container (max-width:18rem) {
+  .report header {
+    display: flex;
+  }
+  .jump nav {
+    left: 0;
+    right: auto;
+    width: min(13rem, 78vw);
+  }
+  .stats.raceStats,
+  .raceStats .forecast,
+  .enduranceSummary div {
+    display: block;
+  }
+  .table .subtotal,
+  .table tr:not(.subtotal) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0.3rem;
+  }
+  .subtotal strong {
+    margin-right: 0.45rem;
+  }
+  .report header label {
+    overflow: hidden;
+    border-radius: 0.65rem;
+  }
+  .report header label:focus-within {
+    outline: 3px solid var(--blue);
+    outline-offset: 2px;
+  }
+  .forecast dd,
+  .forecast small:first-of-type {
+    text-align: left;
+  }
+  .mobileHeader {
+    display: none;
+  }
+  .table td[data-label]:not(:last-child):before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+  }
+  .progression li {
+    grid-template-columns: auto 1fr;
+  }
+  .progression li > small {
+    grid-column: 2;
+  }
+}

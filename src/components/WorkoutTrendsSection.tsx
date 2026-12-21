@@ -1,272 +1,147 @@
 "use client";
 
-import React, { useEffect, useMemo } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-  ResponsiveContainer,
-  Legend,
-} from "recharts";
-import { Dumbbell } from "lucide-react";
-
-import { type HealthWorkout } from "@/types/healthWorkout";
-import {
-  isPilatesActivity,
-  isStrengthLikeActivity,
-} from "@/utils/workoutPlanMatching";
-import { toLocalIsoDate, weekStart as getWeekStart } from "@/utils/dates";
+import type { HealthWorkout } from "@/types/healthWorkout";
+import { parseLocalDate, toLocalIsoDate } from "@/utils/dates";
 import { activityWeekHref } from "@/utils/reporting/activityWeek";
+import { inRange, recent } from "./activities/activityPresentation";
+import { InsightBars, type ReportProps } from "./insights/InsightControls";
+import { Recordings } from "./insights/InsightEvidence";
+import { workoutCategory as category, workoutGroups as distribution, loadObservation, reportDates, reportWeeks, timer, type Selection } from "./insights/personalReport";
+import s from "./insights/personal.module.css";
 
-// ─── Card / section helpers (mirror PersonalInsightsPage styling) ───────────
-
-function Card({
-  children,
-  className = "",
-}: {
-  children: React.ReactNode;
-  className?: string;
-}) {
-  return (
-    <div
-      className={`bg-card rounded-2xl shadow-sm border border-border p-5 ${className}`}
-    >
-      {children}
-    </div>
-  );
-}
-
-function SectionHeader({ title }: { title: string }) {
-  return (
-    <div className="flex items-center gap-2 mb-4">
-      <Dumbbell size={18} className="text-primary" />
-      <h2 className="text-lg font-bold text-textPrimary">{title}</h2>
-    </div>
-  );
-}
-
-// ─── Frequency chart data ───────────────────────────────────────────────────
-
-interface FrequencyDatum {
-  label: string;
-  weekStart: number; // ms epoch — sort key
-  workout: number;
-  pilates: number;
-  durationSeconds: number;
-  durationCount: number;
-}
-
-function buildFrequencyData(workouts: HealthWorkout[]): FrequencyDatum[] {
-  const today = new Date();
-
-  // 8 weeks back, anchored on the Monday of the current week
-  const buckets: FrequencyDatum[] = [];
-  for (let i = 7; i >= 0; i--) {
-    const ws = getWeekStart(today);
-    ws.setDate(ws.getDate() - i * 7);
-    buckets.push({
-      label: ws.toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-      }),
-      weekStart: ws.getTime(),
-      workout: 0,
-      pilates: 0,
-      durationSeconds: 0,
-      durationCount: 0,
-    });
-  }
-
-  for (const w of workouts) {
-    if (w.isRunLike || w.startDate > today) continue;
-    const ws = getWeekStart(w.startDate).getTime();
-    const bucket = buckets.find((b) => b.weekStart === ws);
-    if (!bucket) continue;
-    if (isPilatesActivity(w)) {
-      bucket.pilates += 1;
-    } else if (isStrengthLikeActivity(w)) {
-      bucket.workout += 1;
-    }
-    if (Number.isFinite(w.durationSeconds) && w.durationSeconds >= 0) {
-      bucket.durationSeconds += w.durationSeconds;
-      bucket.durationCount += 1;
-    }
-  }
-  return buckets;
-}
-
-function durationLabel(seconds: number) {
-  if (seconds > 0 && seconds < 60) return "<1 min";
+function durationLabel(seconds: number | null) {
+  if (seconds === null) return "Unavailable";
   const minutes = Math.round(seconds / 60);
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-}
-
-function FrequencyTooltip({
-  active,
-  payload,
-  label,
-}: {
-  active?: boolean;
-  payload?: { value: number; dataKey: string }[];
-  label?: string;
-}) {
-  if (!active || !payload?.length) return null;
-  const total = payload.reduce((s, p) => s + (p.value || 0), 0);
-  return (
-    <div className="bg-card border border-border rounded-lg px-3 py-2 shadow-md text-sm">
-      <p className="font-medium text-textPrimary">Week of {label}</p>
-      <p className="text-textSecondary">
-        {total} workout{total !== 1 ? "s" : ""} this week
-      </p>
-    </div>
-  );
 }
 
 export interface WorkoutTrendsSectionProps {
   workouts: HealthWorkout[];
   completeHistory?: boolean;
   activityReady?: boolean;
-  onWeekNavigate?: (focusKey: string) => void;
+  onWeekNavigate?: (key: string) => void;
   onWeekListReady?: () => void;
+  report?: ReportProps;
+  max?: number;
+  rest?: number;
 }
 
 export function WorkoutTrendsSection({
-  workouts, completeHistory = false, activityReady = true, onWeekNavigate, onWeekListReady,
+  workouts, completeHistory = false, activityReady = true, onWeekNavigate, onWeekListReady, report, max, rest,
 }: WorkoutTrendsSectionProps) {
-  const frequencyData = useMemo(() => buildFrequencyData(workouts), [workouts]);
-  const recordedWeeks = frequencyData.filter((week) => week.workout > 0 || week.pilates > 0);
-  const sessions = recordedWeeks.reduce((sum, w) => sum + w.workout + w.pilates, 0);
-  const durationCount = recordedWeeks.reduce((sum, w) => sum + w.durationCount, 0);
-  const seconds = recordedWeeks.reduce((sum, w) => sum + w.durationSeconds, 0);
-  useEffect(() => { onWeekListReady?.(); }, [onWeekListReady, frequencyData, activityReady]);
-
-  return (
-    <>
-      <SectionHeader title="Workout Trends" />
-
-      {activityReady && sessions > 0 && (
-        <Card>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-textPrimary">Recorded duration</h3>
-            <span className="text-xs text-textSecondary">8 weeks · Current week in progress</span>
+  const [local, setLocal] = useState<Selection>({ mode: "weeks" });
+  const now = new Date(), today = toLocalIsoDate(now);
+  const { view, range, change } = report ?? { view: local, range: reportDates(local, today, today), change: setLocal };
+  const population = workouts.filter(w => !w.isRunLike && w.startDate <= now && inRange(w, range));
+  const groups = distribution(population);
+  const rows = population.filter(w => !view.category || category(w) === view.category);
+  const weeks = reportWeeks(range, rows);
+  const active = weeks.filter(w => w.rows.length).length;
+  const totals = timer(rows);
+  const chart = view.chart ?? recent;
+  const count = chart.secondary;
+  const points = weeks.map(w => {
+    const { seconds, count: measured } = timer(w.rows);
+    const description = w.rows.length ? w.rows.length + " workout" + (w.rows.length === 1 ? "" : "s") + " · " +
+      durationLabel(seconds) + " recorded (" + measured + "/" + w.rows.length + ")" : "No recordings";
+    return { day: w.day, value: count ? w.rows.length : seconds === null ? null : seconds / 60, description: w.start + " – " + w.end + (w.partial ? " · Partial" : "") + " · " + description };
+  });
+  const ix = weeks.findIndex(w => w.day === view.week);
+  const index = ix < 0 ? weeks.length - 1 : ix;
+  const selected = weeks[index];
+  const strength = rows.filter(w => category(w) === "Strength Training");
+  const hr = rows.filter(w => w.avgHeartRate && w.avgHeartRate > 0);
+  const loads = new Map<string, number[]>();
+  if (max && rest) for (const row of rows) {
+    const o = loadObservation(row, max, rest);
+    if (!o?.method) continue;
+    const values = loads.get(o.method) ?? [];
+    values.push(o.value);
+    loads.set(o.method, values);
+  }
+  const select = (n: number) => change({ ...view, week: weeks[n].day });
+  useEffect(() => { onWeekListReady?.(); }, [onWeekListReady, activityReady]);
+  if (!activityReady) return <p role="status">Workout recordings or corrections are unavailable.</p>;
+  return <>
+    <section className={s.panel}>
+      <div className={s.between}>
+        <h2 className={s.title}>Workout Trends</h2>
+        <select aria-label="Workout category" value={view.category ?? ""} onChange={e => change({ ...view, category: e.target.value, week: undefined })}>
+          <option value="">All categories</option>
+          {groups.map(g => <option key={g.label}>{g.label}</option>)}
+        </select>
+      </div>
+      {view.category && <p className={s.note}>{view.category}</p>}
+      <dl className={s.metrics} aria-label="Workout totals">
+        <div><dt>Duration</dt><dd>{durationLabel(totals.seconds)}</dd></div>
+        <div><dt>Sessions</dt><dd>{rows.length}</dd></div>
+        <div><dt>Average duration</dt><dd>{durationLabel(totals.seconds === null ? null : totals.seconds / totals.count)}</dd></div>
+        <div><dt>Active weeks</dt><dd>{active} / {weeks.length}</dd></div>
+      </dl>
+      <p className={s.note}>{totals.count} of {rows.length} with recorded duration. {(rows.length / weeks.length).toFixed(1)} sessions / week including partial weeks. {!completeHistory && "Based on loaded workout history."}</p>
+      {!rows.length ? <p className="py-3">{view.mode !== "weeks" ? "No recordings in this selection." : completeHistory ? "No non-running workouts logged in the last 8 weeks." : "No workouts in the loaded history for these weeks."}</p> :
+        <>
+          <div className={s.between + " mt-4"}>
+            <h3 className="text-sm font-semibold">Weekly {count ? "sessions" : "duration · min"}</h3>
+            <div className={s.line}>{["Duration", "Frequency"].map((m, i) => <button key={m} className={s.control} aria-pressed={count === !!i}
+              onClick={() => change({ ...view, chart: { ...chart, secondary: !!i } })}>{m}</button>)}</div>
           </div>
-          <dl aria-label="Workout totals" className="my-3 grid grid-cols-2 gap-3 text-sm">
-            <div><dt className="text-textSecondary">Duration</dt>
-              <dd className="text-lg font-semibold tabular-nums">{durationCount ? durationLabel(seconds) : "Unavailable"}</dd>
-            </div>
-            <div><dt className="text-textSecondary">Sessions</dt>
-              <dd className="text-lg font-semibold tabular-nums">{sessions}</dd>
-            </div>
-          </dl>
-          <p className="mb-3 text-xs text-textSecondary">
-            {durationCount} of {sessions} with recorded duration. {!completeHistory && "Based on loaded workout history."}
-          </p>
-          {durationCount > 0 && (
-            <ResponsiveContainer width="100%" height={164}>
-              <BarChart data={frequencyData.map(week => ({
-                label: week.label,
-                minutes: week.durationCount ? week.durationSeconds / 60 : null,
-              }))} margin={{ top: 4, right: 8, bottom: 0, left: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" />
-                <XAxis dataKey="label" tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false} width={52} unit=" min" />
-                <Tooltip formatter={value => durationLabel(Number(value) * 60)} />
-                <Bar dataKey="minutes" name="Recorded duration" fill="var(--color-chart-secondary)" radius={[5, 5, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          )}
-        </Card>
-      )}
-
-      {/* ── A. Workout Frequency ─────────────────────────────────── */}
-      <Card>
-        <h3 className="text-sm font-semibold text-textPrimary mb-3">
-          Workout Frequency
-        </h3>
-        {!activityReady ? (
-          <p className="text-sm text-textSecondary">Workout recordings or corrections are unavailable.</p>
-        ) : recordedWeeks.length > 0 ? (
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart
-              data={frequencyData}
-              margin={{ top: 4, right: 8, bottom: 0, left: 8 }}
-            >
-              <CartesianGrid
-                strokeDasharray="3 3"
-                vertical={false}
-                stroke="var(--color-border)"
-              />
-              <XAxis
-                dataKey="label"
-                tick={{ fontSize: 10 }}
-                axisLine={false}
-                tickLine={false}
-              />
-              <YAxis
-                allowDecimals={false}
-                tick={{ fontSize: 10 }}
-                axisLine={false}
-                tickLine={false}
-                width={52}
-              />
-              <Tooltip content={<FrequencyTooltip />} cursor={{ fill: "rgba(0,0,0,0.04)" }} />
-              <Legend
-                wrapperStyle={{ fontSize: 11 }}
-                formatter={(v) => (v === "workout" ? "Workout" : "Pilates")}
-              />
-              <Bar
-                dataKey="workout"
-                stackId="a"
-                fill="var(--color-chart-secondary)"
-                radius={[0, 0, 0, 0]}
-              />
-              <Bar
-                dataKey="pilates"
-                stackId="a"
-                fill="var(--color-chart-teal)"
-                radius={[6, 6, 0, 0]}
-              />
-            </BarChart>
-          </ResponsiveContainer>
-        ) : (
-          <p className="text-sm text-textSecondary text-center py-6">
-            {completeHistory ? "No non-running workouts logged in the last 8 weeks." : "No workouts in the loaded history for these weeks."}
-          </p>
-        )}
-      </Card>
-
-      {activityReady && recordedWeeks.length > 0 && (
-        <Card>
-          <h3 className="mb-2 text-sm font-semibold text-textPrimary">Recorded weeks</h3>
-          {!completeHistory && <p className="text-xs text-textSecondary">Based on loaded workout history.</p>}
-          <ul className="divide-y divide-border">
-            {[...recordedWeeks].reverse().map((week) => {
-              const date = new Date(week.weekStart);
-              const focusKey = `insight-workouts:${toLocalIsoDate(date)}`;
-              const total = week.workout + week.pilates;
-              return (
-                <li key={week.weekStart} className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2 text-sm">
-                  <Link href={activityWeekHref("/workouts", date)} prefetch={false}
-                    data-activity-return={focusKey} onNavigate={() => onWeekNavigate?.(focusKey)}
-                    className="font-medium text-primary hover:underline">Week of {week.label}</Link>
-                  <span className="text-textSecondary">
-                    {total} {total === 1 ? "workout" : "workouts"} · {week.durationCount > 0
-                      ? `${durationLabel(week.durationSeconds)} recorded (${week.durationCount}/${total})` : "duration unavailable"}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
-      )}
-      <Card>
-        <h3 className="mb-2 text-sm font-semibold text-textPrimary">Performed strength trends</h3>
-        <p className="text-sm text-textSecondary">Weight progression and workout volume are unavailable without verified performed sets, reps, and weights.</p>
-      </Card>
-    </>
-  );
+          <InsightBars label="Workout weeks" points={points} index={index} select={select} color="var(--color-chart-secondary)" />
+          <p aria-live="polite" className="text-sm font-semibold">{points[index].description}</p>
+          <p className={s.note}>{count ? "Zero means no recorded sessions." : "A dash means no recorded time."}</p>
+          <details data-disclosure="workout-table">
+            <summary>Weekly table and workout history</summary>
+            <div className={s.table} data-activity-report-scroll=""><table>
+              <thead><tr><th>Week of</th><th>Sessions</th><th>Duration</th><th>Strength</th><th>Pilates</th></tr></thead>
+              <tbody>{weeks.slice().reverse().map(w => {
+                const key = "workout-week-" + w.day;
+                return <tr key={w.day}><td><Link href={activityWeekHref("/workouts", parseLocalDate(w.day))} prefetch={false}
+                  data-activity-return={key} onNavigate={() => onWeekNavigate?.(key)}>{w.day}</Link>{w.partial ? " · Partial" : ""}</td>
+                  <td>{w.rows.length}</td><td>{durationLabel(timer(w.rows).seconds)}</td>
+                  {["Strength Training", "Pilates"].map(k => <td key={k}>{w.rows.filter(r => category(r) === k).length}</td>)}</tr>;
+              })}</tbody>
+            </table></div>
+          </details>
+        </>}
+    </section>
+    <div className={s.split}>
+      <section className={s.panel}>
+        <h2 className={s.title}>Time by activity</h2>
+        {distribution(rows).map(g => <div key={g.label} className="mt-3 text-sm">
+          <div className={s.between}><strong>{g.label} · {g.count}</strong><span>{durationLabel(g.seconds)}</span></div>
+          <div className={s.track}><span style={{ width: (totals.seconds ? 100 * (g.seconds ?? 0) / totals.seconds : 0) + "%" }} /></div>
+        </div>)}
+        {!rows.length && <p className={s.note}>No activity breakdown available.</p>}
+      </section>
+      <section className={s.panel}>
+        <h2 className={s.title}>Strength training</h2>
+        <dl className={s.metrics}>
+          <div><dt>Sessions</dt><dd>{strength.length}</dd></div>
+          <div><dt>Recorded time</dt><dd>{durationLabel(timer(strength).seconds)}</dd></div>
+        </dl>
+        <p className={s.note}>Repetitions, weight progression and external volume are unavailable without verified performed sets.</p>
+      </section>
+    </div>
+    {rows.length > 0 && <>
+      <section className={s.panel}>
+        <h2 className={s.title}>Cardiovascular evidence</h2>
+        <p className={s.note}>Session average HR recorded for {hr.length} of {rows.length}. Training Web load uses separate methods.</p>
+        {[...loads].map(([name, values]) => <p key={name} className={s.row}>{name} · {values.length}/{rows.length}<strong>{Math.round(values.reduce((a, b) => a + b, 0))} pts</strong></p>)}
+        {!loads.size && <p className={s.note}>No comparable load measurements.</p>}
+      </section>
+      <section className={s.panel}>
+        <div className={s.between}><h2 className={s.title}>Week of {selected.day}</h2>
+          <Link className={s.link + " text-sm"} prefetch={false} data-activity-return="workout-open"
+            onNavigate={() => onWeekNavigate?.("workout-open")} href={activityWeekHref("/workouts", parseLocalDate(selected.day))}>Open full week in Workouts</Link>
+        </div>
+        {max && rest && !!selected.rows.length && <details data-disclosure="workout-sessions">
+          <summary>Session details ({selected.rows.length})</summary>
+          <Recordings rows={selected.rows} remember={key => onWeekNavigate?.(key)} max={max} rest={rest} prefix="workouts" />
+        </details>}
+        {!selected.rows.length && <p className={s.note}>Select a recorded week in the chart to inspect individual sessions.</p>}
+      </section>
+    </>}
+  </>;
 }

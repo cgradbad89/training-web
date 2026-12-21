@@ -70,3 +70,37 @@ it("shows a trace only from enough valid existing samples and clears it for a di
   expect(region("Recorded samples")?.textContent).toContain("Heart-rate trace unavailable");
   expect(region("Heart rate trace")).toBeNull();
 });
+
+it.each([
+  ["traditionalStrengthTraining", "Workout", "Strength Training"],
+  ["pilates", "Workout", "Pilates"],
+  ["high_intensity_interval_training", "Workout", "HIIT"],
+  ["walking", "Walking", "Walking"],
+  ["cycling", "Workout", "Cycling"],
+  ["other", "Workout", "Workout"],
+  ["workout", "Workout", "Workout"],
+  ["unknown", "Workout", "Workout"],
+  ["", "", "Workout"],
+])("uses qualified evidence for %s across the dialog and recorded activity", async (activityType, displayType, title) => {
+  await show({ ...appleWorkout, displayType, activityType });
+  expect(host.querySelector("[role=dialog]")?.getAttribute("aria-labelledby")).toBe("workout-detail-title");
+  expect(host.querySelector("#workout-detail-title")?.textContent).toBe(title);
+  expect(region("Plan & Actual")?.textContent).toContain("Recorded activity: " + title);
+});
+
+it("preserves the manual name and qualified title if optional evidence fails", async () => {
+  await show({ ...appleWorkout, entrySource: "manual", customTitle: "My circuit" });
+  expect(host.querySelector("#workout-detail-title")?.textContent).toBe("My circuit");
+  expect(region("Plan & Actual")?.textContent).toContain("Recorded activity: My circuit");
+  const error = new Error("Synthetic reader failure");
+  fetchSamples.mockRejectedValueOnce(error);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await show({ ...appleWorkout, displayType: "Workout", hasHRStream: true });
+    expect(log).toHaveBeenCalledWith("Failed to load HR stream", error);
+    expect(host.querySelector("#workout-detail-title")?.textContent).toBe("Strength Training");
+    expect(region("Recorded samples")?.textContent).toContain("Recorded heart-rate samples could not be loaded.");
+  } finally {
+    log.mockRestore();
+  }
+});

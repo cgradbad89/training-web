@@ -19,7 +19,7 @@ import { ManualActivityModal } from "@/components/manualActivity/ManualActivityM
 import { ManualSourceBadge } from "@/components/manualActivity/ManualSourceBadge";
 import { GuardedManualDelete } from "@/components/manualActivity/GuardedManualDelete";
 import { guardedManualActivity, useManualActivityActions } from "@/hooks/useManualActivityActions";
-import { resolveActivityTitle } from "@/utils/resolveActivityTitle";
+import { workoutTitle } from "@/components/activities/activityPresentation";
 import { type WorkoutOverride } from "@/types/workoutOverride";
 import { formatDuration, formatMiles, formatPace } from "@/utils/pace";
 import {
@@ -79,6 +79,7 @@ export function WorkoutDetailModal({
   const effectiveOverride = readback && override === readback.replaced ? readback.value : override;
   const isExcluded = effectiveOverride?.isExcluded === true;
   const isManual = isManualActivity(workout);
+  const title = workout.isRunLike && !isManual ? workout.displayType : workoutTitle(workout);
   const { remove: removeManualActivity } = useManualActivityActions();
   const [isEditingManual, setIsEditingManual] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -202,14 +203,7 @@ export function WorkoutDetailModal({
               id="workout-detail-title"
               className="text-base font-semibold text-textPrimary"
             >
-              {isManual
-                ? resolveActivityTitle({
-                    customTitle: workout.customTitle,
-                    activityType: workout.displayType,
-                    rawActivityType: workout.isRunLike ? undefined : workout.activityType,
-                    distanceMiles: workout.distanceMiles,
-                  })
-                : workout.displayType}
+              {title}
             </h2>
             <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
               <ManualSourceBadge workout={workout} />
@@ -298,7 +292,7 @@ export function WorkoutDetailModal({
           <div className="mx-5 mb-4 grid gap-4 md:grid-cols-2">
             <section aria-label="Plan & Actual" className="rounded-xl border border-border p-4">
               <h3 className="font-semibold text-textPrimary">Plan &amp; Actual</h3>
-              <p className="mt-2 text-sm text-textPrimary">Recorded activity: {workout.displayType}</p>
+              <p className="mt-2 text-sm text-textPrimary">Recorded activity: {title}</p>
               <p className="mt-1 text-sm text-textSecondary">No verified plan association for this recording.</p>
             </section>
 

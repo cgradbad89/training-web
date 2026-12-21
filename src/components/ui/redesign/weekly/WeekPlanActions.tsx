@@ -1,8 +1,10 @@
+import { ChevronRight } from "lucide-react";
+import { ExpandablePrescription } from "../ExpandablePrescription";
 import type { ReactNode } from "react";
 import { formatWeekRange, toLocalIsoDate, weekEnd } from "@/utils/dates";
 import { formatMiles, formatPace } from "@/utils/pace";
 import { formatHrTarget, resolveHrTarget } from "@/utils/hrTarget";
-import { isExerciseItem, type RunningPlan, type WorkoutPlan } from "@/types/plan";
+import { WORKOUT_CATEGORY_LABELS, isExerciseItem, type RunningPlan, type WorkoutPlan } from "@/types/plan";
 import type { CalendarEvent, PlannedRunningCalendarEvent, PlannedWorkoutCalendarEvent } from "@/utils/planCalendar";
 
 type ScheduledEvent = PlannedRunningCalendarEvent | PlannedWorkoutCalendarEvent;
@@ -37,10 +39,10 @@ function Prescription({ event, plan }: { event: ScheduledEvent; plan: RunningPla
     return (
       <>
         <p className="text-sm text-textSecondary">
-          {[entry.scheduledTime, `${formatMiles(entry.distanceMiles)} mi`, pace, target && formatHrTarget(target)]
+          {[entry.scheduledTime, `${formatMiles(entry.distanceMiles)} mi`, pace, target && `${formatHrTarget(target)} bpm`]
             .filter(Boolean).join(" · ")}
         </p>
-        {entry.notes && <p className="whitespace-pre-line break-words text-sm text-textPrimary">{entry.notes}</p>}
+        {entry.notes && <ExpandablePrescription text={entry.notes} label={event.label} />}
       </>
     );
   }
@@ -50,11 +52,11 @@ function Prescription({ event, plan }: { event: ScheduledEvent; plan: RunningPla
   const exercises = entry.exercises?.filter(isExerciseItem);
   return (
     <>
-      {entry.duration_mins && <p className="text-sm text-textSecondary">{entry.duration_mins} min</p>}
+      {entry.duration_mins != null && <p className="text-sm text-textSecondary">{entry.duration_mins} min</p>}
       {exercises && exercises.length > 0 && (
-        <p className="text-sm text-textSecondary">{exercises.map((exercise) => exercise.name).join(", ")}</p>
+        <ExpandablePrescription text={exercises.map((exercise) => exercise.name).join(", ")} label={event.label + " exercises"} />
       )}
-      {entry.notes && <p className="whitespace-pre-line break-words text-sm text-textPrimary">{entry.notes}</p>}
+      {entry.notes && <ExpandablePrescription text={entry.notes} label={event.label} />}
     </>
   );
 }
@@ -85,27 +87,42 @@ export function WeekPlanActions({ events, plans, week, today, onOpen, recovery }
   });
   const past = to < today;
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <div className="min-w-0 rounded-2xl border border-border bg-card p-5 shadow-sm">
-        <h2 className="text-base font-semibold text-textPrimary">{past ? "Week review" : "Next session"}</h2>
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div className="min-w-0 rounded-2xl border border-border bg-card p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-textPrimary">{past ? "Week review" : "Next session"}</h2>
+          {next && <time dateTime={nextDate} className="rounded-md bg-primary/10 px-2 py-1 text-xs font-semibold text-primary">
+            {next.date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}
+          </time>}
+        </div>
         {next ? (
-          <>
-            <p className="mt-1 text-sm text-textSecondary">
-              {next.date.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}
-            </p>
-            <ul className="mt-3 divide-y divide-border">
-              {nextDay.map((event) => (
-                <li key={sessionKey(event)} className="space-y-1 py-3">
-                  <button type="button" data-activity-return={sessionKey(event)} onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); onOpen(event); }}
-                    className="rounded text-left font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-4">
-                    {event.label}
+          <ul className="mt-2 divide-y divide-border">
+            {nextDay.map((event) => {
+              const plan = plans.find((candidate) => candidate.id === event.planId);
+              const weekNumber = plan?.weeks[event.weekIndex]?.weekNumber;
+              const runType = event.kind === "planned-running" && plan && plan.planType !== "workout"
+                ? plan.weeks[event.weekIndex]?.entries.find((entry) => entry.id === event.entryId)?.workoutType
+                : undefined;
+              const title = event.label === "Run" && runType
+                ? `${runType.charAt(0).toUpperCase()}${runType.slice(1)} run` : event.label;
+              return (
+                <li key={sessionKey(event)} className="space-y-1 py-2 last:pb-0">
+                  <button type="button" data-activity-return={sessionKey(event)}
+                    onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); onOpen(event); }}
+                    className="flex min-h-10 w-full items-center justify-between gap-2 rounded text-left text-lg font-semibold text-textPrimary hover:text-primary">
+                    {title}
+                    <span className="sr-only">Open {event.kind === "planned-running" ? "run" : "workout"} session</span>
+                    <ChevronRight className="size-5 shrink-0 text-primary" aria-hidden />
                   </button>
-                  <p className="text-xs text-textSecondary">{event.planName}{event.completed ? " · Completed" : ""}</p>
-                  <Prescription event={event} plan={plans.find((plan) => plan.id === event.planId)} />
+                  <p className="text-xs text-textSecondary">
+                    {event.kind === "planned-running" ? "Run" : event.category ? WORKOUT_CATEGORY_LABELS[event.category] : "Workout"} · {event.planName}
+                    {weekNumber != null && ` · Week ${weekNumber}`}{event.completed ? " · Completed" : ""}
+                  </p>
+                  <Prescription event={event} plan={plan} />
                 </li>
-              ))}
-            </ul>
-          </>
+              );
+            })}
+          </ul>
         ) : (
           <p className="mt-2 text-sm text-textSecondary">
             {schedule.length === 0 ? "No sessions planned this week." : past
@@ -113,28 +130,27 @@ export function WeekPlanActions({ events, plans, week, today, onOpen, recovery }
               : "No remaining sessions this week."}
           </p>
         )}
-      </div>
-      {recovery}
-      <div className={`min-w-0 rounded-2xl border border-border bg-card p-5 shadow-sm ${recovery ? "lg:col-span-2" : ""}`}>
-        <h2 className="text-base font-semibold text-textPrimary">Sessions to review</h2>
-        {exceptions.length === 0 ? (
-          <p className="mt-2 text-sm text-textSecondary">No missed or partial sessions this week.</p>
-        ) : (
-          <ul className="mt-2 divide-y divide-border">
-            {exceptions.map(({ event, status }) => (
-              <li key={sessionKey(event)} className="flex flex-wrap items-baseline justify-between gap-2 py-2">
-                <button type="button" data-activity-return={`review:${sessionKey(event)}`} onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); onOpen(event); }}
-                  className="rounded text-left text-sm font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-4">
-                  {event.label}
-                </button>
-                <span className="text-sm text-textSecondary">
-                  {event.date.toLocaleDateString("en-US", { weekday: "short" })} · {status}
-                </span>
-              </li>
-            ))}
-          </ul>
+        {exceptions.length > 0 && (
+          <details data-week-review className="mt-3 border-t border-border pt-2">
+            <summary className="cursor-pointer py-1 text-sm font-semibold text-primary">Sessions to review ({exceptions.length})</summary>
+            <ul className="divide-y divide-border">
+              {exceptions.map(({ event, status }) => (
+                <li key={sessionKey(event)}>
+                  <button type="button" data-activity-return={`review:${sessionKey(event)}`}
+                    onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); onOpen(event); }}
+                    className="flex min-h-11 w-full flex-wrap items-center justify-between gap-x-2 rounded text-left text-sm text-primary hover:underline">
+                    {event.label}
+                    <span className="text-xs text-textSecondary">
+                      {event.date.toLocaleDateString("en-US", { weekday: "short" })} · {status}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
       </div>
+      {recovery}
     </div>
   );
 }

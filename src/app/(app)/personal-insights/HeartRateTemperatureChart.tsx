@@ -1,5 +1,8 @@
 "use client";
 
+import { horizontalTicks, temperatureTicks } from "@/components/insights/horizontalTicks";
+import { usePlotText } from "@/components/insights/usePlotText";
+
 import {
   ComposedChart,
   Scatter,
@@ -26,16 +29,18 @@ export function HeartRateTemperatureChart({
   points: TempScatterPoint[]; // x: tempF, y: avg bpm
   trendLine: TempScatterPoint[] | null;
 }) {
+  const fontSize = usePlotText();
   return (
-    <ResponsiveContainer width="100%" height={260}>
-      <ComposedChart margin={{ top: 8, right: 12, bottom: 8, left: 8 }}>
+    <ResponsiveContainer width="100%" height={235 + (fontSize - 12) * 5}>
+      <ComposedChart margin={{ top: fontSize, right: 12, bottom: 4, left: 4 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--color-chart-grid)" />
-        <XAxis
+        <XAxis height={fontSize * 2.9 + 12} tickMargin={8}
           type="number"
           dataKey="x"
           name="Temperature"
+          ticks={temperatureTicks(points)}
           domain={["dataMin - 3", "dataMax + 3"]}
-          tick={{ fontSize: 10 }}
+          tick={horizontalTicks(fontSize)} interval={0}
           axisLine={false}
           tickLine={false}
           tickFormatter={formatTempTick}
@@ -44,12 +49,11 @@ export function HeartRateTemperatureChart({
           type="number"
           dataKey="y"
           name="Heart rate"
-          unit=" bpm"
           domain={["dataMin - 5", "dataMax + 5"]}
-          tick={{ fontSize: 10 }}
+          tick={{ fontSize, fill: "var(--color-textSecondary)" }}
           axisLine={false}
           tickLine={false}
-          width={40}
+          width={fontSize * 2.6 + 8}
           tickFormatter={(v: number) => `${Math.round(v)}`}
         />
         <ZAxis range={[45, 45]} />
@@ -61,7 +65,7 @@ export function HeartRateTemperatureChart({
               : [`${Math.round(Number(value))}°F`, "Temp"]
           }
           contentStyle={{
-            fontSize: 12,
+            fontSize,
             backgroundColor: "var(--color-chart-tooltip-bg)",
             border: "1px solid var(--color-border)",
             borderRadius: "0.375rem",

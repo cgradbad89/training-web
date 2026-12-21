@@ -131,6 +131,22 @@ describe("RunBucketTable", () => {
     expect(cells[6]).toBe("777");
   });
 
+  it("names missing run distance and preserves measured zero load in a narrow row", () => {
+    render([w("missing", "2026-05-11T12:00:00", {
+      distanceMiles: 0, avgPaceSecPerMile: null, trainingLoadV2: 0,
+    })]);
+    const row = rows()[0];
+    expect(row.querySelector('[data-label="Distance"]')?.textContent).toBe("—");
+    expect(row.getAttribute("aria-label")).toContain("Distance unavailable, Pace unavailable");
+    expect(row.querySelector('[data-label="Load"]')?.textContent).toBe("0");
+
+    const zero = { ...w("zero", "2026-05-11T12:00:00", {
+      distanceMiles: 0, avgPaceSecPerMile: null,
+    }), distanceMilesRecorded: true };
+    render([zero]);
+    expect(rows()[0].querySelector('[data-label="Distance"]')?.textContent).toBe("0.00 mi");
+  });
+
   it("renders — for a missing pace, without affecting other columns", () => {
     render([w("a", "2026-05-11T12:00:00", { avgPaceSecPerMile: null })]);
     const cells = Array.from(rows()[0].children).map((c) => c.textContent ?? "");

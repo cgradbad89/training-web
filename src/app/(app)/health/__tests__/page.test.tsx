@@ -150,11 +150,11 @@ describe("Health Dashboard Page", () => {
     document.body.appendChild(container);
     root = createRoot(container);
 
-    (authHook.useAuth as any).mockReturnValue({ user: { uid: "test-user-123" }, loading: false, sessionEpoch: 1, isSessionCurrent: sessionCurrent });
+    vi.mocked(authHook.useAuth).mockReturnValue({ user: { uid: "test-user-123" }, loading: false, sessionEpoch: 1, isSessionCurrent: sessionCurrent } as ReturnType<typeof authHook.useAuth>);
     rangeData.rolling.mockReset().mockResolvedValue([{ date: "2026-07-17", weight_lbs: 160 }]);
-    (healthMetricsService.fetchHourlyHeartRate as any).mockResolvedValue(null);
-    (healthMetricsService.fetchHealthGoals as any).mockResolvedValue(null);
-    (healthMetricsService.fetchAllHealthMetrics as any).mockResolvedValue([]);
+    vi.mocked(healthMetricsService.fetchHourlyHeartRate).mockResolvedValue(null);
+    vi.mocked(healthMetricsService.fetchHealthGoals).mockResolvedValue(null);
+    vi.mocked(healthMetricsService.fetchAllHealthMetrics).mockResolvedValue([]);
     rangeData.extension.mockReset().mockResolvedValue([]);
     vi.mocked(healthMetricsService.fetchHealthMetricsRange).mockImplementation((uid, start, end) =>
       start === healthMetricsService.healthMetricsCutoffISO(90) && end === localIsoDate(new Date())
@@ -200,6 +200,7 @@ describe("Health Dashboard Page", () => {
     ]);
     await renderPage(root);
 
+    await clickButton(container, "Today");
     const overview = container.querySelector('section[aria-label="Health overview"]');
     expect(overview?.textContent).toContain("2026-08-29");
     expect(overview?.textContent).not.toContain("47.0");
@@ -222,20 +223,20 @@ describe("Health Dashboard Page", () => {
     const input = recovery?.querySelector<HTMLInputElement>('input[type="date"]');
     expect(input?.value).toBe("2026-08-28");
     expect(document.activeElement).toBe(input);
-    expect(recovery?.textContent).toContain("Sleep duration7.3 h");
+    expect(recovery?.textContent).toContain("Sleep duration7h 15m");
     expect(recovery?.textContent).toContain("Awake time0 min");
-    expect(recovery?.textContent).toContain("Sleep goal for this wake date · 7 h");
-    expect(recovery?.textContent).toContain("Nightly HRVUnavailable");
-    expect(recovery?.textContent).toContain("Sleep stagesUnavailable");
+    expect(recovery?.textContent).toContain("Sleep goal for this wake date · 7h 00m");
+    expect(recovery?.textContent).toContain("Unavailable in this history · Nightly HRV");
+    expect(recovery?.textContent).toContain("sleep stages and Body Battery");
 
     await clickAriaLabel(container, "Next wake date");
     expect(input?.value).toBe("2026-08-29");
     expect(recovery?.textContent).toContain("Sleep durationUnavailable");
     expect(recovery?.textContent).toContain("Awake time4 min");
-    expect(recovery?.textContent).toContain("Sleep goal for this wake date · 9 h");
+    expect(recovery?.textContent).toContain("Sleep goal for this wake date · 9h 00m");
 
     await clickButton(container, "View sleep trends");
-    expect(container.textContent).toContain("2 of 31 wake dates recorded");
+    expect(container.textContent).toContain("2 of 30 wake dates recorded");
     expect(container.textContent).toContain("goal on each wake date");
     await clickButton(container, "Inspect sleep by wake date");
     const returnedDate = container.querySelector<HTMLInputElement>('section[aria-label="Recovery"] input');
@@ -263,23 +264,24 @@ describe("Health Dashboard Page", () => {
     ]);
     await renderPage(root);
 
+    await clickButton(container, "Today");
     const summary = container.querySelector('section[aria-label="Health overview"]');
-    expect(summary?.textContent).toContain("Sleep0.0 h");
-    const leadMetrics = summary?.querySelector('[aria-label="Sleep and resting heart rate"]');
+    expect(summary?.textContent).toContain("Sleep0h 00m");
+    const leadMetrics = summary?.querySelector('[aria-label="Health measurements"]');
     expect(leadMetrics?.textContent).toContain("Wake date · 2026-08-29");
     expect(leadMetrics?.textContent).toContain("Resting heart rateUnavailable");
     const goals = container.querySelector('[aria-label="Edit ring goals"]');
     expect(summary && goals && (summary.compareDocumentPosition(goals) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     await clickButton(container, "This Week");
-    expect(summary?.textContent).toContain("Average recorded sleep3.0 h");
+    expect(summary?.textContent).toContain("Average recorded sleep3h 00m");
     await clickButton(container, "30D");
-    expect(summary?.textContent).toContain("Average recorded sleep4.7 h");
+    expect(summary?.textContent).toContain("Average recorded sleep4h 40m");
     await clickButton(container, "Today");
     await clickButton(container, "Inspect wake date");
 
     const recovery = container.querySelector('section[aria-label="Recovery"]');
-    expect(recovery?.textContent).toContain("Sleep duration0.0 h");
-    expect(recovery?.textContent).toContain("Sleep goal for this wake date · 9 h");
+    expect(recovery?.textContent).toContain("Sleep duration0h 00m");
+    expect(recovery?.textContent).toContain("Sleep goal for this wake date · 9h 00m");
     await clickAriaLabel(container, "Previous wake date");
     expect(recovery?.textContent).toContain("Sleep durationUnavailable");
     expect(recovery?.textContent).toContain("Awake time4 min");
@@ -291,13 +293,13 @@ describe("Health Dashboard Page", () => {
     expect(sleepKpi?.textContent).toContain("7-day avg3h");
     expect(sleepKpi?.textContent).toContain("30-day avg4h 40m");
     const duration = [...container.querySelectorAll("p")].find((label) => label.textContent === "Avg Duration");
-    expect(duration?.previousElementSibling?.textContent).toBe("4.7 hrs");
+    expect(duration?.previousElementSibling?.textContent).toBe("4h 40m");
     const weekday = (label: string) => [...container.querySelectorAll("tr")]
       .find((row) => row.cells[0]?.textContent === label)?.cells[3];
     expect(weekday("Fri")?.textContent).toBe("—");
     expect(weekday("Sat")?.textContent).toBe("4.0 hrs");
     expect(weekday("Sat")?.classList.contains("text-textPrimary")).toBe(true);
-    expect(container.textContent).toContain("3 of 31 wake dates recorded");
+    expect(container.textContent).toContain("3 of 30 wake dates recorded");
   });
 
   it("distinguishes a covered empty wake date from an unavailable goal read", async () => {
@@ -308,7 +310,7 @@ describe("Health Dashboard Page", () => {
     expect(container.querySelector<HTMLInputElement>('section[aria-label="Recovery"] input')?.value).toBe("2026-08-28");
     expect(container.textContent).toContain("No health record for this wake date.");
     expect(container.textContent).toContain("Sleep goal unavailable");
-    expect(container.textContent).not.toContain("Sleep goal for this wake date · 8 h");
+    expect(container.textContent).not.toContain("Sleep goal for this wake date · 8h 00m");
   });
 
   it("authoritatively requests the rolling range again on manual Refresh", async () => {
@@ -399,6 +401,9 @@ describe("Health Dashboard Page", () => {
 
     expect(container.textContent).toContain("Health");
     expect(container.textContent).not.toContain("Error loading health data");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Retained measurements may be stale");
+    expect(container.textContent).not.toContain("temporary refresh failure");
+    expect(container.querySelector('[role="alert"] button')?.textContent).toBe("Retry");
   });
 
   it("does not fetch a persisted YTD Trends range before Trends is active", async () => {
@@ -463,7 +468,7 @@ describe("Health Dashboard Page", () => {
   it("retries a failed All fetch and stops after success", async () => {
     window.localStorage.setItem("health_time_range", "all");
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    (healthMetricsService.fetchAllHealthMetrics as any)
+    vi.mocked(healthMetricsService.fetchAllHealthMetrics)
       .mockRejectedValueOnce(new Error("temporary failure"))
       .mockResolvedValueOnce([]);
     await renderPage(root);
@@ -556,5 +561,150 @@ describe("Health Dashboard Page", () => {
       previousMonthStart,
       previousMonthEnd
     );
+  });
+
+  it("opens with 30 aligned dates, inspects one day across both panels and exposes a table", async () => {
+    rangeData.rolling.mockResolvedValue([
+      { date: "2026-08-28", sleep_total_hours: 7, resting_hr: 53 },
+      { date: "2026-08-29", sleep_total_hours: 8, resting_hr: 57 },
+    ]);
+    await renderPage(root);
+    const sliders = [...container.querySelectorAll<HTMLElement>('[role="slider"]')];
+    expect(sliders).toHaveLength(2);
+    expect(sliders[0].getAttribute("aria-valuemax")).toBe("30");
+    await act(async () => { sliders[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); });
+    expect(sliders.map(el => el.getAttribute("aria-valuetext"))).toEqual(["2026-08-28 · 7h 00m", "2026-08-28 · 53 bpm"]);
+    const details = container.querySelector("details")!;
+    await act(async () => { details.open = true; details.dispatchEvent(new Event("toggle")); });
+    expect(details.querySelectorAll("tbody tr")).toHaveLength(30);
+    await clickButton(container, "Inspect wake date");
+    expect(container.querySelector<HTMLInputElement>("input[type=date]")?.value).toBe("2026-08-28");
+    expect(rangeData.rolling).toHaveBeenCalledTimes(1);
+  });
+
+  it("withholds future days and follows historical calendar weeks back to Today", async () => {
+    await renderPage(root);
+    await clickButton(container, "Calendar");
+    expect(container.querySelector<HTMLButtonElement>("#health-day-2026-08-30")?.disabled).toBe(true);
+    await clickButton(container, "Week");
+    await clickAriaLabel(container, "Previous week");
+    expect(container.querySelector("#health-day-2026-08-17")).toBeTruthy();
+    await clickButton(container, "Today");
+    expect(container.querySelector("#health-day-2026-08-29")?.getAttribute("aria-pressed")).toBe("true");
+    expect(rangeData.extension).not.toHaveBeenCalled();
+  });
+
+  it("opens a metric deep link without borrowing an old or future weight", async () => {
+    rangeData.search = "tab=trends&metric=weight_lbs";
+    window.localStorage.setItem("health_time_range", "7d");
+    rangeData.rolling.mockResolvedValue([
+      { date: "2026-08-22", weight_lbs: 177, bmi: 25 },
+      { date: "2026-08-30", weight_lbs: 166, bmi: 22 },
+    ]);
+    await renderPage(root);
+    expect(container.querySelector<HTMLSelectElement>('[aria-label="Health measurement"]')?.value).toBe("weight_lbs");
+    expect(container.querySelector("#metric-explorer")?.textContent).toContain("No recorded measurements");
+    expect(container.textContent).not.toContain("177.0 lb");
+    expect(container.textContent).not.toContain("166.0 lb");
+  });
+
+  it("keeps identical historical membership in the three 30D analyses and keeps inspection independent", async () => {
+    rangeData.rolling.mockResolvedValue([
+      {date:"2026-07-30",sleep_total_hours:12},
+      {date:"2026-07-31",sleep_total_hours:8},
+      {date:"2026-08-29",sleep_total_hours:6},
+      {date:"2026-08-30",sleep_total_hours:11},
+    ]);
+    await renderPage(root);
+    for (const tab of ["Overview","Recovery","Trends"]) {
+      await clickButton(container,tab);
+      expect(container.textContent).toContain("2026-07-31 – 2026-08-29");
+      expect(container.textContent).toContain("7h 00m");
+      expect(container.querySelector('[role="slider"]')?.getAttribute("aria-valuemax")).toBe("30");
+      if (tab === "Recovery") {
+        await clickAriaLabel(container,"Previous wake date");
+        expect(container.querySelector("#sleep-analysis")?.textContent).toContain("2026-07-31 – 2026-08-29");
+        await clickButton(container,"End on wake date");
+        expect(container.querySelector("#sleep-analysis")?.textContent).toContain("2026-07-30 – 2026-08-28");
+      }
+    }
+    expect(rangeData.rolling).toHaveBeenCalledTimes(1);
+    expect(healthMetricsService.fetchAllHealthMetrics).not.toHaveBeenCalled();
+  });
+
+  it("uses measured goal averages, retains historical percentages and restores the explicit scope", async () => {
+    rangeData.rolling.mockResolvedValue([{date:"2026-08-29",sleep_total_hours:8,steps:0}]);
+    await renderPage(root);
+    const rings = container.querySelector("[data-rings]")!;
+    expect(buttonWithText(container,"Full period").getAttribute("aria-pressed")).toBe("true");
+    await clickButton(container,"Daily Avg");
+    expect(rings.textContent).toContain("Historical 3%");
+    expect(rings.textContent).toContain("8h 00m");
+    expect(rings.textContent).toContain("Goal met 1/1");
+    await clickButton(container,"End day");
+    await clickAriaLabel(container,"Sleep — open trends");
+    await clickButton(container,"← Back to Overview");
+    expect(buttonWithText(container,"End day").getAttribute("aria-pressed")).toBe("true");
+    await clickButton(container,"Today");
+    expect(container.querySelector("[data-rings]")?.textContent).not.toContain("Full period");
+  });
+
+  it("defaults to Month, navigates YTD, restores a selected day and withholds future dates", async () => {
+    rangeData.rolling.mockResolvedValue([{date:"2026-08-28",sleep_total_hours:0,resting_hr:57}]);
+    await renderPage(root);
+    await clickButton(container,"Calendar");
+    expect(buttonWithText(container,"Month").getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector("#health-day-2026-08-29")?.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelectorAll("[id^=health-day-]")).toHaveLength(31);
+    expect(rangeData.extension).not.toHaveBeenCalled();
+    await clickButton(container,"YTD");
+    expect(container.querySelector("[data-calendar=ytd]")?.textContent).toContain("August");
+    const month = [...container.querySelectorAll<HTMLButtonElement>("[data-calendar=ytd] button")].at(-1)!;
+    await act(async () => month.click());
+    await act(async () => container.querySelector<HTMLButtonElement>("#health-day-2026-08-28")!.click());
+    await clickButton(container,"Inspect wake date");
+    await clickButton(container,"← Back to Calendar");
+    expect(container.querySelector("[data-detail]")?.textContent).toContain("Main sleep · 0h 00m");
+    expect(healthMetricsService.fetchAllHealthMetrics).not.toHaveBeenCalled();
+  });
+
+  it("preserves saved metric choices and reveals a linked historical chart", async () => {
+    window.localStorage.setItem("health_selected_kpis",JSON.stringify(["steps"]));
+    rangeData.search = "tab=trends&metric=bmi";
+    await renderPage(root);
+    expect(container.querySelectorAll("#health-details details")).toHaveLength(7);
+    expect(container.querySelector("#trend-steps")).toBeTruthy();
+    expect(container.querySelector("#trend-bmi")).toBeTruthy();
+    expect(container.querySelector("#trend-brush_count")).toBeNull();
+    expect(container.querySelector<HTMLSelectElement>("[aria-label='Health measurement']")?.value).toBe("bmi");
+    expect(container.textContent).toContain("independent of chart dates");
+  });
+
+  it("offers a safe retry and one empty result with no empty ring cards", async () => {
+    vi.spyOn(console,"error").mockImplementation(() => {});
+    rangeData.rolling.mockRejectedValueOnce(new Error("private transport detail")).mockResolvedValue([]);
+    await renderPage(root);
+    expect(container.textContent).not.toContain("private transport detail");
+    expect(container.querySelector('[role="alert"] button')?.textContent).toBe("Retry");
+    await clickButton(container,"Retry");
+    expect(container.textContent).toContain("No health data yet");
+    expect(container.querySelector("[data-summary]")).toBeNull();
+    expect(container.querySelectorAll("[data-rings] [aria-label$='open trends']")).toHaveLength(0);
+  });
+
+  it("opens the requested historical disclosure with keyboard focus", async () => {
+    window.location.hash = "#trend-brush_count";
+    try {
+      rangeData.search = "tab=trends&metric=brush_count";
+      await renderPage(root);
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 150)); });
+      const chart = container.querySelector("#trend-brush_count");
+      expect(chart?.closest("details")?.open).toBe(true);
+      expect(container.querySelector<HTMLDetailsElement>("#health-details")?.open).toBe(true);
+      expect(document.activeElement).toBe(chart);
+      expect(container.querySelector<HTMLSelectElement>("[aria-label='Health measurement']")?.value).toBe("brush_count");
+    } finally {
+      window.location.hash = "";
+    }
   });
 });

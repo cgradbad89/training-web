@@ -18,9 +18,11 @@ import {
   type HourlyHeartRate,
 } from "@/services/healthMetrics";
 import {
+  recordRangeFailure,
   getUncoveredGaps,
   emptyHealthMetricsCache,
   getMissingOrStaleRanges,
+  healthDateStatus,
   healthRetentionRange,
   healthRollingRange,
   intersectRanges,
@@ -32,7 +34,10 @@ import {
 import dynamic from "next/dynamic";
 import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
 import { HealthSkeleton } from "./HealthSkeleton";
-import { HealthOverviewEvidence, HealthRecovery } from "./HealthRecovery";
+import { ReportingPeriodSelector } from "@/components/ui/redesign/ReportingPrimitives";
+import styles from "./health.module.css";
+import { duration, fields, previousDates, reportingPeriod, stats, reading, validWeight as isValidWeight, type Field } from "./analysis";
+import { Explorer, HealthOverviewEvidence, HealthRecovery } from "./HealthRecovery";
 import { averageRecordedSleep, isHealthDate, recordedHealthValue, sleepEvidence, uniformSleepGoal } from "@/utils/reporting/healthEvidence";
 import {
   Heart,
@@ -72,7 +77,7 @@ import {
   onPaceFraction,
   periodRingProgress,
   resolveGoalForDate,
-  ringDailyAverage,
+  shiftDate as shiftISODate,
   type HealthGoalDoc,
   type RingMetric,
 } from "@/lib/ringMath";
@@ -105,35 +110,13 @@ const HourlyHRChart = dynamic(
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 function avg(values: number[]): number | null {
-  const valid = values.filter((v) => v > 0 && isFinite(v));
+  const valid = values.filter((v) => v >= 0 && Number.isFinite(v));
   if (valid.length === 0) return null;
   return valid.reduce((a, b) => a + b, 0) / valid.length;
 }
 
-function formatDate(dateStr: string): string {
-  const d = new Date(dateStr + "T12:00:00");
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
-
-/** Local "YYYY-MM-DD" for today — matches the Firestore doc.date format. */
 function todayISO(): string {
   const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-/** Parse a local "YYYY-MM-DD" string to a local-midnight Date. */
-function parseIsoDate(dateStr: string): Date {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  return new Date(y, m - 1, d);
-}
-
-/** Shift a "YYYY-MM-DD" string by N calendar days (local). */
-function shiftISODate(dateStr: string, days: number): string {
-  const d = new Date(dateStr + "T00:00:00");
-  d.setDate(d.getDate() + days);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
@@ -186,22 +169,20 @@ function getColor(metric: string): string {
   return colors[metric] ?? "var(--color-chart-primary)";
 }
 
-/** Filter out bad weight readings below 155 lb */
-function isValidWeight(w: number | undefined): w is number {
-  return w !== undefined && w >= 155;
-}
-
 // ── Selectable KPIs ────────────────────────────────────────────────────────
 //
 // Section → list of KPI field names (HealthMetric keys). Drives both the
 // "All / None" buttons per section and the conditional graph areas below
 // each section's tile grid.
 
-const BODY_KPIS     = ["weight_lbs", "bmi", "resting_hr"] as const;
+const BODY_KPIS     = ["weight_lbs", "bmi"] as const;
+const HEART_KPIS = ["resting_hr"] as const;
 const ACTIVITY_KPIS = ["steps", "exercise_mins", "move_calories", "stand_hours"] as const;
 const RECOVERY_KPIS = [
   "sleep_total_hours",
   "sleep_awake_mins",
+] as const;
+const DENTAL_KPIS = [
   "brush_count",
   "brush_avg_duration_mins",
 ] as const;
@@ -452,15 +433,11 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <div className="mb-8">
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="text-xs font-semibold text-textSecondary uppercase tracking-widest">
-          {title}
-        </h2>
-        {actions}
-      </div>
+    <details className={styles.category}>
+      <summary>{title}</summary>
+      {actions}
       {children}
-    </div>
+    </details>
   );
 }
 
@@ -476,7 +453,7 @@ function ChartCard({
 }) {
   return (
     <div className="bg-card rounded-2xl border border-border p-4">
-      <div className="flex items-center justify-between mb-3 gap-2">
+      <div className="flex flex-wrap items-center justify-between mb-3 gap-2">
         <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide">
           {title}
         </p>
@@ -565,7 +542,7 @@ function TimeRangeSelector({
     ? "text-[10px] px-2 h-6 rounded-md"
     : "text-xs px-3 h-7 rounded-lg";
   return (
-    <div className="inline-flex items-center gap-1 bg-surface rounded-lg p-0.5">
+    <div className="inline-flex flex-wrap items-center gap-1 bg-surface rounded-lg p-0.5">
       {options.map((r) => {
         const active = r === value;
         return (
@@ -599,12 +576,17 @@ const HEALTH_TABS: { value: HealthTab; label: string }[] = [
   { value: "trends", label: "Trends" },
 ];
 
-type RingTimeframe = "today" | "7d" | "30d" | "ytd";
+type RingTimeframe = TimeRange | "week" | "custom";
 
 const RING_TIMEFRAME_OPTIONS: { value: RingTimeframe; label: string }[] = [
   { value: "today", label: "Today" },
-  { value: "7d", label: "This Week" },
+  { value: "week", label: "This Week" },
+  { value: "7d", label: "7D" },
   { value: "30d", label: "30D" },
+  { value: "60d", label: "60D" },
+  { value: "90d", label: "90D" },
+  { value: "all", label: "All" },
+  { value: "custom", label: "Dates" },
   { value: "ytd", label: "YTD" },
 ];
 
@@ -619,6 +601,8 @@ const RING_VALUE_MODE_OPTIONS: { value: RingValueMode; label: string }[] = [
 /** All KPI fields that have a chart section on the Trends tab. */
 const TREND_FIELDS: readonly string[] = [
   ...BODY_KPIS,
+  ...HEART_KPIS,
+  ...DENTAL_KPIS,
   ...ACTIVITY_KPIS,
   ...RECOVERY_KPIS,
   "vo2_max",
@@ -642,10 +626,7 @@ interface RingStat {
   progress: number;
   actual: number;
   goalTotal: number;
-  /** Daily-average value over the elapsed window (= actual on Today). */
-  avgValue: number;
-  /** Daily-average goal over the elapsed window (= goalTotal on Today). */
-  avgGoal: number;
+  measured: ReturnType<typeof stats>;
   /** Expected-progress tick position for period rings (undefined on Today). */
   onPaceFraction?: number;
 }
@@ -659,7 +640,7 @@ function HealthTabsBar({
   onChange: (t: HealthTab) => void;
 }) {
   return (
-    <div className="flex w-fit max-w-full flex-wrap items-center gap-1 rounded-xl bg-surface p-1">
+    <div className="grid grid-cols-2 min-[370px]:flex min-[370px]:w-fit max-w-full flex-wrap items-center gap-1 rounded-xl bg-surface p-1">
       {HEALTH_TABS.map((t) => {
         const active = t.value === value;
         return (
@@ -683,6 +664,24 @@ function HealthTabsBar({
 }
 
 /** Segmented pill-group for the ring timeframe (Today / 7D / 30D / YTD). */
+function CustomDates({ earliest, latest, value, onChange }: {
+  earliest: string; latest: string; value: CoveredRange; onChange: (range: CoveredRange) => void;
+}) {
+  return <div className={styles.controls}>
+    <label>From <input type="date" min={earliest} max={value.end} value={value.start}
+      onChange={e => {
+        const start = e.target.value;
+        if (isHealthDate(start) && start >= earliest && start <= value.end) onChange({ ...value, start });
+      }} /></label>
+    <label>Through <input type="date" min={value.start} max={latest} value={value.end}
+      onChange={e => {
+        const end = e.target.value;
+        if (isHealthDate(end) && end >= value.start && end <= latest) onChange({ ...value, end });
+      }} /></label>
+    <span>Loaded dates · select All to include earlier history</span>
+  </div>;
+}
+
 function RingTimeframeSelector({
   value,
   onChange,
@@ -691,7 +690,7 @@ function RingTimeframeSelector({
   onChange: (v: RingTimeframe) => void;
 }) {
   return (
-    <div className="inline-flex items-center gap-1 bg-surface rounded-lg p-0.5">
+    <div className="inline-flex flex-wrap items-center gap-1 bg-surface rounded-lg p-0.5">
       {RING_TIMEFRAME_OPTIONS.map((o) => {
         const active = o.value === value;
         return (
@@ -723,7 +722,7 @@ function RingValueModeSelector({
   onChange: (v: RingValueMode) => void;
 }) {
   return (
-    <div className="inline-flex items-center gap-1 bg-surface rounded-lg p-0.5">
+    <div className="inline-flex flex-wrap items-center gap-1 bg-surface rounded-lg p-0.5">
       {RING_VALUE_MODE_OPTIONS.map((o) => {
         const active = o.value === value;
         return (
@@ -746,21 +745,8 @@ function RingValueModeSelector({
   );
 }
 
-function trendDateRange(range: TimeRange, end: string, archive: HealthMetric[]): CoveredRange | null {
-  if (range === "all") {
-    const start = archive.reduce<string | undefined>((first, metric) =>
-      isHealthDate(metric.date) && metric.date <= end && (!first || metric.date < first) ? metric.date : first, undefined);
-    return start ? { start, end } : null;
-  }
-  if (range === "today") return { start: end, end };
-  if (range === "7d") return { start: shiftISODate(end, -6), end };
-  if (range === "ytd") return { start: `${end.slice(0, 4)}-01-01`, end };
-  const days = range === "30d" ? 30 : range === "60d" ? 60 : 90;
-  return { start: shiftISODate(end, -days), end };
-}
-
 function filterMetricsByRange(metrics: HealthMetric[], range: TimeRange, end: string): HealthMetric[] {
-  const bounds = trendDateRange(range, end, metrics);
+  const bounds = reportingPeriod(range, end, metrics);
   return bounds ? metrics.filter((metric) => metric.date >= bounds.start && metric.date <= bounds.end)
     .sort((a, b) => a.date.localeCompare(b.date)) : [];
 }
@@ -993,7 +979,7 @@ function SleepAnalytics({
             </div>
             <div className="pl-4">
               <p className="text-xl font-bold text-textPrimary tabular-nums">
-                {summary.avgDuration.toFixed(1)} hrs
+                {duration(summary.avgDuration)}
               </p>
               <p className="text-[11px] text-textSecondary mt-0.5">{durationLabel}</p>
             </div>
@@ -1141,6 +1127,7 @@ function HealthPageContent() {
   const [allMetrics, setAllMetrics] = useState<HealthMetric[]>([]);
   const allFetchStatusRef = useRef<LazyRangeFetchStatus>("idle");
   const [hourlyHR, setHourlyHR] = useState<HourlyHeartRate | null>(null);
+  const [hourlyFailed, setHourlyFailed] = useState(false);
   const [hourlyHRLoading, setHourlyHRLoading] = useState(true);
   const [goals, setGoals] = useState<HealthGoals | null>(null);
   const [goalsModalOpen, setGoalsModalOpen] = useState(false);
@@ -1168,7 +1155,38 @@ function HealthPageContent() {
   const [wakeDate, setWakeDate] = useState<string | null>(null);
   const wakeDateInput = useRef<HTMLInputElement>(null);
   const shouldFocusWakeDate = useRef(false);
-  const [ringTimeframe, setRingTimeframe] = useState<RingTimeframe>("today");
+  const [overviewPeriod, setOverviewPeriod] = useState<RingTimeframe>("30d");
+  const [dayRings, setDayRings] = useState(false);
+  const [analysisPeriod, setAnalysisPeriod] = useState<RingTimeframe>("30d");
+  const [analysisEnd, setAnalysisEnd] = useState<string | null>(null);
+  const [analysisDates, setAnalysisDates] = useState<CoveredRange>(() => ({ start: shiftISODate(localDay, -29), end: localDay }));
+  const ringTimeframe = dayRings ? "today" : overviewPeriod;
+  function setRingTimeframe(range: RingTimeframe) {
+    setOverviewPeriod(range);
+    setDayRings(range === "today");
+  }
+  const [custom, setCustom] = useState<CoveredRange>(() => ({ start: shiftISODate(localDay,-29), end: localDay }));
+  const [explored, setExplored] = useState<Field>("sleep_total_hours");
+  const [archiveState, setArchiveState] = useState<LazyRangeFetchStatus>("idle");
+  const [retry, setRetry] = useState(0);
+  const [origin, setOrigin] = useState<{ tab: HealthTab; index: number; scroll: number; open: boolean[] } | null>(null);
+  const page = useRef<HTMLDivElement>(null);
+  function rememberOrigin() {
+    const controls = Array.from(page.current?.querySelectorAll("button, [role=button], input, select, a, summary, [role=slider]") ?? []);
+    setOrigin({ tab: activeTab, index: controls.findIndex(el => el === document.activeElement), scroll: window.scrollY,
+      open: Array.from(page.current?.querySelectorAll("details") ?? [], item => item.open) });
+  }
+  function returnToOrigin() {
+    if (!origin) return;
+    setActiveTab(origin.tab);
+    setOrigin(null);
+    requestAnimationFrame(() => {
+      page.current?.querySelectorAll("details").forEach((item, index) => { item.open = !!origin.open[index]; });
+      const controls = page.current?.querySelectorAll<HTMLElement>("button, [role=button], input, select, a, summary, [role=slider]");
+      controls?.[origin.index]?.focus({ preventScroll: true });
+      window.scrollTo(0, origin.scroll);
+    });
+  }
   const [ringMode, setRingMode] = useState<RingValueMode>("total");
   const [ringGoals, setRingGoals] = useState<HealthGoalDoc[]>([]);
   const [ringGoalsLoaded, setRingGoalsLoaded] = useState(false);
@@ -1185,15 +1203,19 @@ function HealthPageContent() {
   // Deep link support: /health?tab=trends&metric=steps (used by dashboard
   // ring clicks). Mirrors the coach page's useSearchParams pattern.
   const searchParams = useSearchParams();
+  const calendarDate = searchParams.get("date");
+  const queryString = searchParams.toString();
   const applyDeepLink = useEffectEvent(() => {
     const tab = searchParams.get("tab");
+    if (tab === "today") setRingTimeframe("today");
     if (tab === "today" || tab === "overview") setActiveTab("today");
     if (tab === "recovery" || tab === "calendar" || tab === "trends") setActiveTab(tab);
     if (tab === "recovery") {
       const date = searchParams.get("date");
-      if (date && isHealthDate(date) && date <= localDay) setWakeDate(date);
+      if (date && isHealthDate(date) && date <= localDay) { setWakeDate(date); setAnalysisEnd(date); }
     }
-    const metric = searchParams.get("metric");
+    const hash = window.location.hash;
+    const metric = searchParams.get("metric") ?? (hash.startsWith("#trend-") ? hash.slice(7) : null);
     if (metric && TREND_FIELDS.includes(metric)) {
       setActiveTab("trends");
       setSelectedKpis((prev) => {
@@ -1201,10 +1223,11 @@ function HealthPageContent() {
         next.add(metric);
         return next;
       });
+      setExplored(metric as Field);
       setPendingTrendMetric(metric);
     }
   });
-  useEffect(() => { applyDeepLink(); }, [searchParams]);
+  useEffect(() => { applyDeepLink(); }, [queryString]);
 
   // Date navigator — the day whose stats / 7-day / 30-day averages are shown
   // in the KPI tiles. Initialised null on first render to avoid SSR/client
@@ -1270,6 +1293,7 @@ function HealthPageContent() {
 
   // Older Calendar months are demand-loaded and discarded with this page.
   // They never extend the retained rolling/YTD bounds or copy bounded rows.
+  const [calendarBusy, setCalendarBusy] = useState(0);
   const [calendarCache, setCalendarCache] = useState(emptyHealthMetricsCache);
   const calendarCacheRef = useRef<HealthMetricsCache>(calendarCache);
   const calendarPendingRef = useRef(new Map<string, { range: CoveredRange; generation: number }>());
@@ -1294,6 +1318,7 @@ function HealthPageContent() {
           const key = `${missing.start}:${missing.end}`;
           const request = { range: missing, generation };
           calendarPendingRef.current.set(key, request);
+          setCalendarBusy(n => n+1);
           work.push(fetchHealthMetricsRange(userId, missing.start, missing.end)
             .then(docs => {
               if (!isPageCurrent(generation)) return;
@@ -1301,8 +1326,13 @@ function HealthPageContent() {
               calendarCacheRef.current = next;
               setCalendarCache(next);
             })
-            .catch(err => { if (isPageCurrent(generation)) console.error("[health calendar] range fetch error:", err); })
+            .catch(err => { if (!isPageCurrent(generation)) return;
+              const next = recordRangeFailure(calendarCacheRef.current, missing, "Historical read failed");
+              calendarCacheRef.current = next;
+              setCalendarCache(next);
+              console.error("[health calendar] range fetch error:", err); })
             .finally(() => {
+              if (isPageCurrent(generation)) setCalendarBusy(n => n-1);
               if (isPageCurrent(generation) && calendarPendingRef.current.get(key) === request) calendarPendingRef.current.delete(key);
             }));
         }
@@ -1328,7 +1358,9 @@ function HealthPageContent() {
 
   // Ring / KPI-card click → Trends tab, with the metric's chart selected
   // and scrolled into view once it has rendered.
-  const goToTrend = useCallback((field: string) => {
+  function goToTrend(field: string) {
+    if (activeTab !== "trends") rememberOrigin();
+    setExplored(field as Field);
     setSelectedKpis((prev) => {
       const next = new Set(prev);
       next.add(field);
@@ -1336,22 +1368,29 @@ function HealthPageContent() {
     });
     setActiveTab("trends");
     setPendingTrendMetric(field);
-  }, []);
+  }
 
   useEffect(() => {
-    if (activeTab !== "trends" || !pendingTrendMetric) return;
-    const id = `trend-${pendingTrendMetric}`;
+    if (activeTab !== "trends") return;
+    if (!pendingTrendMetric) return;
+    const legacy = window.location.hash === "#trend-" + pendingTrendMetric;
+    const id = legacy ? "trend-" + pendingTrendMetric : "metric-explorer";
     // Defer one tick so the Trends tab (and the newly selected chart) has
     // rendered before we measure/scroll.
     const t = setTimeout(() => {
-      document.getElementById(id)?.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
-      });
+      const target = document.getElementById(id);
+      if (!target) return;
+      if (legacy) {
+        document.getElementById("health-details")?.setAttribute("open", "");
+        target.closest("details")?.setAttribute("open", "");
+        target.tabIndex = -1;
+      }
+      target.focus({ preventScroll: true });
+      target?.scrollIntoView?.({ block: "start" });
       setPendingTrendMetric(null);
     }, 100);
     return () => clearTimeout(t);
-  }, [activeTab, pendingTrendMetric]);
+  }, [activeTab, pendingTrendMetric, metricsInitialLoading, archiveState]);
 
   // ── Time range filter (global + per-chart overrides) ──────────────────
   // Global range persisted in localStorage. Per-chart overrides live in a
@@ -1390,10 +1429,14 @@ function HealthPageContent() {
   const needsTrendYtd =
     activeTab === "trends" &&
     (globalRange === "ytd" || trendRanges.some((range) => range === "ytd"));
-  const needsTrendAll =
-    activeTab === "trends" &&
-    (globalRange === "all" || trendRanges.some((range) => range === "all"));
-  const needsRingYtd = activeTab === "today" && ringTimeframe === "ytd";
+  const needsTrendAll = (activeTab === "trends" &&
+    (globalRange === "all" || trendRanges.some((range) => range === "all"))) ||
+    (activeTab === "today" && overviewPeriod === "all") ||
+    (activeTab === "recovery" && analysisPeriod === "all");
+  const needsRingYtd = (activeTab === "today" && overviewPeriod === "ytd") ||
+    (activeTab === "recovery" && analysisPeriod === "ytd");
+  const recoveryEnd = analysisEnd ?? localDay;
+  const recoveryYtdEnd = activeTab === "recovery" && analysisPeriod === "ytd" ? analysisEnd : null;
   const anchorDate = selectedDate ?? localDay;
 
   // Activation, visibility and day rollover use the same freshness/overlap
@@ -1411,13 +1454,16 @@ function HealthPageContent() {
     });
     const work = [ensureRange(healthRollingRange(day), forceRolling)];
     if (needsTrendYtd) work.push(ensureRange({ start: `${day.slice(0, 4)}-01-01`, end: day }));
-    if (needsRingYtd) work.push(ensureRange({ start: `${anchor.slice(0, 4)}-01-01`, end: anchor }));
+    if (needsRingYtd) {
+      const end = activeTab === "recovery" ? recoveryYtdEnd ?? day : anchor;
+      if (end.slice(0, 4) + "-01-01" >= healthRetentionRange(day).start) work.push(ensureRange({ start: end.slice(0, 4) + "-01-01", end }));
+    }
     if (activeTab === "calendar" && calendarRangeRef.current) {
       const range = calendarRangeRef.current;
       work.push(loadCalendarRange(range.start, range.end));
     }
     return work.length === 1 ? work[0] : Promise.all(work).then(() => undefined);
-  }, [ensureRange, localDay, selectedDate, needsTrendYtd, needsRingYtd, activeTab, loadCalendarRange, isPageCurrent]);
+  }, [ensureRange, localDay, selectedDate, needsTrendYtd, needsRingYtd, recoveryYtdEnd, activeTab, loadCalendarRange, isPageCurrent]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1439,7 +1485,7 @@ function HealthPageContent() {
   }, [localDay, requestCurrentRanges]);
 
   // All-time remains the existing unbounded query, activated only by a
-  // visible Trends consumer. Errors can retry after the range/tab is chosen
+  // visible consumer. Overview requires explicit selection. Errors can retry after the range/tab is chosen
   // again because only loading/success are terminal for the current mount.
   useEffect(() => {
     if (
@@ -1453,18 +1499,21 @@ function HealthPageContent() {
 
     const generation = pageGenerationRef.current;
     allFetchStatusRef.current = "loading";
+    void Promise.resolve().then(() => { if (isPageCurrent(generation)) setArchiveState("loading"); });
     fetchAllHealthMetrics(userId)
       .then((data) => {
         if (!isPageCurrent(generation)) return;
         setAllMetrics(data);
+        setArchiveState("success");
         allFetchStatusRef.current = "success";
       })
       .catch((err) => {
         if (!isPageCurrent(generation)) return;
         allFetchStatusRef.current = "error";
+        setArchiveState("error");
         console.error("All-time health metrics error:", err);
       });
-  }, [userId, needsTrendAll, isPageCurrent]);
+  }, [userId, needsTrendAll, isPageCurrent, retry]);
 
   // One-time fetch for hourly heart rate averages
   useEffect(() => {
@@ -1472,7 +1521,7 @@ function HealthPageContent() {
     const generation = pageGenerationRef.current;
     fetchHourlyHeartRate(userId)
       .then(data => { if (isPageCurrent(generation)) setHourlyHR(data); })
-      .catch(err => { if (isPageCurrent(generation)) console.error("Hourly HR fetch error:", err); })
+      .catch(err => { if (isPageCurrent(generation)) { setHourlyFailed(true); console.error("Hourly HR fetch error:", err); } })
       .finally(() => { if (isPageCurrent(generation)) setHourlyHRLoading(false); });
   }, [userId, isPageCurrent]);
 
@@ -1494,6 +1543,12 @@ function HealthPageContent() {
     }
     return wakeDate && wakeDate < first ? wakeDate : first;
   }, [recoveryRecords, localDay, wakeDate]);
+  const history = useMemo(() => Array.from(recoveryRecords.values())
+    .filter(row => isHealthDate(row.date) && row.date <= localDay)
+    .sort((a,b) => a.date.localeCompare(b.date)), [localDay, recoveryRecords]);
+  const overviewRange = useMemo(() =>
+    reportingPeriod(overviewPeriod, overviewPeriod === "custom" ? localDay : anchorDate, history, custom)
+      ?? { start: anchorDate, end: anchorDate }, [overviewPeriod, localDay, anchorDate, custom, history]);
   const inspectedDate = wakeDate ?? localDay;
   const coverage = metricsCache?.coverage.get(inspectedDate) ?? calendarCache.coverage.get(inspectedDate);
   const wakeReadStatus = coverage?.error ? "error"
@@ -1506,8 +1561,21 @@ function HealthPageContent() {
 
   function openWakeDate(date: string) {
     if (!isHealthDate(date) || date > localDay) return;
+    if (activeTab !== "recovery") rememberOrigin();
     shouldFocusWakeDate.current = true;
     setWakeDate(date);
+    // Inspecting a plotted observation keeps its reporting interval intact.
+    if (activeTab === "today") {
+      setAnalysisPeriod(overviewPeriod);
+      setAnalysisEnd(overviewRange.end);
+      setAnalysisDates(custom);
+    } else if (activeTab === "trends") {
+      setAnalysisPeriod(globalRange);
+      setAnalysisEnd(localDay);
+    } else {
+      setAnalysisEnd(date);
+      setAnalysisPeriod("30d");
+    }
     setActiveTab("recovery");
   }
 
@@ -1532,97 +1600,32 @@ function HealthPageContent() {
     (m) => m.date >= windowStart30 && m.date <= anchorDate
   );
 
-  // ── Today-only fallback for weight / BMI / resting HR ──────────────────────
-  // When the user is viewing today but today's doc is missing a value for one
-  // of these three KPIs, surface the most recent prior recorded value with a
-  // small "as of <date>" subtitle. Fallback is DISPLAY-ONLY — never injected
-  // into 7/30-day averages (those continue to come from last7/last30 with
-  // their existing Boolean/isValidWeight filters, which already exclude
-  // missing fields). Past-day navigation never uses the fallback.
-  const isViewingToday = anchorDate === todayISO();
-  const isPositiveNumber = (v: unknown): v is number =>
-    typeof v === "number" && v > 0 && isFinite(v);
-  function findFallback<T extends number>(
-    field: keyof HealthMetric,
-    isValid: (v: unknown) => v is T
-  ): { value: T; fromDate: string } | null {
-    if (!isViewingToday) return null;
-    // metrics is descending by date — first match before anchorDate wins.
-    for (const m of metrics) {
-      if (m.date >= anchorDate) continue;
-      const v = m[field];
-      if (isValid(v)) return { value: v, fromDate: m.date };
-    }
-    return null;
-  }
-  const isValidWeightAny = (v: unknown): v is number =>
-    typeof v === "number" && isValidWeight(v);
-  const weightFallback = !isValidWeight(today?.weight_lbs)
-    ? findFallback("weight_lbs", isValidWeightAny)
-    : null;
-  const bmiFallback = !isPositiveNumber(today?.bmi)
-    ? findFallback("bmi", isPositiveNumber)
-    : null;
-  const restingHrFallback = !isPositiveNumber(today?.resting_hr)
-    ? findFallback("resting_hr", isPositiveNumber)
-    : null;
+  const trendPeriod = reportingPeriod(globalRange, localDay, history);
+  const bodyRows = filterMetricsByRange(history, globalRange, localDay)
+    .filter(row => isValidWeight(row.weight_lbs));
+  const body = bodyRows.at(-1);
+  const bodyWindow = (rows: HealthMetric[]) => rows.filter(row => trendPeriod && row.date >= trendPeriod.start && isValidWeight(row.weight_lbs));
 
   // Averages (weight uses isValidWeight filter)
-  const a7 = (key: keyof HealthMetric) =>
-    avg(last7.map((m) => m[key] as number).filter(Boolean));
-  const a30 = (key: keyof HealthMetric) =>
-    avg(last30.map((m) => m[key] as number).filter(Boolean));
+  const a7 = (key: Field) =>
+    avg(last7.flatMap(row => reading(row, key) ?? []));
+  const a30 = (key: Field) =>
+    avg(last30.flatMap(row => reading(row, key) ?? []));
 
   const a7Weight = avg(
-    last7.map((m) => m.weight_lbs).filter(isValidWeight)
+    bodyWindow(last7).map((m) => m.weight_lbs).filter(isValidWeight)
   );
   const a30Weight = avg(
-    last30.map((m) => m.weight_lbs).filter(isValidWeight)
+    bodyWindow(last30).map((m) => m.weight_lbs).filter(isValidWeight)
   );
 
   // ── Ring timeframe ranges + period values (Today tab) ───────────────────
   // All ranges are to-date, ending at the anchor date (= today unless the
   // user stepped back with the day navigator). YTD = Jan 1 → anchor.
-  const ringRange = useMemo(() => {
-    if (ringTimeframe === "7d") {
-      // "This Week" = Monday-start week-to-date: the Monday of the anchor's
-      // week through the anchor itself (future days in the week excluded).
-      // weekToDateWindow reuses the canonical weekStart boundary — the same
-      // one the dashboard hero + Week Score use, so there is one week
-      // definition app-wide.
-      const { start, end } = weekToDateWindow(anchorDate);
-      return { start, end };
-    }
-    if (ringTimeframe === "30d")
-      return { start: shiftISODate(anchorDate, -29), end: anchorDate };
-    if (ringTimeframe === "ytd")
-      return { start: `${anchorDate.slice(0, 4)}-01-01`, end: anchorDate };
-    return { start: anchorDate, end: anchorDate };
-  }, [ringTimeframe, anchorDate]);
-
-  // Docs inside the ring range. The rolling query covers Today/7D/30D;
-  // YTD reads from the bounded current-year cache shared with trend charts.
-  const tfDocs = useMemo(() => {
-    const src = ringTimeframe === "ytd" ? metricsInCacheRange(metricsCache, ringRange) : metrics;
-    return src.filter(
-      (m) => m.date >= ringRange.start && m.date <= ringRange.end
-    );
-  }, [ringTimeframe, ringRange, metrics, metricsCache]);
-
-  // Period daily average over the ring range (existing avg logic,
-  // parameterized by range instead of fixed 7/30-day windows).
-  const tfAvg = (key: keyof HealthMetric) =>
-    avg(tfDocs.map((m) => m[key] as number).filter(Boolean));
-  const tfAvgWeight = avg(tfDocs.map((m) => m.weight_lbs).filter(isValidWeight));
-
-  const isTodayTimeframe = ringTimeframe === "today";
-  const tfSubtitle = isTodayTimeframe
-    ? undefined
-    : ringTimeframe === "7d"
-      ? "This week daily avg"
-      : ringTimeframe === "30d"
-        ? "30-day daily avg"
-        : "YTD daily avg";
+  const analysisRange = reportingPeriod(analysisPeriod, analysisPeriod === "custom" ? localDay : recoveryEnd, history, analysisDates);
+  const ringRange = useMemo(() => dayRings ? { start: overviewRange.end, end: overviewRange.end } : overviewRange,
+    [dayRings, overviewRange]);
+  const isTodayTimeframe = ringRange.start === ringRange.end;
 
   // Per-metric ring stats (outer → inner = RING_METRICS). The SINGLE source
   // for value/goal/progress per timeframe — the hero rings and the per-ring
@@ -1636,7 +1639,7 @@ function HealthPageContent() {
     const tickEnd =
       ringTimeframe === "ytd"
         ? `${anchorDate.slice(0, 4)}-12-31`
-        : ringTimeframe === "7d"
+        : ringTimeframe === "week"
           ? // Full Mon–Sun week so the on-pace tick sits at elapsed/7 mid-week
             // (week-to-date actuals stay capped at the anchor via ringRange.end).
             weekToDateWindow(anchorDate).weekEnd
@@ -1646,67 +1649,29 @@ function HealthPageContent() {
         ? undefined
         : onPaceFraction(ringRange.start, tickEnd, todayISO());
     return RING_METRICS.map((metric) => {
-      let progress: number;
-      let actual: number;
-      let goalTotal: number;
-      // Daily-average value/goal over the elapsed window. On Today they collapse
-      // to the single-day actual/goal (the avg toggle is hidden there anyway).
-      let avgValue: number;
-      let avgGoal: number;
-      if (ringTimeframe === "today") {
-        const value = today?.[metric];
-        goalTotal = resolveGoalForDate(ringGoals, metric, anchorDate);
-        actual = typeof value === "number" && value > 0 ? value : 0;
-        progress = dailyRingProgress(value, goalTotal);
-        avgValue = actual;
-        avgGoal = goalTotal;
-      } else {
-        const days = tfDocs.map((m) => ({
-          date: m.date,
-          value: (m[metric] as number | undefined) ?? null,
-        }));
-        progress = periodRingProgress(
-          days,
-          ringGoals,
-          metric,
-          ringRange.start,
-          ringRange.end
-        );
-        actual = days.reduce(
-          (s, d) => s + (d.value != null && d.value > 0 ? d.value : 0),
-          0
-        );
-        const dailyGoals = eachDate(ringRange.start, ringRange.end).map((date) =>
-          resolveGoalForDate(ringGoals, metric, date)
-        );
-        goalTotal = dailyGoals.reduce((s, g) => s + g, 0);
-        const avg = ringDailyAverage({
-          periodTotal: actual,
-          periodStart: parseIsoDate(ringRange.start),
-          periodEnd: parseIsoDate(ringRange.end),
-          dailyGoals,
-          today: new Date(),
-        });
-        avgValue = avg.avgValue;
-        avgGoal = avg.avgGoal;
-      }
+      const points = eachDate(ringRange.start, ringRange.end).map(date => ({
+        date, value: reading(recoveryRecords.get(date), metric), goal: resolveGoalForDate(ringGoals, metric, date),
+      }));
+      const measured = stats(points);
+      const progress = points.length === 1 ? dailyRingProgress(points[0].value, points[0].goal)
+        : periodRingProgress(points.map(p => ({date: p.date, value: p.value ?? null})),
+          ringGoals, metric, ringRange.start, ringRange.end);
       return {
         metric,
         label: RING_LABELS[metric],
         color: RING_COLORS[metric],
         progress,
-        actual,
-        goalTotal,
-        avgValue,
-        avgGoal,
+        actual: measured.total,
+        goalTotal: points.reduce((sum, p) => sum + p.goal, 0),
+        measured,
         onPaceFraction: onPace,
       };
     });
-  }, [ringTimeframe, ringGoals, today, anchorDate, tfDocs, ringRange]);
+  }, [ringTimeframe, ringGoals, anchorDate, recoveryRecords, ringRange]);
 
   // Hero ring data, derived from ringStats.
   // Avg mode only applies to multi-day timeframes; Today always shows totals.
-  const showAvg = ringMode === "avg" && ringTimeframe !== "today";
+  const showAvg = ringMode === "avg" && !isTodayTimeframe;
   const ringData: RingDatum[] = useMemo(
     () =>
       ringStats.map((s) => ({
@@ -1714,12 +1679,10 @@ function HealthPageContent() {
         label: s.label,
         progress: s.progress,
         color: s.color,
-        valueLabel: showAvg
-          ? `avg ${fmtRingNumber(s.metric, s.avgValue)} / ${fmtRingNumber(s.metric, s.avgGoal)}${RING_UNITS[s.metric]} per day`
-          : `${fmtRingNumber(s.metric, s.actual)} / ${fmtRingNumber(s.metric, s.goalTotal)}${RING_UNITS[s.metric]}`,
+        valueLabel: s.measured.count ? `${fmtRingNumber(s.metric, s.actual)} / ${fmtRingNumber(s.metric, s.goalTotal)}${RING_UNITS[s.metric]}` : "Unavailable",
         onPaceFraction: s.onPaceFraction,
       })),
-    [ringStats, showAvg]
+    [ringStats]
   );
 
   // Per-chart data slice: given the effective range + an accessor, build
@@ -1734,20 +1697,29 @@ function HealthPageContent() {
       range: TimeRange;
     } => {
       const range = rangeFor(key);
-      const src = sourceForRange(range, metrics, ytdMetrics, allMetrics);
+      const src = sourceForRange(range, metrics, ytdMetrics, history);
       const filtered = filterMetricsByRange(src, range, localDay);
-      const data = filtered.map((m) => ({ date: m.date, value: accessor(m) }));
+      const values = new Map(filtered.map(m => [m.date, accessor(m)]));
+      const bounds = reportingPeriod(range, localDay, src);
+      const data = range === "all" ? filtered.flatMap((row, i) => {
+        const previous = filtered[i-1];
+        const gap = previous && shiftISODate(previous.date, 1) !== row.date;
+        return [...(gap ? [{ date: shiftISODate(previous.date, 1), value: undefined }] : []),
+          { date: row.date, value: accessor(row) }];
+      }) :
+        bounds && activeTab === "trends" ? eachDate(bounds.start, bounds.end)
+        .map(date => ({ date, value: values.get(date) })) : [];
       const domain = tightDomain(data.map((d) => d.value));
       return { data, domain, range };
     },
-    [rangeFor, metrics, ytdMetrics, allMetrics, localDay]
+    [rangeFor, metrics, ytdMetrics, history, localDay, activeTab]
   );
 
   // Chart slices — one per selectable KPI. Sleep analytics uses the sleep
   // slice's range too so bedtime/wake analysis follows the same filter.
   const weightSlice     = buildSlice("weight_lbs", (m) => isValidWeight(m.weight_lbs) ? m.weight_lbs : undefined);
-  const bmiSlice        = buildSlice("bmi", (m) => m.bmi);
-  const hrSlice         = buildSlice("resting_hr", (m) => m.resting_hr);
+  const bmiSlice        = buildSlice("bmi", (m) => reading(m, "bmi"));
+  const hrSlice         = buildSlice("resting_hr", (m) => reading(m, "resting_hr"));
   const stepsSlice      = buildSlice("steps", (m) => m.steps);
   const exerciseSlice   = buildSlice("exercise_mins", (m) => m.exercise_mins);
   const moveCalSlice    = buildSlice("move_calories", (m) => m.move_calories);
@@ -1762,23 +1734,23 @@ function HealthPageContent() {
   const sleepAnalyticsMetrics = useMemo(() => {
     const range = rangeFor("sleep_total_hours");
     return filterMetricsByRange(
-      sourceForRange(range, metrics, ytdMetrics, allMetrics),
+      sourceForRange(range, metrics, ytdMetrics, history),
       range,
       localDay
     );
-  }, [rangeFor, metrics, ytdMetrics, allMetrics, localDay]);
+  }, [rangeFor, metrics, ytdMetrics, history, localDay]);
 
   // Sleep summary tile has its own independent range override.
   const sleepSummaryMetrics = useMemo(() => {
     const range = rangeFor("sleep_summary");
     return filterMetricsByRange(
-      sourceForRange(range, metrics, ytdMetrics, allMetrics),
+      sourceForRange(range, metrics, ytdMetrics, history),
       range,
       localDay
     );
-  }, [rangeFor, metrics, ytdMetrics, allMetrics, localDay]);
+  }, [rangeFor, metrics, ytdMetrics, history, localDay]);
 
-  const sleepBounds = activeTab === "trends" ? trendDateRange(sleepSlice.range, localDay, allMetrics) : null;
+  const sleepBounds = activeTab === "trends" ? reportingPeriod(sleepSlice.range, localDay, history) : null;
   const archivedSleepDates = sleepSlice.range === "all"
     ? sleepAnalyticsMetrics.filter((record) => isHealthDate(record.date) && recordedHealthValue(record.sleep_total_hours) !== undefined)
         .map((record) => record.date) : undefined;
@@ -1787,12 +1759,12 @@ function HealthPageContent() {
   ) : [];
   const sleepCovered = sleepSlice.range !== "all" && sleepBounds &&
     metricsCache && getUncoveredGaps(metricsCache, sleepBounds).length === 0;
-  const awakeBounds = activeTab === "trends" ? trendDateRange(awakeSlice.range, localDay, allMetrics) : null;
+  const awakeBounds = activeTab === "trends" ? reportingPeriod(awakeSlice.range, localDay, history) : null;
   const awakeByDate = new Map(awakeSlice.data.map((row) => [row.date, recordedHealthValue(row.value)]));
   const awakeDays = awakeSlice.range === "all"
     ? awakeSlice.data.filter((row) => isHealthDate(row.date) && recordedHealthValue(row.value) !== undefined)
     : awakeBounds ? eachDate(awakeBounds.start, awakeBounds.end).map((date) => ({ date, value: awakeByDate.get(date) })) : [];
-  const vo2Slice = buildSlice("vo2_max", (record) => record.vo2_max);
+  const vo2Slice = buildSlice("vo2_max", (m) => reading(m, "vo2_max"));
 
   // Hourly HR chart data
   const hourlyHRChartData = useMemo(() => {
@@ -1821,11 +1793,6 @@ function HealthPageContent() {
     });
   }, [hourlyHR]);
 
-  // Today's weight display — only show if valid
-  const todayWeight = isValidWeight(today?.weight_lbs)
-    ? today.weight_lbs
-    : undefined;
-
   // ── Goal-driven status + display text per metric ───────────────────────
   function statusOrNeutral<T>(
     enabled: T | undefined,
@@ -1834,46 +1801,19 @@ function HealthPageContent() {
     return enabled ? compute(enabled) : "neutral";
   }
 
-  // ── Displayed value per metric (follows the ring timeframe) ────────────
-  // Today → the anchor day's value (with the weight/BMI/HR "as of" fallback);
-  // 7D/30D/YTD → the period daily average over the ring range. Statuses are
-  // evaluated against whichever value is displayed.
-  const dispWeight = isTodayTimeframe
-    ? (todayWeight ?? weightFallback?.value)
-    : (tfAvgWeight ?? undefined);
-  const dispBmi = isTodayTimeframe
-    ? (isPositiveNumber(today?.bmi) ? today?.bmi : bmiFallback?.value)
-    : (tfAvg("bmi") ?? undefined);
-  const dispRestingHr = isTodayTimeframe
-    ? (isPositiveNumber(today?.resting_hr)
-        ? today?.resting_hr
-        : restingHrFallback?.value)
-    : (tfAvg("resting_hr") ?? undefined);
-  const dispSteps = isTodayTimeframe
-    ? today?.steps
-    : (tfAvg("steps") ?? undefined);
-  const dispExercise = isTodayTimeframe
-    ? today?.exercise_mins
-    : (tfAvg("exercise_mins") ?? undefined);
-  const dispMoveCal = isTodayTimeframe
-    ? today?.move_calories
-    : (tfAvg("move_calories") ?? undefined);
-  const dispStand = isTodayTimeframe
-    ? today?.stand_hours
-    : (tfAvg("stand_hours") ?? undefined);
-  const dispSleep = isTodayTimeframe
-    ? recordedHealthValue(today?.sleep_total_hours)
-    : averageRecordedSleep(tfDocs) ?? undefined;
-  const dispAwake = isTodayTimeframe
-    ? today?.sleep_awake_mins
-    : (tfAvg("sleep_awake_mins") ?? undefined);
-  const dispBrushCount = isTodayTimeframe
-    ? today?.brush_count
-    : (tfAvg("brush_count") ?? undefined);
-  const dispAvgBrush = isTodayTimeframe
-    ? today?.brush_avg_duration_mins
-    : (tfAvg("brush_avg_duration_mins") ?? undefined);
-
+  // The saved KPI panel keeps daily context independently of Overview.
+  const dispWeight = reading(body, "weight_lbs");
+  const dispBmi = reading(body, "bmi");
+  const dispRestingHr = reading(today ?? undefined, "resting_hr");
+  const dispSteps = today?.steps;
+  const dispExercise = today?.exercise_mins;
+  const dispMoveCal = today?.move_calories;
+  const dispStand = today?.stand_hours;
+  const dispSleep = recordedHealthValue(today?.sleep_total_hours);
+  const dispAwake = today?.sleep_awake_mins;
+  const dispBrushCount = today?.brush_count;
+  const dispAvgBrush = today?.brush_avg_duration_mins;
+  const tfSubtitle = anchorDate;
   const weightStatus: GoalStatus = statusOrNeutral(goals?.weight, (g) =>
     dispWeight !== undefined
       ? evaluateWeightGoal(dispWeight, g.goal, g.tolerance, g.warningPct, g.dangerPct)
@@ -1910,7 +1850,7 @@ function HealthPageContent() {
     ? `Goal: ≥${Math.round(goals.steps.goal).toLocaleString()} steps`
     : undefined;
 
-  const periodSleepGoals = ringGoalsLoaded ? sleepEvidence([], ringRange, ringGoals) : [];
+  const periodSleepGoals = ringGoalsLoaded ? sleepEvidence([], { start: anchorDate, end: anchorDate }, ringGoals) : [];
   const resolvedSleepGoal = uniformSleepGoal(periodSleepGoals);
   const sleepStatus = dispSleep === undefined || resolvedSleepGoal === undefined
     ? "neutral" : evaluateMetricGoal(dispSleep, resolvedSleepGoal, "higher");
@@ -2004,18 +1944,39 @@ function HealthPageContent() {
 
   if (error) {
     return (
-      <div className="p-8">
-        <p className="text-danger text-sm">
-          Error loading health data: {error}
-        </p>
+      <div className={styles.health}>
+        <div role="alert" className={styles.notice}>
+          <span>Error loading health data. Try again to view measurements.</span>
+          <button type="button" onClick={() => void refreshMetrics()}>Retry</button>
+        </div>
       </div>
     );
   }
 
+  const archiveWaiting = needsTrendAll && archiveState !== "success";
+  const overviewLoaded = archiveState === "success" || eachDate(overviewRange.start, overviewRange.end)
+    .every(day => (metricsCache?.coverage.get(day) ?? calendarCache.coverage.get(day))?.lastSuccessAt != null);
+  const failed = [...(metricsCache?.coverage ?? []), ...calendarCache.coverage].some(([date, day]) =>
+    day.error && (activeTab === "calendar" || activeTab === "recovery" && (date === inspectedDate || (analysisRange && date >= analysisRange.start && date <= analysisRange.end)) ||
+      activeTab === "trends" && trendPeriod && date >= trendPeriod.start ||
+      activeTab === "today" && date >= overviewRange.start && date <= overviewRange.end));
+  const hasReadings = history.some(row => row.date >= overviewRange.start && row.date <= overviewRange.end &&
+    fields.some(key => reading(row, key) !== undefined));
+  const comparisonRange = activeTab === "today" ? overviewRange : activeTab === "trends" ? trendPeriod : null;
+  const checkedAt = new Date().getTime();
+  const retained = failed || metricsRefreshing || (!!comparisonRange && (() => {
+    const current = eachDate(comparisonRange.start, comparisonRange.end);
+    return [...current, ...previousDates(comparisonRange.start, current.length)].some(day => {
+      const cache = metricsCache?.coverage.has(day) ? metricsCache : calendarCache;
+      const status = healthDateStatus(cache, day, checkedAt);
+      return status === "stale" || status === "error";
+    });
+  })());
+  const evidence = { retained, records: recoveryRecords, goals: ringGoalsLoaded ? ringGoals : null, today: localDay };
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1300px] sm:p-2">
+    <div ref={page} className={styles.health + " mx-auto w-full min-w-0 max-w-[1300px] sm:p-2"}>
       {/* Header */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-textPrimary">Health</h1>
           {lastSynced && (
@@ -2038,7 +1999,7 @@ function HealthPageContent() {
               className={`w-4 h-4 ${metricsRefreshing ? "animate-spin" : ""}`}
             />
           </button>
-          {activeTab === "today" && selectedDate && (() => {
+          {activeTab === "today" && overviewPeriod !== "custom" && selectedDate && (() => {
             const todayStr = todayISO();
             const minDate = shiftISODate(todayStr, -30);
             const atToday = selectedDate === todayStr;
@@ -2052,7 +2013,7 @@ function HealthPageContent() {
                       setSelectedDate((d) => shiftISODate(d ?? todayStr, -1))
                     }
                     aria-label="Previous day"
-                    className="p-1 rounded hover:bg-surface hover:text-textPrimary transition-colors"
+                    className="p-2 rounded hover:bg-surface hover:text-textPrimary transition-colors"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
@@ -2070,7 +2031,7 @@ function HealthPageContent() {
                       setSelectedDate((d) => shiftISODate(d ?? todayStr, 1))
                     }
                     aria-label="Next day"
-                    className="p-1 rounded hover:bg-surface hover:text-textPrimary transition-colors"
+                    className="p-2 rounded hover:bg-surface hover:text-textPrimary transition-colors"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -2082,7 +2043,8 @@ function HealthPageContent() {
           })()}
           {activeTab === "trends" && (
             <>
-              <TimeRangeSelector value={globalRange} onChange={changeGlobalRange} />
+              <div className="hidden sm:block"><TimeRangeSelector value={globalRange} onChange={changeGlobalRange} /></div>
+              <div className="sm:hidden"><ReportingPeriodSelector label="Period" options={TIME_RANGE_OPTIONS.map(value => ({ value, label: TIME_RANGE_LABELS[value] }))} value={globalRange} onChange={changeGlobalRange} /></div>
               <button
                 type="button"
                 onClick={() => setGoalsModalOpen(true)}
@@ -2097,27 +2059,43 @@ function HealthPageContent() {
       </div>
 
       {/* Health views */}
-      <div className="mb-6 overflow-x-auto">
-        <HealthTabsBar value={activeTab} onChange={setActiveTab} />
+      <div className="mb-3">
+        <HealthTabsBar value={activeTab} onChange={tab => { setOrigin(null); setActiveTab(tab); }} />
       </div>
 
-      {/* ── Today tab ─────────────────────────────────────────────── */}
-      {activeTab === "today" && (
-        <>
-          <HealthOverviewEvidence records={tfDocs} start={ringRange.start} end={ringRange.end}
-            avgSleep={dispSleep} avgRestingHr={isTodayTimeframe ? today?.resting_hr : tfAvg("resting_hr") ?? undefined}
-            validWeight={isValidWeight} onRecovery={() => openWakeDate(anchorDate)} />
-          {!today && metrics.length === 0 && (
-            <p className="mb-4 text-sm text-textSecondary">No health data yet. Sync Health Data in the iOS app to import Apple Health records.</p>
-          )}
+      {origin && origin.tab !== activeTab && <button type="button" className="mb-2 text-primary" onClick={returnToOrigin}>
+        ← Back to {HEALTH_TABS.find(item => item.value === origin.tab)?.label}</button>}
+      {metricsRefreshing && <p role="status" className={styles.notice}>Refreshing measurements · showing retained data.</p>}
+      {retained && !failed && !metricsRefreshing && <p role="status" className={styles.notice}>
+        Retained measurements may be stale. Comparisons are paused.
+      </p>}
+      {failed && !metricsRefreshing && <p role="alert" className={styles.notice}><span>Some dates could not refresh. Retained measurements may be stale.</span>
+        <button type="button" onClick={() => void refreshMetrics()}>Retry</button></p>}
+      {archiveWaiting && <p role="status" className={styles.notice}>{archiveState === "error"
+        ? <>History could not load. <button type="button" onClick={() => setRetry(n => n + 1)}>Retry history</button></>
+        : "Loading history…"}</p>}
+      {activeTab === "today" && <div className={styles.stack}>
+        <div className={styles.row}>
+          <div className="hidden sm:block"><RingTimeframeSelector value={overviewPeriod} onChange={setRingTimeframe} /></div>
+          <div className="sm:hidden"><ReportingPeriodSelector label="Period" options={RING_TIMEFRAME_OPTIONS} value={overviewPeriod} onChange={setRingTimeframe} /></div>
+          {overviewRange.end === localDay && <span>Today · partial daily totals</span>}
+        </div>
+        {overviewPeriod === "custom" && <CustomDates earliest={wakeDateMin} latest={localDay} value={custom} onChange={setCustom} />}
+        {!archiveWaiting && <>
+          {!overviewLoaded && <p role="status">{pendingRanges.length ? "Loading dates…" : "Partial history · select All to include earlier dates."}</p>}
+          {hasReadings ? <HealthOverviewEvidence {...evidence} {...overviewRange} onRecovery={openWakeDate} />
+            : overviewLoaded && <p role="status" className={styles.notice}>{history.length
+              ? "No observations in these dates. Choose another period."
+              : "No health data yet in the loaded history. Select All to check earlier dates."}</p>}
           {/* Historic ring calculations use the existing period and denominator. */}
-          <div className="bg-card rounded-2xl border border-border p-4 mb-4">
+          <div data-rings="" className="bg-card rounded-2xl border border-border p-4 mb-4">
             <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
               <div className="flex items-center gap-2 flex-wrap">
-                <RingTimeframeSelector
-                  value={ringTimeframe}
-                  onChange={setRingTimeframe}
-                />
+                <h2 className="font-semibold">Activity rings</h2>
+                {overviewRange.start !== overviewRange.end && <div className={styles.controls}>
+                  <button type="button" aria-pressed={dayRings} onClick={() => setDayRings(true)}>End day</button>
+                  <button type="button" aria-pressed={!dayRings} onClick={() => setDayRings(false)}>Full period</button>
+                </div>}
                 {/* Total ↔ Daily Avg — only meaningful on multi-day timeframes. */}
                 {!isTodayTimeframe && (
                   <RingValueModeSelector value={ringMode} onChange={setRingMode} />
@@ -2134,255 +2112,95 @@ function HealthPageContent() {
               </button>
             </div>
             <p className="mb-2 text-xs text-textSecondary">
-              Apple Health activity rings{ringRange.end === localDay ? " · Today’s totals reflect data synced so far" : ""}
+              Apple Health · {ringRange.start} – {ringRange.end} · Historical scoring includes goals for every elapsed day.
+              {showAvg && " Daily averages use only measured dates and their goals. Percentages show historical progress."}
             </p>
-            <div className="[&>div]:flex-wrap [&>div]:justify-center sm:[&>div]:flex-row">
-              <ActivityRings
-                rings={ringData}
-                size={128}
-                showLegend
-                onRingClick={goToTrend}
-              />
-            </div>
-          </div>
-
-          {/* Per-ring KPI cards — same stats as the hero legend; tap → Trends */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 mb-8">
+            {!ringStats.some(s => s.measured.count) ? (hasReadings && <p>No ring measurements for these dates.</p>) :
+            !ringGoalsLoaded || !overviewLoaded ? <p>Scoring unavailable until dates and goals are loaded.</p> :
+            <div className="flex flex-col items-center justify-center gap-3 lg:flex-row">
+              <div aria-hidden="true" className="hidden lg:block"><ActivityRings rings={ringData} size={112} /></div>
+              <div className="grid w-full min-w-0 flex-1 grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-2">
             {RING_KPI_ORDER.map((metric) => {
               const stat = ringStats.find((s) => s.metric === metric);
               if (!stat) return null;
+              const { count, average, averageGoal, met } = stat.measured;
+              if (!count || average === undefined || averageGoal === undefined) return <button key={metric} type="button" onClick={() => goToTrend(metric)}
+                className="rounded-xl bg-surface p-3 text-sm">{stat.label} · No measurement</button>;
               return (
                 <RingKpiCard
                   key={metric}
                   metric={metric}
                   label={stat.label}
-                  value={showAvg ? stat.avgValue : stat.actual}
-                  goal={showAvg ? stat.avgGoal : stat.goalTotal}
+                  measured={showAvg}
+                  coverage={count + "/" + eachDate(ringRange.start,ringRange.end).length + (metric === "sleep_total_hours" ? " nights" : " days")
+                    + (showAvg ? " · Goal met " + met + "/" + count : "")}
+                  value={showAvg ? average : stat.actual}
+                  goal={showAvg ? averageGoal : stat.goalTotal}
                   progress={stat.progress}
                   color={stat.color}
-                  valueFormatter={(v) =>
+                  valueFormatter={(v) => metric === "sleep_total_hours" ? duration(v) :
                     `${fmtRingNumber(metric, v)}${RING_UNITS[metric]}${showAvg ? "/day" : ""}`
                   }
                   onClick={() => goToTrend(metric)}
                 />
               );
             })}
+              </div>
+            </div>}
           </div>
-
-        </>
-      )}
+        </>}
+      </div>}
 
       {activeTab === "recovery" && (
-        <HealthRecovery date={inspectedDate} earliest={wakeDateMin} latest={localDay}
+        <HealthRecovery interval={archiveWaiting ? null : analysisRange}
+          controls={<div className={styles.stack}>
+            <div className={styles.controls}>
+              <select aria-label="Analysis period" value={analysisPeriod}
+                onChange={e => { setAnalysisPeriod(e.target.value as RingTimeframe); setAnalysisEnd(inspectedDate); }}>
+                {RING_TIMEFRAME_OPTIONS.map(({value, label}) => <option key={value} value={value}>
+                  {value === "today" ? "Today" : value === "custom" ? "Custom dates" : label}
+                </option>)}
+              </select>
+              {analysisPeriod !== "custom" && <button type="button" onClick={() => setAnalysisEnd(inspectedDate)}>End on wake date</button>}
+            </div>
+            {analysisPeriod === "custom" && <CustomDates earliest={wakeDateMin} latest={localDay} value={analysisDates} onChange={setAnalysisDates} />}
+            {!archiveWaiting && !analysisRange && <p>No recorded nights in this history.</p>}
+            {!archiveWaiting && analysisRange && archiveState !== "success" &&
+              eachDate(analysisRange.start, analysisRange.end).some(day => (metricsCache?.coverage.get(day) ?? calendarCache.coverage.get(day))?.lastSuccessAt == null) &&
+              <p role="status">{pendingRanges.length ? "Loading dates…" : "Partial history · select All for earlier dates."}</p>}
+          </div>}
+          date={inspectedDate} earliest={wakeDateMin} latest={localDay}
           records={recoveryRecords} readStatus={wakeReadStatus} dateInputRef={wakeDateInput}
           goals={ringGoalsLoaded ? ringGoals : null} onDate={selectWakeDate}
           onTrends={() => goToTrend("sleep_total_hours")} />
       )}
 
       {/* ── Calendar tab ───────────────────────────────────────────── */}
-      {activeTab === "calendar" && (
-        <RingCalendar
+      {(activeTab === "calendar" || origin?.tab === "calendar") && (
+        <div hidden={activeTab !== "calendar"}>
+          {(calendarBusy > 0 || pendingRanges.length > 0) && <p role="status">Loading calendar measurements…</p>}
+          <RingCalendar
+          initialDate={searchParams.get("tab") === "calendar" && calendarDate && isHealthDate(calendarDate) && calendarDate <= localDay ? calendarDate : undefined}
+          initialView={searchParams.get("view") === "week" ? "week" : searchParams.get("view") === "ytd" ? "ytd" : "month"}
+          goalsLoaded={ringGoalsLoaded}
           metricsByDate={calendarMetricsLive}
           goals={ringGoals}
-          onVisibleRangeChange={handleCalendarRange}
+          onVisibleRangeChange={activeTab === "calendar" ? handleCalendarRange : undefined}
           onMetricClick={goToTrend}
           onWakeDateClick={openWakeDate}
-        />
+        /></div>
       )}
 
       {activeTab === "trends" && (
       <>
 
-      <div id="trend-vo2_max" className="mb-6 scroll-mt-24">
-        <ChartCard title="Apple Health VO₂ max"
-          actions={<TimeRangeSelector size="sm" value={vo2Slice.range} onChange={(range) => setChartRange("vo2_max", range)} />}>
-          <TrendChart data={vo2Slice.data} label="VO₂ max" color={getColor("hr")}
-            formatter={(value) => `${value.toFixed(1)} mL/kg/min`} />
-          <p className="mt-2 text-xs text-textSecondary">Historical Apple Health observations. Sport qualification is unavailable.</p>
-        </ChartCard>
-      </div>
-
-      {/* ── Body ─────────────────────────────────────────────────── */}
-      <Section
-        title="Body"
-        actions={
-          <SectionActions
-            onSelectAll={() => selectAllInSection(BODY_KPIS)}
-            onClear={() => clearSection(BODY_KPIS)}
-          />
-        }
-      >
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-4">
-              <KpiCard
-                icon={Scale}
-                label="Weight"
-                color={getColor("weight")}
-                today={dispWeight}
-                avg7={a7Weight}
-                avg30={a30Weight}
-                formatter={(v) => (v ? `${v.toFixed(1)} lb` : "—")}
-                status={weightStatus}
-                goalText={weightGoalText}
-                subtitle={
-                  isTodayTimeframe
-                    ? weightFallback
-                      ? `as of ${formatDate(weightFallback.fromDate)}`
-                      : undefined
-                    : tfSubtitle
-                }
-                onToggle={() => goToTrend("weight_lbs")}
-              />
-              <KpiCard
-                icon={TrendingUp}
-                label="BMI"
-                color={getColor("bmi")}
-                today={dispBmi}
-                avg7={a7("bmi")}
-                avg30={a30("bmi")}
-                formatter={(v) => (v ? v.toFixed(1) : "—")}
-                status={bmiStatus}
-                goalText={bmiGoalText}
-                subtitle={
-                  isTodayTimeframe
-                    ? bmiFallback
-                      ? `as of ${formatDate(bmiFallback.fromDate)}`
-                      : undefined
-                    : tfSubtitle
-                }
-                onToggle={() => goToTrend("bmi")}
-              />
-              <KpiCard
-                icon={Heart}
-                label="Resting HR"
-                color={getColor("hr")}
-                today={dispRestingHr}
-                avg7={a7("resting_hr")}
-                avg30={a30("resting_hr")}
-                formatter={(v) => (v ? `${Math.round(v)} bpm` : "—")}
-                status={hrStatus}
-                goalText={hrGoalText}
-                subtitle={
-                  isTodayTimeframe
-                    ? restingHrFallback
-                      ? `as of ${formatDate(restingHrFallback.fromDate)}`
-                      : undefined
-                    : tfSubtitle
-                }
-                onToggle={() => goToTrend("resting_hr")}
-              />
-            </div>
-        {!sectionAnyActive(BODY_KPIS) && (
-          <p className="text-xs text-textSecondary">
-            No charts selected — use “All”, or tap a KPI card above.
-          </p>
-        )}
-        {sectionAnyActive(BODY_KPIS) && (
-          <div className="flex flex-col gap-4 transition-all duration-200">
-            {selectedKpis.has("weight_lbs") && (
-              <div id="trend-weight_lbs" className="scroll-mt-24">
-              <ChartCard
-                title="Weight"
-                actions={
-                  <TimeRangeSelector
-                    size="sm"
-                    value={weightSlice.range}
-                    onChange={(r) => setChartRange("weight_lbs", r)}
-                  />
-                }
-              >
-                <TrendChart
-                  data={weightSlice.data}
-                  label="Weight"
-                  color={getColor("weight")}
-                  formatter={(v) => `${v.toFixed(1)} lb`}
-                  yDomain={weightSlice.domain}
-                  yTickFormatter={(v) => `${Math.round(v)} lb`}
-                  refValue={goals?.weight?.goal}
-                  refLabel={goals?.weight ? `Goal ${goals.weight.goal} lbs` : undefined}
-                />
-              </ChartCard>
-              </div>
-            )}
-            {selectedKpis.has("bmi") && (
-              <div id="trend-bmi" className="scroll-mt-24">
-              <ChartCard
-                title="BMI"
-                actions={
-                  <TimeRangeSelector
-                    size="sm"
-                    value={bmiSlice.range}
-                    onChange={(r) => setChartRange("bmi", r)}
-                  />
-                }
-              >
-                <TrendChart
-                  data={bmiSlice.data}
-                  label="BMI"
-                  color={getColor("bmi")}
-                  formatter={(v) => v.toFixed(1)}
-                  yDomain={bmiSlice.domain}
-                />
-              </ChartCard>
-              </div>
-            )}
-            {selectedKpis.has("resting_hr") && (
-              <div
-                id="trend-resting_hr"
-                className="scroll-mt-24 flex flex-col gap-4"
-              >
-                <ChartCard
-                  title="Resting HR"
-                  actions={
-                    <TimeRangeSelector
-                      size="sm"
-                      value={hrSlice.range}
-                      onChange={(r) => setChartRange("resting_hr", r)}
-                    />
-                  }
-                >
-                  <TrendChart
-                    data={hrSlice.data}
-                    label="Resting HR"
-                    color={getColor("hr")}
-                    formatter={(v) => `${Math.round(v)} bpm`}
-                    yDomain={hrSlice.domain}
-                    yTickFormatter={(v) => `${Math.round(v)}`}
-                  />
-                </ChartCard>
-                <div className="bg-card rounded-2xl border border-border p-4">
-                  <div className="mb-3">
-                    <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide">
-                      Heart Rate by Time of Day
-                    </p>
-                    <p className="text-xs text-textSecondary mt-0.5">
-                      Apple Health · 30-day average HR
-                      {hourlyHRLastSync ? ` · last sync ${hourlyHRLastSync}` : ""}
-                    </p>
-                  </div>
-                  {hourlyHRLoading ? (
-                    <div className="h-[220px] flex items-center justify-center">
-                      <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                    </div>
-                  ) : hourlyHRChartData.length < 2 ? (
-                    <div className="h-[220px] flex items-center justify-center">
-                      <p className="text-xs text-textSecondary text-center max-w-xs">
-                        Heart rate data by time of day will appear after your iOS app syncs
-                      </p>
-                    </div>
-                  ) : (
-                    <HourlyHRChart
-                      data={hourlyHRChartData}
-                      domain={hourlyHRDomain}
-                    />
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </Section>
-
-      {/* ── Activity ─────────────────────────────────────────────── */}
+      {hourlyFailed && <p role="alert">Hourly heart rate could not load.</p>}
+      {needsTrendYtd && pendingRanges.length > 0 && <p role="status">Loading historical dates…</p>}
+      {!archiveWaiting && !trendPeriod && <p className={styles.notice}>No recorded measurements in this history. Choose another period.</p>}
+      {!archiveWaiting && trendPeriod && <Explorer {...evidence} {...trendPeriod} field={explored} choose={setExplored} onInspect={openWakeDate} />}
+      <details className="mt-4" id="health-details">
+      <summary>Saved charts, hourly heart rate and goal details</summary>
+      <p className="mb-3 text-xs text-textSecondary">Daily KPIs at {anchorDate} · Weight and BMI use the latest eligible weight within the reporting period. Each chart has its own range.</p>
       <Section
         title="Activity"
         actions={
@@ -2400,7 +2218,7 @@ function HealthPageContent() {
                 today={dispSteps}
                 avg7={a7("steps")}
                 avg30={a30("steps")}
-                formatter={(v) => (v ? Math.round(v).toLocaleString() : "—")}
+                formatter={(v) => (v !== undefined ? Math.round(v).toLocaleString() : "—")}
                 status={stepsStatus}
                 goalText={stepsGoalText}
                 subtitle={tfSubtitle}
@@ -2572,10 +2390,8 @@ function HealthPageContent() {
           </div>
         )}
       </Section>
-
-      {/* ── Recovery (Sleep + Oral Care combined) ───────────────── */}
       <Section
-        title="Sleep and oral care"
+        title="Sleep"
         actions={
           <SectionActions
             onSelectAll={() => selectAllInSection(RECOVERY_KPIS)}
@@ -2583,7 +2399,7 @@ function HealthPageContent() {
           />
         }
       >
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+            <div className="grid grid-cols-2 md:grid-cols-2 gap-4 mb-4">
               <KpiCard
                 icon={Moon}
                 label="Total Sleep"
@@ -2609,32 +2425,6 @@ function HealthPageContent() {
                 goalText={awakeGoalText}
                 subtitle={tfSubtitle}
                 onToggle={() => goToTrend("sleep_awake_mins")}
-              />
-              <KpiCard
-                icon={SmilePlus}
-                label="Brushing Sessions"
-                color={getColor("brush")}
-                today={dispBrushCount}
-                avg7={a7("brush_count")}
-                avg30={a30("brush_count")}
-                formatter={(v) => (v !== undefined ? `${v.toFixed(1)}x` : "—")}
-                status={brushingStatus}
-                goalText={brushingGoalText}
-                subtitle={tfSubtitle}
-                onToggle={() => goToTrend("brush_count")}
-              />
-              <KpiCard
-                icon={Clock}
-                label="Avg Brush Time"
-                color={getColor("brush")}
-                today={dispAvgBrush}
-                avg7={a7("brush_avg_duration_mins")}
-                avg30={a30("brush_avg_duration_mins")}
-                formatter={(v) => (v !== undefined ? `${v.toFixed(1)} min` : "—")}
-                status={avgBrushStatus}
-                goalText={avgBrushGoalText}
-                subtitle={tfSubtitle}
-                onToggle={() => goToTrend("brush_avg_duration_mins")}
               />
             </div>
         {!sectionAnyActive(RECOVERY_KPIS) && (
@@ -2670,7 +2460,8 @@ function HealthPageContent() {
                     data={sleepDays}
                     label="Sleep"
                     color={getColor("sleep")}
-                    formatter={(value) => `${value.toFixed(1)} h`}
+                    formatter={duration}
+                    yTickFormatter={hours => hours + "h"}
                     dailyEvidence
                     sparseArchive={sleepSlice.range === "all"}
                     onDateClick={openWakeDate}
@@ -2722,6 +2513,247 @@ function HealthPageContent() {
               </ChartCard>
               </div>
             )}
+          </div>
+        )}
+      </Section>
+      <Section
+        title="Cardiovascular"
+        actions={
+          <SectionActions
+            onSelectAll={() => selectAllInSection(HEART_KPIS)}
+            onClear={() => clearSection(HEART_KPIS)}
+          />
+        }
+      >
+            <div className="grid grid-cols-2 md:grid-cols-2 gap-4 mb-4">
+              <KpiCard
+                icon={Heart}
+                label="Resting HR"
+                color={getColor("hr")}
+                today={dispRestingHr}
+                avg7={a7("resting_hr")}
+                avg30={a30("resting_hr")}
+                formatter={(v) => (v ? `${Math.round(v)} bpm` : "—")}
+                status={hrStatus}
+                goalText={hrGoalText}
+                subtitle={anchorDate}
+                onToggle={() => goToTrend("resting_hr")}
+              />
+            </div>
+        {!sectionAnyActive(HEART_KPIS) && (
+          <p className="text-xs text-textSecondary">
+            No charts selected — use “All”, or tap a KPI card above.
+          </p>
+        )}
+        {sectionAnyActive(HEART_KPIS) && (
+          <div className="flex flex-col gap-4 transition-all duration-200">
+            {selectedKpis.has("resting_hr") && (
+              <div
+                id="trend-resting_hr"
+                className="scroll-mt-24 flex flex-col gap-4"
+              >
+                <ChartCard
+                  title="Resting HR"
+                  actions={
+                    <TimeRangeSelector
+                      size="sm"
+                      value={hrSlice.range}
+                      onChange={(r) => setChartRange("resting_hr", r)}
+                    />
+                  }
+                >
+                  <TrendChart
+                    data={hrSlice.data}
+                    label="Resting HR"
+                    color={getColor("hr")}
+                    formatter={(v) => `${Math.round(v)} bpm`}
+                    yDomain={hrSlice.domain}
+                    yTickFormatter={(v) => `${Math.round(v)}`}
+                  />
+                </ChartCard>
+              </div>
+            )}
+          </div>
+        )}
+      </Section>
+      <Section
+        title="Body measurements"
+        actions={
+          <SectionActions
+            onSelectAll={() => selectAllInSection(BODY_KPIS)}
+            onClear={() => clearSection(BODY_KPIS)}
+          />
+        }
+      >
+            <div className="grid grid-cols-2 md:grid-cols-2 gap-4 mb-4">
+              <KpiCard
+                icon={Scale}
+                label="Weight"
+                color={getColor("weight")}
+                today={dispWeight}
+                avg7={a7Weight}
+                avg30={a30Weight}
+                formatter={(v) => (v ? `${v.toFixed(1)} lb` : "—")}
+                status={weightStatus}
+                goalText={weightGoalText}
+                subtitle={body?.date ?? "No eligible weight"}
+                onToggle={() => goToTrend("weight_lbs")}
+              />
+              <KpiCard
+                icon={TrendingUp}
+                label="BMI"
+                color={getColor("bmi")}
+                today={dispBmi}
+                avg7={avg(bodyWindow(last7).flatMap(row => reading(row, "bmi") ?? []))}
+                avg30={avg(bodyWindow(last30).flatMap(row => reading(row, "bmi") ?? []))}
+                formatter={(v) => (v ? v.toFixed(1) : "—")}
+                status={bmiStatus}
+                goalText={bmiGoalText}
+                subtitle={body?.date ?? "No eligible weight"}
+                onToggle={() => goToTrend("bmi")}
+              />
+            </div>
+        {!sectionAnyActive(BODY_KPIS) && (
+          <p className="text-xs text-textSecondary">
+            No charts selected — use “All”, or tap a KPI card above.
+          </p>
+        )}
+        {sectionAnyActive(BODY_KPIS) && (
+          <div className="flex flex-col gap-4 transition-all duration-200">
+            {selectedKpis.has("weight_lbs") && (
+              <div id="trend-weight_lbs" className="scroll-mt-24">
+              <ChartCard
+                title="Weight"
+                actions={
+                  <TimeRangeSelector
+                    size="sm"
+                    value={weightSlice.range}
+                    onChange={(r) => setChartRange("weight_lbs", r)}
+                  />
+                }
+              >
+                <TrendChart
+                  data={weightSlice.data}
+                  label="Weight"
+                  color={getColor("weight")}
+                  formatter={(v) => `${v.toFixed(1)} lb`}
+                  yDomain={weightSlice.domain}
+                  yTickFormatter={(v) => `${Math.round(v)} lb`}
+                  refValue={goals?.weight?.goal}
+                  refLabel={goals?.weight ? `Goal ${goals.weight.goal} lbs` : undefined}
+                />
+              </ChartCard>
+              </div>
+            )}
+            {selectedKpis.has("bmi") && (
+              <div id="trend-bmi" className="scroll-mt-24">
+              <ChartCard
+                title="BMI"
+                actions={
+                  <TimeRangeSelector
+                    size="sm"
+                    value={bmiSlice.range}
+                    onChange={(r) => setChartRange("bmi", r)}
+                  />
+                }
+              >
+                <TrendChart
+                  data={bmiSlice.data}
+                  label="BMI"
+                  color={getColor("bmi")}
+                  formatter={(v) => v.toFixed(1)}
+                  yDomain={bmiSlice.domain}
+                />
+              </ChartCard>
+              </div>
+            )}
+          </div>
+        )}
+      </Section>
+      <Section title="Fitness">
+      <div id="trend-vo2_max" className="mb-6 scroll-mt-24">
+        <ChartCard title="Apple Health VO₂ max"
+          actions={<TimeRangeSelector size="sm" value={vo2Slice.range} onChange={(range) => setChartRange("vo2_max", range)} />}>
+          <TrendChart data={vo2Slice.data} label="VO₂ max" color={getColor("hr")}
+            formatter={(value) => `${value.toFixed(1)} mL/kg/min`} />
+          <p className="mt-2 text-xs text-textSecondary">Historical Apple Health observations. Sport qualification is unavailable.</p>
+        </ChartCard>
+      </div>
+
+      </Section>
+      <Section title="Historical Apple measurements">
+                <div className="bg-card rounded-2xl border border-border p-4">
+                  <div className="mb-3">
+                    <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide">
+                      Heart Rate by Time of Day
+                    </p>
+                    <p className="text-xs text-textSecondary mt-0.5">
+                      Apple Health · sedentary-filtered hourly aggregate {hourlyHR && "· " + hourlyHR.periodDays + " days"} · independent of chart dates
+                      {hourlyHRLastSync ? ` · last sync ${hourlyHRLastSync}` : ""}
+                    </p>
+                  </div>
+                  {hourlyHRLoading ? (
+                    <div className="min-h-14 flex items-center justify-center">
+                      <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+                    </div>
+                  ) : hourlyHRChartData.length < 2 ? (
+                    <div className="min-h-14 flex items-center justify-center">
+                      <p className="text-xs text-textSecondary text-center max-w-xs">
+                        No hourly heart rate aggregate available.
+                      </p>
+                    </div>
+                  ) : (
+                    <HourlyHRChart
+                      data={hourlyHRChartData}
+                      domain={hourlyHRDomain}
+                    />
+                  )}
+                </div>
+      </Section>
+      <Section
+        title="Dental and oral care"
+        actions={
+          <SectionActions
+            onSelectAll={() => selectAllInSection(DENTAL_KPIS)}
+            onClear={() => clearSection(DENTAL_KPIS)}
+          />
+        }
+      >
+            <div className="grid grid-cols-2 md:grid-cols-2 gap-4 mb-4">
+              <KpiCard
+                icon={SmilePlus}
+                label="Brushing Sessions"
+                color={getColor("brush")}
+                today={dispBrushCount}
+                avg7={a7("brush_count")}
+                avg30={a30("brush_count")}
+                formatter={(v) => (v !== undefined ? `${v.toFixed(1)}x` : "—")}
+                status={brushingStatus}
+                goalText={brushingGoalText}
+                subtitle={tfSubtitle}
+                onToggle={() => goToTrend("brush_count")}
+              />
+              <KpiCard
+                icon={Clock}
+                label="Avg Brush Time"
+                color={getColor("brush")}
+                today={dispAvgBrush}
+                avg7={a7("brush_avg_duration_mins")}
+                avg30={a30("brush_avg_duration_mins")}
+                formatter={(v) => (v !== undefined ? `${v.toFixed(1)} min` : "—")}
+                status={avgBrushStatus}
+                goalText={avgBrushGoalText}
+                subtitle={tfSubtitle}
+                onToggle={() => goToTrend("brush_avg_duration_mins")}
+              />
+            </div>
+        {!sectionAnyActive(DENTAL_KPIS) && (
+          <p className="text-xs text-textSecondary">
+            No charts selected — use “All”, or tap a KPI card above.
+          </p>
+        )}
+        {sectionAnyActive(DENTAL_KPIS) && (
+          <div className="flex flex-col gap-4 transition-all duration-200">
             {selectedKpis.has("brush_count") && (
               <div id="trend-brush_count" className="scroll-mt-24">
               <ChartCard
@@ -2778,6 +2810,7 @@ function HealthPageContent() {
           </div>
         )}
       </Section>
+      </details>
       </>
       )}
 

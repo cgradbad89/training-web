@@ -38,6 +38,11 @@ vi.mock("@/services/plans", () => ({ fetchPlans: h.plans }));
 vi.mock("@/services/races", () => ({ fetchRaces: h.races }));
 vi.mock("@/services/workoutOverrides", () => ({ fetchAllOverrides: h.overrides }));
 vi.mock("@/services/userSettings", () => ({ fetchUserSettings: h.settings }));
+// Keep the real hydration hook, but never initialize a Firestore read for optional evidence.
+vi.mock("@/services/physiologyEvidenceFirestore", () => ({
+  fetchVo2EvidenceWindow: async () => ({ entries: [], docsRead: 0 }),
+  fetchHrStreamBounded: async () => ({ samples: [], chunks: 0 }),
+}));
 vi.mock("@/services/fastFinishSplits", () => ({ hydrateFastFinishSplits: h.hydrate }));
 vi.mock("@/utils/routeCache", () => ({ getRouteCacheEpoch: () => 0, getRoutePoints: h.rawRoute }));
 vi.mock("@/utils/mileSplitsCache", () => ({ getMileSplits: h.mileSplits }));

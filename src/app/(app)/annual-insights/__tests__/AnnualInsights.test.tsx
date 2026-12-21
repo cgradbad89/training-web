@@ -8,10 +8,16 @@ import type { WorkoutOverride } from "@/types/workoutOverride";
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const service = vi.hoisted(() => ({
-  workouts: vi.fn(), workoutsInRange: vi.fn(), overrides: vi.fn(), races: vi.fn(), plans: vi.fn(), settings: vi.fn(),
+  workouts: vi.fn(),
+  workoutsInRange: vi.fn(),
+  overrides: vi.fn(),
+  races: vi.fn(),
+  plans: vi.fn(),
+  settings: vi.fn(),
 }));
 vi.mock("@/services/healthWorkouts", () => ({
-  fetchHealthWorkouts: service.workouts, fetchHealthWorkoutsInRange: service.workoutsInRange,
+  fetchHealthWorkouts: service.workouts,
+  fetchHealthWorkoutsInRange: service.workoutsInRange,
 }));
 vi.mock("@/services/workoutOverrides", () => ({ fetchAllOverrides: service.overrides }));
 vi.mock("@/services/races", () => ({ fetchRaces: service.races }));
@@ -23,14 +29,27 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: (href: string) => window.history.replaceState(window.history.state, "", href) }),
 }));
 vi.mock("next/link", () => ({
-  default: ({ href, onClick, children, className, "data-activity-return": returnKey }: React.ComponentProps<"a"> & {
+  default: ({
+    href,
+    onClick,
+    children,
+    className,
+    "data-activity-return": returnKey,
+  }: React.ComponentProps<"a"> & {
     "data-activity-return"?: string;
   }) => (
-    <a href={href} className={className} data-activity-return={returnKey} onClick={(event) => {
-      onClick?.(event);
-      event.preventDefault();
-      if (href) window.history.pushState(null, "", href);
-    }}>{children}</a>
+    <a
+      href={href}
+      className={className}
+      data-activity-return={returnKey}
+      onClick={(event) => {
+        onClick?.(event);
+        event.preventDefault();
+        if (href) window.history.pushState(null, "", href);
+      }}
+    >
+      {children}
+    </a>
   ),
 }));
 
@@ -39,9 +58,18 @@ import Page from "../page";
 
 function activity(id: string, date: string, data: Partial<HealthWorkout> = {}): HealthWorkout {
   return {
-    workoutId: id, customTitle: id, startDate: new Date(date), endDate: new Date(Date.parse(date) + 3600_000),
-    syncedAt: new Date(Date.parse(date) + 7200_000), isRunLike: true, hasRoute: false, distanceMiles: 5,
-    durationSeconds: 3000, displayType: "Run", activityType: "running", sourceName: "Synthetic Apple Watch",
+    workoutId: id,
+    customTitle: id,
+    startDate: new Date(date),
+    endDate: new Date(Date.parse(date) + 3600_000),
+    syncedAt: new Date(Date.parse(date) + 7200_000),
+    isRunLike: true,
+    hasRoute: false,
+    distanceMiles: 5,
+    durationSeconds: 3000,
+    displayType: "Run",
+    activityType: "running",
+    sourceName: "Synthetic Apple Watch",
     ...data,
   } as HealthWorkout;
 }
@@ -52,14 +80,24 @@ function race(id: string, date: string): Race {
 
 function correction(id: string, data: Partial<WorkoutOverride>): WorkoutOverride {
   return {
-    workoutId: id, userId: "synthetic-owner", isExcluded: false, excludedAt: null, excludedReason: null,
-    distanceMilesOverride: null, durationSecondsOverride: null, runTypeOverride: null, updatedAt: "", ...data,
+    workoutId: id,
+    userId: "synthetic-owner",
+    isExcluded: false,
+    excludedAt: null,
+    excludedReason: null,
+    distanceMilesOverride: null,
+    durationSecondsOverride: null,
+    runTypeOverride: null,
+    updatedAt: "",
+    ...data,
   };
 }
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
   return { promise, resolve };
 }
 
@@ -68,7 +106,11 @@ let container: HTMLElement;
 const route = "/annual-insights";
 function render() {
   return act(async () => {
-    root.render(<AppDataProvider uid="synthetic-owner"><Page /></AppDataProvider>);
+    root.render(
+      <AppDataProvider uid="synthetic-owner">
+        <Page />
+      </AppDataProvider>,
+    );
   });
 }
 const text = () => container.textContent ?? "";
@@ -78,16 +120,20 @@ const select = (name: string) => {
   return container.querySelector<HTMLSelectElement>(`[id="${label?.htmlFor}"]`)!;
 };
 const metric = (name: string) =>
-  [...container.querySelectorAll("dt")].find((element) => element.textContent === name)?.nextElementSibling?.textContent;
+  [...container.querySelectorAll("dt")].find((element) => element.textContent === name)?.nextElementSibling
+    ?.textContent;
 
 beforeEach(() => {
   vi.resetAllMocks();
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2028-03-01T10:00:00"));
   window.history.replaceState(null, "", route);
-  service.workouts.mockResolvedValue([]); service.workoutsInRange.mockResolvedValue([]);
-  service.overrides.mockResolvedValue({}); service.races.mockResolvedValue([]);
-  service.plans.mockResolvedValue([]); service.settings.mockResolvedValue(null);
+  service.workouts.mockResolvedValue([]);
+  service.workoutsInRange.mockResolvedValue([]);
+  service.overrides.mockResolvedValue({});
+  service.races.mockResolvedValue([]);
+  service.plans.mockResolvedValue([]);
+  service.settings.mockResolvedValue(null);
   container = document.createElement("main");
   container.className = "overflow-y-auto";
   document.body.append(container);
@@ -100,14 +146,38 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const button = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === label)!;
+async function choose(name: string, value: string) {
+  await act(async () => {
+    const control = select(name);
+    control.value = value;
+    control.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await render();
+}
+async function click(b: HTMLElement) {
+  await act(async () => {
+    b.focus();
+    b.click();
+  });
+}
+const dialog = () => container.querySelector("dialog")!;
+const chart = (index: number) => container.querySelectorAll('[role="group"]')[index];
 describe("Annual Insights entry point", () => {
   it("reconciles corrected totals, pace coverage, same-period drill-through and exact recording links through leap day", async () => {
     service.workouts.mockResolvedValue([
       activity("leap/run", "2028-02-29T23:59:59.999"),
-      activity("manual run", "2028-02-10T16:00:00", { entrySource: "manual", distanceMiles: 3, durationSeconds: 1500 }),
+      activity("manual run", "2028-02-10T16:00:00", {
+        entrySource: "manual",
+        distanceMiles: 3,
+        durationSeconds: 1500,
+      }),
       activity("unpriced run", "2028-02-12T15:00:00", { durationSeconds: 0, distanceMiles: 0 }),
       activity("strength record", "2028-02-15T15:00:00", {
-        isRunLike: false, activityType: "traditionalStrengthTraining", displayType: "Strength", durationSeconds: 2700,
+        isRunLike: false,
+        activityType: "traditionalStrengthTraining",
+        displayType: "Strength",
+        durationSeconds: 2700,
       }),
       activity("today", "2028-03-01T00:00:00"),
       activity("January", "2028-01-20T15:00:00", { distanceMiles: 2, durationSeconds: 1200 }),
@@ -121,36 +191,46 @@ describe("Annual Insights entry point", () => {
     });
     await render();
     expect(select("Year").value).toBe("2028");
-    expect(text()).toContain("2028-01-01 to 2028-02-29 · 60 completed days");
+    expect(text()).toContain("2028-01-01 to 2028-02-29 · 60 days");
     expect(metric("Recorded distance")).toBe("9.00 mi");
-    expect(text()).toContain("Comparison unavailable");
-    const february = container.querySelector<HTMLButtonElement>('button[aria-label="View February recordings"]')!;
-    expect(february.textContent).toContain("7.00 mi");
-    await act(async () => february.click());
-    await render();
-    expect(select("Month").value).toBe("02");
-    expect(document.activeElement?.textContent).toBe("February 2028 recordings");
-    expect(text()).toContain("2028-02-01 to 2028-02-29 · 29 completed days");
+    expect(text()).toContain("No baseline recordings");
+    const february = chart(1).querySelectorAll("button")[1];
+    expect(february.getAttribute("aria-label")).toContain("7.00 mi");
+    await click(february);
+    expect(select("Month").value).toBe("");
+    expect(dialog().textContent).toContain("2028-02-01 to 2028-02-29");
+    expect(dialog().querySelectorAll("li")).toHaveLength(2);
+    await click(dialog().querySelector("button")!);
+    await choose("Month", "02");
+    await click(button("Selected activities"));
+    expect(text()).toContain("2028-02-01 to 2028-02-29 · 29 days");
     expect(metric("Recorded distance")).toBe("7.00 mi");
     expect(metric("Observed runs")).toBe("3");
     expect(metric("Longest recorded run")).toBe("4.00 mi");
     expect(metric("Weighted pace")).toBe("10:43 /mi");
     expect(text()).toContain("2 of 3 runs");
-    expect(link("/runs/leap%2Frun")?.textContent).toBe("leap/run");
-    expect(link("/runs/manual%20run")?.parentElement?.textContent).toContain("Manual Entry");
+    expect(dialog().querySelector('a[href="/runs/leap%2Frun"]')?.textContent).toBe("leap/run");
+    expect(dialog().querySelector('a[href="/runs/manual%20run"]')?.parentElement?.textContent).toContain(
+      "Manual Entry",
+    );
     expect(text()).toContain("strength record");
-    expect(text()).toContain("45:00 recorded across 1 of 1");
+    expect(text()).toContain("45:00 across 1 of 1");
     expect(container.querySelectorAll("li a")).toHaveLength(3);
     for (const title of ["today", "January", "excluded", "withdrawn", "unsupported provider"]) {
       expect(link(`/runs/${encodeURIComponent(title)}`)).toBeNull();
     }
-    expect(service.workouts).toHaveBeenCalledExactlyOnceWith("synthetic-owner", { limitCount: 1000, serverOnly: true });
+    expect(service.workouts).toHaveBeenCalledExactlyOnceWith("synthetic-owner", {
+      limitCount: 1000,
+      serverOnly: true,
+    });
     expect(service.workoutsInRange).not.toHaveBeenCalled();
   });
 
   it("keeps scheduled races independent of completed days and preserves the month when selecting a race-only year", async () => {
     service.races.mockResolvedValue([
-      race("future-race", "2028-03-20"), race("year/end", "2029-03-30"), race("wrong-month", "2029-04-01"),
+      race("future-race", "2028-03-20"),
+      race("year/end", "2029-03-30"),
+      race("wrong-month", "2029-04-01"),
       race("bad civil date", "2029-02-29"),
     ]);
     window.history.replaceState(null, "", `${route}?year=2028&month=03`);
@@ -170,15 +250,18 @@ describe("Annual Insights entry point", () => {
     expect(text()).not.toContain("bad civil date");
   });
 
-  it.each(["workouts", "overrides"] as const)("withholds totals when %s fails and still shows the race records", async (source) => {
-    service[source].mockRejectedValue(new Error("synthetic failure"));
-    service.races.mockResolvedValue([race("saved-race", "2028-02-10")]);
-    await render();
-    expect(text()).toContain("Workout totals unavailable");
-    expect(metric("Observed runs")).toBeUndefined();
-    expect(container.querySelector('button[aria-label="View February recordings"]')).toBeNull();
-    expect(link("/races#race-saved-race")).toBeTruthy();
-  });
+  it.each(["workouts", "overrides"] as const)(
+    "withholds totals when %s fails and still shows the race records",
+    async (source) => {
+      service[source].mockRejectedValue(new Error("synthetic failure"));
+      service.races.mockResolvedValue([race("saved-race", "2028-02-10")]);
+      await render();
+      expect(text()).toContain("Workout totals unavailable");
+      expect(metric("Observed runs")).toBeUndefined();
+      expect(chart(1)).toBeUndefined();
+      expect(link("/races#race-saved-race")).toBeTruthy();
+    },
+  );
 
   it("keeps saved workout periods usable when the race read fails", async () => {
     service.races.mockRejectedValue(new Error("synthetic race failure"));
@@ -189,7 +272,7 @@ describe("Annual Insights entry point", () => {
     expect(link("/runs/recorded%20run")).toBeTruthy();
   });
 
-  it("does not claim a year-over-year change when both years have some records", async () => {
+  it("shows only calendar-aligned recorded changes and withholds missing baselines", async () => {
     service.workouts.mockResolvedValue([
       activity("leap-day", "2028-02-29T15:00:00"),
       activity("prior February", "2027-02-28T15:00:00"),
@@ -197,27 +280,28 @@ describe("Annual Insights entry point", () => {
     ]);
     await render();
     expect(metric("Recorded distance")).toBe("5.00 mi");
-    expect(text()).toContain("Comparison unavailable");
+    expect(text()).toContain("2027-01-01 to 2027-02-28 · 59 days");
+    expect(container.querySelector("table tbody tr")?.lastElementChild?.textContent).toBe("0.00 mi");
     await act(async () => {
       select("Year").value = "2027";
       select("Year").dispatchEvent(new Event("change", { bubbles: true }));
     });
     await render();
     expect(metric("Recorded distance")).toBe("8.00 mi");
-    expect(text()).toContain("2027-01-01 to 2027-12-31 · 365 completed days");
-    expect(text()).toContain("Comparison unavailable");
+    expect(text()).toContain("2027-01-01 to 2027-12-31 · 365 days");
+    expect(text()).toContain("No baseline recordings");
   });
 
   it("keeps capped and empty loaded history distinct from verified full coverage", async () => {
     window.history.replaceState(null, "", `${route}?year=2027&month=02`);
-    service.workouts.mockResolvedValue(Array.from({ length: 1000 }, (_, i) =>
-      activity(`recent-${i}`, "2028-02-28T15:00:00")));
+    service.workouts.mockResolvedValue(
+      Array.from({ length: 1000 }, (_, i) => activity(`recent-${i}`, "2028-02-28T15:00:00")),
+    );
     await render();
-    expect(text()).toContain("No loaded recordings for these dates");
-    expect(text()).toContain("history cannot verify coverage");
-    expect(metric("Observed runs")).toBe("0");
-    expect(metric("Recorded distance")).toBe("—");
-    expect(text()).toContain("Comparison unavailable");
+    expect(text()).toContain("No recordings available for this period");
+    expect(text()).toContain("reader limit");
+    expect(container.querySelector("table tbody tr")?.lastElementChild?.textContent).toBe("—");
+    expect(text()).toContain("History limit reached. Changes withheld.");
     expect(container.querySelectorAll("li a")).toHaveLength(0);
   });
 
@@ -235,25 +319,191 @@ describe("Annual Insights entry point", () => {
     expect(link("/runs/unique")).toBeTruthy();
   });
 
-  it.each([true, false])("restores the selected month after Back with delayed data (row still present %s)", async (stillPresent) => {
-    const row = activity("return/run", "2028-02-05T15:00:00");
-    window.history.replaceState(null, "", `${route}?year=2028&month=02`);
-    service.workouts.mockResolvedValueOnce([row]);
+  it.each([true, false])(
+    "restores the selected month after Back with delayed data (row still present %s)",
+    async (stillPresent) => {
+      const row = activity("return/run", "2028-02-05T15:00:00");
+      window.history.replaceState(null, "", `${route}?year=2028&month=02`);
+      service.workouts.mockResolvedValueOnce([row]);
+      await render();
+      container.scrollTop = 410;
+      await act(async () => link("/runs/return%2Frun")!.click());
+      expect(window.location.pathname).toBe("/runs/return%2Frun");
+      await act(async () => root.render(<div>Synthetic detail</div>));
+      container.scrollTop = 0;
+      const pending = deferred<HealthWorkout[]>();
+      service.workouts.mockReturnValueOnce(pending.promise);
+      window.history.back();
+      await render();
+      expect(select("Month").value).toBe("02");
+      expect(container.scrollTop).toBe(0);
+      await act(async () => pending.resolve(stillPresent ? [row] : []));
+      expect(container.scrollTop).toBe(410);
+      expect(document.activeElement).toBe(
+        stillPresent ? link("/runs/return%2Frun") : container.querySelector("h1"),
+      );
+      expect(service.workoutsInRange).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("Annual presentation over bounded evidence", () => {
+  const rows = () =>
+    [...container.querySelectorAll("table:first-of-type tbody tr")]
+      .slice(0, 7)
+      .map((row) => [...row.children].map((cell) => cell.textContent));
+
+  it("orders the overview and shows independent calendar observations without inventing deltas", async () => {
+    service.workouts.mockResolvedValue([
+      activity("current", "2028-02-28T09:00:00"),
+      activity("prior", "2027-02-28T09:00:00", { distanceMiles: 3, durationSeconds: 1200 }),
+      activity("other", "2027-02-21T09:00:00", { isRunLike: false }),
+    ]);
+    window.history.replaceState(null, "", route + "?month=02&keep=1");
     await render();
-    container.scrollTop = 410;
-    await act(async () => link("/runs/return%2Frun")!.click());
-    expect(window.location.pathname).toBe("/runs/return%2Frun");
-    await act(async () => root.render(<div>Synthetic detail</div>));
-    container.scrollTop = 0;
-    const pending = deferred<HealthWorkout[]>();
-    service.workouts.mockReturnValueOnce(pending.promise);
-    window.history.back();
-    await render();
-    expect(select("Month").value).toBe("02");
-    expect(container.scrollTop).toBe(0);
-    await act(async () => pending.resolve(stillPresent ? [row] : []));
-    expect(container.scrollTop).toBe(410);
-    expect(document.activeElement).toBe(stillPresent ? link("/runs/return%2Frun") : container.querySelector("h1"));
+    expect([...container.querySelectorAll("h2")].slice(0, 4).map((h) => h.textContent?.trim())).toEqual([
+      "Annual summary",
+      "Year-over-Year Performance",
+      "Multi-Year Trends",
+      "Cumulative mileage",
+    ]);
+    expect(
+      [...container.querySelectorAll("table")[0].querySelectorAll("thead th")].map((th) => th.textContent),
+    ).toEqual(["Measurement", "Selected", "Prior", "Change"]);
+    expect(text()).toContain("2028-02-01 to 2028-02-29 · 29 days");
+    expect(text()).toContain("2027-02-01 to 2027-02-28 · 28 days");
+    expect(rows().slice(0, 6)).toEqual([
+      ["Running distance", "5.00 mi", "3.00 mi", "+2.00 mi"],
+      ["Runs", "1", "1", "0"],
+      ["Run time", "50:00", "20:00", "+30:00"],
+      ["Weighted pace", "10:00 /mi", "6:40 /mi", "200 s/mi slower"],
+      ["Longest run", "5.00 mi", "3.00 mi", "+2.00 mi"],
+      ["Active run weeks", "1", "1", "0"],
+    ]);
+    expect(container.querySelector("table")?.textContent).toContain("Workout time—50:00—");
+    const sources = container.querySelector("details")!;
+    expect(sources.open).toBe(false);
+    await act(async () => sources.querySelector("summary")!.click());
+    expect(sources.open).toBe(true);
+    await click(button("Prior activities"));
+    expect(window.location.search).toBe("?month=02&keep=1");
+    expect(dialog().textContent).toContain("2027-02-01 to 2027-02-28");
+    expect(dialog().querySelector('a[href="/runs/prior"]')).toBeTruthy();
     expect(service.workoutsInRange).not.toHaveBeenCalled();
   });
+
+  it("keeps missing history unavailable and excludes incompatible providers and zero denominators", async () => {
+    service.workouts.mockResolvedValue([
+      activity("missing", "2028-01-04T12:00:00", { distanceMiles: 0 }),
+      activity("unsupported", "2027-01-04T12:00:00", { sourceProvider: "garmin" }),
+    ]);
+    await render();
+    expect(text()).toContain("No baseline recordings");
+    expect(rows()[1].slice(1, 3)).toEqual(["1", "—"]);
+    expect(rows()[3].slice(1, 3)).toEqual(["—", "—"]);
+    expect(text()).not.toMatch(/Infinity|NaN|100%/);
+    expect(text()).toContain("No distance");
+  });
+
+  it("keeps empty history distinct from zero observations", async () => {
+    await render();
+    expect(rows()[1].slice(1, 3)).toEqual(["—", "—"]);
+    expect(rows()[0].slice(1, 3)).toEqual(["—", "—"]);
+    expect(text()).toContain("No recordings available");
+    expect(text()).not.toContain("0.00 mi");
+  });
+
+  it("reconciles corrected, unrounded mileage through gaps and resets on month selection", async () => {
+    vi.setSystemTime(new Date("2028-03-16T09:00:00"));
+    service.workouts.mockResolvedValue([
+      activity("a", "2028-01-03T12:00:00", { distanceMiles: 1.234 }),
+      activity("b", "2028-03-15T12:00:00"),
+      activity("today", "2028-03-16T00:00:00"),
+    ]);
+    service.overrides.mockResolvedValue({ b: correction("b", { distanceMilesOverride: 3.234 }) });
+    await render();
+    expect(metric("Recorded distance")).toBe("4.47 mi");
+    expect(chart(0).querySelectorAll("button")).toHaveLength(3);
+    expect(chart(0).querySelectorAll("button")[2].getAttribute("aria-label")).toContain("4.47 mi");
+    expect(chart(1).querySelectorAll("button")[1].getAttribute("aria-label")).toContain("—");
+    expect(chart(1).querySelectorAll("button")[2].getAttribute("aria-label")).toContain("3.23 mi");
+    expect(text()).toContain("2028-01-01 to 2028-03-15 · 75 days");
+    expect(text()).toContain("2027-01-01 to 2027-03-15 · 74 days");
+    await act(async () => {
+      select("Month").value = "03";
+      select("Month").dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await render();
+    expect(chart(0).querySelectorAll("button")).toHaveLength(1);
+    expect(chart(0).querySelector("button")?.getAttribute("aria-label")).toContain("3.23 mi");
+    expect(metric("Recorded distance")).toBe("3.23 mi");
+    expect(link("/runs/today")).toBeNull();
+  });
+
+  it("explores cumulative points by keyboard and dismisses the tooltip", async () => {
+    service.workouts.mockResolvedValue([activity("feb", "2028-02-13T12:00:00")]);
+    await render();
+    const buttons = chart(0).querySelectorAll("button");
+    await act(async () => buttons[0].focus());
+    const press = (key: string) =>
+      act(async () => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      });
+    await press("ArrowRight");
+    expect(document.activeElement).toBe(buttons[1]);
+    expect(container.querySelector('[role="tooltip"]')?.textContent).toContain("5.00 mi");
+    await press("Escape");
+    expect(container.querySelector('[role="tooltip"]')).toBeNull();
+    await press("Home");
+    expect(document.activeElement).toBe(buttons[0]);
+    await press("End");
+    await act(async () => buttons[1].click());
+    await render();
+    expect(select("Month").value).toBe("");
+    expect(dialog().textContent).toContain("2028-01-01 to 2028-02-29");
+    await act(async () => {
+      dialog().dispatchEvent(new Event("cancel", { cancelable: true }));
+    });
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(buttons[1]);
+  });
+});
+
+it("switches full and alternative years without mutating the primary period or adding reads", async () => {
+  service.workouts.mockResolvedValue([
+    activity("a", "2028-02-14T12:00:00"),
+    activity("b", "2027-02-10T12:00:00"),
+    activity("c", "2026-02-12T12:00:00", { distanceMiles: 4 }),
+  ]);
+  await render();
+  expect(text()).not.toContain("Recordings by activity");
+  expect(dialog()).toBeNull();
+  await choose("Compare", "full");
+  expect(text()).toContain("2027-01-01 to 2027-12-31");
+  expect(container.querySelector("tbody tr")?.lastElementChild?.textContent).toBe("—");
+  await choose("Compare", "2026");
+  await choose("Change", "percent");
+  expect(container.querySelector("tbody tr")?.lastElementChild?.textContent).toBe("+25%");
+  expect(select("Year").value).toBe("2028");
+  expect([...select("Compare").options].map((o) => o.value)).not.toContain("2028");
+  await choose("Month", "02");
+  expect(select("Compare").value).toBe("2026");
+  expect(text()).not.toContain("How your year changed");
+  expect(service.workouts).toHaveBeenCalledTimes(1);
+  expect(service.workoutsInRange).not.toHaveBeenCalled();
+});
+it("reconciles 82.56 mi in the summary, endpoint, tooltip, table and scoped evidence", async () => {
+  service.workouts.mockResolvedValue([
+    activity("a", "2028-01-14T12:00:00", { distanceMiles: 70 }),
+    activity("b", "2028-02-10T12:00:00", { distanceMiles: 12.56 }),
+  ]);
+  await render();
+  const end = chart(0).querySelectorAll("button")[1];
+  expect(metric("Recorded distance")).toBe("82.56 mi");
+  expect(end.getAttribute("aria-label")).toContain("82.56 mi");
+  expect(container.querySelector("details table tbody tr:last-child")?.textContent).toContain("82.56 mi");
+  await act(async () => end.focus());
+  expect(container.querySelector('[role="tooltip"]')?.textContent).toContain("82.56 mi");
+  await click(end);
+  expect(dialog().textContent).toContain("2 records · 82.56 mi");
 });

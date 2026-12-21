@@ -1,15 +1,21 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { Target, TrendingUp, Calendar, AlertTriangle, Shield, Layers, BotMessageSquare, Table2, ChevronDown, ChevronRight } from "lucide-react";
+import { Shield, BotMessageSquare } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
 import { SessionsToReview } from "./SessionsToReview";
 import { PlanInsightsSkeleton } from "./PlanInsightsSkeleton";
 import { PlanPerformanceActions } from "./PlanPerformanceActions";
-import { EmptyState } from "@/components/ui/EmptyState";
-import { MetricBadge } from "@/components/ui/MetricBadge";
+import { ActualTable, PlanProgress } from "./Execution";
+import { Intensity, RunTypes, Trends, distanceBands, defaultFilters } from "./Training";
+import { mileageSeries, purposeMap, shortDate } from "./planPresentation";
+import { JumpToSection, focusSection } from "./JumpToSection";
+import { Overview } from "./Overview";
+import type { PlanEstimates } from "@/components/insights/RacePerformancePanel";
+import styles from "./plan.module.css";
+
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { isPhysiologyHydrationEnabled, isRacePerformanceDisplayEnabled } from "@/lib/racePerformanceGate";
@@ -17,29 +23,12 @@ import { RacePerformancePanel, useEstimateDay } from "@/components/insights/Race
 import { usePhysiologyEvidence } from "@/hooks/usePhysiologyEvidence";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { type HealthWorkout } from "@/types/healthWorkout";
-import { type RunningPlan, type PlanRunType, isRunningPlan } from "@/types/plan";
-import {
-  RACE_DISTANCE_MILES,
-  RACE_DISTANCE_LABELS,
-  HALF_MARATHON_MILES,
-} from "@/types/race";
+import { type RunningPlan, isRunningPlan } from "@/types/plan";
+import { RACE_DISTANCE_MILES, RACE_DISTANCE_LABELS, HALF_MARATHON_MILES } from "@/types/race";
 import { formatPace } from "@/utils/pace";
-import {
-  weekStart as getWeekStart,
-  parseLocalDate,
-  daysUntil,
-  toLocalIsoDate,
-} from "@/utils/dates";
-import {
-  predictSeconds,
-  formatRaceTime,
-  formatRacePace,
-  riegelConfidenceLabel,
-  type RiegelFit,
-} from "@/utils/riegelFit";
-import { buildPlanAdherence, weekHitsMileageTarget } from "@/utils/planAdherence";
-import { formatHrActualLabel } from "@/utils/hrTarget";
-import { activitySourceLabel } from "@/utils/reporting/activitySource";
+import { weekStart as getWeekStart, parseLocalDate, daysUntil, toLocalIsoDate } from "@/utils/dates";
+import { predictSeconds, formatRaceTime, riegelConfidenceLabel } from "@/utils/riegelFit";
+import { buildPlanAdherence } from "@/utils/planAdherence";
 import {
   readActivityReportReturn,
   rememberActivityReportReturn,
@@ -49,157 +38,45 @@ import { activityReturnPosition } from "@/utils/reporting/activityWeek";
 import {
   hasUnsafePlanMileageMembership,
   insightSessionKey,
-  isPlanWeekWithinReport,
   reviewPlanSessions,
   type InsightSession,
 } from "@/utils/reporting/planInsightSessions";
 import { matchPlanToActual, planWeekIndexFor } from "@/utils/planMatching";
 import { resolvePlanStartDate } from "@/utils/planDateEdit";
-import {
-  buildActualVsPlannedWeeks,
-  distanceDelta,
-  paceDelta,
-  RUN_TYPE_LABELS,
-  type DeltaTone,
-} from "@/utils/planActualTable";
+import { buildActualVsPlannedWeeks } from "@/utils/planActualTable";
 import dynamic from "next/dynamic";
 import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
-import { type WeekAdherenceData } from "@/components/charts/PlanAdherenceChart";
-
-// Recharts-backed charts are lazy-loaded (client-only) so the plan-insights
-// route ships less JS on initial load; a ChartSkeleton holds each chart's
-// space while the chunk streams in. Behavior/props/colors unchanged.
-const PlanAdherenceChart = dynamic(
-  () =>
-    import("@/components/charts/PlanAdherenceChart").then(
-      (m) => m.PlanAdherenceChart,
-    ),
-  { ssr: false, loading: () => <ChartSkeleton height={300} /> },
-);
 const PredictionTrendChart = dynamic(
-  () =>
-    import("@/components/charts/PredictionTrendChart").then(
-      (m) => m.PredictionTrendChart,
-    ),
+  () => import("@/components/charts/PredictionTrendChart").then((m) => m.PredictionTrendChart),
   { ssr: false, loading: () => <ChartSkeleton height={300} /> },
 );
 import { predictRaceTime, buildPredictionTrend } from "@/utils/racePrediction";
 import { buildBestEffortSegments } from "@/utils/bestEffortExtraction";
 import { hydrateFastFinishSplits } from "@/services/fastFinishSplits";
-type PlanInsightsReturn = { raceId: string | null; planId: string | null; weeks: number[]; earlierOpen: boolean };
+type PlanInsightsReturn = {
+  raceId: string | null;
+  planId: string | null;
+  weeks: number[];
+  earlierOpen: boolean;
+  disclosures: string[];
+  filters: typeof defaultFilters;
+};
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-/** Maps an Actual-vs-Planned delta tone to its text token class. Direction
- *  rules live in planActualTable (faster pace / longer distance = positive). */
-const DELTA_TONE_CLASS: Record<DeltaTone, string> = {
-  positive: "text-success",
-  negative: "text-danger",
-  neutral: "text-textSecondary",
-};
-
-/** Parse a finish-time string ("H:MM:SS" or "M:SS") into seconds. */
-function parseResultToSeconds(result: string): number | null {
-  const parts = result.trim().split(":").map((p) => Number(p));
-  if (parts.length < 2 || parts.length > 3) return null;
-  if (parts.some((n) => !isFinite(n))) return null;
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  return parts[0] * 60 + parts[1];
-}
-
-function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return (
-    <div className={`bg-card rounded-2xl shadow-sm border border-border p-5 ${className}`}>
-      {children}
-    </div>
-  );
-}
-
-function SectionHeader({ icon: Icon, title }: { icon: React.ComponentType<{ size?: number; className?: string }>; title: string }) {
+function SectionHeader({
+  icon: Icon,
+  title,
+}: {
+  icon: React.ComponentType<{ size?: number; className?: string }>;
+  title: string;
+}) {
   return (
     <div className="flex items-center gap-2 mb-4">
       <Icon size={18} className="text-primary" />
       <h2 className="text-lg font-bold text-textPrimary">{title}</h2>
     </div>
   );
-}
-
-// ─── Race Prediction Card ────────────────────────────────────────────────────
-
-interface PredictionCardProps {
-  label: string;
-  distanceMiles: number;
-  fit: RiegelFit | null;
-  targetPace?: number;
-}
-
-function PredictionCard({ label, distanceMiles, fit, targetPace }: PredictionCardProps) {
-  const predicted = fit ? predictSeconds(fit, distanceMiles) : null;
-  const confidence = fit ? riegelConfidenceLabel(fit) : null;
-
-  const vsTarget = predicted && targetPace && targetPace > 0
-    ? predicted - targetPace * distanceMiles
-    : null;
-
-  const confidenceLevel: "good" | "ok" | "low" =
-    confidence === "High" ? "good" : confidence === "Medium" ? "ok" : "low";
-
-  return (
-    <Card>
-      <div className="flex items-center justify-between mb-3">
-        <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide">
-          {label}
-        </p>
-        {confidence && (
-          <MetricBadge label="Fit" value={confidence} level={confidenceLevel} />
-        )}
-      </div>
-
-      {predicted ? (
-        <>
-          <p className="text-3xl font-bold text-textPrimary tabular-nums">
-            {formatRaceTime(predicted)}
-          </p>
-          <p className="text-sm text-textSecondary mt-1">
-            {formatRacePace(predicted, distanceMiles)}
-          </p>
-
-          {vsTarget !== null && (
-            <p className="text-xs mt-2">
-              {vsTarget <= 0 ? (
-                <span className="text-success">
-                  {formatRaceTime(Math.abs(vsTarget))} under target
-                </span>
-              ) : (
-                <span className="text-danger">
-                  {formatRaceTime(vsTarget)} over target
-                </span>
-              )}
-            </p>
-          )}
-
-          <p className="text-xs text-textSecondary mt-2">
-            Based on {fit!.n} efforts (R² {fit!.r2.toFixed(2)})
-          </p>
-        </>
-      ) : (
-        <p className="text-sm text-textSecondary">
-          Not enough recent run data for prediction.
-          Need 4+ qualifying runs in the last 8 weeks.
-        </p>
-      )}
-    </Card>
-  );
-}
-
-// ─── Page ────────────────────────────────────────────────────────────────────
-
-function CurrentPerformanceWithoutEstimate() {
-  return <section className="min-w-0 space-y-3 rounded-2xl border border-border bg-card p-4 sm:p-5">
-    <h2 className="text-lg font-bold text-textPrimary">Current Performance</h2>
-    <p className="text-sm text-textSecondary">The experimental half-marathon estimate is unavailable.</p>
-    <PlanPerformanceActions />
-  </section>;
 }
 
 export default function PlanInsightsPage() {
@@ -234,24 +111,29 @@ export default function PlanInsightsPage() {
 
   // Apply overrides and drop excluded workouts — same processing the old
   // per-page fetch did inline before setting local state.
-  const workouts = useMemo(
-    () => selectEffectiveWorkouts(rawWorkouts, overrides),
-    [rawWorkouts, overrides]
-  );
+  const workouts = useMemo(() => selectEffectiveWorkouts(rawWorkouts, overrides), [rawWorkouts, overrides]);
   const plans = useMemo(() => allPlans.filter(isRunningPlan), [allPlans]);
   // Read-only performance sections handle their own prerequisites. A plan
   // refresh/error must not replace already-usable race and training evidence.
   const loading = workoutsLoading || (!racePerformanceEnabled && plansResolution === "loading");
-  const performanceInputsAvailable = !racePerformanceEnabled ||
-    (sourceHasLoaded.workouts && sourceHasLoaded.overrides && sourceHasLoaded.races);
+  const performanceInputsAvailable =
+    !racePerformanceEnabled || (sourceHasLoaded.workouts && sourceHasLoaded.overrides && sourceHasLoaded.races);
   // Bounded, demand-driven VO₂ max and warm-up-trimmed HR-stream evidence for the experimental hybrid v1.1 estimate. Reads nothing
   // unless the experiment is enabled, this page is active and the performance inputs have loaded; session-scoped and in-memory.
   const physiologyTimeZone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone, []);
   const physiologyDay = useEstimateDay(false, physiologyTimeZone);
   const physiology = usePhysiologyEvidence({
-    enabled: racePerformanceEnabled && pageActive && isPhysiologyHydrationEnabled(), uid, sessionEpoch, isSessionCurrent,
-    races, workouts: rawWorkouts, overrides, timeZone: physiologyTimeZone, day: physiologyDay,
-    ready: racePerformanceEnabled && sourceHasLoaded.workouts && sourceHasLoaded.overrides && sourceHasLoaded.races,
+    enabled: racePerformanceEnabled && pageActive && isPhysiologyHydrationEnabled(),
+    uid,
+    sessionEpoch,
+    isSessionCurrent,
+    races,
+    workouts: rawWorkouts,
+    overrides,
+    timeZone: physiologyTimeZone,
+    day: physiologyDay,
+    ready:
+      racePerformanceEnabled && sourceHasLoaded.workouts && sourceHasLoaded.overrides && sourceHasLoaded.races,
   });
   // Runs with fast-finish `mileSplits` hydrated (route-derived pace + per-mile
   // HR), for the HR-gated best-effort pipeline. Null until the async hydration
@@ -269,6 +151,7 @@ export default function PlanInsightsPage() {
   const [selectedRaceId, setSelectedRaceId] = useState(saved?.scope.raceId ?? null);
   const [earlierOpen, setEarlierOpen] = useState(saved?.scope.earlierOpen ?? false);
   const [reviewFocus, setReviewFocus] = useState<string | null>(null);
+  const [filters, setFilters] = useState(saved?.scope.filters ?? defaultFilters);
   const restored = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -285,7 +168,11 @@ export default function PlanInsightsPage() {
 
   // Default selection: goal race → soonest upcoming → most recent past.
   useEffect(() => {
-    if (racesResolution === "loading" || (selectedRaceId && sortedRaces.some(race => race.id === selectedRaceId))) return;
+    if (
+      racesResolution === "loading" ||
+      (selectedRaceId && sortedRaces.some((race) => race.id === selectedRaceId))
+    )
+      return;
     if (sortedRaces.length === 0) {
       if (selectedRaceId) setSelectedRaceId(null);
       return;
@@ -295,10 +182,7 @@ export default function PlanInsightsPage() {
   }, [sortedRaces, selectedRaceId, racesResolution]);
 
   // Currently-viewed race (replaces the old activeRace useMemo).
-  const activeRace = useMemo(
-    () => races.find((r) => r.id === selectedRaceId) ?? null,
-    [races, selectedRaceId]
-  );
+  const activeRace = useMemo(() => races.find((r) => r.id === selectedRaceId) ?? null, [races, selectedRaceId]);
 
   // Plan linked to the selected race (replaces the old user-active-plan logic).
   const activePlan = useMemo<RunningPlan | null>(() => {
@@ -324,22 +208,6 @@ export default function PlanInsightsPage() {
     return daysUntil(activeRace.raceDate) <= 0;
   }, [activeRace]);
 
-  // TEMP debug: log PNC race fields so we can confirm what's set on the doc
-  // when the Actual Performance tile is missing. Remove once verified.
-  useEffect(() => {
-    if (activeRace?.name?.includes("PNC")) {
-      console.log("[PlanInsights] PNC race data:", {
-        isPastRace,
-        actualRunId: activeRace.actualRunId,
-        actualRunDurationSeconds: activeRace.actualRunDurationSeconds,
-        actualRunDistanceMiles: activeRace.actualRunDistanceMiles,
-        actualRunAvgPace: activeRace.actualRunAvgPace,
-        actualRunDate: activeRace.actualRunDate,
-        raceDate: activeRace.raceDate,
-      });
-    }
-  }, [activeRace, isPastRace]);
-
   // Race distance in miles
   const raceDistanceMiles = useMemo(() => {
     if (!activeRace) return null;
@@ -357,18 +225,28 @@ export default function PlanInsightsPage() {
   }, [workouts, raceDateCutoff]);
 
   const hydrationReady = [
-    workoutsResolution, overridesResolution, plansResolution,
-    racesResolution, settingsResolution,
+    workoutsResolution,
+    overridesResolution,
+    plansResolution,
+    racesResolution,
+    settingsResolution,
   ].every((status) => status === "success");
-  const needsFastFinish = !racePerformanceEnabled && hydrationReady && !!raceDistanceMiles &&
-    raceDistanceMiles >= HALF_MARATHON_MILES;
+  const needsFastFinish =
+    !racePerformanceEnabled && hydrationReady && !!raceDistanceMiles && raceDistanceMiles >= HALF_MARATHON_MILES;
   // Invalidate settled results during render when the selection or anchors
   // change, before the next effect can cancel an in-flight hydration.
-  const hydrationInputs = useMemo(() => ({
-    uid, runs, activeRace, activePlan, maxHr, restingHr, needsFastFinish,
-  }), [
-    uid, runs, activeRace, activePlan, maxHr, restingHr, needsFastFinish,
-  ]);
+  const hydrationInputs = useMemo(
+    () => ({
+      uid,
+      runs,
+      activeRace,
+      activePlan,
+      maxHr,
+      restingHr,
+      needsFastFinish,
+    }),
+    [uid, runs, activeRace, activePlan, maxHr, restingHr, needsFastFinish],
+  );
   const hydratedRuns = hydrated?.inputs === hydrationInputs ? hydrated.runs : null;
 
   // Hydrate fast-finish mileSplits only for a settled half+ prediction consumer
@@ -399,12 +277,12 @@ export default function PlanInsightsPage() {
         .map((r) => {
           const distance =
             r.raceDistance === "custom"
-              ? r.customDistanceMiles ?? 0
-              : RACE_DISTANCE_MILES[r.raceDistance] ?? 0;
+              ? (r.customDistanceMiles ?? 0)
+              : (RACE_DISTANCE_MILES[r.raceDistance] ?? 0);
           return { raceDate: r.raceDate, distanceMiles: distance };
         })
         .filter((r) => r.distanceMiles > 0),
-    [races]
+    [races],
   );
 
   // HR-gated best-effort segments folded into the prediction (half+ targets
@@ -422,12 +300,7 @@ export default function PlanInsightsPage() {
     // per-mile pace + HR), falling back to the full-run-only path until hydration
     // resolves. asOf = now for the live card; the per-week trend re-filters by
     // date inside predictRaceTime.
-    return buildBestEffortSegments(
-      hydratedRuns ?? runs,
-      new Date(),
-      maxHr,
-      restingHr
-    );
+    return buildBestEffortSegments(hydratedRuns ?? runs, new Date(), maxHr, restingHr);
   }, [racePerformanceEnabled, hydratedRuns, runs, raceDistanceMiles, maxHr, restingHr]);
 
   // Riegel fit for the LIVE race prediction (asOf = now). Routed through the
@@ -451,12 +324,10 @@ export default function PlanInsightsPage() {
   // line; null when no target is set.
   const goalSeconds = useMemo(
     () =>
-      activeRace?.targetPaceSecondsPerMile &&
-      activeRace.targetPaceSecondsPerMile > 0 &&
-      raceDistanceMiles
+      activeRace?.targetPaceSecondsPerMile && activeRace.targetPaceSecondsPerMile > 0 && raceDistanceMiles
         ? activeRace.targetPaceSecondsPerMile * raceDistanceMiles
         : null,
-    [activeRace, raceDistanceMiles]
+    [activeRace, raceDistanceMiles],
   );
 
   // Weekly prediction trend — predicted finish recomputed as of each plan
@@ -473,14 +344,19 @@ export default function PlanInsightsPage() {
 
   const todayKey = toLocalIsoDate(new Date());
   const today = useMemo(() => parseLocalDate(todayKey), [todayKey]);
-  const activityReady = sourceHasLoaded.workouts && sourceHasLoaded.overrides &&
-    workoutsResolution === "success" && overridesResolution === "success";
+  const activityReady =
+    sourceHasLoaded.workouts &&
+    sourceHasLoaded.overrides &&
+    workoutsResolution === "success" &&
+    overridesResolution === "success";
   const completeHistory = activityReady && workoutsHistoryComplete;
-  const trainingReportNotice = completeHistory ? null : activityReady
-    ? "Actual mileage and period comparisons are unavailable because the loaded workout history is incomplete."
-    : workoutsResolution === "error" || overridesResolution === "error"
-      ? "Actual mileage and comparisons are unavailable because workouts or corrections could not be loaded."
-      : "Waiting for workout records and corrections.";
+  const trainingReportNotice = completeHistory
+    ? null
+    : activityReady
+      ? "Actual mileage and period comparisons are unavailable because the loaded workout history is incomplete."
+      : workoutsResolution === "error" || overridesResolution === "error"
+        ? "Actual mileage and comparisons are unavailable because workouts or corrections could not be loaded."
+        : "Waiting for workout records and corrections.";
   const reportRuns = useMemo(() => {
     if (!activityReady) return [];
     const end = new Date(today);
@@ -492,8 +368,7 @@ export default function PlanInsightsPage() {
 
   // Plan adherence — weekly planned vs actual (±1 day matching). Single source
   // is buildPlanAdherence; the page passes throughDate = getWeekStart(now) to
-  // keep its historical "elapsed weeks only" behavior. The chart shape
-  // (WeekAdherenceData) is mapped from the util's per-week result.
+  // keep its historical "elapsed weeks only" behavior. Future bars use the schedule alone.
   const adherence = useMemo(() => {
     if (!activePlan) return null;
     return buildPlanAdherence(activePlan, reportRuns, {
@@ -503,33 +378,14 @@ export default function PlanInsightsPage() {
     });
   }, [activePlan, reportRuns, maxHr, restingHr]);
 
-  // Plan summary stats
-  const planStats = useMemo(() => {
-    if (!adherence || adherence.weeks.length === 0) return null;
-
-    return {
-      totalPlanned: adherence.totalPlannedMiles,
-      weeksCompleted: adherence.weeks.length,
-      totalWeeks: activePlan?.weeks.length ?? 0,
-    };
-  }, [adherence, activePlan]);
-
-  // Current week in plan
-  const currentPlanWeek = useMemo(() => {
-    if (!activePlan) return null;
-    const weekIndex = planWeekIndexFor(
-      activePlan.startDate,
-      getWeekStart(new Date())
-    );
-    if (weekIndex < 0 || weekIndex >= activePlan.weeks.length) return null;
-    return activePlan.weeks[weekIndex];
-  }, [activePlan]);
-
   // ── Actual vs Planned table (collapsible week groups) ──────────────────────
   // In-memory derivation only — buildActualVsPlannedWeeks reuses the canonical
   // matchPlanToActual / statusForRunEntry engine. No Firestore writes. All hooks
   // here precede the `loading` early return (React error #310).
-  const reportMatches = useMemo(() => activePlan ? matchPlanToActual(activePlan, reportRuns) : null, [activePlan, reportRuns]);
+  const reportMatches = useMemo(
+    () => (activePlan ? matchPlanToActual(activePlan, reportRuns) : null),
+    [activePlan, reportRuns],
+  );
   const actualVsPlannedWeeks = useMemo(() => {
     if (!activePlan || !reportMatches) return [];
     return buildActualVsPlannedWeeks(activePlan, reportRuns, today, raceDateCutoff, reportMatches);
@@ -539,36 +395,32 @@ export default function PlanInsightsPage() {
     () => reviewPlanSessions(actualVsPlannedWeeks, today, raceDateCutoff, completeHistory),
     [actualVsPlannedWeeks, today, raceDateCutoff, completeHistory],
   );
-  const matchedSessions = actualVsPlannedWeeks.flatMap((week) => week.rows).filter((row) =>
-    row.workoutId && (!raceDateCutoff || row.date <= raceDateCutoff));
-  const hasUnsafeMileage = useMemo(() => activePlan !== null && reportMatches !== null && activityReady &&
-    hasUnsafePlanMileageMembership(activePlan, reportRuns, actualVsPlannedWeeks, reportMatches),
-  [activePlan, activityReady, reportRuns, actualVsPlannedWeeks, reportMatches]);
+  const hasUnsafeMileage = useMemo(
+    () =>
+      activePlan !== null &&
+      reportMatches !== null &&
+      activityReady &&
+      hasUnsafePlanMileageMembership(activePlan, reportRuns, actualVsPlannedWeeks, reportMatches),
+    [activePlan, activityReady, reportRuns, actualVsPlannedWeeks, reportMatches],
+  );
   const canReportMileage = completeHistory && !hasUnsafeMileage;
-  const adherenceData: WeekAdherenceData[] = (adherence?.weeks ?? []).map((week, index) => ({
-    label: week.label,
-    planned: week.plannedMiles,
-    actual: canReportMileage && Number.isFinite(week.actualMiles) &&
-      isPlanWeekWithinReport(actualVsPlannedWeeks[index], today, raceDateCutoff) ? week.actualMiles : null,
-    weekNumber: week.weekNumber,
-    runLoad: week.runLoad,
-  }));
-
-  const closedWeeks = adherence?.weeks.filter((week, index) => {
-    const end = actualVsPlannedWeeks[index]?.end;
-    return end && end < today && (!raceDateCutoff || end <= raceDateCutoff) && week.plannedMiles > 0;
-  }) ?? [];
-  const closedTargetsMet = closedWeeks.filter((week) => weekHitsMileageTarget(week.actualMiles, week.plannedMiles)).length;
-
   // Default-expanded week: the current plan week (same date math as
-  // currentPlanWeek), falling back to the most-recent week when the plan is
+  // the progress report), falling back to the most-recent week when the plan is
   // finished or hasn't started.
   const defaultExpandedWeekIndex = useMemo<number | null>(() => {
     if (!activePlan || actualVsPlannedWeeks.length === 0) return null;
     const wi = planWeekIndexFor(activePlan.startDate, getWeekStart(new Date()));
-    if (wi >= 0 && wi < actualVsPlannedWeeks.length) return wi;
-    return actualVsPlannedWeeks[actualVsPlannedWeeks.length - 1].weekIndex;
-  }, [activePlan, actualVsPlannedWeeks]);
+    if (
+      wi >= 0 &&
+      wi < actualVsPlannedWeeks.length &&
+      (!raceDateCutoff || actualVsPlannedWeeks[wi].start <= raceDateCutoff)
+    )
+      return wi;
+    return (
+      actualVsPlannedWeeks.findLast((w) => !raceDateCutoff || w.start <= raceDateCutoff) ??
+      actualVsPlannedWeeks.at(-1)!
+    ).weekIndex;
+  }, [activePlan, actualVsPlannedWeeks, raceDateCutoff]);
 
   const [expandedWeeks, setExpandedWeeks] = useState(() => new Set(saved?.scope.weeks ?? []));
   const seededExpandedPlanId = useRef<string | null>(null);
@@ -595,13 +447,32 @@ export default function PlanInsightsPage() {
   }
 
   useEffect(() => {
-    if (!saved || restored.current || loading || racesResolution === "loading" || plansResolution === "loading" ||
-        workoutsResolution === "loading" || overridesResolution === "loading") return;
+    if (
+      !saved ||
+      restored.current ||
+      loading ||
+      racesResolution === "loading" ||
+      plansResolution === "loading" ||
+      workoutsResolution === "loading" ||
+      overridesResolution === "loading"
+    )
+      return;
     if (activePlan && seededExpandedPlanId.current !== activePlan.id && defaultExpandedWeekIndex !== null) return;
     restored.current = true;
+    document.querySelectorAll<HTMLDetailsElement>("details[data-disclosure]").forEach((el) => {
+      if (saved.scope.disclosures?.includes(el.dataset.disclosure!)) el.open = true;
+    });
     restoreActivityReportPosition(saved.position, heading.current);
-  }, [saved, loading, racesResolution, plansResolution, workoutsResolution, overridesResolution,
-    activePlan, defaultExpandedWeekIndex]);
+  }, [
+    saved,
+    loading,
+    racesResolution,
+    plansResolution,
+    workoutsResolution,
+    overridesResolution,
+    activePlan,
+    defaultExpandedWeekIndex,
+  ]);
 
   useEffect(() => {
     if (!reviewFocus) return;
@@ -613,29 +484,28 @@ export default function PlanInsightsPage() {
     setReviewFocus(insightSessionKey(session.weekIndex, session.row));
   }
 
-  function rememberRecording(focusKey: string) {
-    rememberActivityReportReturn<PlanInsightsReturn>(uid, {
-      raceId: selectedRaceId, planId: activePlan?.id ?? null, weeks: [...expandedWeeks], earlierOpen,
-    }, focusKey);
+  function openWeek(index: number) {
+    setExpandedWeeks((previous) => new Set(previous).add(index));
+    setReviewFocus("week-" + index);
   }
 
-  // This week's actual mileage
-  const currentReportWeek = activePlan ? actualVsPlannedWeeks[planWeekIndexFor(activePlan.startDate, today)] : undefined;
-  const currentWeekInReport = currentReportWeek && isPlanWeekWithinReport(currentReportWeek, today, raceDateCutoff);
-  const thisWeekMiles = useMemo(() => {
-    if (!canReportMileage || !currentWeekInReport) return null;
-    const ws = getWeekStart(today);
-    const we = new Date(ws);
-    we.setDate(ws.getDate() + 6);
-    we.setHours(23, 59, 59, 999);
-    return reportRuns
-      .filter((r) => r.startDate >= ws && r.startDate <= we)
-      .reduce((s, r) => s + r.distanceMiles, 0);
-  }, [reportRuns, today, canReportMileage, currentWeekInReport]);
-
-  const thisWeekPlanned = currentPlanWeek
-    ? currentPlanWeek.entries.reduce((s, e) => s + e.distanceMiles, 0)
-    : 0;
+  function rememberRecording(focusKey: string) {
+    rememberActivityReportReturn<PlanInsightsReturn>(
+      uid,
+      {
+        raceId: selectedRaceId,
+        planId: activePlan?.id ?? null,
+        weeks: [...expandedWeeks],
+        earlierOpen,
+        filters,
+        disclosures: Array.from(
+          document.querySelectorAll<HTMLDetailsElement>("details[open][data-disclosure]"),
+          (d) => d.dataset.disclosure!,
+        ),
+      },
+      focusKey,
+    );
+  }
 
   // ── Recent Trends time frame: active plan start → today ────────────────────
   // Replaces the previous hardcoded 30-day (and 56-day) lookbacks. All Recent
@@ -651,15 +521,11 @@ export default function PlanInsightsPage() {
   const planStartDate = useMemo<Date | null>(() => {
     const start = resolvePlanStartDate(activePlan);
     if (start) return start;
-    console.warn(
-      "Plan Insights: could not resolve plan start date, falling back to 30-day window"
-    );
+    console.warn("Plan Insights: could not resolve plan start date, falling back to 30-day window");
     return null;
   }, [activePlan]);
 
-  const trendCutoffMs = planStartDate
-    ? planStartDate.getTime()
-    : Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const trendCutoffMs = planStartDate ? planStartDate.getTime() : Date.now() - 30 * 24 * 60 * 60 * 1000;
 
   const trendLabel = planStartDate
     ? `Since plan start · ${planStartDate.toLocaleDateString("en-US", {
@@ -676,7 +542,7 @@ export default function PlanInsightsPage() {
         ? r.startDate.getTime()
         : typeof r.startDate === "string"
           ? new Date(r.startDate).getTime()
-          : (r.startDate as { toMillis?: () => number })?.toMillis?.() ?? 0;
+          : ((r.startDate as { toMillis?: () => number })?.toMillis?.() ?? 0);
     return ms >= trendCutoffMs;
   });
 
@@ -840,17 +706,9 @@ export default function PlanInsightsPage() {
 
   // ── Performance by Run Type (plan period) ─────────────────────────────────
 
-  const planStartMs = activePlan
-    ? parseLocalDate(activePlan.startDate).getTime()
-    : 0;
+  const planStartMs = activePlan ? parseLocalDate(activePlan.startDate).getTime() : 0;
 
-  const planPeriodRuns = planStartMs > 0
-    ? runs.filter((r) => toMs(r.startDate) >= planStartMs)
-    : runs;
-
-  const shortRuns = planPeriodRuns.filter((r) => r.distanceMiles >= 1 && r.distanceMiles < 3);
-  const mediumRuns = planPeriodRuns.filter((r) => r.distanceMiles >= 3 && r.distanceMiles < 6);
-  const longRuns2 = planPeriodRuns.filter((r) => r.distanceMiles >= 6);
+  const planPeriodRuns = planStartMs > 0 ? runs.filter((r) => toMs(r.startDate) >= planStartMs) : runs;
 
   function avgPaceStr(bucket: HealthWorkout[]): string {
     let totalSec = 0,
@@ -865,7 +723,7 @@ export default function PlanInsightsPage() {
     });
     if (totalMi === 0) return "—";
     const pace = totalSec / totalMi;
-    return `${Math.floor(pace / 60)}:${String(Math.round(pace % 60)).padStart(2, "0")} /mi`;
+    return formatPace(pace) + " /mi";
   }
 
   function avgHRStr(bucket: HealthWorkout[]): string {
@@ -876,106 +734,387 @@ export default function PlanInsightsPage() {
     return `${Math.round(vals.reduce((a, b) => a + b, 0) / vals.length)} bpm`;
   }
 
-  const runTypePace = [shortRuns, mediumRuns, longRuns2].map(avgPaceStr);
-  const runTypeHR = [shortRuns, mediumRuns, longRuns2].map(avgHRStr);
-  const runTypeCount = [shortRuns, mediumRuns, longRuns2].map((b) =>
-    b.length > 0 ? String(b.length) : "—"
-  );
-
+  const buckets = distanceBands(planPeriodRuns);
+  const runTypePace = buckets.map(avgPaceStr);
+  const runTypeHR = buckets.map(avgHRStr);
   if (loading) {
     return <PlanInsightsSkeleton />;
   }
 
-  if (!racePerformanceEnabled && plansResolution === "error") {
+  const currentWeek = activePlan ? actualVsPlannedWeeks[planWeekIndexFor(activePlan.startDate, today)] : undefined;
+  const assigned = new Set(
+    actualVsPlannedWeeks.flatMap((w) => w.rows.flatMap((r) => (r.workoutId ? [r.workoutId] : []))),
+  );
+  const purposes = purposeMap(activePlan, actualVsPlannedWeeks);
+  const end = raceDateCutoff && raceDateCutoff < today ? raceDateCutoff : today;
+  const through = " · through " + shortDate(end) + ", " + end.getFullYear();
+  const summaryScope = activePlan && {
+    plan: activePlan,
+    weeks: actualVsPlannedWeeks,
+    today,
+    cutoff: raceDateCutoff,
+    canReportMileage,
+    completeHistory,
+    activityReady,
+    remember: rememberRecording,
+  };
+  const series = adherence
+    ? mileageSeries(actualVsPlannedWeeks, adherence, today, raceDateCutoff, canReportMileage)
+    : [];
+  const last = actualVsPlannedWeeks.at(-1);
+  const intensityRecords = workouts.filter(
+    (w) =>
+      w.startDate.getTime() >= planStartMs &&
+      w.startDate.getTime() <= Date.now() &&
+      (!raceDateCutoff || w.startDate < raceDateCutoff) &&
+      last &&
+      toLocalIsoDate(w.startDate) <= toLocalIsoDate(last.end),
+  );
+  const legacy =
+    completeHistory && raceFit && raceDistanceMiles
+      ? {
+          seconds: predictSeconds(raceFit, raceDistanceMiles),
+          confidence: riegelConfidenceLabel(raceFit),
+          count: raceFit.n,
+          r2: raceFit.r2,
+        }
+      : null;
+  const trend = predictionTrend.filter(
+    (_, i) => !raceDateCutoff || actualVsPlannedWeeks[i]?.end <= raceDateCutoff,
+  );
+  const label = activeRace ? (RACE_DISTANCE_LABELS[activeRace.raceDistance] ?? activeRace.raceDistance) : "Race";
+
+  const linked = sourceHasLoaded.plans && activeRace && summaryScope;
+  const training = performanceInputsAvailable && completeHistory && activeRace;
+  const sections = [
+    ...(activeRace ? ["overview"] : []),
+    ...(linked
+      ? ["plan-progress", ...(series.length ? ["weekly-mileage"] : []), "sessions-to-review", "actual-planned"]
+      : []),
+    ...(training
+      ? ["run-types", "trends", ...(activePlan && settingsResolution === "success" ? ["intensity"] : [])]
+      : []),
+    ...(racePerformanceEnabled || activeRace ? ["prediction-evidence"] : []),
+  ];
+
+  function renderReport(models?: PlanEstimates) {
     return (
-      <div className="p-6 max-w-5xl mx-auto space-y-6">
-        <p className="text-sm text-danger" role="alert">
-          Plan insights are unavailable because plans could not be loaded.
-        </p>
-        <CurrentPerformanceWithoutEstimate />
+      <div className="space-y-4">
+        <section id="overview" className={activeRace ? styles.card : undefined}>
+          {activeRace && (
+            <Overview
+              race={activeRace}
+              label={label}
+              distance={raceDistanceMiles}
+              goal={goalSeconds}
+              models={models}
+              legacy={legacy}
+              remember={rememberRecording}
+              recording={
+                activeRace.actualRunId && reportRunsById.has(activeRace.actualRunId)
+                  ? activeRace.actualRunId
+                  : undefined
+              }
+            />
+          )}
+          <div className={styles.line}>
+            {models && activeRace && (
+              <p>
+                {isPastRace ? "Independent current estimates" : "Training Web · experimental estimates"} ·{" "}
+                {models.calculated}
+                {models.current?.dataThrough && " · runs through " + models.current.dataThrough}
+              </p>
+            )}
+            {models ? models.actions : <PlanPerformanceActions />}
+          </div>
+        </section>
+        <div key={selectedRaceId} className="space-y-4">
+          {plansResolution === "error" && <p role="alert">Plans could not be loaded. Reload to retry.</p>}
+          {trainingReportNotice && !activePlan && <p role="status">{trainingReportNotice}</p>}
+          {sourceHasLoaded.plans && activeRace && !activePlan && (
+            <p className={styles.card}>
+              No training plan linked to this race.{" "}
+              <Link
+                href={"/races#race-" + encodeURIComponent(activeRace.id)}
+                prefetch={false}
+                data-activity-return="link-plan"
+                onNavigate={() => rememberRecording("link-plan")}
+              >
+                Review race and plan
+              </Link>
+            </p>
+          )}
+          {linked && (
+            <section className="space-y-4" aria-label="Linked plan report">
+              <PlanProgress
+                {...summaryScope}
+                week={currentWeek}
+                series={series}
+                runs={reportRuns}
+                onWeek={openWeek}
+              >
+                {trainingReportNotice && <p role="status">{trainingReportNotice}</p>}
+                {hasUnsafeMileage && (
+                  <p role="status">
+                    Actual mileage totals are unavailable because workout assignments across plan weeks need
+                    review.
+                  </p>
+                )}
+              </PlanProgress>
+              <SessionsToReview
+                plan={summaryScope.plan}
+                current={currentWeek}
+                cutoff={raceDateCutoff}
+                today={today}
+                review={sessions}
+                completeHistory={completeHistory}
+                activityReady={activityReady}
+                earlierOpen={earlierOpen}
+                onToggleEarlier={setEarlierOpen}
+                onSelect={openReviewSession}
+              />
+              <ActualTable {...summaryScope} expanded={expandedWeeks} toggle={toggleWeek} byId={reportRunsById} />
+            </section>
+          )}
+          {training && (
+            <>
+              <RunTypes
+                range={(activePlan ? "Since plan start" : "Available history") + through}
+                buckets={buckets}
+                pace={runTypePace}
+                hr={runTypeHR}
+                purposes={purposes}
+                all={planPeriodRuns}
+                remember={rememberRecording}
+              >
+                <button
+                  onClick={() =>
+                    askCoach(
+                      "Looking at my performance across short, medium, " +
+                        "and long runs — what does the training load and pace " +
+                        "data suggest about where I should focus my training?",
+                    )
+                  }
+                  className="text-xs text-primary hover:underline flex items-center gap-1 mt-2"
+                >
+                  <BotMessageSquare className="w-3 h-3" />
+                  Ask about my run performance
+                </button>
+              </RunTypes>
+              <Trends
+                runs={trendRuns}
+                range={trendLabel + through}
+                remember={rememberRecording}
+                longRuns={distanceBands(trendRuns)[2]}
+                schedule={linked ? { ...linked, onSelect: openReviewSession } : undefined}
+              />
+              {!models && (
+                <details className={styles.card} data-disclosure="readiness">
+                  <summary>Legacy readiness · recent training</summary>
+                  <SectionHeader icon={Shield} title={`${label} Readiness`} />
+
+                  <div className="bg-card rounded-2xl border border-border p-6">
+                    {/* Overall badge */}
+                    <div className="flex items-center gap-3 mb-5">
+                      <span
+                        className={`px-3 py-1 rounded-full text-sm font-bold ${
+                          overallReadiness.status === "onTrack"
+                            ? "bg-success/10 text-success"
+                            : overallReadiness.status === "building"
+                              ? "bg-warning/10 text-warning"
+                              : overallReadiness.status === "needsWork"
+                                ? "bg-danger/10 text-danger"
+                                : "bg-surface text-textSecondary"
+                        }`}
+                      >
+                        {overallReadiness.label}
+                      </span>
+                      <p className="text-sm text-textSecondary flex-1">{overallReadiness.detail}</p>
+                    </div>
+
+                    {/* 2x2 indicator grid */}
+                    {readinessIndicators.length > 0 ? (
+                      <div className="grid grid-cols-2 gap-3">
+                        {readinessIndicators.map((indicator) => (
+                          <div key={indicator.title} className="bg-surface rounded-xl border border-border p-4">
+                            <div className="flex items-center gap-2 mb-1">
+                              <span
+                                className={`w-2 h-2 rounded-full ${
+                                  indicator.status === "onTrack"
+                                    ? "bg-success"
+                                    : indicator.status === "building"
+                                      ? "bg-warning"
+                                      : indicator.status === "needsWork"
+                                        ? "bg-danger"
+                                        : "bg-border"
+                                }`}
+                              />
+                              <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide">
+                                {indicator.title}
+                              </p>
+                            </div>
+                            <p className="text-xs text-textSecondary mt-1">{indicator.detail}</p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-textSecondary">
+                        Not enough recent data to assess readiness. Keep logging runs!
+                      </p>
+                    )}
+                    <button
+                      onClick={() =>
+                        askCoach(
+                          "What does my current readiness signal suggest? " +
+                            "How should I adjust my training given my long run " +
+                            "distance, volume, and pace readiness?",
+                        )
+                      }
+                      className="text-xs text-primary hover:underline flex items-center gap-1 mt-2"
+                    >
+                      <BotMessageSquare className="w-3 h-3" />
+                      Ask about my readiness
+                    </button>
+                  </div>
+                </details>
+              )}
+              {activePlan && settingsResolution === "success" && (
+                <Intensity
+                  records={intensityRecords}
+                  matched={assigned}
+                  maxHr={maxHr}
+                  restingHr={restingHr}
+                  filters={filters}
+                  setFilters={setFilters}
+                  remember={rememberRecording}
+                />
+              )}
+            </>
+          )}
+          {models ? (
+            <section id="prediction-evidence" className={styles.card}>
+              <h2>Race prediction evidence</h2>
+              <p>
+                Training Web · {models.calculated} ·{" "}
+                {isPastRace
+                  ? "Today’s half-marathon estimates and recent training are independent of this historical report."
+                  : "Current capability and the future forecast use different assumptions."}
+              </p>
+              <details data-disclosure="models" open={!activeRace || !performanceInputsAvailable}>
+                <summary>Estimates, training context &amp; race history</summary>
+                <div className={styles.evidence}>{models.evidence}</div>
+              </details>
+            </section>
+          ) : (
+            activeRace && (
+              <section className={styles.card} id="prediction-evidence">
+                <h2>Race prediction development</h2>
+                <p>
+                  Legacy Riegel · weekly estimates recomputed from recorded efforts. The dashed line marks the goal
+                  when set.
+                </p>
+                {completeHistory && trend.filter((p) => p.predictedSeconds != null).length >= 2 ? (
+                  <>
+                    <PredictionTrendChart data={trend} />
+                    <details>
+                      <summary>Weekly estimates and goal</summary>
+                      {trend.map((p, i) => (
+                        <p key={p.weekNumber}>
+                          {p.label} · {actualVsPlannedWeeks[i]?.dateRangeLabel} ·{" "}
+                          {p.predictedSeconds != null ? formatRaceTime(p.predictedSeconds) : "—"} · Goal{" "}
+                          {p.goalSeconds != null ? formatRaceTime(p.goalSeconds) : "—"}
+                        </p>
+                      ))}
+                    </details>
+                  </>
+                ) : (
+                  <p>Two qualified weekly estimates are needed for a trend.</p>
+                )}
+              </section>
+            )
+          )}
+        </div>
       </div>
     );
   }
-
-  const raceDistanceLabel = activeRace
-    ? RACE_DISTANCE_LABELS[activeRace.raceDistance] ?? activeRace.raceDistance
-    : "Race";
-
   return (
-    <div className="flex flex-col gap-6 p-6 lg:p-6 max-w-5xl mx-auto">
-      <div className="flex items-center justify-between">
-        <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold text-textPrimary">Plan Insights</h1>
-        <button
-          onClick={() => askCoach(
-            'Analyze my training plan adherence and progress. ' +
-            'Am I on track for my race goal? What should I ' +
-            'focus on in the coming weeks?'
-          )}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20 transition-colors"
+    <div className={styles.report}>
+      <header className={styles.line}>
+        <h1
+          id="plan-top"
+          ref={heading}
+          tabIndex={-1}
+          className="text-2xl font-bold tracking-tight sm:text-[1.8125rem]"
         >
-          <BotMessageSquare className="w-4 h-4" />
-          Ask AI Coach
-        </button>
-      </div>
-
-      {/* ── Race picker ──────────────────────────────────── */}
-      {!sourceHasLoaded.races ? (
-        <p role={racesResolution === "error" ? "alert" : "status"} className="text-sm text-textSecondary">
-          {racesResolution === "error" ? "Race records could not be loaded. Reload to retry." : "Loading race records…"}
-        </p>
-      ) : sortedRaces.length === 0 ? (
-        <Card>
-          <EmptyState
-            title="No races yet"
-            description="Add a race on the Races page to see plan insights."
-          />
-        </Card>
-      ) : (
-        <div className="flex items-center gap-3 flex-wrap">
-          <label htmlFor="race-picker" className="text-sm text-textSecondary">
-            Viewing:
-          </label>
-          <select
-            id="race-picker"
-            value={selectedRaceId ?? ""}
-            onChange={(e) => {
-              restored.current = true;
-              setReviewFocus(null);
-              setEarlierOpen(false);
-              setSelectedRaceId(e.target.value);
-            }}
-            className="min-w-0 max-w-full w-full sm:w-auto bg-surface border border-border rounded-lg px-3 py-2 text-sm text-textPrimary"
+          Plan Insights
+        </h1>
+        <div className={styles.controls}>
+          <button
+            onClick={() =>
+              askCoach(
+                "Analyze my training plan adherence and progress. " +
+                  "Am I on track for my race goal? What should I " +
+                  "focus on in the coming weeks?",
+              )
+            }
+            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20 transition-colors"
           >
-            {sortedRaces.map((race) => {
-              const dateLabel = parseLocalDate(race.raceDate).toLocaleDateString(
-                "en-US",
-                { month: "short", day: "numeric", year: "numeric" }
-              );
-              return (
-                <option key={race.id} value={race.id}>
-                  {race.name} · {dateLabel}
-                  {race.isActive ? " ★" : ""}
-                </option>
-              );
-            })}
-          </select>
-          {activeRace?.isActive && (
-            <span className="text-xs font-medium text-success bg-success/10 px-2 py-0.5 rounded-full">
-              Goal Race
-            </span>
+            <BotMessageSquare className="w-4 h-4" />
+            Ask AI Coach
+          </button>
+          {sourceHasLoaded.races && sortedRaces.length > 0 && (
+            <label>
+              <span className="sr-only">Race</span>
+              <select
+                id="race-picker"
+                value={selectedRaceId ?? ""}
+                onChange={(e) => {
+                  restored.current = true;
+                  seededExpandedPlanId.current = null;
+                  setReviewFocus(null);
+                  setEarlierOpen(false);
+                  setFilters(defaultFilters);
+                  setSelectedRaceId(e.target.value);
+                }}
+              >
+                {sortedRaces.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {parseLocalDate(r.raceDate).toLocaleDateString("en-US", {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })}
+                    {" · "}
+                    {r.name}
+                    {r.isActive ? " ★" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
-          {isPastRace && (
-            <span className="text-xs font-medium text-textSecondary bg-surface px-2 py-0.5 rounded-full">
-              Past Race
-            </span>
-          )}
+          {sections.length > 1 && <JumpToSection sections={sections} />}
         </div>
+      </header>
+      {!sourceHasLoaded.races ? (
+        <p role={racesResolution === "error" ? "alert" : "status"}>
+          {racesResolution === "error"
+            ? "Race records could not be loaded. Reload to retry."
+            : "Loading race records…"}
+        </p>
+      ) : (
+        !sortedRaces.length && (
+          <p className={styles.card}>
+            No races yet.{" "}
+            <Link href="/races" prefetch={false}>
+              Add a race
+            </Link>
+          </p>
+        )
       )}
-
-      {/* ── Race Predictions ─────────────────────────────── */}
       {racePerformanceEnabled ? (
         <RacePerformancePanel
-          renderActions={estimateDetails => <PlanPerformanceActions estimateDetails={estimateDetails} />}
+          renderPlan={renderReport}
+          renderActions={(estimateDetails) => <PlanPerformanceActions estimateDetails={estimateDetails} />}
           physiology={physiology}
           races={races}
           workouts={rawWorkouts}
@@ -991,625 +1130,13 @@ export default function PlanInsightsPage() {
             plans: { hasLoaded: sourceHasLoaded.plans, resolution: plansResolution },
           }}
         />
-      ) : <CurrentPerformanceWithoutEstimate />}
-      {!racePerformanceEnabled && activeRace && (
-        <>
-          <SectionHeader icon={Target} title="Race Predictions" />
-
-          <Card className="bg-primary/5 border-primary/20">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-semibold text-textPrimary">{activeRace.name}</p>
-                <p className="text-xs text-textSecondary">
-                  {raceDistanceLabel} · {parseLocalDate(activeRace.raceDate).toLocaleDateString("en-US", {
-                    weekday: "short",
-                    month: "short",
-                    day: "numeric",
-                    year: "numeric",
-                  })}
-                </p>
-              </div>
-              <div className="text-right">
-                <p className="text-2xl font-bold text-primary tabular-nums">
-                  {isPastRace
-                    ? Math.abs(daysUntil(activeRace.raceDate))
-                    : Math.max(0, daysUntil(activeRace.raceDate))}
-                </p>
-                <p className="text-xs text-textSecondary">
-                  {isPastRace ? "days ago" : "days away"}
-                </p>
-              </div>
-            </div>
-
-            {/* Target — shown whenever set */}
-            {activeRace.targetPaceSecondsPerMile && activeRace.targetPaceSecondsPerMile > 0 && raceDistanceMiles && (
-              <p className="text-xs text-textSecondary mt-2">
-                Target: {formatPace(activeRace.targetPaceSecondsPerMile)} /mi →{" "}
-                {formatRaceTime(activeRace.targetPaceSecondsPerMile * raceDistanceMiles)}
-              </p>
-            )}
-
-            {/* Actual — shown for past races with EITHER a linked run OR a
-                manually-entered result string ("H:MM:SS"). Linked-run fields
-                take priority; result string is a fallback for races recorded
-                before the run-linking feature existed. Sub-fields render "—"
-                individually when missing; pace is derived from duration and
-                whichever distance source is available. */}
-            {isPastRace && (activeRace.actualRunId || activeRace.result) && (() => {
-              const actualSec =
-                activeRace.actualRunDurationSeconds ??
-                (activeRace.result ? parseResultToSeconds(activeRace.result) : null);
-              // Distance to use for pace derivation: prefer the linked run's
-              // recorded distance, fall back to the race's registered distance.
-              const milesForPace =
-                activeRace.actualRunDistanceMiles && activeRace.actualRunDistanceMiles > 0
-                  ? activeRace.actualRunDistanceMiles
-                  : raceDistanceMiles && raceDistanceMiles > 0
-                    ? raceDistanceMiles
-                    : null;
-              const actualPace =
-                activeRace.actualRunAvgPace && activeRace.actualRunAvgPace > 0
-                  ? activeRace.actualRunAvgPace
-                  : actualSec != null && milesForPace
-                    ? actualSec / milesForPace
-                    : null;
-              const targetSec =
-                activeRace.targetPaceSecondsPerMile && activeRace.targetPaceSecondsPerMile > 0 && raceDistanceMiles
-                  ? activeRace.targetPaceSecondsPerMile * raceDistanceMiles
-                  : null;
-              const beatTarget =
-                actualSec != null && targetSec != null && actualSec <= targetSec;
-              const actualColorClass =
-                actualSec != null && targetSec != null
-                  ? beatTarget
-                    ? "text-success font-medium"
-                    : "text-warning font-medium"
-                  : "text-textPrimary font-medium";
-
-              return (
-                <>
-                  <p className="text-xs mt-1">
-                    <span className="text-textSecondary">Actual: </span>
-                    {actualSec != null ? (
-                      <span className={actualColorClass}>
-                        {actualPace != null ? `${formatPace(actualPace)} /mi → ` : ""}
-                        {formatRaceTime(actualSec)}
-                      </span>
-                    ) : (
-                      <span className="text-textSecondary">—</span>
-                    )}
-                  </p>
-
-                  {/* Delta vs target */}
-                  {actualSec != null && targetSec != null && (
-                    <p className={`text-xs mt-1 ${beatTarget ? "text-success" : "text-warning"}`}>
-                      {beatTarget
-                        ? `✓ ${formatRaceTime(targetSec - actualSec)} under target`
-                        : `${formatRaceTime(actualSec - targetSec)} over target`}
-                    </p>
-                  )}
-
-                  {/* Delta vs prediction (preserved from removed tile) */}
-                  {completeHistory && actualSec != null && raceFit && raceDistanceMiles && (() => {
-                    const predictedSec = predictSeconds(raceFit, raceDistanceMiles);
-                    const diff = predictedSec - actualSec;
-                    const isUnder = diff >= 0;
-                    return (
-                      <p
-                        className={`text-xs mt-1 ${
-                          isUnder ? "text-success" : "text-textSecondary"
-                        }`}
-                      >
-                        {formatRaceTime(Math.abs(diff))} {isUnder ? "faster" : "slower"} than predicted
-                      </p>
-                    );
-                  })()}
-                </>
-              );
-            })()}
-          </Card>
-
-          {completeHistory && raceDistanceMiles && raceFit && (
-            <PredictionCard
-              label={raceDistanceLabel + " Prediction"}
-              distanceMiles={raceDistanceMiles}
-              fit={raceFit}
-              targetPace={activeRace?.targetPaceSecondsPerMile}
-            />
-          )}
-
-          {trainingReportNotice && !activePlan && <p role="status" className="text-sm text-textSecondary">{trainingReportNotice}</p>}
-          {completeHistory && !raceFit && (
-            <Card className="border-warning/30">
-              <div className="flex items-start gap-3">
-                <AlertTriangle size={18} className="text-warning shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-sm font-semibold text-textPrimary">Not enough data for predictions</p>
-                  <p className="text-xs text-textSecondary mt-1">
-                    Race predictions require at least 4 qualifying runs
-                    {isPastRace ? " before the race" : " in the last 8 weeks"}.
-                    {isPastRace
-                      ? ""
-                      : " Keep logging runs and predictions will appear automatically."}
-                  </p>
-                </div>
-              </div>
-            </Card>
-          )}
-
-          {/* A meaningful weekly trend needs at least two prediction points. */}
-          {completeHistory && predictionTrend.filter(point => point.predictedSeconds != null).length >= 2 && (
-            <PredictionTrendChart
-              data={predictionTrend}
-            />
-          )}
-        </>
+      ) : (
+        renderReport()
       )}
-
-      {/* ── Plan Progress ────────────────────────────────── */}
-      {sourceHasLoaded.plans && activeRace && activePlan && (
-        <section aria-label="Linked plan report" className="space-y-5">
-          <SectionHeader icon={Calendar} title={`Plan: ${activePlan.name}`} />
-          {trainingReportNotice && <p role="status" className="text-sm text-textSecondary">{trainingReportNotice}</p>}
-          {hasUnsafeMileage && <p role="status" className="text-sm text-textSecondary">
-            Actual mileage totals are unavailable because workout assignments across plan weeks need review.
-          </p>}
-
-          {/* Summary stats row */}
-          {planStats && (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <Card>
-                <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-1">
-                  Progress
-                </p>
-                <p className="text-2xl font-bold text-textPrimary">
-                  {planStats.weeksCompleted}
-                  <span className="text-sm font-normal text-textSecondary ml-1">
-                    / {planStats.totalWeeks} wks
-                  </span>
-                </p>
-              </Card>
-              <Card>
-                <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-1">
-                  Closed weeks at mileage target
-                </p>
-                <p className="text-2xl font-bold text-textPrimary">
-                  {canReportMileage && closedWeeks.length > 0 ? `${closedTargetsMet} / ${closedWeeks.length}` : "—"}
-                </p>
-                <p className="text-xs text-textSecondary mt-1">
-                  85% of planned miles in eligible closed weeks, including bonus runs.
-                </p>
-              </Card>
-              <Card>
-                <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-1">
-                  Scheduled through current week
-                </p>
-                <p className="text-2xl font-bold text-textPrimary tabular-nums">
-                  {planStats.totalPlanned.toFixed(1)}
-                  <span className="text-sm font-normal text-textSecondary ml-1">mi</span>
-                </p>
-              </Card>
-              <Card>
-                <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-1">
-                  {completeHistory && !hasUnsafeMileage ? "Matched sessions" : "Observed matched sessions"}
-                </p>
-                <p className="text-2xl font-bold text-textPrimary tabular-nums">
-                  {canReportMileage || matchedSessions.length > 0 ? matchedSessions.length : "—"}
-                </p>
-                <p className="text-xs text-textSecondary mt-1">Full and partial matches in loaded records</p>
-              </Card>
-            </div>
-          )}
-
-          {/* This week progress bar */}
-          {currentPlanWeek && thisWeekPlanned > 0 && (!raceDateCutoff || raceDateCutoff >= today) && (
-            <Card>
-              <div className="flex justify-between items-center mb-2">
-                <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide">
-                  This Week to Date — Week {currentPlanWeek.weekNumber}
-                </p>
-                <p className="text-sm text-textSecondary tabular-nums">
-                  {thisWeekMiles === null
-                    ? `${thisWeekPlanned.toFixed(1)} mi scheduled · actual unavailable`
-                    : `${thisWeekMiles.toFixed(1)} / ${thisWeekPlanned.toFixed(1)} mi`}
-                </p>
-              </div>
-              {thisWeekMiles !== null && <div className="h-3 bg-surface rounded-full overflow-hidden border border-border">
-                <div
-                  className={`h-full rounded-full transition-all duration-500 ${
-                    thisWeekMiles >= thisWeekPlanned ? "bg-success" : "bg-primary"
-                  }`}
-                  style={{ width: `${Math.min(100, (thisWeekMiles / thisWeekPlanned) * 100)}%` }}
-                />
-              </div>}
-            </Card>
-          )}
-
-          <PlanAdherenceChart data={adherenceData} />
-          <SessionsToReview review={sessions} completeHistory={completeHistory} activityReady={activityReady}
-            earlierOpen={earlierOpen} onToggleEarlier={setEarlierOpen} onSelect={openReviewSession} />
-
-          {/* ── Actual vs Planned table ──────────────────────────────────────
-              Per-run planned-vs-actual distance, pace, and actual avg HR,
-              grouped into collapsible week rows with weighted-pace subtotals.
-              Pure in-memory derivation via buildActualVsPlannedWeeks (reuses the
-              canonical matching engine). */}
-          <SectionHeader icon={Table2} title="Actual vs Planned" />
-
-          <div className="bg-card rounded-2xl border border-border p-6">
-            <p className="text-xs text-textSecondary mb-4">
-              Planned / actual. Actual subtotals use matched recordings through today. Weekly differences require a closed week within the race report and complete workout evidence.
-              {!completeHistory && activityReady && " Identified recordings below are from loaded history only."}
-            </p>
-
-            {actualVsPlannedWeeks.some((w) => w.rows.length > 0) ? (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border">
-                      <th className="text-left py-2 text-textSecondary font-medium">Run</th>
-                      <th className="text-left py-2 text-textSecondary font-medium">Type</th>
-                      <th className="text-right py-2 text-textSecondary font-medium">Distance</th>
-                      <th className="text-right py-2 text-textSecondary font-medium">Pace</th>
-                      <th className="text-right py-2 text-textSecondary font-medium">Avg HR</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {actualVsPlannedWeeks.map((week) => {
-                      const expanded = expandedWeeks.has(week.weekIndex);
-                      const showActual = canReportMileage && isPlanWeekWithinReport(week, today, raceDateCutoff);
-                      const showWeeklyDelta = showActual && week.end < today;
-                      const actualDistance = showActual ? week.actualDistanceTotal : null;
-                      const actualPace = showActual ? week.actualPaceAvgSecPerMile : null;
-                      const wkDist = showWeeklyDelta ? distanceDelta(week.plannedDistanceTotal, actualDistance) : null;
-                      const wkPace = showWeeklyDelta ? paceDelta(week.plannedPaceAvgSecPerMile, actualPace) : null;
-                      return (
-                        <React.Fragment key={week.weekIndex}>
-                          {/* Week subtotal / collapse toggle */}
-                          <tr
-                            className="border-b border-border bg-surface"
-                          >
-                            <td colSpan={2} className="py-2.5 pr-2 font-semibold text-textPrimary">
-                              <button type="button" aria-expanded={expanded} onClick={() => toggleWeek(week.weekIndex)}
-                                className="inline-flex items-center gap-1.5 text-left">
-                                {expanded ? (
-                                  <ChevronDown size={15} className="text-textSecondary" />
-                                ) : (
-                                  <ChevronRight size={15} className="text-textSecondary" />
-                                )}
-                                {week.weekLabel}
-                                <span className="font-normal text-textSecondary">
-                                  · {week.dateRangeLabel}
-                                </span>
-                              </button>
-                            </td>
-                            <td className="py-2.5 text-right tabular-nums text-textPrimary">
-                              {week.plannedDistanceTotal.toFixed(1)} /{" "}
-                              {actualDistance?.toFixed(1) ?? "—"}
-                              {wkDist && (
-                                <span className={`ml-1.5 text-xs ${DELTA_TONE_CLASS[wkDist.tone]}`}>
-                                  {wkDist.label}
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2.5 text-right tabular-nums text-textPrimary">
-                              {week.plannedPaceAvgSecPerMile != null
-                                ? formatPace(week.plannedPaceAvgSecPerMile)
-                                : "—"}{" "}
-                              /{" "}
-                              {actualPace != null
-                                ? formatPace(actualPace)
-                                : "—"}
-                              {wkPace && (
-                                <span className={`ml-1.5 text-xs ${DELTA_TONE_CLASS[wkPace.tone]}`}>
-                                  {wkPace.label}
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2.5 text-right text-textSecondary">—</td>
-                          </tr>
-
-                          {/* Run rows */}
-                          {expanded &&
-                            week.rows.map((row) => {
-                              const focusKey = insightSessionKey(week.weekIndex, row);
-                              const recording = row.workoutId ? reportRunsById.get(row.workoutId) : undefined;
-                              const statusLabel = row.status === "rest" ? "Rest"
-                                : raceDateCutoff && row.date > raceDateCutoff ? "Outside race report"
-                                : row.conflictingEntryId ? "Session identity needs review"
-                                : row.status === "met" ? (completeHistory ? "Matched" : "Observed match")
-                                : row.status === "partial" ? (completeHistory ? "Partial match" : "Observed partial match")
-                                : toLocalIsoDate(row.date) > todayKey ? "Upcoming"
-                                : !activityReady ? "Recording evidence unavailable"
-                                : row.status === "missed" ? (completeHistory ? "Missed" : "No match in available history")
-                                : "Pending";
-                              const isActive =
-                                row.status === "met" || row.status === "partial";
-                              const labelClass = isActive
-                                ? "text-textPrimary"
-                                : "text-textSecondary";
-                              const dDist = distanceDelta(
-                                row.plannedDistanceMiles,
-                                row.actualDistanceMiles
-                              );
-                              const dPace = paceDelta(
-                                row.plannedPaceSecPerMile,
-                                row.actualPaceSecPerMile
-                              );
-                              return (
-                                <tr
-                                  key={focusKey}
-                                  data-activity-return={focusKey}
-                                  tabIndex={-1}
-                                  className="border-b border-border/50 focus:bg-primary/10"
-                                >
-                                  <td className={`py-2 ${labelClass}`}>
-                                    {row.weekday}{" "}
-                                    <span className="text-textSecondary">{row.dateLabel}</span>
-                                    <p className="text-xs text-textSecondary">{row.label} · {statusLabel}</p>
-                                    {recording && (
-                                      <Link href={`/runs/${encodeURIComponent(recording.workoutId)}`} prefetch={false}
-                                        data-activity-return={`${focusKey}:recording`}
-                                        onNavigate={() => rememberRecording(`${focusKey}:recording`)}
-                                        className="text-xs text-primary hover:underline">
-                                        View recorded run · {activitySourceLabel(recording)}
-                                      </Link>
-                                    )}
-                                  </td>
-                                  <td className={`py-2 ${labelClass}`}>
-                                    {RUN_TYPE_LABELS[row.runType as PlanRunType] ??
-                                      (row.runType || "—")}
-                                  </td>
-                                  {/* Distance — planned / actual + delta */}
-                                  <td className="py-2 text-right tabular-nums">
-                                    <span className={labelClass}>
-                                      {row.plannedDistanceMiles != null
-                                        ? row.plannedDistanceMiles.toFixed(1)
-                                        : "—"}{" "}
-                                      /{" "}
-                                      {row.actualDistanceMiles != null
-                                        ? row.actualDistanceMiles.toFixed(1)
-                                        : "—"}
-                                    </span>
-                                    {dDist && (
-                                      <span
-                                        className={`ml-1.5 text-xs ${DELTA_TONE_CLASS[dDist.tone]}`}
-                                      >
-                                        {dDist.label}
-                                      </span>
-                                    )}
-                                  </td>
-                                  {/* Pace — planned / actual + inverted delta */}
-                                  <td className="py-2 text-right tabular-nums">
-                                    <span className={labelClass}>
-                                      {row.plannedPaceSecPerMile != null
-                                        ? formatPace(row.plannedPaceSecPerMile)
-                                        : "—"}{" "}
-                                      /{" "}
-                                      {row.actualPaceSecPerMile != null
-                                        ? formatPace(row.actualPaceSecPerMile)
-                                        : "—"}
-                                    </span>
-                                    {dPace && (
-                                      <span
-                                        className={`ml-1.5 text-xs ${DELTA_TONE_CLASS[dPace.tone]}`}
-                                      >
-                                        {dPace.label}
-                                      </span>
-                                    )}
-                                  </td>
-                                  {/* Avg HR — run-level only, no conditional color */}
-                                  <td className={`py-2 text-right tabular-nums ${labelClass}`}>
-                                    {row.hrResult && formatHrActualLabel(row.hrResult) ||
-                                      (row.actualAvgHr != null ? Math.round(row.actualAvgHr) : "—")}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                        </React.Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <EmptyState
-                title="No planned runs to compare yet"
-                description="Once this plan has scheduled runs, they'll appear here with planned-vs-actual splits."
-              />
-            )}
-          </div>
-        </section>
-      )}
-
-      {sourceHasLoaded.plans && activeRace && !activePlan && (
-        <Card>
-          <EmptyState
-            title="No training plan linked to this race"
-            description="Open this race on the Races page and pick a Training Plan to see weekly adherence tracking and mileage insights here."
-          />
-        </Card>
-      )}
-
-      {performanceInputsAvailable && completeHistory && activeRace && (
-        <>
-      {/* ── Half Marathon Readiness ─────────────────────────── */}
-      {!racePerformanceEnabled && <>
-      <SectionHeader icon={Shield} title={`${raceDistanceLabel} Readiness`} />
-
-      <div className="bg-card rounded-2xl border border-border p-6">
-        {/* Overall badge */}
-        <div className="flex items-center gap-3 mb-5">
-          <span
-            className={`px-3 py-1 rounded-full text-sm font-bold ${
-              overallReadiness.status === "onTrack"
-                ? "bg-success/10 text-success"
-                : overallReadiness.status === "building"
-                  ? "bg-warning/10 text-warning"
-                  : overallReadiness.status === "needsWork"
-                    ? "bg-danger/10 text-danger"
-                    : "bg-surface text-textSecondary"
-            }`}
-          >
-            {overallReadiness.label}
-          </span>
-          <p className="text-sm text-textSecondary flex-1">{overallReadiness.detail}</p>
-        </div>
-
-        {/* 2x2 indicator grid */}
-        {readinessIndicators.length > 0 ? (
-          <div className="grid grid-cols-2 gap-3">
-            {readinessIndicators.map((indicator) => (
-              <div
-                key={indicator.title}
-                className="bg-surface rounded-xl border border-border p-4"
-              >
-                <div className="flex items-center gap-2 mb-1">
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      indicator.status === "onTrack"
-                        ? "bg-success"
-                        : indicator.status === "building"
-                          ? "bg-warning"
-                          : indicator.status === "needsWork"
-                            ? "bg-danger"
-                            : "bg-border"
-                    }`}
-                  />
-                  <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide">
-                    {indicator.title}
-                  </p>
-                </div>
-                <p className="text-xs text-textSecondary mt-1">{indicator.detail}</p>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-sm text-textSecondary">
-            Not enough recent data to assess readiness. Keep logging runs!
-          </p>
-        )}
-        <button
-          onClick={() => askCoach(
-            'What does my current readiness signal suggest? ' +
-            'How should I adjust my training given my long run ' +
-            'distance, volume, and pace readiness?'
-          )}
-          className="text-xs text-primary hover:underline flex items-center gap-1 mt-2"
-        >
-          <BotMessageSquare className="w-3 h-3" />
-          Ask about my readiness
+      {sections.length > 1 && (
+        <button className={styles.back} type="button" onClick={() => focusSection("plan-top")}>
+          Back to top ↑
         </button>
-      </div>
-
-      </>}
-
-      {/* ── Performance by Run Type ─────────────────────────── */}
-      <SectionHeader icon={Layers} title="Performance by Run Type" />
-
-      <div className="bg-card rounded-2xl border border-border p-6">
-        <p className="text-xs text-textSecondary mb-4">
-          {activePlan ? "During the selected plan period" : "Based on available run history"}
-        </p>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border">
-                <th className="text-left py-2 text-textSecondary font-medium w-36">Metric</th>
-                <th className="text-center py-2 text-textSecondary font-medium">Short (1–3 mi)</th>
-                <th className="text-center py-2 text-textSecondary font-medium">Medium (3–6 mi)</th>
-                <th className="text-center py-2 text-textSecondary font-medium">Long (6+ mi)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                { label: "Avg Pace", values: runTypePace },
-                { label: "Avg HR", values: runTypeHR },
-                { label: "Run Count", values: runTypeCount },
-              ].map((row) => (
-                <tr key={row.label} className="border-b border-border/50">
-                  <td className="py-3 text-textSecondary font-medium">{row.label}</td>
-                  {row.values.map((v, i) => (
-                    <td key={i} className="py-3 text-center font-semibold text-textPrimary">
-                      {v}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <button
-          onClick={() => askCoach(
-            'Looking at my performance across short, medium, ' +
-            'and long runs — what does the training load and pace ' +
-            'data suggest about where I should focus my training?'
-          )}
-          className="text-xs text-primary hover:underline flex items-center gap-1 mt-2"
-        >
-          <BotMessageSquare className="w-3 h-3" />
-          Ask about my run performance
-        </button>
-      </div>
-
-      {/* ── Training Trend ───────────────────────────────── */}
-      <SectionHeader icon={TrendingUp} title="Recent Trends" />
-
-      {trainingReportNotice && <p role="status" className="text-sm text-textSecondary">{trainingReportNotice}</p>}
-      {completeHistory && trendRuns.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <Card>
-            <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-1">
-              {trendLabel}
-            </p>
-            <p className="text-2xl font-bold text-textPrimary tabular-nums">
-              {trendRuns
-                .reduce((s, r) => s + r.distanceMiles, 0)
-                .toFixed(1)}
-              <span className="text-sm font-normal text-textSecondary ml-1">mi</span>
-            </p>
-            <p className="text-xs text-textSecondary mt-1">
-              {trendRuns.length} runs
-            </p>
-          </Card>
-          <Card>
-            <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-1">
-              Avg Run Distance
-            </p>
-            {(() => {
-              const avg = trendRuns.length > 0
-                ? trendRuns.reduce((s, r) => s + r.distanceMiles, 0) / trendRuns.length
-                : 0;
-              return (
-                <p className="text-2xl font-bold text-textPrimary tabular-nums">
-                  {avg.toFixed(1)}
-                  <span className="text-sm font-normal text-textSecondary ml-1">mi</span>
-                </p>
-              );
-            })()}
-            <p className="text-xs text-textSecondary mt-1">{trendLabel}</p>
-          </Card>
-          <Card>
-            <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-1">
-              Longest Run
-            </p>
-            {(() => {
-              const longest = trendRuns.length > 0
-                ? Math.max(...trendRuns.map((r) => r.distanceMiles))
-                : 0;
-              return (
-                <p className="text-2xl font-bold text-textPrimary tabular-nums">
-                  {longest.toFixed(1)}
-                  <span className="text-sm font-normal text-textSecondary ml-1">mi</span>
-                </p>
-              );
-            })()}
-            <p className="text-xs text-textSecondary mt-1">{trendLabel}</p>
-          </Card>
-        </div>
-      )}
-        </>
       )}
     </div>
   );

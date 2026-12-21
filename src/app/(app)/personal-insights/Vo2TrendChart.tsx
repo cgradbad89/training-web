@@ -1,5 +1,8 @@
 "use client";
 
+import { horizontalTicks } from "@/components/insights/horizontalTicks";
+import { usePlotText } from "@/components/insights/usePlotText";
+
 import {
   LineChart,
   Line,
@@ -20,7 +23,7 @@ import {
  */
 export interface Vo2TrendDatum {
   date: string;
-  value: number;
+  value: number | null;
   /** Trailing 28-day median (null where fewer than 3 readings — never interpolated). */
   trend?: number | null;
 }
@@ -33,24 +36,23 @@ export function Vo2TrendChart({
   /** Median of the readings shown. Omitted → no reference line (was a fixed 41.0). */
   referenceLevel?: number | null;
 }) {
+  const fontSize = usePlotText();
   return (
-    <ResponsiveContainer width="100%" height={160}>
-      <LineChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 8 }}>
+    <ResponsiveContainer width="100%" height={160 + (fontSize - 12) * 6}>
+      <LineChart data={data} margin={{ top: fontSize, right: 12, bottom: 4, left: 4 }}>
         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" />
-        <XAxis
+        <XAxis height={fontSize * 2.9 + 12} tickMargin={8}
           dataKey="date"
-          tick={{ fontSize: 10 }}
+          tick={horizontalTicks(fontSize)} interval={0}
           axisLine={false}
           tickLine={false}
-          interval="preserveStartEnd"
-          minTickGap={32}
         />
         <YAxis
           domain={[(min: number) => Math.floor(min - 2), (max: number) => Math.ceil(max + 2)]}
-          tick={{ fontSize: 10 }}
+          tick={{ fontSize, fill: "var(--color-textSecondary)" }}
           axisLine={false}
           tickLine={false}
-          width={36}
+          width={fontSize * 2.2 + 8}
         />
         <Tooltip
           formatter={(v, name) => [
@@ -58,7 +60,7 @@ export function Vo2TrendChart({
             name === 'trend' ? '28-day median' : 'VO₂ max (estimate)',
           ]}
           contentStyle={{
-            fontSize: 12,
+            fontSize,
             backgroundColor: 'var(--color-chart-tooltip-bg)',
             border: '1px solid var(--color-border)',
             borderRadius: '0.375rem',
@@ -73,16 +75,11 @@ export function Vo2TrendChart({
             stroke="#639922"
             strokeDasharray="4 4"
             strokeOpacity={0.5}
-            label={{
-              value: 'median',
-              position: 'right',
-              fill: '#639922',
-              fontSize: 10,
-            }}
           />
         )}
         <Line
-          type="monotone"
+          isAnimationActive={false}
+          type="linear"
           dataKey="value"
           stroke="var(--color-chart-primary)"
           strokeWidth={2}
@@ -90,15 +87,15 @@ export function Vo2TrendChart({
           name="value"
         />
         <Line
-          type="monotone"
+          isAnimationActive={false}
+          type="linear"
           dataKey="trend"
           stroke="var(--color-chart-secondary)"
           strokeWidth={2}
           strokeDasharray="5 3"
-          dot={false}
+          dot={{r:2}}
           connectNulls={false}
           name="trend"
-          isAnimationActive={false}
         />
       </LineChart>
     </ResponsiveContainer>

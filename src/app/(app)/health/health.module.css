@@ -1,0 +1,124 @@
+.health {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.health :is(button, select, input, summary, a) { max-width: 100%; min-height: 2.5rem; cursor: pointer; }
+.health :is(button, input, select):disabled { opacity: .48; cursor: default; }
+.health :is(button, select, input, summary, a, [tabindex]):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.health button[aria-pressed=true] { box-shadow: inset 0 -3px 0 currentColor; }
+.health [id] { scroll-margin-top: 6rem; }
+.health :is(input,select) { background: var(--color-surface); color: var(--color-textPrimary); padding: .45rem .65rem; border: 1px solid var(--color-border); border-radius: .6rem; min-width: 0; }
+.health summary { display: list-item; align-content: center; font-size: .875rem; font-weight: 600; color: var(--color-primary); padding-block: .55rem; }
+.stack, .panel { display: grid; grid-template-columns: minmax(0,1fr); gap: .85rem; }
+.panel {
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  padding: clamp(.8rem,2vw,1.3rem);
+  background: var(--color-card);
+  color: var(--color-textPrimary);
+  font-size: .875rem;
+  gap: .65rem;
+}
+.panel h2 { font-size: 1.05rem; letter-spacing: -.02em; font-weight: 650; }
+.panel p, .row > span, .panel dt, .panel dd + dd { color: var(--color-textSecondary); font-size: .8125rem; }
+.panel :is(button,a), .controls :is(button,a) { display: inline-flex; justify-content: center; align-items: center; padding: .45rem .65rem; border-radius: .6rem; color: var(--color-primary); font-weight: 600; }
+.controls :is(button,a) { background: var(--color-surface); }
+.controls button[aria-pressed=true] { background: var(--color-primary); color: white; }
+.panel :is(button,a):hover { text-decoration: underline; }
+.row, .controls { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .75rem; justify-content: space-between; }
+.controls { justify-content: flex-start; gap: .35rem; }
+.row > *, .controls > * { min-width: 0; max-width: 100%; }
+.stats { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fit, minmax(min(100%,max(7.3rem,22%)),1fr)); }
+.stats > div { border-radius: .8rem; background: var(--color-surface); padding: .8rem; }
+.stats dd:first-of-type { font-size: clamp(1rem, 2vw, 1.45rem); font-weight: 650; letter-spacing: -.03em; margin-block: .2rem; }
+.stats > div:first-child dd:first-of-type { color: var(--color-chart-secondary); }
+.plot { border-top: 1px solid var(--color-border); padding-top: .65rem; }
+.axes { display: grid; grid-template-columns: 6ch 1fr; gap: .2rem .55rem; font-size: .75rem; color: var(--color-textSecondary); margin: .55rem .4rem 0 0; }
+.scale { display: flex; flex-direction: column; justify-content: space-between; text-align: right; }
+.ticks { grid-column: 2; display: flex; justify-content: space-between; flex-wrap: wrap; }
+.canvas { position: relative; min-height: 6.3rem; cursor: crosshair; }
+.canvas svg { width: 100%; height: 100%; position: absolute; }
+.canvas path { vector-effect: non-scaling-stroke; }
+.canvas i { position: absolute; width: 5px; height: 5px; border-radius: 50%; transform: translate(-50%, -50%); }
+.canvas i[data-selected=true] { width: 10px; height: 10px; box-shadow: 0 0 0 2px var(--color-card); }
+.scroll { overflow: auto; max-height: 24rem; }
+.scroll table { width: 100%; white-space: nowrap; text-align: right; }
+.scroll :is(th,td) { padding: .5rem; border-bottom: 1px solid var(--color-border); }
+.scroll th:first-child { text-align: left; }
+.scroll thead { position: sticky; top: 0; background: var(--color-surface); }
+@media(max-width: 640px) {
+  .health [class*="inline-flex"] { flex-wrap: wrap; }
+  .health [class*="grid-cols-2"]:not(.stats) { grid-template-columns: repeat(auto-fit,minmax(min(100%,9rem),1fr)); }
+  .health [class*="truncate"] { white-space: normal; overflow: visible; }
+  .health button { height: auto; }
+  .health [class*="items-center"]:has(>button) { flex-wrap: wrap; }
+  .health [class*="text-2xl"] { font-size: 1.25rem; }
+}
+@media(prefers-reduced-motion: reduce) {
+  .health *, .health *::before { animation: none !important; transition: none !important; scroll-behavior: auto; }
+}
+
+.health button[aria-pressed=true][class*="bg-primary"], .controls button[aria-pressed=true] { background: var(--tw-blue); color: var(--tw-card); }
+.health [data-rings] button { min-width: 0; }
+@media (max-width: 640px) {
+  .health [data-rings] button svg { width: 2rem; height: 2rem; }
+  .health [data-rings] button { padding: .6rem; }
+  .health [data-rings] button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .health [data-rings] button:last-child:nth-child(odd) > div:first-child { width: auto; gap: .6rem; }
+  .health [data-rings] button:last-child:nth-child(odd) { flex-direction: row; align-items: center; flex-wrap: wrap; }
+}
+
+.health .wake {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: end;
+  width: min(100%, 18rem);
+}
+.wake label { display: grid; gap: .25rem; }
+.wake button { padding-inline: .5rem; }
+.wake input { width: 100%; }
+.health [aria-label="Calendar dates"] svg { max-width: 100%; height: auto; }
+.health [aria-label="Calendar dates"] button { min-width: 0; }
+.health [aria-label="Calendar dates"] button > div { max-width: 100%; }
+.health [aria-label="Jump to recovery section"] a { font-size: .8rem; padding-inline: .4rem; }
+.health [data-rings] button[aria-label="Edit ring goals"] { min-width: 2.5rem; }
+.health button:disabled { cursor: default; }
+.health [role=slider] { touch-action: pan-y; }
+@container (max-width: 15rem) {
+  .health .wake { grid-template-columns: 1fr 1fr; }
+  .wake label { grid-column: 1 / -1; grid-row: 1; }
+  .ticks span:nth-child(2):not(:last-child) { display: none; }
+  .plot { overflow-x: auto; }
+  .axes { min-width: 15rem; padding-bottom: .5rem; }
+}
+.panel { container-type: inline-size; }
+
+.notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .75rem;
+  margin-block: .75rem;
+  padding: .85rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  background: var(--color-card);
+  font-size: .875rem;
+}
+.notice button { background: var(--color-surface); color: var(--color-primary); font-weight: 600; border-radius: .6rem; padding: .4rem .85rem; }
+.category { border-top: 1px solid var(--color-border); padding-block: .25rem; }
+.category > summary { color: var(--color-textPrimary); font-size: 1rem; }
+.category[open] > summary { margin-bottom: .5rem; }
+.health [data-calendar] { display: grid; grid-template-columns: minmax(0,1fr); gap: 1rem; align-items: start; }
+.health [aria-label="Calendar dates"] { padding: 3px; }
+.health [aria-label="Calendar dates"] button { font-variant-numeric: tabular-nums; }
+.health [data-detail] > div:has(svg) { flex-direction: column; }
+.health [data-detail] > div > div { width: 100%; }
+@media(min-width: 60rem) {
+  .health [data-calendar="month"] { grid-template-columns: minmax(0,1.6fr) minmax(18rem,1fr); }
+}
+@container (min-width: 17rem) and (max-width: 33rem) {
+  .stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .stats > div { padding: .6rem; }
+}

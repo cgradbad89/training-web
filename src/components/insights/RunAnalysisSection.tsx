@@ -12,7 +12,9 @@ import {
 } from "recharts";
 
 import { formatPaceLabel } from "@/utils/pace";
-import { TrendWindow } from "@/lib/paceRangeTrend";
+import { toLocalIsoDate, parseLocalDate } from "@/utils/dates";
+import s from "./personal.module.css";
+import { MIN_VALID_PACE, MAX_VALID_PACE, windowStartDate, TrendWindow } from "@/lib/paceRangeTrend";
 import {
   buildRunAnalysisTrend,
   runsInBucket,
@@ -21,6 +23,8 @@ import {
 } from "@/lib/runAnalysisTrend";
 import { RunBucketTable } from "@/components/insights/RunBucketTable";
 import { useIsDesktop } from "@/hooks/useMediaQuery";
+import { horizontalTicks } from "@/components/insights/horizontalTicks";
+import { usePlotText } from "./usePlotText";
 import { restoreActivityReportPosition, type ActivityReportPosition } from "@/utils/reporting/activityReportReturn";
 
 // ── Metric selector (multi-select, capped at 2). "Run Analysis" merges the old
@@ -36,6 +40,14 @@ const METRIC_OPTIONS: ReadonlyArray<{
   { value: "load", label: "Load" },
   { value: "heartRate", label: "Heart rate" },
 ];
+
+const scales: Record<RunAnalysisMetric, string> = {
+  pace: "Pace · min/mi",
+  heartRate: "Heart rate · bpm",
+  cadence: "Cadence · spm",
+  load: "Load · pts",
+  efficiencyScore: "Efficiency · pts (0–100)",
+};
 
 // Time-window pills — value + short label (identical to the retired Pace by
 // Distance section so the control reads the same).
@@ -161,9 +173,9 @@ function formatTooltipValue(metric: RunAnalysisMetric, value: number): string {
     case "heartRate":
       return `${Math.round(value)} bpm`;
     case "load":
-      return `${Math.round(value)}`;
+      return `${Math.round(value)} pts`;
     case "efficiencyScore":
-      return `${Math.round(value)}`;
+      return `${Math.round(value)} pts`;
   }
 }
 
@@ -183,9 +195,7 @@ function axisConfigFor(metric: RunAnalysisMetric): {
       : metric === "efficiencyScore"
         ? [0, 100]
         : ["auto", "auto"],
-    // Pace is seconds per mile: smaller/faster values belong LOWER on this
-    // chart. Recharts' ordinary numeric y-scale already does that.
-    reversed: false,
+    reversed: isPace,
     tickFormatter: isPace ? (v: number) => formatPaceLabel(v) : undefined,
     width: isPace ? 50 : 40,
   };
@@ -256,7 +266,7 @@ function ChartTooltip({ active, payload, metrics }: ChartTooltipProps) {
               fontWeight: 600,
             }}
           >
-            {formatTooltipValue(m, v)}
+            {METRIC_OPTIONS.find(o => o.value === m)?.label} · {formatTooltipValue(m, v)}
           </p>
         );
       })}
@@ -268,6 +278,7 @@ function ChartTooltip({ active, payload, metrics }: ChartTooltipProps) {
 }
 
 export interface RunAnalysisSelection {
+  method?: string;
   metrics: RunAnalysisMetric[];
   window: TrendWindow;
   minMiles: number;
@@ -276,7 +287,8 @@ export interface RunAnalysisSelection {
 }
 
 interface RunAnalysisSectionProps {
-  workouts: RunAnalysisWorkout[];
+  workouts: (RunAnalysisWorkout & {loadMethod?:string|null})[];
+  asOf?:string;
   restingHr: number;
   maxHr: number;
   showLegacyLoad?: boolean;
@@ -288,7 +300,7 @@ interface RunAnalysisSectionProps {
 export function RunAnalysisSection({
   workouts,
   restingHr,
-  maxHr, showLegacyLoad = true, initialReturn, sourcePending = false, onRunNavigate,
+  maxHr, asOf, showLegacyLoad = true, initialReturn, sourcePending = false, onRunNavigate,
 }: RunAnalysisSectionProps): React.JSX.Element {
   // ── State (ALL hooks before any early return — React #310 guard) ──
   // Click ORDER is the slot assignment: [0] is primary (left axis), [1] is
@@ -311,17 +323,37 @@ export function RunAnalysisSection({
   // Recharts renders ticks as raw SVG <text>, so the breakpoint has to reach it
   // as a prop — a Tailwind responsive class cannot target them.
   const isDesktop = useIsDesktop();
+  const fontSize = usePlotText();
 
   const isDual = selectedMetrics.length > 1;
+
+  const anchor=useMemo(()=>{
+    const now=new Date();
+    if(!asOf || asOf===toLocalIsoDate(now)) return now;
+    const end=parseLocalDate(asOf);
+    end.setHours(23,59,59,999);
+    return end;
+  },[asOf]);
+  const methods=useMemo(()=>Array.from(new Set(workouts.map(w=>w.loadMethod).filter((v):v is string=>!!v))),[workouts]);
+  const [chosen,setChosen]=React.useState(initialReturn?.selection.method);
+  const method=methods.find(m=>m===chosen) ?? methods.find(m=>m==="Average HR · stored") ?? methods[0];
+  const loadRows=useMemo(()=>asOf?workouts.filter(w=>method && w.loadMethod===method):workouts,[workouts,asOf,method]);
+  const start=windowStartDate(window,anchor);
+  const population=workouts.filter(w=>new Date(w.date)>=start && w.distanceMiles>=minMiles && w.distanceMiles<=maxMiles);
+  const pairs=population.filter(w=>{
+    const pace=w.durationSeconds/w.distanceMiles;
+    return w.distanceMiles>0 && pace>=MIN_VALID_PACE && pace<=MAX_VALID_PACE;
+  });
+  const weighted=pairs.length?pairs.reduce((n,w)=>n+w.durationSeconds,0)/pairs.reduce((n,w)=>n+w.distanceMiles,0):null;
 
   const points = useMemo<RunAnalysisComparePoint[]>(() => {
     // ONE `now` for every series: buildRunAnalysisTrend defaults it to
     // new Date(), and two independent defaults could straddle a period boundary
     // and hand back misaligned bucket sets. Passing it explicitly removes that.
-    const now = new Date();
+    const now = anchor;
     const series = selectedMetrics.map((m) =>
       buildRunAnalysisTrend(
-        workouts,
+        m==="load"?loadRows:workouts,
         m,
         minMiles,
         maxMiles,
@@ -331,23 +363,28 @@ export function RunAnalysisSection({
         now
       )
     );
-    const primary = series[0] ?? [];
-    // Keyed by bucketStartDate rather than zipped by index: the bucketing is
-    // metric-independent so the two arrays ARE aligned, but a map is correct by
-    // construction instead of correct-by-assumption, at the same O(n).
-    const secondaryByBucket =
-      series.length > 1
-        ? new Map(series[1].map((p) => [p.bucketStartDate, p.value]))
-        : null;
-
-    return primary.map((p) => ({
-      bucketLabel: p.bucketLabel,
-      bucketStartDate: p.bucketStartDate,
-      primaryValue: p.value,
-      secondaryValue: secondaryByBucket?.get(p.bucketStartDate) ?? null,
-      runCount: p.runCount,
+    const buckets=new Map<string,RunAnalysisComparePoint>();
+    series.forEach((entries,index)=>entries.forEach(p=>{
+      const point=buckets.get(p.bucketStartDate) ?? {
+        bucketLabel:p.bucketLabel, bucketStartDate:p.bucketStartDate,
+        primaryValue:null, secondaryValue:null, runCount:p.runCount,
+      };
+      point[index===0?"primaryValue":"secondaryValue"]=p.value;
+      point.runCount=Math.max(point.runCount,p.runCount);
+      buckets.set(p.bucketStartDate,point);
     }));
-  }, [workouts, selectedMetrics, minMiles, maxMiles, window, restingHr, maxHr]);
+    return [...buckets.values()].sort((a,b)=>a.bucketStartDate.localeCompare(b.bucketStartDate));
+  }, [workouts,loadRows,anchor,selectedMetrics,minMiles,maxMiles,window,restingHr,maxHr]);
+
+  const chartPoints=points.flatMap((point,index)=>{
+    const prior=points[index-1];
+    if (!prior) return [point];
+    const next=parseLocalDate(prior.bucketStartDate);
+    if (["1m","2m","3m"].includes(window)) next.setDate(next.getDate()+7);
+    else next.setMonth(next.getMonth()+1);
+    return toLocalIsoDate(next)<point.bucketStartDate ?
+      [{bucketStartDate:toLocalIsoDate(next),bucketLabel:"",primaryValue:null,secondaryValue:null,runCount:0},point] : [point];
+  });
 
   // A bucket selected under the OLD filters may not exist under the new ones, so
   // any filter change clears the selection and closes the table — stale rows must
@@ -378,13 +415,13 @@ export function RunAnalysisSection({
   const bucketRuns = useMemo(() => {
     if (!showTable || selectedBucketStartDate == null) return [];
     return runsInBucket(
-      workouts,
+      selectedMetrics.length===1 && selectedMetrics[0]==="load"?loadRows:workouts,
       selectedBucketStartDate,
       window,
       minMiles,
-      maxMiles
+      maxMiles,anchor
     );
-  }, [showTable, selectedBucketStartDate, workouts, window, minMiles, maxMiles]);
+  }, [anchor,selectedMetrics,loadRows,showTable, selectedBucketStartDate, workouts, window, minMiles, maxMiles]);
 
   // The x-axis is keyed by the unique bucketStartDate; ticks display the label.
   const labelByBucketStart = useMemo(
@@ -401,9 +438,10 @@ export function RunAnalysisSection({
     const values = points.map((p) =>
       i === 0 ? p.primaryValue : p.secondaryValue
     );
-    const { avg, delta } = summarize(values);
+    const { avg:periodMean, delta, count } = summarize(values);
+    const avg=m==="pace"?weighted:periodMean;
     return {
-      metric: m,
+      metric: m, count,
       color: SERIES_COLORS[i],
       text: avg != null ? `${formatAvg(m, avg)}${formatDelta(m, delta)}` : "",
     };
@@ -417,6 +455,7 @@ export function RunAnalysisSection({
   // The pace-direction caption applies if pace is on EITHER axis.
   const hasPace = selectedMetrics.includes("pace");
 
+  const selectedPoint = points.find(p => p.bucketStartDate === selectedBucketStartDate);
   const primaryAxis = axisConfigFor(selectedMetrics[0]);
   const secondaryAxis = isDual ? axisConfigFor(selectedMetrics[1]) : null;
 
@@ -509,10 +548,12 @@ export function RunAnalysisSection({
     <div className="bg-card rounded-2xl shadow-sm border border-border p-5">
       <h2 ref={heading} tabIndex={-1} className="text-lg font-bold text-textPrimary">Run Analysis</h2>
       <p className="text-xs text-textSecondary mt-1 mb-4">
-        Trend up to two metrics over time for runs whose total distance falls
-        within the selected range
+        {toLocalIsoDate(start)} – {toLocalIsoDate(anchor)} · Choose up to two metrics. Pace uses paired time and distance. Other headlines average measured periods.
       </p>
 
+      {asOf && selectedMetrics.includes("load") && <label className={s.note}>Training Web points · {methods.length?
+        <select aria-label="Run load method" value={method} onChange={e=>{setChosen(e.target.value);setSelectedBucketStartDate(null);setShowTable(false);}}>
+          {methods.map(m=><option key={m}>{m}</option>)}</select>:"No comparable load"}</label>}
       {/* Metric selector — multi-select, capped at 2. An active pill wears its
           own line's color, which is what makes a separate chart legend
           unnecessary. */}
@@ -602,7 +643,7 @@ export function RunAnalysisSection({
 
       {/* Dual-handle mileage slider */}
       <div className="mb-5">
-        <div className="flex items-center justify-between mb-2">
+        <div className="flex flex-wrap items-center justify-between mb-2">
           <span className="text-xs font-medium text-textSecondary">
             Distance range
           </span>
@@ -639,83 +680,74 @@ export function RunAnalysisSection({
         </div>
       </div>
 
+      <p className={s.note}>{population.length} runs · Pace {pairs.length}/{population.length} · HR {population.filter(w=>(w.avgHeartRate??0)>0).length}/{population.length} · Cadence {population.filter(w=>(w.cadenceSPM??0)>0).length}/{population.length}</p>
+      {points.length>0 && <details data-disclosure="analysis">
+        <summary>Inspect period values</summary>
+        <div className={s.table}><table><thead><tr><th>Starting</th>{selectedMetrics.map(m=><th key={m}>{METRIC_OPTIONS.find(o=>o.value===m)?.label}</th>)}</tr></thead>
+          <tbody>{points.map(p=><tr key={p.bucketStartDate}><td>
+            <button className={s.link} onClick={()=>{setSelectedBucketStartDate(p.bucketStartDate);setShowTable(true);}}>{p.bucketStartDate}</button>
+          </td>{selectedMetrics.map((m,i)=>{
+            const v=i?p.secondaryValue:p.primaryValue;
+            return <td key={m}>{v==null?"—":formatTooltipValue(m,v)}</td>;
+          })}</tr>)}</tbody></table></div>
+      </details>}
       {isEmpty ? (
         <p className="text-sm text-textSecondary text-center py-8">
           Not enough runs in this range yet to show a trend.
         </p>
       ) : (
         <>
-          {/* Headline summary — one line per selected metric. With a single
-              metric this collapses to exactly the previous single headline
-              (no color dot, same text). */}
-          <div className="mb-3 space-y-1">
-            {headlines.map((h) => (
-              <p
-                key={h.metric}
-                className="text-sm font-semibold text-textPrimary tabular-nums flex items-center gap-2"
-              >
-                {isDual && (
-                  <span
-                    aria-hidden="true"
-                    className="inline-block w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: h.color }}
-                  />
-                )}
-                {h.text}
-              </p>
+          <div className="my-2 space-y-1">
+            {headlines.map((h, i) => (
+              <div key={h.metric}>
+                <div className={s.line + " text-sm font-semibold"}>
+                  <span aria-hidden="true" style={{ width: "1.3rem", borderTop: "3px " + (i ? "dashed" : "solid") + " " + h.color }} />
+                  {isDual && (i ? "Right · dashed · " : "Left · solid · ")}{scales[h.metric]}
+                </div>
+                <p className={s.note}>{h.text || "No observations"} · {h.count}/{points.length} periods</p>
+              </div>
             ))}
+            {isDual && <p className={s.note}>Each scale uses its own measured runs. Missing periods leave gaps.</p>}
           </div>
-
           {/* Trend chart */}
-          <ResponsiveContainer width="100%" height={220}>
+          <ResponsiveContainer width="100%" height={220 + (fontSize - 12) * 6}>
             <LineChart
-              data={points}
-              margin={{ top: 4, right: 8, bottom: 0, left: 8 }}
+              data={chartPoints}
+              margin={{ top: fontSize, right: 10, bottom: 4, left: 4 }}
             >
               <CartesianGrid
                 strokeDasharray="3 3"
                 vertical={false}
                 stroke="var(--color-border)"
               />
-              <XAxis
+              <XAxis height={fontSize * 2.9 + 12} tickMargin={8}
                 dataKey="bucketStartDate"
-                tickFormatter={(startDate: string) => labelByBucketStart.get(startDate) ?? startDate}
-                tick={{ fontSize: 10 }}
+                tickFormatter={(startDate: string) => labelByBucketStart.get(startDate) ?? parseLocalDate(startDate).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                tick={horizontalTicks(fontSize)} interval={0}
                 axisLine={false}
                 tickLine={false}
-                interval="preserveStartEnd"
-                minTickGap={32}
               />
               <YAxis
                 {...primaryAxisId}
                 domain={primaryAxis.domain}
                 reversed={primaryAxis.reversed}
-                tick={{ fontSize: 10 }}
+                tick={{ fontSize, fill: "var(--color-textSecondary)" }}
                 axisLine={false}
                 tickLine={false}
                 tickFormatter={primaryAxis.tickFormatter}
-                width={primaryAxis.width}
+                width={isDesktop ? primaryAxis.width * fontSize / 12 : primaryAxis.width * fontSize / 13}
               />
-              {/* Second metric's own scale, right-hand side — same yAxisId +
-                  orientation="right" pairing as RunOverlayChart. Pace uses
-                  the ordinary numeric scale on either side: faster = lower.
-                  Below md the tick labels would eat ~40px of a ~270px plot, so
-                  they're dropped there and the axis width collapses with them —
-                  the colored line plus its own headline stat still carry the
-                  value. At width 0 Recharts stops PAINTING the axis group but
-                  still resolves its scale, so the secondary line and its dots
-                  plot identically (asserted in the dual-metric suite). */}
               {isDual && secondaryAxis && (
                 <YAxis
                   yAxisId="secondary"
                   orientation="right"
                   domain={secondaryAxis.domain}
                   reversed={secondaryAxis.reversed}
-                  tick={isDesktop ? { fontSize: 10 } : false}
+                  tick={{ fontSize, fill: "var(--color-textSecondary)" }}
                   axisLine={false}
                   tickLine={false}
                   tickFormatter={secondaryAxis.tickFormatter}
-                  width={isDesktop ? secondaryAxis.width : 0}
+                  width={isDesktop ? secondaryAxis.width * fontSize / 12 : secondaryAxis.width * fontSize / 13}
                 />
               )}
               <Tooltip content={<ChartTooltip metrics={selectedMetrics} />} />
@@ -739,6 +771,7 @@ export function RunAnalysisSection({
                   type="monotone"
                   dataKey="secondaryValue"
                   stroke={SERIES_COLORS[1]}
+                  strokeDasharray="6 4"
                   strokeWidth={2}
                   dot={dotRenderer("secondaryValue", SERIES_COLORS[1])}
                   isAnimationActive={false}
@@ -749,10 +782,17 @@ export function RunAnalysisSection({
               )}
             </LineChart>
           </ResponsiveContainer>
+          {selectedPoint && <div className={s.readout} aria-live="polite">
+            {selectedPoint.bucketLabel}
+            {selectedMetrics.map((metric, i) => {
+              const value = i ? selectedPoint.secondaryValue : selectedPoint.primaryValue;
+              return <p key={metric}>{METRIC_OPTIONS.find(o => o.value === metric)?.label} · {value == null ? "Unavailable" : formatTooltipValue(metric, value)}</p>;
+            })}
+          </div>}
           <p className="text-xs text-textSecondary mt-3 text-center">
             {hasPace
-              ? "Pace: lower on chart = faster (less time per mile); higher = slower · gaps are weeks/months with no qualifying runs"
-              : "Gaps are weeks/months with no qualifying runs"}
+              ? "Faster pace appears higher · Changes compare the first and last measured periods."
+              : "Only recorded periods are plotted."}
           </p>
 
           {/* Before anything is selected the dots have no visible affordance, so
@@ -777,6 +817,9 @@ export function RunAnalysisSection({
             </div>
           )}
 
+        </>
+      )}
+
           {showTable && selectedBucketStartDate !== null && (
             <RunBucketTable
               runs={bucketRuns}
@@ -785,15 +828,12 @@ export function RunAnalysisSection({
               runCount={bucketRuns.length}
               restingHr={restingHr}
               maxHr={maxHr}
-              showLegacyLoad={showLegacyLoad}
+              showLegacyLoad={showLegacyLoad && (!asOf || selectedMetrics.length===1 && selectedMetrics[0]==="load")}
               onRunNavigate={(focusKey) => onRunNavigate?.({
-                metrics: selectedMetrics, window, minMiles, maxMiles, bucketStartDate: selectedBucketStartDate,
+                metrics: selectedMetrics, method, window, minMiles, maxMiles, bucketStartDate: selectedBucketStartDate,
               }, focusKey)}
             />
           )}
-        </>
-      )}
-
       <style jsx>{`
         .dual-range input[type="range"] {
           -webkit-appearance: none;

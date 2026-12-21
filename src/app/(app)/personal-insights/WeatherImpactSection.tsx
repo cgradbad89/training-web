@@ -1,7 +1,11 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
+import { parseLocalDate, toLocalIsoDate } from "@/utils/dates";
+import { formatPaceLabel } from "@/utils/pace";
+import s from "@/components/insights/personal.module.css";
 import { CloudSun } from "lucide-react";
 import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
 import { type HealthWorkout } from "@/types/healthWorkout";
@@ -59,15 +63,16 @@ function RangeToggle({
     { value: 365, label: "12 months" },
   ];
   return (
-    <div className="inline-flex rounded-lg border border-border overflow-hidden">
+    <div className="flex flex-wrap gap-1 rounded-lg">
       {options.map((o) => {
         const active = o.value === range;
         return (
           <button
             key={o.value}
             type="button"
+            aria-pressed={active}
             onClick={() => onChange(o.value)}
-            className={`px-3 py-1 text-xs font-medium transition-colors ${
+            className={`rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
               active
                 ? "bg-primary text-white"
                 : "bg-card text-textSecondary hover:text-textPrimary"
@@ -95,10 +100,10 @@ function ChartBlock({
   return (
     <div>
       <h3 className="text-sm font-semibold text-textPrimary mb-0.5">{title}</h3>
-      <p className="text-xs text-textSecondary mb-3">{subtitle}</p>
+      <p className="text-xs text-textSecondary mb-3">{subtitle} · {count} samples</p>
       {count < MIN_POINTS ? (
-        <p className="text-sm text-textSecondary text-center py-16">
-          Not enough runs with weather data in this range.
+        <p className="text-sm text-textSecondary text-center py-4">
+          Not enough runs with weather data in this range. At least five are needed.
         </p>
       ) : (
         children
@@ -108,14 +113,16 @@ function ChartBlock({
 }
 
 export function WeatherImpactSection({
-  workouts,
+  workouts, asOf, range, setRange, remember,
 }: {
-  workouts: HealthWorkout[];
+  workouts: HealthWorkout[]; asOf:string; range:180|365;
+  setRange:(n:180|365)=>void; remember:(key:string)=>void;
 }): React.JSX.Element {
-  const [range, setRange] = useState<180 | 365>(180);
-
-  const { pacePoints, hrPoints, paceTrend, hrTrend } = useMemo(() => {
-    const data = buildWeatherCorrelationData(workouts, range);
+  const { data, start, pacePoints, hrPoints, paceTrend, hrTrend } = useMemo(() => {
+    const now=new Date();
+    const end=asOf===toLocalIsoDate(now)?now:parseLocalDate(asOf);
+    if(end!==now) end.setHours(23,59,59,999);
+    const data = buildWeatherCorrelationData(workouts, range, end);
 
     const pace: TempScatterPoint[] = data.map((d) => ({
       x: d.tempF,
@@ -127,16 +134,17 @@ export function WeatherImpactSection({
       .map((d) => ({ x: d.tempF, y: d.avgHeartRate as number }));
 
     return {
+      data, start:toLocalIsoDate(new Date(+end-range*86400000)),
       pacePoints: pace,
       hrPoints: hr,
       paceTrend: trendEndpoints(pace),
       hrTrend: trendEndpoints(hr),
     };
-  }, [workouts, range]);
+  }, [workouts,range,asOf]);
 
   return (
     <div className="bg-card rounded-2xl shadow-sm border border-border p-5">
-      <div className="flex items-center justify-between gap-2 mb-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
         <div className="flex items-center gap-2">
           <CloudSun size={18} className="text-primary" />
           <h2 className="text-lg font-bold text-textPrimary">Weather impact</h2>
@@ -144,14 +152,13 @@ export function WeatherImpactSection({
         <RangeToggle range={range} onChange={setRange} />
       </div>
       <p className="text-xs text-textSecondary mb-5">
-        How temperature relates to your running pace and heart rate. Each dot is
-        a run; the dashed line is the overall trend.
+        {start} – {asOf} · {range} elapsed days. Each dot uses a saved weather snapshot. Dashed lines show least-squares associations.
       </p>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <ChartBlock
           title="Pace vs. temperature"
-          subtitle="Lower is faster. Warmer runs often skew slower."
+          subtitle="Pace /mi · °F · Faster is higher"
           count={pacePoints.length}
         >
           <PaceTemperatureChart points={pacePoints} trendLine={paceTrend} />
@@ -159,12 +166,20 @@ export function WeatherImpactSection({
 
         <ChartBlock
           title="Heart rate vs. temperature"
-          subtitle="Average HR per run. Heat typically raises cardiac cost."
+          subtitle="Average HR · bpm · °F"
           count={hrPoints.length}
         >
           <HeartRateTemperatureChart points={hrPoints} trendLine={hrTrend} />
         </ChartBlock>
       </div>
+      {!!data.length && <details data-disclosure="weather">
+        <summary>Weather observations</summary>
+        <div className={s.table} data-activity-report-scroll=""><table>
+          <thead><tr><th>Run</th><th>°F</th><th>Pace /mi</th><th>bpm</th></tr></thead>
+          <tbody>{data.map(d=><tr key={d.workoutId}><td><Link prefetch={false} href={"/runs/"+encodeURIComponent(d.workoutId)}
+            data-activity-return={"weather-"+d.workoutId} onNavigate={()=>remember("weather-"+d.workoutId)}>{d.date}</Link></td>
+            <td>{d.tempF.toFixed(1)}</td><td>{formatPaceLabel(d.paceSecPerMile)}</td><td>{d.avgHeartRate??"—"}</td></tr>)}</tbody>
+        </table></div></details>}
     </div>
   );
 }

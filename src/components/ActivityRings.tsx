@@ -36,8 +36,8 @@ export function fmtRingNumber(metric: RingMetric, v: number): string {
   return Math.round(v).toLocaleString();
 }
 
-export interface RingDatum {
-  metric: RingMetric;
+export interface RingDatum<M extends string = RingMetric> {
+  metric: M;
   label: string;
   /** Uncapped progress — 1.0 = ring closed, 1.42 wraps 42% past the top. */
   progress: number;
@@ -54,12 +54,12 @@ export interface RingDatum {
   onPaceFraction?: number;
 }
 
-export interface ActivityRingsProps {
+export interface ActivityRingsProps<M extends string = RingMetric> {
   /** Rendered outer → inner in array order. */
-  rings: RingDatum[];
+  rings: RingDatum<M>[];
   /** Outer diameter in px. Scales cleanly from ~36 (calendar mini) to ~220 (hero). */
   size: number;
-  onRingClick?: (metric: RingMetric) => void;
+  onRingClick?: (metric: M) => void;
   showLegend?: boolean;
 }
 
@@ -70,12 +70,12 @@ export interface ActivityRingsProps {
  * - Overfill (progress > 1) renders a second arc pass in a slightly darker
  *   shade of the same color so the wrap-around overlap reads like Apple's.
  */
-export function ActivityRings({
+export function ActivityRings<M extends string = RingMetric>({
   rings,
   size,
   onRingClick,
   showLegend = false,
-}: ActivityRingsProps) {
+}: ActivityRingsProps<M>) {
   const center = size / 2;
   const strokeW = Math.max(2, size * 0.072);
   const gap = Math.max(0.5, strokeW * 0.22);

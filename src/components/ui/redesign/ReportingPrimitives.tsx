@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
-import type { WithheldMeasurement } from "@/utils/reporting/contracts";
+import type { MeasurementCoverage, WithheldMeasurement } from "@/utils/reporting/contracts";
 import styles from "./reporting.module.css";
 
 export function ReportingHeading({ title, description, controls }: {
@@ -71,6 +71,28 @@ export function SourceIndicator({ source, status }: { source?: string; status: R
     <span className={styles.indicator} data-status={status}>
       {source && <span>{source}</span>}
       <span>{availability[status]}</span>
+    </span>
+  );
+}
+
+/** Inline evidence for compact lists and summaries. The caller owns qualification. */
+export function MeasurementValue({ measurement, coverage }: {
+  measurement:
+    | { status: "measured" | "stale"; value: ReactNode }
+    | { status: WithheldMeasurement };
+  coverage?: MeasurementCoverage;
+}) {
+  return (
+    <span data-status={measurement.status}>
+      {"value" in measurement && measurement.value}
+      {measurement.status === "stale" && " · Stale"}
+      {measurement.status === "pending" && <span role="status">Loading…</span>}
+      {measurement.status === "failed" && <span role="alert">Unable to load</span>}
+      {measurement.status === "missing" && "No observation"}
+      {["unqualified", "unsupported", "withdrawn"].includes(measurement.status) && availability[measurement.status]}
+      {coverage && <span className="block text-xs font-normal text-textSecondary">
+        {coverage.measured < coverage.expected && "Partial · "}{coverage.measured}/{coverage.expected} days
+      </span>}
     </span>
   );
 }

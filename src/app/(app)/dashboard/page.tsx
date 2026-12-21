@@ -12,7 +12,7 @@ import {
   Activity,
   CheckCircle2,
   Circle,
-  ChevronDown,
+  Info,
   RefreshCw,
   ArrowUpRight,
   Flag,
@@ -25,6 +25,8 @@ import { WeekNavigator } from "@/components/layout/WeekNavigator";
 import { DashboardSkeleton } from "./DashboardSkeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { WeekCalendar } from "@/components/WeekCalendar";
+import { WeeklyRecovery, appleRecoveryWeek } from "@/components/ui/redesign/weekly/WeeklyRecovery";
+import { RingControls, type Period, type Display } from "@/components/ui/redesign/weekly/RingControls";
 import { WeekPlanActions } from "@/components/ui/redesign/weekly/WeekPlanActions";
 import { activityReturnPosition, activityWeekHref, parseActivityWeek, restoreActivityPosition, type ActivityReturnPosition } from "@/utils/reporting/activityWeek";
 import { useAuth } from "@/hooks/useAuth";
@@ -83,7 +85,12 @@ import { type WorkoutOverride, withPersistedOverride } from "@/types/workoutOver
 import { RunStatusIcon } from "@/components/RunStatusIcon";
 import { WorkoutDetailModal } from "@/components/WorkoutDetailModal";
 import { AddActivityButton } from "@/components/manualActivity/AddActivityButton";
-import { ManualSourceBadge } from "@/components/manualActivity/ManualSourceBadge";
+import { CompactActivityRow } from "@/components/ui/redesign/CompactActivityRow";
+import { ExpandablePrescription } from "@/components/ui/redesign/ExpandablePrescription";
+import { MeasurementValue } from "@/components/ui/redesign/ReportingPrimitives";
+import { activitySourceLabel } from "@/utils/reporting/activitySource";
+import { recordedHealthValue } from "@/utils/reporting/healthEvidence";
+import { recordedRunMiles } from "@/utils/reporting/recordedRunMiles";
 import { RunActivityModal } from "@/components/runs/RunActivityModal";
 import {
   computeWeekScore,
@@ -140,17 +147,17 @@ function isInWeek(w: HealthWorkout, wStart: Date, wEnd: Date): boolean {
 
 function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
-    <div className={`bg-card rounded-2xl shadow-sm border border-border p-5 ${className}`}>
+    <div className={`bg-card min-w-0 rounded-2xl border border-border p-4 sm:p-5 ${className}`}>
       {children}
     </div>
   );
 }
 
-function CardTitle({ children }: { children: React.ReactNode }) {
+function DashboardEmptyState(props: React.ComponentProps<typeof EmptyState>) {
   return (
-    <h2 className="text-sm font-semibold uppercase tracking-widest text-textSecondary mb-4">
-      {children}
-    </h2>
+    <div className="[&>div]:px-2 [&>div]:py-4 [&_h3]:text-base">
+      <EmptyState {...props} />
+    </div>
   );
 }
 
@@ -163,7 +170,7 @@ function StatItem({ label, value }: StatItemProps) {
   return (
     <div className="flex flex-col gap-0.5">
       <span className="text-xs text-textSecondary">{label}</span>
-      <div className="text-2xl font-bold text-textPrimary tabular-nums leading-tight">
+      <div className="text-base font-bold text-textPrimary tabular-nums leading-tight sm:text-lg">
         {value}
       </div>
     </div>
@@ -187,17 +194,14 @@ function averageSessionHr(workouts: HealthWorkout[]): number | null {
 function RunningStatsCard({ workouts, weekStart, weekEnd }: SectionStatsProps) {
   const runs = selectWeekRuns(workouts, weekStart, weekEnd);
   const miles = sumRunMiles(runs);
-  const pace = miles > 0 ? runs.reduce((sum, run) => sum + run.durationSeconds, 0) / miles : 0;
+  const pace = miles > 0 && runs.every((run) => recordedRunMiles(run) != null) ? runs.reduce((sum, run) => sum + run.durationSeconds, 0) / miles : 0;
   const avgHr = averageSessionHr(runs);
   return (
-    <Card>
-      <CardTitle>Running trends</CardTitle>
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-        <StatItem label="Runs" value={runs.length} />
-        <StatItem label="Average pace" value={pace > 0 ? `${formatPace(pace)} /mi` : "—"} />
-        <StatItem label="Average HR" value={avgHr == null ? "—" : `${avgHr} bpm`} />
-      </div>
-    </Card>
+    <div className="my-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.4rem),1fr))] gap-2">
+      <StatItem label="Runs" value={runs.length} />
+      <StatItem label="Average pace" value={pace > 0 ? `${formatPace(pace)} /mi` : "—"} />
+      <StatItem label="Average HR" value={avgHr == null ? "—" : `${avgHr} bpm`} />
+    </div>
   );
 }
 
@@ -208,41 +212,42 @@ function WorkoutsStatsCard({ workouts, weekStart, weekEnd }: SectionStatsProps) 
     ? qualifying.reduce((sum, workout) => sum + workout.durationSeconds, 0) / qualifying.length : null;
   const avgHr = averageSessionHr(weekWorkouts);
   return (
-    <Card>
-      <CardTitle>Workout trends</CardTitle>
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-        <StatItem label="Workouts" value={weekWorkouts.length} />
-        <StatItem label="Average duration" value={avgSeconds == null ? "—" : formatDuration(avgSeconds)} />
-        <StatItem label="Average HR" value={avgHr == null ? "—" : `${avgHr} bpm`} />
-      </div>
-    </Card>
+    <div className="my-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.4rem),1fr))] gap-2">
+      <StatItem label="Workouts" value={weekWorkouts.length} />
+      <StatItem label="Average duration" value={avgSeconds == null ? "—" : formatDuration(avgSeconds)} />
+      <StatItem label="Average HR" value={avgHr == null ? "—" : `${avgHr} bpm`} />
+    </div>
   );
 }
 
 function WeeklyTarget({ title, value, target, unit, footnote, purple = false }: {
   title: string;
   value: number | null;
-  target: number;
+  target: number | null;
   unit: string;
   footnote?: string;
   purple?: boolean;
 }) {
-  const progress = value === null || target <= 0 ? null : Math.min(value / target * 100, 100);
+  const progress = value === null || target === null || target <= 0 ? null : Math.min(value / target * 100, 100);
   const Icon = purple ? Dumbbell : Footprints;
   return (
     <Card className="min-w-0 !p-3 sm:!p-4">
       <div className="flex items-start justify-between gap-1">
-        <h2 className="font-semibold text-textPrimary">{title}</h2>
-        <Icon className={purple ? "h-5 w-5 shrink-0 text-violet-600 dark:text-violet-400" : "h-5 w-5 shrink-0 text-primary"} aria-hidden />
+        <h2 className="text-sm font-semibold text-textPrimary">{title}</h2>
+        <Icon className={purple ? "h-5 w-5 shrink-0 text-chart-secondary" : "h-5 w-5 shrink-0 text-primary"} aria-hidden />
       </div>
-      <p className="mt-3 text-xl font-bold tabular-nums sm:text-3xl">
-        {value === null ? "—" : purple ? value : formatMiles(value)}
-      </p>
-      <p className="text-xs text-textSecondary">
-        {value === null ? "Unavailable" : target > 0 ? "/ " + (purple ? target : formatMiles(target)) + " " + unit : "No target scheduled"}
-      </p>
+      <div className="mt-4 flex flex-wrap items-baseline gap-x-1">
+        <strong className="text-2xl tracking-tight tabular-nums sm:text-3xl">
+          {value === null ? "—" : purple ? value : formatMiles(value)}
+        </strong>
+        <span className="text-xs text-textSecondary">
+          {target === null ? "Target unavailable" : target > 0
+            ? `/ ${purple ? target : formatMiles(target)} ${unit}`
+            : value !== null && !purple ? "mi · No target scheduled" : "No target scheduled"}
+        </span>
+      </div>
       {progress !== null && <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface" aria-hidden>
-        <div style={{ width: progress + "%" }} className={purple ? "h-full rounded-full bg-violet-600" : "h-full rounded-full bg-primary"} />
+        <div style={{ width: progress + "%" }} className={purple ? "h-full rounded-full bg-chart-secondary" : "h-full rounded-full bg-primary"} />
       </div>}
       {footnote && <p className="mt-2 text-xs text-textSecondary">{footnote}</p>}
     </Card>
@@ -253,7 +258,15 @@ function GoalRace({ race, today, pending }: { race?: Race; today: string; pendin
   const days = race ? reportingDateCount({ start: today, end: race.raceDate }) : null;
   return (
     <Link href={race ? "/races#race-" + encodeURIComponent(race.id) : "/races"}
-      className="flex min-w-0 flex-col gap-2 rounded-2xl bg-linear-to-br from-[#1c51c6] to-[#2867e6] p-3 text-white shadow-sm hover:brightness-105 sm:p-4">
+      className="relative isolate lg:order-last flex min-w-0 flex-col gap-2 overflow-hidden rounded-2xl bg-linear-to-br from-[#1c51c6] to-[#2867e6] p-3 text-white shadow-sm hover:brightness-105 sm:p-4">
+      <svg viewBox="0 0 300 120" preserveAspectRatio="none" aria-hidden
+        className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-2/3 w-full">
+        <path fill="currentColor" opacity=".19" d="M0 116 99 74 145 88 239 10 300 65V120H0Z" />
+        <path fill="currentColor" opacity=".4" d="m207 37 32-27 30 27-19-5-8 8-7-12-8 9-4-6Z" />
+        <path fill="var(--color-chart-secondary-muted)" opacity=".3" d="M0 120 120 91 165 104 217 64 265 82 300 56V120Z" />
+        <path fill="none" stroke="currentColor" opacity=".7" strokeDasharray="3 5"
+          d="M144 120Q271 84 231 76T241 48" />
+      </svg>
       <span className="flex items-center gap-1.5 text-sm font-semibold">
         <Flag className="h-4 w-4 shrink-0" aria-hidden /> Goal race <ArrowUpRight className="ml-auto h-4 w-4 shrink-0" aria-hidden />
       </span>
@@ -261,7 +274,7 @@ function GoalRace({ race, today, pending }: { race?: Race; today: string; pendin
         {race?.name ?? (pending ? "Loading race goals" : "View race goals")}
       </strong>
       {race && days !== null && <>
-        <span className="text-sm"><strong className="tabular-nums sm:text-xl">{days - 1}</strong> days to go</span>
+        <span className="text-sm"><strong className="tabular-nums text-2xl sm:text-3xl">{days - 1}</strong> days to go</span>
         <time dateTime={race.raceDate} className="text-xs text-white/90">
           {new Date(race.raceDate + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
         </time>
@@ -283,40 +296,48 @@ function WeekRecovery({ records, from, through, future, status }: {
     const sleep = record?.sleep_total_hours;
     const resting = record?.resting_hr;
     return { date,
-      sleep: typeof sleep === "number" && Number.isFinite(sleep) && sleep >= 0 ? sleep : null,
+      sleep: recordedHealthValue(sleep) ?? null,
       resting: typeof resting === "number" && Number.isFinite(resting) && resting > 0 ? resting : null,
     };
   });
   const sleep = rows.flatMap((row) => row.sleep == null ? [] : [row.sleep]);
   const resting = rows.flatMap((row) => row.resting == null ? [] : [row.resting]);
+  const dateLabel = (date: string) => parseIsoDate(date).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const latestSleep = rows.findLast((row) => row.sleep != null);
   return (
-    <Card className="h-full">
-      <CardTitle>Training &amp; Recovery</CardTitle>
-      {future ? <p className="text-sm text-textSecondary">Recovery is unavailable for a future week.</p>
-        : status !== "ready" ? <p className="text-sm text-textSecondary" role="status">
+    <Card>
+      <div className="flex flex-wrap items-baseline justify-between gap-1">
+        <h2 className="text-base font-semibold tracking-tight">Training &amp; Recovery</h2>
+        {!future && <span className="text-xs text-textSecondary">{dateLabel(from)} – {dateLabel(through)}</span>}
+      </div>
+      {future ? <p className="mt-3 text-sm text-textSecondary">Recovery is unavailable for a future week.</p>
+        : status !== "ready" ? <p className="mt-3 text-sm text-textSecondary" role="status">
             {status === "loading" ? "Loading recovery observations…" : "Recovery observations are unavailable."}
           </p>
+        : !sleep.length && !resting.length ? <p className="mt-3 text-sm text-textSecondary">No sleep or resting heart rate observations in this range.</p>
         : <>
-          <div className="grid grid-cols-2 gap-3">
-            <StatItem label="Average sleep" value={sleep.length ? `${(sleep.reduce((sum, value) => sum + value, 0) / sleep.length).toFixed(1)} h` : "Unavailable"} />
-            <StatItem label="Average resting HR" value={resting.length ? `${Math.round(resting.reduce((sum, value) => sum + value, 0) / resting.length)} bpm` : "Unavailable"} />
+          {latestSleep && <p className="mt-3 flex flex-wrap justify-between gap-1 text-sm text-textSecondary">
+            Latest sleep <strong className="text-textPrimary">{latestSleep.sleep?.toFixed(1)} h · {dateLabel(latestSleep.date)}</strong>
+          </p>}
+          <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+            <div>
+              <p className="text-xs text-textSecondary">Average sleep</p>
+              <MeasurementValue measurement={sleep.length ? { status: "measured",
+                value: <strong>{(sleep.reduce((sum, value) => sum + value, 0) / sleep.length).toFixed(1)} h</strong> } : { status: "missing" }}
+                coverage={sleep.length ? { measured: sleep.length, expected: dates.length } : undefined} />
+            </div>
+            <div>
+              <p className="text-xs text-textSecondary">Average resting HR</p>
+              <MeasurementValue measurement={resting.length ? { status: "measured",
+                value: <strong>{Math.round(resting.reduce((sum, value) => sum + value, 0) / resting.length)} bpm</strong> } : { status: "missing" }}
+                coverage={resting.length ? { measured: resting.length, expected: dates.length } : undefined} />
+            </div>
           </div>
-          <p className="mt-2 text-xs text-textSecondary">{sleep.length}/{dates.length} measured nights · {resting.length}/{dates.length} measured resting HR days</p>
-          {(sleep.length > 0 || resting.length > 0) && (
-            <details className="mt-3 border-t border-border pt-2">
-              <summary className="cursor-pointer text-sm font-medium text-primary">Daily recovery observations</summary>
-              <table className="mt-2 w-full text-left text-xs">
-                <caption className="sr-only">Recorded sleep and resting heart rate by date</caption>
-                <thead><tr><th scope="col">Date</th><th scope="col">Sleep (h)</th><th scope="col">Resting HR (bpm)</th></tr></thead>
-                <tbody>{rows.map((row) => <tr key={row.date}>
-                  <th scope="row" className="py-1 font-normal">{parseIsoDate(row.date).toLocaleDateString("en-US", { weekday: "short", day: "numeric" })}</th>
-                  <td>{row.sleep?.toFixed(1) ?? "—"}</td><td>{row.resting ?? "—"}</td>
-                </tr>)}</tbody>
-              </table>
-            </details>
-          )}
         </>}
-      {!future && <Link href={`/health?tab=recovery&date=${through}`} className="mt-3 inline-block text-sm font-semibold text-primary hover:underline">Health Recovery</Link>}
+      {!future && <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-xs text-textSecondary">
+        Apple Health
+        <Link href={`/health?tab=recovery&date=${through}`} className="py-1 font-semibold text-primary hover:underline">Health Recovery →</Link>
+      </div>}
     </Card>
   );
 }
@@ -324,12 +345,14 @@ function WeekRecovery({ records, from, through, future, status }: {
 // ─── This Week's Runs ─────────────────────────────────────────────────────────
 
 interface ThisWeekRunsCardProps {
+  children: React.ReactNode;
   workouts: HealthWorkout[];
   weekStart: Date;
   onRunDetailNavigate: (focusKey?: string) => void;
 }
 
 function ThisWeekRunsCard({
+  children,
   workouts,
   weekStart,
   onRunDetailNavigate,
@@ -337,58 +360,44 @@ function ThisWeekRunsCard({
   const runs = selectWeekRuns(workouts, weekStart, getWeekEnd(weekStart));
 
   return (
-    <Card className="overflow-hidden h-full">
-      <CardTitle>This Week&apos;s Runs</CardTitle>
-
-      {runs.length === 0 ? (
-        <EmptyState title="No runs this week yet" />
-      ) : (
-        <>
-          <div className="flex flex-col gap-0.5">
-            {runs.map((run) => {
-              const localDate = getWorkoutLocalDate(run);
-              const dayAbbrev = localDate
-                .toLocaleDateString("en-US", { weekday: "short" })
-                .toUpperCase();
-              const dateStr = localDate.toLocaleDateString("en-US", {
-                month: "short",
-                day: "numeric",
-              });
-
-              return (
-                <Link
-                  key={run.workoutId}
-                  href={`/runs/${encodeURIComponent(run.workoutId)}`}
-                  data-activity-return={`run:${run.workoutId}`}
-                  onNavigate={() => onRunDetailNavigate(`run:${run.workoutId}`)}
-                  className="flex items-center justify-between py-2 px-1 hover:bg-surface rounded-lg transition-colors cursor-pointer"
-                >
-                  <span className="text-xs text-textSecondary w-20 shrink-0">
-                    {dayAbbrev} {dateStr}
-                  </span>
-                  <span className="text-sm font-semibold text-textPrimary tabular-nums">
-                    {formatMiles(run.distanceMiles)} mi
-                  </span>
-                  <span className="text-sm text-textPrimary tabular-nums">
-                    {run.avgPaceSecPerMile ? `${formatPace(run.avgPaceSecPerMile)} /mi` : "—"}
-                  </span>
-                  <span className="text-sm text-textSecondary tabular-nums">
-                    {run.avgHeartRate ? `${Math.round(run.avgHeartRate)} bpm` : "—"}
-                  </span>
-                </Link>
-              );
-            })}
-          </div>
-
-        </>
-      )}
-      <div className="mt-4 border-t border-border pt-3">
+    <section aria-label="Running">
+      <div className="flex flex-wrap items-center justify-between gap-1 mb-3">
+        <h2 className="text-base font-semibold tracking-tight">Running</h2>
         <Link href={activityWeekHref("/runs", weekStart)} data-activity-return="week-runs"
           onNavigate={() => onRunDetailNavigate("week-runs")} className="text-sm text-primary hover:underline">
-          View this week’s runs →
+          View all<span className="sr-only"> this week’s runs</span> →
         </Link>
       </div>
-    </Card>
+      {children}
+      {runs.length === 0 ? (
+        <DashboardEmptyState title="No runs this week" />
+      ) : (
+        <div className="divide-y divide-border">
+          {runs.map((run) => {
+            const miles = recordedRunMiles(run);
+            return (
+              <Link
+                key={run.workoutId}
+                href={`/runs/${encodeURIComponent(run.workoutId)}`}
+                data-activity-return={`run:${run.workoutId}`}
+                onNavigate={() => onRunDetailNavigate(`run:${run.workoutId}`)}
+                className="block rounded-xl"
+              >
+                <CompactActivityRow icon={<Footprints size={17} className="text-primary" />}
+                  title={resolveActivityTitle({ customTitle: run.customTitle, activityType: run.displayType,
+                    distanceMiles: miles ?? undefined })}
+                  date={getWorkoutLocalDate(run)} source={activitySourceLabel(run)}
+                  primary={miles == null ? "Distance unavailable" : `${formatMiles(miles)} mi`}
+                  secondary={<>
+                    <span>{run.avgPaceSecPerMile ? `${formatPace(run.avgPaceSecPerMile)} /mi` : "Pace —"}</span>
+                    <span>{run.avgHeartRate ? `${Math.round(run.avgHeartRate)} bpm` : "HR —"}</span>
+                  </>} />
+              </Link>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -405,6 +414,7 @@ const WORKOUT_ICONS: Record<string, React.ComponentType<{ size?: number; classNa
 };
 
 interface WorkoutSummaryCardProps {
+  children: React.ReactNode;
   workouts: HealthWorkout[];
   weekStart: Date;
   weekEnd: Date;
@@ -413,6 +423,7 @@ interface WorkoutSummaryCardProps {
 }
 
 function WorkoutSummaryCard({
+  children,
   workouts,
   weekStart,
   weekEnd,
@@ -422,68 +433,48 @@ function WorkoutSummaryCard({
   const weekWorkouts = selectWeekNonRuns(workouts, weekStart, weekEnd);
 
   return (
-    <Card className="overflow-hidden h-full">
-      <CardTitle>This Week&apos;s Workouts</CardTitle>
-
-      {weekWorkouts.length === 0 ? (
-        <EmptyState title="No workouts this week" />
-      ) : (
-        <>
-          <div className="flex flex-col gap-1">
-            {weekWorkouts.map((w) => {
-              const Icon = WORKOUT_ICONS[w.displayType] ?? Activity;
-              const localDate = getWorkoutLocalDate(w);
-              const dayLabel = localDate.toLocaleDateString("en-US", { weekday: "short" });
-
-              return (
-                <button
-                  key={w.workoutId}
-                  data-activity-return={`workout:${w.workoutId}`}
-                  onClick={(event) => {
-                    event.currentTarget.focus({ preventScroll: true });
-                    onSelect(w);
-                  }}
-                  className="w-full flex flex-wrap items-center justify-between py-2.5 px-1 hover:bg-surface rounded-lg transition-colors gap-2 text-left cursor-pointer"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Icon size={15} className="text-textSecondary shrink-0" />
-                    <span className="text-xs text-textSecondary w-7 shrink-0">{dayLabel}</span>
-                    <span className="text-sm text-textPrimary truncate">
-                      {resolveActivityTitle({
-                        customTitle: w.customTitle,
-                        activityType: w.displayType,
-                        rawActivityType: w.activityType,
-                        distanceMiles: w.distanceMiles,
-                      })}
-                    </span>
-                    <ManualSourceBadge workout={w} />
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-textSecondary">
-                    <span>{formatDuration(w.durationSeconds)}</span>
-                    {w.calories != null && w.calories > 0 && (
-                      <>
-                        <span className="text-border">·</span>
-                        <span>{Math.round(w.calories).toLocaleString()} kcal</span>
-                      </>
-                    )}
-                    {w.avgHeartRate && w.durationSeconds > 0 && (
-                      <span>{Math.round(w.avgHeartRate)} bpm</span>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-        </>
-      )}
-      <div className="mt-4 border-t border-border pt-3">
+    <section aria-label="Workouts">
+      <div className="flex flex-wrap items-center justify-between gap-1 mb-3">
+        <h2 className="text-base font-semibold tracking-tight">Workouts</h2>
         <Link href={activityWeekHref("/workouts", weekStart)} data-activity-return="week-workouts"
           onNavigate={onListNavigate} className="text-sm text-primary hover:underline">
-          View this week’s workouts →
+          View all<span className="sr-only"> this week’s workouts</span> →
         </Link>
       </div>
-    </Card>
+      {children}
+      {weekWorkouts.length === 0 ? (
+        <DashboardEmptyState title="No workouts this week" />
+      ) : (
+        <div className="divide-y divide-border">
+          {weekWorkouts.map((w) => {
+            const Icon = WORKOUT_ICONS[w.displayType] ?? Activity;
+            const localDate = getWorkoutLocalDate(w);
+
+            return (
+              <button
+                key={w.workoutId}
+                data-activity-return={`workout:${w.workoutId}`}
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  onSelect(w);
+                }}
+                className="block w-full rounded-xl"
+              >
+                <CompactActivityRow icon={<Icon size={17} className="text-chart-secondary" />}
+                  title={resolveActivityTitle({ customTitle: w.customTitle, activityType: w.displayType,
+                    rawActivityType: w.activityType, distanceMiles: w.distanceMiles })}
+                  date={localDate} source={activitySourceLabel(w)}
+                  primary={w.durationSeconds > 0 ? formatDuration(w.durationSeconds) : "Duration unavailable"}
+                  secondary={<>
+                    {w.calories != null && w.calories > 0 && <span>{Math.round(w.calories).toLocaleString()} kcal</span>}
+                    {w.avgHeartRate && w.durationSeconds > 0 ? <span>{Math.round(w.avgHeartRate)} bpm</span> : null}
+                  </>} />
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -530,18 +521,9 @@ function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd,
 
   if (!activePlan) {
     return (
-      <Card className="h-full">
-        <CardTitle>Running Plan</CardTitle>
-        <EmptyState
-          title="No active running plan"
-          description="Create a training plan to track your weekly targets."
-          action={
-            <Link href="/plans" className="text-sm text-primary hover:underline">
-              Go to Plans →
-            </Link>
-          }
-        />
-      </Card>
+      <p className="my-3 border-y border-border py-3 text-sm text-textSecondary">
+        No active running plan · <Link href="/plans" className="text-primary hover:underline">Go to Plans →</Link>
+      </p>
     );
   }
 
@@ -555,6 +537,7 @@ function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd,
   // metric, independent of plan matching).
   const weekRuns = workouts.filter((w) => w.isRunLike && isInWeek(w, weekStart, weekEnd));
   const actualMiles = weekRuns.reduce((s, w) => s + w.distanceMiles, 0);
+  const measuredRuns = weekRuns.filter((run) => recordedRunMiles(run) != null).length;
   const plannedMiles = planWeek
     ? planWeek.entries.reduce((s, e) => s + e.distanceMiles, 0)
     : 0;
@@ -562,103 +545,107 @@ function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd,
 
   return (
     <>
-    <Card className="h-full">
-      <CardTitle>Running Plan</CardTitle>
-      <p className="text-sm font-semibold text-textPrimary mb-0.5">{activePlan.name}</p>
-      <p className="text-xs text-textSecondary mb-4">
-        Week {planWeek ? planWeek.weekNumber : "—"} of {activePlan.weeks.length}
-      </p>
-
-      {!planWeek ? (
-        <p className="text-sm text-textSecondary">This week is outside the plan range.</p>
-      ) : planWeek.entries.length === 0 ? (
-        <p className="text-sm text-textSecondary">Rest week — no runs planned.</p>
-      ) : (
-        <div className="flex flex-col gap-1 mb-4">
-          {planWeek.entries.map((entry) => {
-            const status = statusForRunEntry(activePlan, entry, matchMap);
-            const dayLabel = DAY_LABELS[entry.dayOfWeek];
-            const isRest = entry.runType === "rest";
-
-            const rowContent = (
-              <>
-                <RunStatusIcon status={status} />
-                <span className="text-xs text-textSecondary w-7 shrink-0">{dayLabel}</span>
-                <span className="text-sm text-textPrimary flex-1">
-                  {entry.notes ?? (entry.workoutType
-                    ? entry.workoutType.charAt(0).toUpperCase() + entry.workoutType.slice(1) + " Run"
-                    : "Run")}
-                </span>
-                <span className="text-sm text-textPrimary tabular-nums">
-                  {entry.distanceMiles.toFixed(1)} mi
-                </span>
-                {entry.paceTarget && (
-                  <span className="text-xs text-textSecondary">{entry.paceTarget}</span>
-                )}
-              </>
-            );
-
-            // Rest days are not clickable — only running sessions open the modal.
-            if (isRest) {
-              return (
-                <div key={entry.id} className="flex flex-wrap items-center gap-2.5 py-1.5">
-                  {rowContent}
-                </div>
-              );
-            }
-
-            const openSession = () => {
-              const date = new Date(weekStart);
-              date.setDate(weekStart.getDate() + entry.dayOfWeek);
-              setSelectedSession({
-                entry,
-                matchedRun: matchMap.get(entry.id)?.activity ?? null,
-                status,
-                date,
-              });
-            };
-
-            return (
-              <div
-                key={entry.id}
-                role="button"
-                tabIndex={0}
-                data-activity-return={`plan-run:${entry.id}`}
-                onClick={(event) => {
-                  event.currentTarget.focus({ preventScroll: true });
-                  openSession();
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    openSession();
-                  }
-                }}
-                className="flex flex-wrap items-center gap-2.5 py-1.5 rounded-lg -mx-1 px-1 cursor-pointer hover:bg-surface transition-colors"
-              >
-                {rowContent}
-              </div>
-            );
-          })}
+      {planWeek && plannedMiles > 0 && (
+        <div className="mt-2">
+          <div className="flex flex-wrap justify-between gap-1 mb-1">
+            <span className="text-xs text-textSecondary">Weekly mileage</span>
+            <span className="text-xs text-textSecondary tabular-nums">
+              {measuredRuns ? actualMiles.toFixed(1) : "—"} of {plannedMiles.toFixed(1)} mi
+              {measuredRuns < weekRuns.length && ` · ${measuredRuns}/${weekRuns.length} runs measured`}
+            </span>
+          </div>
+          <div className="h-2 bg-surface rounded-full overflow-hidden border border-border">
+            <div
+              className="h-full bg-primary rounded-full motion-safe:transition-all motion-safe:duration-500"
+              style={{ width: `${progressPct * 100}%` }}
+            />
+          </div>
         </div>
       )}
+      <details data-week-plan="running" className="my-3 border-y border-border">
+        <summary className="cursor-pointer py-3 text-sm font-semibold text-primary">Running Plan</summary>
+        <p className="text-sm font-semibold text-textPrimary mb-0.5">{activePlan.name}</p>
+        <p className="text-xs text-textSecondary mb-4">
+          {planWeek && `Week ${planWeek.weekNumber} of ${activePlan.weeks.length}`}
+        </p>
 
-      {/* Progress bar */}
-      <div className="mt-2">
-        <div className="flex justify-between mb-1">
-          <span className="text-xs text-textSecondary">Weekly mileage</span>
-          <span className="text-xs text-textSecondary tabular-nums">
-            {actualMiles.toFixed(1)} of {plannedMiles.toFixed(1)} mi
-          </span>
-        </div>
-        <div className="h-2 bg-surface rounded-full overflow-hidden border border-border">
-          <div
-            className="h-full bg-primary rounded-full transition-all duration-500"
-            style={{ width: `${progressPct * 100}%` }}
-          />
-        </div>
-      </div>
-    </Card>
+        {!planWeek ? (
+          <p className="text-sm text-textSecondary">This week is outside the plan range.</p>
+        ) : planWeek.entries.length === 0 ? (
+          <p className="text-sm text-textSecondary">Rest week — no runs planned.</p>
+        ) : (
+          <div className="flex flex-col gap-1 mb-4">
+            {planWeek.entries.map((entry) => {
+              const status = statusForRunEntry(activePlan, entry, matchMap);
+              const dayLabel = DAY_LABELS[entry.dayOfWeek];
+              const isRest = entry.runType === "rest";
+
+              const rowContent = (
+                <>
+                  <RunStatusIcon status={status} />
+                  <span className="text-xs text-textSecondary w-7 shrink-0">{dayLabel}</span>
+                  <span className="text-sm text-textPrimary flex-[1_1_7rem]">
+                    {entry.description ?? (entry.workoutType
+                      ? entry.workoutType.charAt(0).toUpperCase() + entry.workoutType.slice(1) + " Run"
+                      : isRest ? "Rest" : "Run")}
+                  </span>
+                  <span className="text-sm text-textPrimary tabular-nums">
+                    {entry.distanceMiles.toFixed(1)} mi
+                  </span>
+                  {entry.paceTarget && (
+                    <span className="text-xs text-textSecondary">{entry.paceTarget}</span>
+                  )}
+                </>
+              );
+
+              // Rest days are not clickable — only running sessions open the modal.
+              if (isRest) {
+                return (
+                  <div key={entry.id} className="flex flex-wrap items-center gap-2.5 py-1.5">
+                    {rowContent}
+                    {entry.notes && <ExpandablePrescription text={entry.notes} label={dayLabel} />}
+                  </div>
+                );
+              }
+
+              const openSession = () => {
+                const date = new Date(weekStart);
+                date.setDate(weekStart.getDate() + entry.dayOfWeek);
+                setSelectedSession({
+                  entry,
+                  matchedRun: matchMap.get(entry.id)?.activity ?? null,
+                  status,
+                  date,
+                });
+              };
+
+              return (
+                <div key={entry.id}>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    data-activity-return={`plan-run:${entry.id}`}
+                    onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      openSession();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        openSession();
+                      }
+                    }}
+                    className="flex flex-wrap items-center gap-2.5 py-1.5 rounded-lg -mx-1 px-1 cursor-pointer hover:bg-surface transition-colors"
+                  >
+                    {rowContent}
+                  </div>
+                  {entry.notes && <ExpandablePrescription text={entry.notes} label={dayLabel + " run"} />}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </details>
 
     {selectedSession && (
       <RunActivityModal
@@ -690,18 +677,9 @@ function WorkoutPlanProgressCard({
 }: WorkoutPlanProgressCardProps) {
   if (!activeWorkoutPlan) {
     return (
-      <Card className="h-full">
-        <CardTitle>Workout Plan</CardTitle>
-        <EmptyState
-          title="No active workout plan"
-          description="Create a workout plan to track your weekly sessions."
-          action={
-            <Link href="/plans" className="text-sm text-primary hover:underline">
-              Go to Plans →
-            </Link>
-          }
-        />
-      </Card>
+      <p className="my-3 border-y border-border py-3 text-sm text-textSecondary">
+        No active workout plan · <Link href="/plans" className="text-primary hover:underline">Go to Plans →</Link>
+      </p>
     );
   }
 
@@ -741,110 +719,110 @@ function WorkoutPlanProgressCard({
     totalCount > 0 ? Math.min(1, completedCount / totalCount) : 0;
 
   return (
-    <Card className="h-full">
-      <CardTitle>Workout Plan</CardTitle>
-      <p className="text-sm font-semibold text-textPrimary mb-0.5">
-        {activeWorkoutPlan.name}
-      </p>
-      <p className="text-xs text-textSecondary mb-4">
-        Week {planWeek ? planWeek.weekNumber : "—"} of{" "}
-        {activeWorkoutPlan.weeks.length}
-      </p>
-
-      {!planWeek ? (
-        <p className="text-sm text-textSecondary">
-          This week is outside the plan range.
-        </p>
-      ) : sessionEntries.length === 0 ? (
-        <p className="text-sm text-textSecondary">
-          Rest week — no sessions planned.
-        </p>
-      ) : (
-        <div className="flex flex-col gap-1 mb-4">
-          {sessionEntries.map((entry) => {
-            const dayLabel = DAY_LABELS[entry.dayOfWeek];
-            const isComplete = entry.completed === true;
-            const subtitle = isDurationOnlyEntry(entry)
-              ? entry.duration_mins != null
-                ? `${entry.duration_mins} min`
-                : "Session"
-              : (() => {
-                  const n = (entry.exercises ?? []).filter(
-                    (e) => !("kind" in e) || e.kind === "exercise"
-                  ).length;
-                  return `${n} exercise${n === 1 ? "" : "s"}`;
-                })();
-            const sIdx = sessionIndexByEntryId.get(entry.id) ?? 0;
-            const href = `/workout/${activeWorkoutPlan.id}/${weekIndex}/${entry.weekday}/${sIdx}`;
-            const focusKey = `workout-plan:${encodeURIComponent(activeWorkoutPlan.id)}:${weekIndex}:${encodeURIComponent(entry.id)}`;
-            return (
-              <Link
-                key={entry.id}
-                href={href}
-                data-activity-return={focusKey}
-                onNavigate={() => onSessionNavigate(focusKey)}
-                className={`flex flex-wrap items-center gap-2.5 py-1.5 rounded-lg -mx-1 px-1 hover:bg-surface transition-colors ${
-                  isComplete ? "opacity-60" : ""
-                }`}
-              >
-                {isComplete ? (
-                  <CheckCircle2
-                    size={15}
-                    className="text-success shrink-0"
-                  />
-                ) : (
-                  <Circle
-                    size={15}
-                    className="text-textSecondary shrink-0"
-                  />
-                )}
-                <span className="text-xs text-textSecondary w-7 shrink-0">
-                  {dayLabel}
-                </span>
-                <span className="text-sm text-textPrimary flex-1 truncate">
-                  {(totalOnDayByEntryId.get(entry.id) ?? 1) > 1 && (
-                    <span className="text-textSecondary">
-                      Session {sIdx + 1}
-                      {" · "}
-                    </span>
-                  )}
-                  {entry.label ?? "Workout"}
-                </span>
-                <span className="text-xs text-textSecondary shrink-0">
-                  {subtitle}
-                </span>
-              </Link>
-            );
-          })}
+    <>
+      {planWeek && totalCount > 0 && (
+        <div className="mt-2">
+          <div className="flex flex-wrap justify-between gap-1 mb-1">
+            <span className="text-xs text-textSecondary">Weekly sessions</span>
+            <span className="text-xs text-textSecondary tabular-nums">
+              {completedCount} / {totalCount} sessions
+            </span>
+          </div>
+          <div className="h-2 bg-surface rounded-full overflow-hidden border border-border">
+            <div
+              className="h-full bg-chart-secondary rounded-full motion-safe:transition-all motion-safe:duration-500"
+              style={{ width: `${progressPct * 100}%` }}
+            />
+          </div>
         </div>
       )}
+      <details data-week-plan="workout" className="my-3 border-y border-border">
+        <summary className="cursor-pointer py-3 text-sm font-semibold text-primary">Workout Plan</summary>
+        <p className="text-sm font-semibold text-textPrimary mb-0.5">
+          {activeWorkoutPlan.name}
+        </p>
+        <p className="text-xs text-textSecondary mb-4">
+          {planWeek && `Week ${planWeek.weekNumber} of ${activeWorkoutPlan.weeks.length}`}
+        </p>
 
-      {/* Progress bar */}
-      <div className="mt-2">
-        <div className="flex justify-between mb-1">
-          <span className="text-xs text-textSecondary">Weekly sessions</span>
-          <span className="text-xs text-textSecondary tabular-nums">
-            {completedCount} / {totalCount} sessions
-          </span>
-        </div>
-        <div className="h-2 bg-surface rounded-full overflow-hidden border border-border">
-          <div
-            className="h-full bg-purple-500 rounded-full transition-all duration-500"
-            style={{ width: `${progressPct * 100}%` }}
-          />
-        </div>
-      </div>
-    </Card>
+        {!planWeek ? (
+          <p className="text-sm text-textSecondary">
+            This week is outside the plan range.
+          </p>
+        ) : sessionEntries.length === 0 ? (
+          <p className="text-sm text-textSecondary">
+            Rest week — no sessions planned.
+          </p>
+        ) : (
+          <div className="flex flex-col gap-1 mb-4">
+            {sessionEntries.map((entry) => {
+              const dayLabel = DAY_LABELS[entry.dayOfWeek];
+              const isComplete = entry.completed === true;
+              const subtitle = isDurationOnlyEntry(entry)
+                ? entry.duration_mins != null
+                  ? `${entry.duration_mins} min`
+                  : "Session"
+                : (() => {
+                    const n = (entry.exercises ?? []).filter(
+                      (e) => !("kind" in e) || e.kind === "exercise"
+                    ).length;
+                    return `${n} exercise${n === 1 ? "" : "s"}`;
+                  })();
+              const sIdx = sessionIndexByEntryId.get(entry.id) ?? 0;
+              const href = `/workout/${activeWorkoutPlan.id}/${weekIndex}/${entry.weekday}/${sIdx}`;
+              const focusKey = `workout-plan:${encodeURIComponent(activeWorkoutPlan.id)}:${weekIndex}:${encodeURIComponent(entry.id)}`;
+              return (
+                <Link
+                  key={entry.id}
+                  href={href}
+                  data-activity-return={focusKey}
+                  onNavigate={() => onSessionNavigate(focusKey)}
+                  className={`flex flex-wrap items-center gap-2.5 py-1.5 rounded-lg -mx-1 px-1 hover:bg-surface transition-colors ${
+                    isComplete ? "opacity-60" : ""
+                  }`}
+                >
+                  {isComplete ? (
+                    <CheckCircle2
+                      size={15}
+                      className="text-success shrink-0"
+                    />
+                  ) : (
+                    <Circle
+                      size={15}
+                      className="text-textSecondary shrink-0"
+                    />
+                  )}
+                  <span className="text-xs text-textSecondary w-7 shrink-0">
+                    {dayLabel}
+                  </span>
+                  <span className="text-sm text-textPrimary min-w-0 flex-[1_1_7rem]">
+                    {(totalOnDayByEntryId.get(entry.id) ?? 1) > 1 && (
+                      <span className="text-textSecondary">
+                        Session {sIdx + 1}
+                        {" · "}
+                      </span>
+                    )}
+                    {entry.label ?? "Workout"}
+                  </span>
+                  <span className="text-xs text-textSecondary shrink-0">
+                    {subtitle}
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+      </details>
+    </>
   );
 }
 
 // ─── Health Hero Tile ─────────────────────────────────────────────────────────
 
-type HeroMode = "today" | "week";
-/** Week-ring number display: period total vs. daily average. */
-type RingValueMode = "total" | "avg";
-
+type ObservationStatus = "loading" | "ready" | "error";
 interface HealthHeroTileProps {
+  weekStatus: ObservationStatus;
+  todayStatus: ObservationStatus;
   /** Today's healthMetrics doc — fetched independently of the selected week so
    *  "Today" is always the live day, regardless of week navigation. */
   todayMetric: HealthMetric | null;
@@ -857,95 +835,10 @@ interface HealthHeroTileProps {
   onMetricClick: (metric: RingMetric) => void;
 }
 
-/** Small segmented Today / Week control for the hero tile. */
-function TodayWeekToggle({
-  mode,
-  onChange,
-}: {
-  mode: HeroMode;
-  onChange: (m: HeroMode) => void;
-}) {
-  const options: { value: HeroMode; label: string }[] = [
-    { value: "today", label: "Today" },
-    { value: "week", label: "This Week" },
-  ];
-  return (
-    <div className="inline-flex items-center gap-1 bg-surface rounded-lg p-0.5">
-      {options.map((o) => {
-        const active = o.value === mode;
-        return (
-          <button
-            key={o.value}
-            type="button"
-            onClick={() => onChange(o.value)}
-            aria-pressed={active}
-            className={`text-xs px-3 h-7 rounded-lg font-semibold transition-colors ${
-              active
-                ? "bg-primary text-white"
-                : "text-textSecondary hover:text-textPrimary"
-            }`}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/** Small segmented Total / Daily Avg control for the week ring. */
-function TotalAvgToggle({
-  mode,
-  onChange,
-}: {
-  mode: RingValueMode;
-  onChange: (m: RingValueMode) => void;
-}) {
-  const options: { value: RingValueMode; label: string }[] = [
-    { value: "total", label: "Total" },
-    { value: "avg", label: "Daily Avg" },
-  ];
-  return (
-    <div className="inline-flex items-center gap-1 bg-surface rounded-lg p-0.5">
-      {options.map((o) => {
-        const active = o.value === mode;
-        return (
-          <button
-            key={o.value}
-            type="button"
-            onClick={() => onChange(o.value)}
-            aria-pressed={active}
-            className={`text-xs px-3 h-7 rounded-lg font-semibold transition-colors ${
-              active
-                ? "bg-primary text-white"
-                : "text-textSecondary hover:text-textPrimary"
-            }`}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/**
- * Hero activity-rings tile — mirrors the Health page Today hero (full-size
- * ActivityRings + the 5-metric value/goal/% legend) with a Today/Week toggle
- * (default Week).
- *
- * - Today → dailyRingProgress against the live day's value + resolved goal;
- *           no on-pace tick.
- * - Week  → periodRingProgress over the SELECTED week (current week =
- *           week-start→today; past weeks = full week; future weeks = empty);
- *           value = summed actual, goal = summed resolved daily goals, with an
- *           on-pace tick for the CURRENT week only.
- *
- * All value/goal/%/color math comes from the shared ringMath helpers, and the
- * rings + legend render through the shared ActivityRings (showLegend) — the
- * same path the Health page hero uses, so the two surfaces can't diverge.
- */
+/** Preserve the Health ring formulas. Coverage only affects what the legend can claim. */
 function HealthHeroTile({
+  weekStatus,
+  todayStatus,
   todayMetric,
   weekMetrics,
   ringGoals,
@@ -953,9 +846,9 @@ function HealthHeroTile({
   weekEnd,
   onMetricClick,
 }: HealthHeroTileProps) {
-  const [mode, setMode] = useState<HeroMode>("week");
+  const [mode, setMode] = useState<Period>("week");
   // Total ↔ Daily Avg for the WEEK ring only (today is single-day, unaffected).
-  const [valueMode, setValueMode] = useState<RingValueMode>("total");
+  const [valueMode, setValueMode] = useState<Display>("total");
 
   const todayIso = toIsoDate(new Date());
   const weekStartIso = toIsoDate(weekStart);
@@ -1053,30 +946,48 @@ function HealthHeroTile({
   ]);
 
   const rings = mode === "today" ? todayRings : weekRings;
+  const status = mode === "today" ? todayStatus : weekStatus;
+  const future = mode === "week" && isFutureWeek;
+  const dates = mode === "today" ? [todayIso] : future ? [] : eachDate(weekStartIso, isCurrentWeek ? todayIso : weekEndIso);
+  const observations = mode === "today" ? [todayMetric] : weekMetrics;
 
   return (
     <Card className="h-full">
       <div className="flex items-center justify-between gap-2 flex-wrap mb-4">
         <div>
-          <h2 className="text-sm font-semibold uppercase tracking-widest text-textSecondary">Activity Rings</h2>
-          <p className="mt-0.5 text-xs text-textSecondary">Apple Health · five rings</p>
+          <h2 className="text-base font-semibold tracking-tight text-textPrimary">Activity Rings</h2>
+          <p className="mt-0.5 text-xs text-textSecondary">Apple Health · {mode === "today" ? todayIso : `${weekStartIso} – ${isCurrentWeek ? todayIso : weekEndIso}`}</p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Total ↔ Daily Avg applies to the multi-day week ring only. */}
-          {mode === "week" && !isFutureWeek && (
-            <TotalAvgToggle mode={valueMode} onChange={setValueMode} />
-          )}
-          <TodayWeekToggle mode={mode} onChange={setMode} />
-        </div>
+        <RingControls period={mode} setPeriod={setMode} display={valueMode} setDisplay={setValueMode} future={isFutureWeek} />
       </div>
-      <div className="flex justify-center">
-        <ActivityRings
-          rings={rings}
-          size={156}
-          showLegend
-          onRingClick={onMetricClick}
-        />
+      <div className="flex flex-wrap justify-center gap-y-4">
+        {rings.map((ring) => {
+          const measured = dates.filter((date) => observations.some((record) => {
+            return record?.date === date && recordedHealthValue(record[ring.metric]) != null;
+          })).length;
+          const available = status === "ready" && measured > 0;
+          return (
+            <button type="button" key={ring.metric} onClick={() => onMetricClick(ring.metric)}
+              className="flex w-1/2 min-w-[min(100%,7rem)] flex-col items-center gap-1 rounded-xl p-1 text-sm hover:bg-surface sm:w-1/3 lg:w-1/5">
+              <span className="relative grid place-items-center text-xs font-semibold tabular-nums [&_svg]:size-20" aria-hidden>
+                <ActivityRings size={72} rings={[available ? ring : { ...ring, progress: 0, onPaceFraction: undefined }]} />
+                <span className="absolute">{available ? Math.round(ring.progress * 100) + "%" : "—"}</span>
+              </span>
+              <strong>{ring.label}</strong>
+              <span className="text-xs text-textSecondary">
+                {future ? "Upcoming week" : <MeasurementValue
+                  measurement={available ? { status: "measured", value: <>
+                    <span className="sr-only">{Math.round(ring.progress * 100)}% · </span>{ring.valueLabel}
+                  </> } : { status: status === "loading" ? "pending" : status === "error" ? "failed" : "missing" }}
+                  coverage={available && measured < dates.length ? { measured, expected: dates.length } : undefined} />}
+              </span>
+            </button>
+          );
+        })}
       </div>
+      {mode === "week" && !future && <p className="mt-4 text-xs text-textSecondary">
+        Goals use the original dates. Missing days still count toward the weekly goal{valueMode === "avg" && " and daily average"}.
+      </p>}
     </Card>
   );
 }
@@ -1141,7 +1052,7 @@ function WeekScoreCard({ score }: { score: WeekScoreDisplay }) {
         : "Check back as your week builds.";
     return (
       <Card>
-        <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-textSecondary">Week Score</p>
+        <h2 className="mb-2 text-sm font-semibold text-textPrimary">Week Score</h2>
         <p className="text-sm text-textSecondary">{message}</p>
       </Card>
     );
@@ -1153,16 +1064,20 @@ function WeekScoreCard({ score }: { score: WeekScoreDisplay }) {
   return (
     <Card className="h-full !p-3 sm:!p-4">
       <div className="flex items-center justify-between gap-1">
-        <h2 className="font-semibold text-textPrimary">Week Score</h2>
+        <h2 className="text-sm font-semibold text-textPrimary">Week Score</h2>
         <button type="button" onClick={() => setShowBreakdown((value) => !value)} aria-expanded={showBreakdown}
           aria-label="How is this calculated?" className="grid size-9 shrink-0 place-items-center rounded-lg text-textSecondary hover:bg-surface">
-          <ChevronDown className={showBreakdown ? "size-4 rotate-180" : "size-4"} aria-hidden />
+          <Info className="size-4" aria-hidden />
           <span className="sr-only">How is this calculated?</span>
         </button>
       </div>
-      <WeekScoreRing result={result} />
-      <p className="font-semibold leading-tight text-textPrimary">{result.label}</p>
-      <p className="mt-1 text-xs text-textSecondary">{result.basisLine}</p>
+      <div className="flex flex-wrap items-center gap-x-2">
+        <WeekScoreRing result={result} />
+        <div>
+          <p className="text-sm font-semibold leading-tight text-textPrimary">{result.label}</p>
+          <p className="mt-1 text-xs text-textSecondary">{result.basisLine}</p>
+        </div>
+      </div>
 
       {showBreakdown && (
         <div className="mt-2 flex flex-col gap-2 border-t border-border pt-3">
@@ -1201,13 +1116,13 @@ function WeekScoreRing({ result }: { result: WeekScoreResult }) {
   const CIRC = 2 * Math.PI * RADIUS;
   const filled = (result.total / 100) * CIRC;
   return (
-    <svg viewBox="0 0 130 130" width="74" height="74" className="my-1 shrink-0 text-primary sm:size-20" aria-label={result.total + " out of 100"}>
+    <svg viewBox="0 0 130 130" width="74" height="74" className="my-1 size-16 shrink-0 text-primary sm:size-20" aria-label={result.total + " out of 100"}>
       <circle
         cx={65}
         cy={65}
         r={RADIUS}
         fill="none"
-        stroke="var(--color-background-secondary)"
+        stroke="var(--color-border-raw)"
         strokeWidth={11}
       />
       <circle
@@ -1223,17 +1138,17 @@ function WeekScoreRing({ result }: { result: WeekScoreResult }) {
       />
       <text
         x={65}
-        y={60}
+        y={72}
         textAnchor="middle"
-        fontSize={26}
-        fontWeight={500}
+        fontSize={42}
+        fontWeight={700}
         className="fill-textPrimary"
       >
         {result.total}
       </text>
       <text
         x={65}
-        y={76}
+        y={91}
         textAnchor="middle"
         fontSize={11}
         className="fill-textSecondary"
@@ -1244,7 +1159,7 @@ function WeekScoreRing({ result }: { result: WeekScoreResult }) {
   );
 }
 
-const WEEK_SCORE_BAR_FILL = "#7F77DD";
+const WEEK_SCORE_BAR_FILL = "var(--color-chart-secondary-raw)";
 
 function WeekScoreBar({
   label,
@@ -1265,7 +1180,7 @@ function WeekScoreBar({
         className="flex-1 rounded-full overflow-hidden"
         style={{
           height: 6,
-          background: "var(--color-background-secondary)",
+          background: "var(--color-border-raw)",
         }}
       >
         <div
@@ -1290,6 +1205,8 @@ type DashboardRunReturn = {
   documentTimeOrigin: number;
   position?: ActivityReturnPosition;
   documentScrollTop?: number;
+  openPlans?: string[];
+  comparisonOpen?: boolean;
 };
 
 function isPlannedWorkoutReturn(focusKey: string | null) {
@@ -1327,10 +1244,15 @@ export default function DashboardPage() {
       ? document.scrollingElement?.scrollTop
       : undefined;
     // The entry belongs to the Dashboard we leave. A reload starts a new document.
+    const openPlans = Array.from(document.querySelectorAll<HTMLDetailsElement>("details[data-week-plan][open]"),
+      detail => detail.dataset.weekPlan ?? "");
+    const comparisonOpen = !!document.querySelector("details[data-week-comparison][open]");
     const dashboardRunReturn: DashboardRunReturn = {
       weekStart: weekFromIso,
       documentTimeOrigin: window.performance.timeOrigin,
       position,
+      ...(openPlans.length ? { openPlans } : {}),
+      ...(comparisonOpen ? { comparisonOpen } : {}),
       ...(documentScrollTop !== undefined ? { documentScrollTop } : {}),
     };
     window.history.replaceState({ ...window.history.state, dashboardRunReturn }, "");
@@ -1383,9 +1305,12 @@ export default function DashboardPage() {
   );
 
   const [weekMetrics, setWeekMetrics] = useState<HealthMetric[]>([]);
-  const [weekHealthResult, setWeekHealthResult] = useState<{ scope: string; status: "ready" | "error" } | null>(null);
-  const [todayMetric, setTodayMetric] = useState<HealthMetric | null>(null);
-  const [ringGoals, setRingGoals] = useState<HealthGoalDoc[]>([]);
+  const [weekHealthResult, setWeekHealthResult] = useState<{ scope: string; epoch: number; status: "ready" | "error" } | null>(null);
+  const [todayResult, setTodayResult] = useState<{
+    epoch: number; status: "ready" | "error"; metric: HealthMetric | null;
+  } | null>(null);
+  const [goalResult, setGoalResult] = useState<{ epoch: number; goals: HealthGoalDoc[] } | null>(null);
+  const ringGoals = goalResult?.epoch === sessionEpoch ? goalResult.goals : null;
   const [isRefreshing, setIsRefreshing] = useState(false);
   const router = useRouter();
 
@@ -1410,9 +1335,25 @@ export default function DashboardPage() {
     const saved = dashboardReturn();
     if (saved?.weekStart !== weekFromIso || !saved.position) return;
     const fromPlannedWorkout = isPlannedWorkoutReturn(saved.position.focusKey);
-    // Earlier content can still change the document height after workout controls mount.
-    if (fromPlannedWorkout && (returnTargetsPending || settingsResolution === "loading" ||
+    // The recovery charts above these links can change the document height after mount.
+    const belowRecovery = /^(?:plan-run:|run:|workout:|week-runs$|week-workouts$)/.test(saved.position.focusKey ?? "");
+    if ((fromPlannedWorkout || belowRecovery) && (returnTargetsPending || settingsResolution === "loading" ||
       racesResolution === "loading" || (uid && weekHealthResult?.scope !== weekFromIso))) return;
+    // A review link must be visible before restoring its focus after detail navigation.
+    if (saved.position.focusKey?.startsWith("review:")) {
+      const review = document.querySelector<HTMLDetailsElement>("details[data-week-review]");
+      if (review) review.open = true;
+    }
+    const plan = saved.position.focusKey?.startsWith("plan-run:") ? "running"
+      : saved.position.focusKey?.startsWith("workout-plan:") ? "workout" : null;
+    for (const detail of document.querySelectorAll<HTMLDetailsElement>("details[data-week-plan]")) {
+      const key = detail.dataset.weekPlan;
+      if (key && (key === plan || saved.openPlans?.includes(key))) detail.open = true;
+    }
+    if (saved.comparisonOpen) {
+      const comparison = document.querySelector<HTMLDetailsElement>("details[data-week-comparison]");
+      if (comparison) comparison.open = true;
+    }
     const fallback = weekHeading.current;
     restoredPosition.current = restoreActivityPosition(saved.position, {
       waitForFocus: returnTargetsPending,
@@ -1471,9 +1412,14 @@ export default function DashboardPage() {
     let cancelled = false;
     fetchHealthMetricsRange(uid, iso, iso)
       .then((m) => {
-        if (!cancelled && isSessionCurrent(sessionEpoch)) setTodayMetric(m.find((d) => d.date === iso) ?? null);
+        if (!cancelled && isSessionCurrent(sessionEpoch)) setTodayResult({
+          epoch: sessionEpoch, status: "ready", metric: m.find((d) => d.date === iso) ?? null,
+        });
       })
-      .catch((err) => console.error("[fetchTodayMetric]", err));
+      .catch((err) => {
+        console.error("[fetchTodayMetric]", err);
+        if (!cancelled && isSessionCurrent(sessionEpoch)) setTodayResult({ epoch: sessionEpoch, status: "error", metric: null });
+      });
     return () => {
       cancelled = true;
     };
@@ -1486,7 +1432,7 @@ export default function DashboardPage() {
     let cancelled = false;
     fetchRingGoalVersions(uid)
       .then((goals) => {
-        if (!cancelled && isSessionCurrent(sessionEpoch)) setRingGoals(goals);
+        if (!cancelled && isSessionCurrent(sessionEpoch)) setGoalResult({ epoch: sessionEpoch, goals });
       })
       .catch((err) => console.error("[fetchRingGoalVersions]", err));
     return () => { cancelled = true; };
@@ -1511,14 +1457,14 @@ export default function DashboardPage() {
       .then((m) => {
         if (!cancelled && isSessionCurrent(sessionEpoch)) {
           setWeekMetrics(m);
-          setWeekHealthResult({ scope: weekFromIso, status: "ready" });
+          setWeekHealthResult({ scope: weekFromIso, epoch: sessionEpoch, status: "ready" });
         }
       })
       .catch((err) => {
         console.error("[fetchHealthMetricsRange]", err);
         if (!cancelled && isSessionCurrent(sessionEpoch)) {
           setWeekMetrics([]);
-          setWeekHealthResult({ scope: weekFromIso, status: "error" });
+          setWeekHealthResult({ scope: weekFromIso, epoch: sessionEpoch, status: "error" });
         }
       });
     return () => {
@@ -1699,20 +1645,26 @@ export default function DashboardPage() {
   const planWeek = activePlan?.weeks[planWeekIndexFor(activePlan.startDate, selectedWeekStart)];
   const activityReady = weekFromIso <= today && workoutsResolution !== "error"
     && !returnTargetsPending && overridesResolution !== "error";
+  const weekRuns = selectWeekRuns(activeWorkouts, selectedWeekStart, selectedWeekEnd);
+  const recorded = weekRuns.filter((run) => recordedRunMiles(run) != null).length;
+  const runCoverage = !weekRuns.length ? "No runs recorded" : recorded < weekRuns.length
+    ? `Distance on ${recorded}/${weekRuns.length} runs`
+    : `${weekRuns.length} run${weekRuns.length === 1 ? "" : "s"} recorded`;
+  const weekStatus = weekHealthResult?.scope === weekFromIso && weekHealthResult.epoch === sessionEpoch ? weekHealthResult.status : "loading";
   const recovery = (
     <WeekRecovery records={weekMetrics} from={weekFromIso} through={today < weekToIso ? today : weekToIso}
-      future={weekFromIso > today} status={weekHealthResult?.scope === weekFromIso ? weekHealthResult.status : "loading"} />
+      future={weekFromIso > today} status={weekStatus} />
   );
 
   return (
     <div className="flex min-w-0 flex-col gap-4 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 ref={weekHeading} tabIndex={-1} aria-describedby="dashboard-week" className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Weekly Dashboard</h1>
-      <div className="max-w-full rounded-xl border border-border bg-card px-2">
-        <span id="dashboard-week" className="sr-only">{pageTitle}</span>
-        <WeekNavigator weekStart={selectedWeekStart} onChange={changeSelectedWeek} disableFuture={false} showTodayReset />
-      </div>
-        <div className="flex flex-wrap items-center gap-1">
+        <h1 ref={weekHeading} tabIndex={-1} aria-describedby="dashboard-week" className="text-[1.375rem] font-bold tracking-tight text-textPrimary sm:text-3xl">Weekly Dashboard</h1>
+        <div className="order-last max-w-full rounded-xl border border-border bg-card px-2 sm:order-none">
+          <span id="dashboard-week" className="sr-only">{pageTitle}</span>
+          <WeekNavigator weekStart={selectedWeekStart} onChange={changeSelectedWeek} disableFuture={false} showTodayReset />
+        </div>
+        <div className="flex flex-wrap items-center gap-1 [&>button:first-child]:min-h-10 max-sm:[&>button:first-child]:px-2 max-sm:[&>button:first-child>svg]:hidden">
           <AddActivityButton defaultKind="outdoor_run" />
           <button onClick={handleManualRefresh} disabled={isRefreshing} aria-label="Refresh workouts" title="Refresh workouts"
             className="min-h-11 min-w-11 rounded-xl p-2 text-textSecondary hover:bg-card disabled:opacity-50">
@@ -1722,14 +1674,16 @@ export default function DashboardPage() {
       </div>
 
 
-      <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] items-stretch gap-2.5 sm:grid-cols-2 lg:grid-cols-4 lg:gap-4">
+      <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2.5 sm:grid-cols-2 lg:grid-cols-4 lg:gap-4">
         <section aria-label="Week Score" aria-live="polite">
           <WeekScoreCard score={weekScore} />
         </section>
         <GoalRace race={goalRace} today={today} pending={racesResolution === "loading"} />
-        <WeeklyTarget title="Run distance" value={activityReady ? actualMiles : null} target={plannedMiles} unit="mi"
-          footnote={activePlan ? activePlan.name + (planWeek ? " · Week " + planWeek.weekNumber : "") : undefined} />
-        <WeeklyTarget title="Workouts" value={activityReady && plansLoaded ? sessionsCompleted : null} target={sessionsPlanned} unit="planned" purple />
+        <WeeklyTarget title="Run distance" value={activityReady && recorded ? actualMiles : null} target={plansLoaded ? plannedMiles : null} unit="mi"
+          footnote={activityReady ? runCoverage : "Unavailable"} />
+        <WeeklyTarget title="Workouts" value={activityReady && plansLoaded && sessionsPlanned ? sessionsCompleted : null}
+          target={plansLoaded ? sessionsPlanned : null} unit="planned" purple
+          footnote={activityReady ? `${selectWeekNonRuns(activeWorkouts, selectedWeekStart, selectedWeekEnd).length} recorded` : "Unavailable"} />
       </div>
 
       <WeekCalendar
@@ -1741,35 +1695,39 @@ export default function DashboardPage() {
         onRunDetailNavigate={rememberWeekReturn}
         onSessionNavigate={rememberWeekReturn}
         weekStart={selectedWeekStart}
+        planContext={activePlan && planWeek ? `${activePlan.name} · Week ${planWeek.weekNumber} of ${activePlan.weeks.length}` : undefined}
         renderWeekActions={(events, onOpen) => plansLoaded ? (
           <WeekPlanActions events={events} plans={calendarPlans} week={selectedWeekStart}
             today={today} onOpen={onOpen} recovery={recovery} />
         ) : recovery}
       />
 
-      <Card>
-        <CardTitle>Activity load</CardTitle>
-        <p className="text-sm text-textSecondary">Garmin Exercise Load is unavailable in this view.</p>
-      </Card>
-      {activityReady && (
-        <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
-          <RunningStatsCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} />
-          <WorkoutsStatsCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} />
-        </div>
-      )}
+      {weekFromIso <= today && weekStatus === "ready" ? (
+        <WeeklyRecovery key={weekFromIso} source="Apple Health" through={today}
+          rows={appleRecoveryWeek(weekMetrics, weekFromIso, today, ringGoals)} />
+      ) : weekFromIso <= today && <p className="text-xs text-textSecondary">Garmin Exercise Load unavailable this week</p>}
 
-      <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
-        <PlanProgressCard activePlan={activePlan} workouts={activeWorkouts} overrides={overrides}
-          weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} onRunDetailNavigate={rememberWeekReturn} />
-        <ThisWeekRunsCard workouts={activeWorkouts} weekStart={selectedWeekStart}
-          onRunDetailNavigate={rememberWeekReturn} />
-        <WorkoutPlanProgressCard activeWorkoutPlan={activeWorkoutPlan} weekStart={selectedWeekStart}
-          onSessionNavigate={rememberWeekReturn} />
-        <WorkoutSummaryCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd}
-          onSelect={setSelectedWorkout} onListNavigate={() => rememberWeekReturn("week-workouts")} />
+      <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-2">
+        <Card>
+          <ThisWeekRunsCard workouts={activeWorkouts} weekStart={selectedWeekStart} onRunDetailNavigate={rememberWeekReturn}>
+            {activityReady && <RunningStatsCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} />}
+            <PlanProgressCard key={weekFromIso} activePlan={activePlan} workouts={activeWorkouts} overrides={overrides}
+              weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} onRunDetailNavigate={rememberWeekReturn} />
+          </ThisWeekRunsCard>
+        </Card>
+        <Card>
+          <WorkoutSummaryCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd}
+            onSelect={setSelectedWorkout} onListNavigate={() => rememberWeekReturn("week-workouts")}>
+            {activityReady && <WorkoutsStatsCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} />}
+            <WorkoutPlanProgressCard key={weekFromIso} activeWorkoutPlan={activeWorkoutPlan} weekStart={selectedWeekStart}
+              onSessionNavigate={rememberWeekReturn} />
+          </WorkoutSummaryCard>
+        </Card>
       </div>
 
-      <HealthHeroTile todayMetric={todayMetric} weekMetrics={weekMetrics} ringGoals={ringGoals}
+      <HealthHeroTile weekStatus={weekStatus}
+        todayStatus={todayResult?.epoch === sessionEpoch ? todayResult.status : "loading"}
+        todayMetric={todayResult?.epoch === sessionEpoch ? todayResult.metric : null} weekMetrics={weekMetrics} ringGoals={ringGoals ?? []}
         weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} onMetricClick={goToHealthTrend} />
 
       {selectedWorkout && uid && (
