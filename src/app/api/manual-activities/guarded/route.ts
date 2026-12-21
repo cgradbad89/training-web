@@ -3,7 +3,7 @@ import {
   createManualActivityReview,
 } from "@/services/manualActivityReview.server";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
-import { resolveSupervisedWeb } from "@/lib/garmin/routineSupervisedRegistration.server";
+import { guardedWorkoutWeb } from "@/services/ownerWorkoutWeb.server";
 import {
   createManualActivityFirestoreRoute,
   createManualActivityRoute,
@@ -15,15 +15,15 @@ export const dynamic = "force-dynamic";
 const disabledGet = createManualActivityReview();
 const disabledPost = createManualActivityRoute();
 
-// Fail-closed: activates ONLY when the signed supervised registration and open
-// admission switch in training-garmin-r1-supervised-b verify in production.
+// Host-selected and disabled without current guarded writer authority.
 export async function GET(request: Request) {
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5000)]);
-  const supervised = await resolveSupervisedWeb(signal).catch(() => undefined);
+  const supervised = await guardedWorkoutWeb(signal).catch(() => undefined);
   if (!supervised || !supervised.registry.flags().GARMIN_GUARDED_WORKOUT_WRITES) {
     return disabledGet(request);
   }
-  const { getFirestore } = await import("@/lib/firebaseAdmin");
+  const inventory = supervised.registry.membership?.inventory;
+  const firestore = inventory?.db ?? (await import("@/lib/firebaseAdmin")).getFirestore();
   const handler = createManualActivityFirestoreReview({
     context: supervised.registry.context,
     authenticate: supervised.registry.auth
@@ -32,18 +32,19 @@ export async function GET(request: Request) {
     origin: supervised.registry.origin,
     expectedUid: supervised.registry.context.policy.ownerUid,
     timeZone: "America/New_York",
-    firestore: getFirestore(),
+    inventory, firestore,
   });
   return handler(request);
 }
 
 export async function POST(request: Request) {
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5000)]);
-  const supervised = await resolveSupervisedWeb(signal).catch(() => undefined);
+  const supervised = await guardedWorkoutWeb(signal).catch(() => undefined);
   if (!supervised || !supervised.registry.flags().GARMIN_GUARDED_WORKOUT_WRITES) {
     return disabledPost(request);
   }
-  const { getFirestore } = await import("@/lib/firebaseAdmin");
+  const inventory = supervised.registry.membership?.inventory;
+  const firestore = inventory?.db ?? (await import("@/lib/firebaseAdmin")).getFirestore();
   const enabled = () =>
     supervised.registry.context.enabled() &&
     supervised.registry.current() &&
@@ -58,7 +59,7 @@ export async function POST(request: Request) {
       ? (req) => verifyHubOwner(req, supervised.registry.auth)
       : verifyHubOwner,
     mediate: supervised.mediate,
-    firestore: getFirestore(),
+    inventory, firestore,
   });
   return handler(request);
 }

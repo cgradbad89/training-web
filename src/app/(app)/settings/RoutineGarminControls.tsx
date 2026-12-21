@@ -1,4 +1,5 @@
 "use client";
+import { syncNow } from "@/services/routineSyncAction";
 import Link from "next/link";
 import type { User } from "firebase/auth";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -30,9 +31,11 @@ export function RoutineGarminControls({
   user,
   enabled,
   refresh,
+  statusOnly = false,
 }: {
   user: User;
   enabled: boolean;
+  statusOnly?: boolean;
   refresh: () => Promise<void>;
 }) {
   const [status, setStatus] = useState<Status>({ state: enabled ? "idle" : "disabled" });
@@ -62,32 +65,18 @@ export function RoutineGarminControls({
           result = await send("pause", { fence: current.fence });
         } else if (action === "status") result = await send("status", { operationRef: null });
         else {
-          if (action === "discover") {
-            const found: Status = await send("discover", { intent: crypto.randomUUID() });
-            if (found.state === "choose" && found.choices?.length === 1) choice = found.choices[0].choiceRef;
-            if (!choice) {
-              if (found.state === "completed" || found.state === "withdrawn") {
-                invalidateRoutineRuns();
-                await refreshRef.current();
-                if (incompleteRuns()) throw Error();
-              }
-              if (!task.signal.aborted) setStatus(found);
-              return;
-            }
-          }
-          const selected = await send("select", { choiceRef: choice });
-          if (!selected.selectionRef) throw Error();
-          result = await send("", { selectionRef: selected.selectionRef });
+          if (statusOnly || (action === "select" && !choice)) return;
+          result = await syncNow(send,choice) as Status;
         }
         if (task.signal.aborted) return;
-        if (result.state === "completed" || result.state === "withdrawn") {
+        if (!statusOnly && (result.state === "completed" || result.state === "withdrawn")) {
           invalidateRoutineRuns();
           await refreshRef.current();
           if (incompleteRuns()) throw Error();
         }
         if (!task.signal.aborted) setStatus(result);
       } catch {
-        if (!task.signal.aborted) setStatus({ state: "unavailable" });
+        if (!task.signal.aborted) setStatus(previous => ({ state: "unavailable", fence: previous.fence }));
       } finally {
         if (active.current === task) {
           pausing.current = false;
@@ -96,7 +85,7 @@ export function RoutineGarminControls({
         }
       }
     },
-    [enabled, user],
+    [enabled, user, statusOnly],
   );
   useEffect(() => {
     setStatus({ state: enabled ? "pending" : "disabled" });
@@ -117,12 +106,12 @@ export function RoutineGarminControls({
         <>
           <p>Today and yesterday in Eastern time, up to 48 hours. Closing this page may leave a sync running.</p>
           <div className="flex flex-wrap gap-2">
-            {["idle", "empty", "expired", "completed", "withdrawn"].includes(status.state) && (
+            {!statusOnly && ["idle", "empty", "expired", "completed", "withdrawn"].includes(status.state) && (
               <button className={style} disabled={!!busy} onClick={() => run("discover")}>
                 Sync Now
               </button>
             )}
-            {status.state === "choose" &&
+            {!statusOnly && status.state === "choose" &&
               status.choices?.map((x) => (
                 <button
                   className={style}
@@ -145,7 +134,7 @@ export function RoutineGarminControls({
                 Pause
               </button>
             )}
-            {!busy &&
+            {!statusOnly && !busy &&
               status.state === "completed" &&
               status.workoutId &&
               /^[a-f0-9-]{36}$/.test(status.workoutId) && (

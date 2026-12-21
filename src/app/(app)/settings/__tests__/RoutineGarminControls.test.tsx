@@ -77,3 +77,17 @@ it("uses the current fence for Pause and denies automatic restart after errors",
   expect(v.host.textContent).not.toContain("Sync Now");
   await v.close();
 });
+
+it("keeps review and Pause reachable without history, including on remount",async()=>{
+  send.mockResolvedValue({state:"review",fence:3});
+  for(let i=0;i<2;i++){
+    const host=document.createElement("div"), root=createRoot(host);
+    await act(async()=>root.render(<RoutineGarminControls statusOnly enabled user={user} refresh={vi.fn()}/>));
+    expect(host.textContent).toContain("needs review");
+    expect(host.textContent).toContain("Pause");
+    expect(host.textContent).toContain("Check status");
+    expect(host.textContent).not.toContain("Sync Now");
+    await act(async()=>root.unmount());
+  }
+  expect(send.mock.calls.map(c=>c[1])).toEqual(["status","status"]);
+});

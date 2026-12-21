@@ -18,12 +18,15 @@ export function mileageScope(r: RoutineRegistry) {
       signal.throwIfAborted();
     }
     const rows: (HubWorkout & { endDate: Date })[] = [];
+    let shared: number | undefined;
     let offset = 0,
       version: number | undefined;
     for (;;) {
       current();
       const page = await r.read(signal, { from, through, offset, version });
       requireR1(version === undefined || page.version === version);
+      requireR1(!offset || shared === page.shared);
+      shared = page.shared;
       version = page.version;
       for (const wire of page.rows) {
         const {
@@ -61,6 +64,7 @@ export function mileageScope(r: RoutineRegistry) {
         const control = await c.store.read({ controlOnly: true });
         check(c, control, signal, Infinity, true);
         requireR1(!control.barrier && version === control.version);
+        if (r.membership) requireR1((await r.membership.inventory.view()).history === shared);
         current();
       },
     };
@@ -72,8 +76,14 @@ export type MileageScope = (
   through: number,
   signal: AbortSignal,
 ) => Promise<Awaited<ReturnType<ReturnType<typeof mileageScope>>> | undefined>;
-export const registeredMileage: MileageScope | undefined = (uid, from, through, signal) =>
-  resolveSupervisedMileage(uid, from, through, signal);
+import { ownerRegistration } from "./routineOwnerRegistration.server";
+export const registeredMileage: MileageScope = async (uid, from, through, signal) => {
+  const selected = ownerRegistration();
+  if (!selected) return resolveSupervisedMileage(uid, from, through, signal);
+  const registry = await selected(signal);
+  requireR1(registry?.membership);
+  return mileageScope(registry)(uid,from,through,signal);
+};
 export function includeMileage(native: HubWorkout[], direct: HubWorkout[], limit: number) {
   const rows = [...native, ...direct];
   requireR1(rows.length <= limit && new Set(rows.map((w) => w.workoutId)).size === rows.length);

@@ -31,13 +31,13 @@ function timestamp(t: unknown) {
 export function derivedStorage(
   db: Firestore,
   enabled: () => boolean,
-  routine?: { context: Context; read: ReturnType<typeof createRoutineRead> },
+  routine?: { membership?: import("@/lib/garmin/routineMembership.server").RoutineMembership; context: Context; read: ReturnType<typeof createRoutineRead> },
 ): DerivedStorage {
   function guard() {
     requireR1(
       enabled() &&
-        workoutTarget(db, routine?.context) &&
-        (routine?.context.trust || process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:18743"),
+        workoutTarget(db, routine?.context, undefined, routine?.membership?.inventory) &&
+        (routine?.membership || routine?.context.trust || process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:18743"),
     );
   }
   guard();
@@ -79,6 +79,12 @@ export function derivedStorage(
     const points: Basis["points"] = [],
       samples: Basis["samples"] = [];
     const versions: string[][] = [["override", stamp(override)]];
+    if (routine?.membership) {
+      const basis = await routine.membership.inventory.edit(tx,id,enabled);
+      requireR1(uid === routine.context.policy.ownerUid && basis.previous?.kind === "native" &&
+        basis.previous.workoutID === id);
+      versions.push(["owner", String(basis.revision), String(basis.previous.generation)]);
+    }
     const splitDocs: NonNullable<Basis["splitDocs"]> = [];
     let history: Basis["history"];
     if (extra) {
@@ -195,6 +201,7 @@ export function derivedStorage(
   }
   return {
     async read(uid, id, action) {
+      if (routine?.membership) await routine.membership.verify(await routine.context.store.read(),AbortSignal.timeout(5000));
       const extra = action === "badges" ? await direct(uid) : undefined;
       return db.runTransaction((tx) => load(tx, uid, id, extra), { readOnly: true });
     },
@@ -306,6 +313,11 @@ export function derivedStorage(
             inputHash: witness(b, id, patch),
             version: extra?.version ?? null,
           });
+          if (routine?.membership) {
+            const state = await routine.context.store.read();
+            requireR1(!state.active && !state.barrier && !state.held);
+            routine.membership.inventory.guard();
+          }
           if (extra && routine) {
             const control = await routine.context.store.read({ controlOnly: true });
             requireR1(!control.barrier && control.version === extra.version);

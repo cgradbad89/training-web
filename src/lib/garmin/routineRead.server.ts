@@ -11,6 +11,7 @@ export function createRoutineRead(
   reader: Reader,
   publicKey: KeyObject,
   clear: (id: string, start: number, end: number) => boolean,
+  membership?: import("./routineMembership.server").RoutineMembership,
 ) {
   const read = async (
     signal: AbortSignal,
@@ -19,6 +20,7 @@ export function createRoutineRead(
   ) => {
     const s = await c.store.read({ workout: id, offset: range.offset, from: range.from, through: range.through });
     check(c, s, signal, Infinity, true);
+    const shared = await membership?.verify(s,signal);
     const { version, offset, from, through } = range;
     requireR1(
       !s.barrier &&
@@ -56,15 +58,15 @@ export function createRoutineRead(
       requireR1(
         !fresh.barrier &&
           fresh.version === s.version &&
-          rows.every((row) =>
+          (membership !== undefined || rows.every((row) =>
             clear(row.workoutId, row.startMs, row.startMs + Math.round(row.elapsedSeconds * 1000)),
-          ),
+          )),
       );
     };
     for (const workoutId of s.intervals ? list : list.slice(offset, offset + 20)) {
       const a = visible(s, s.heads[workoutId], c, publicKey),
         p = a.publication!;
-      if (!clear(workoutId, p.startMs, p.endMs)) {
+      if (!membership && !clear(workoutId, p.startMs, p.endMs)) {
         await withdraw(
           c,
           c.policy.ownerUid,
@@ -116,11 +118,13 @@ export function createRoutineRead(
       });
     }
     await guard();
+    if (membership) requireR1(shared === await membership.verify(s,signal));
     // Preserve a retired direct identity even on a cold deep link. Never fall through
     // to a native parent lookup for a withdrawn or quarantined direct UUID.
     const removed = id !== undefined && Object.hasOwn(s.heads, id) && rows.length === 0;
     return {
       version: s.version,
+      ...(shared !== undefined ? { shared } : {}),
       rows,
       ...(id ? { removed } : {}),
       next: s.intervals
@@ -137,6 +141,10 @@ export function createRoutineRead(
       const s = await c.store.read();
       check(c, s, signal, Infinity, true);
       requireR1(s.intervals && !s.barrier);
+      if (membership) {
+        await membership.verify(s,signal);
+        return true;
+      }
       for (const row of s.intervals) {
         if (row.removed || s.unsettled?.has(row.key) || clear(row.id, row.start, row.end)) continue;
         const current = await c.store.read({ workout: row.id });

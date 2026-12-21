@@ -5,6 +5,7 @@ import {
   getDocsFromServer,
   runTransaction,
 } from "firebase/firestore";
+import { guardedDerived, guardedWrites } from "./workoutDerivedClient";
 import { db } from "@/lib/firebase";
 import {
   type WorkoutOverride,
@@ -52,6 +53,9 @@ function writeOverrideIntent(
   workoutId: string,
   changes: Partial<WorkoutOverrideFields & ExclusionFields>,
 ): Promise<WorkoutOverride | null> {
+  if (guardedWrites()) {
+    return guardedDerived(uid,workoutId,"override",changes).then(patch => patch.override);
+  }
   const ref = doc(db, overridePath(uid, workoutId));
   const defaults = defaultOverride(uid, workoutId);
 

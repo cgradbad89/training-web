@@ -33,7 +33,7 @@ type Changes = Readonly<{
 }>;
 type Tx = Readonly<{
   read(workoutId: string): Promise<Snapshot>;
-  stage(workoutId: string, changes: Changes): void;
+  stage(workoutId: string, changes: Changes): void | false;
 }>;
 type Result = "updated" | "deleted" | "blocked" | "unavailable";
 const denied = () => Error("Manual activity mediation unavailable");
@@ -123,9 +123,10 @@ export function createManualActivityMediation(ports: {
             automaticKeys: linked.automaticKeys, dismissed: linked.dismissed }
           : undefined;
         if (request.signal.aborted) return "blocked";
-        tx.stage(workoutId, { workout: edit ? { merge: edit, removeFields: [
+        const staged = tx.stage(workoutId, { workout: edit ? { merge: edit, removeFields: [
           ...MANUAL_OPTIONAL_FIELDS.filter(k => !Object.hasOwn(edit!, k)), ...(changed ? MANUAL_DERIVED_FIELDS : []),
         ] } : null, plans, ...(cleanup ? { cleanup } : {}) });
+        if (staged === false) return "blocked";
         return edit ? "updated" : "deleted";
       });
     } catch { return "unavailable"; }
@@ -157,14 +158,16 @@ export function classifyManualDismissals(rows: readonly { id: string; data(): Re
 /** Exact default database binding. Do not use until a reviewed server runtime
  * supplies its effective identity and verifies the legacy fallback is closed. */
 export async function createManualActivityFirestoreMediation(db: import("firebase-admin/firestore").Firestore,
-  timeZone: string, receiptKey?:string, verifyOwner?:typeof verifyHubOwner,context?:Context) {
-  if (!workoutTarget(db,context)) throw denied();
+  timeZone: string, receiptKey?:string, verifyOwner?:typeof verifyHubOwner,context?:Context,inventory?:import("./ownerWorkoutInventory.server").OwnerInventory) {
+  if (!workoutTarget(db,context,undefined,inventory)) throw denied();
   const { FieldValue, FieldPath } = await import("firebase-admin/firestore");
-  return createManualActivityMediation({ timeZone,verifyOwner,
+  return createManualActivityMediation({ timeZone,verifyOwner, now:inventory ? context?.now : undefined,
     transact: (uid, run) => db.runTransaction(async native => {
       const user = "users/" + uid;
+      let mutation: Awaited<ReturnType<NonNullable<typeof inventory>["edit"]>> | undefined;
       const result=await run({
         async read(id) {
+          mutation = await inventory?.edit(native,id,() => uid === inventory.session.ownerID && !!context?.enabled());
           const refs = ["garminEnrollmentWriteGuards/" + uid, user + "/healthWorkouts/" + id,
             user + "/workoutOverrides/" + id, user + "/performanceFeatures/" + id,
             user + "/shoeAssignments/manual", user + "/shoeAssignments/automatic"];
@@ -207,6 +210,7 @@ export async function createManualActivityFirestoreMediation(db: import("firebas
           };
         },
         stage(id, changes) {
+          if (mutation && !mutation.manual(changes.workout?.merge ?? null)) return false;
           const ref = db.doc(user + "/healthWorkouts/" + id);
           if (!changes.workout) native.delete(ref);
           else native.set(ref, { ...changes.workout.merge, ...Object.fromEntries(
@@ -231,6 +235,7 @@ export async function createManualActivityFirestoreMediation(db: import("firebas
           }
         },
       });
+      if (inventory && !context?.enabled()) throw denied();
       if(receiptKey && result!=="unavailable")native.create(db.doc(user+"/workoutWriteReceipts/"+receiptKey),{key:receiptKey,result});
       return result;
     }, { maxAttempts: 1 }),

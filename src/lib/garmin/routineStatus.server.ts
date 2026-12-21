@@ -3,6 +3,7 @@ export function createStatus(
   c: Context,
   settle: (key: string, signal: AbortSignal) => Promise<boolean>,
   qualify: (id: string, signal: AbortSignal) => Promise<unknown>,
+  membership?: import("./routineMembership.server").RoutineMembership,
 ) {
   return {
     async pause(fence: number, signal: AbortSignal) {
@@ -48,6 +49,11 @@ export function createStatus(
           } catch {
             return { ...base, state: "review" };
           }
+        }
+        if (a.publication && membership) {
+          try {
+            if (!(await membership.promote(key,signal))) return { ...base, state: "pending" };
+          } catch { return { ...base, state: "review" }; }
         }
         if (a.publication && (await qualify(a.workoutId, signal)))
           return { ...base, state: "completed", workoutId: a.workoutId, revision: a.publication.headRevision };

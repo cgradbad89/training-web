@@ -37,6 +37,7 @@ export function freshness(
   authorized: () => Promise<boolean>,
   signal: AbortSignal,
   reconcile: () => Promise<boolean>,
+  qualify?: import("./routineMembership.server").RoutineMembership["pulse"],
 ) {
   let cancelled = false;
   let dispose = () => {};
@@ -61,9 +62,9 @@ export function freshness(
         signal.removeEventListener("abort", close);
         if (!cancelled) controller.close();
       }
-      function emit(version: number, until: number) {
+      function emit(version: number, until: number, shared?: number) {
         if ((controller.desiredSize ?? 0) <= -3) return close();
-        controller.enqueue(new TextEncoder().encode(JSON.stringify({ version, until }) + "\n"));
+        controller.enqueue(new TextEncoder().encode(JSON.stringify({ version, until, shared }) + "\n"));
       }
       async function pulse(revoke = false) {
         const seq = ++sequence;
@@ -75,15 +76,24 @@ export function freshness(
           requireR1(await authorized());
           if (done || sequence !== seq) return;
           const t = check(c, s, signal, start + 5000, true);
-          if (s.barrier || !(await reconcile())) {
-            if (!done && !revoke) emit(-1, 0);
+          const until = Math.min(t + 20000, c.policy.endsAt, c.policy.grantExpiry);
+          const current = () => !done && sequence === seq && !signal.aborted && c.enabled() &&
+            c.now() >= start && c.now() < start + 5000;
+          let shared: number | undefined;
+          if (qualify && !s.barrier && !s.active) {
+            shared = await qualify(s.version,until,signal,current);
+            if (done || sequence !== seq) return;
+            const last = await c.store.read({ controlOnly: true });
+            requireR1(last.version === s.version && !last.barrier && !last.active && await authorized());
+          } else if (s.barrier || qualify || !(await reconcile())) {
+            if (!done && sequence === seq && !revoke) emit(-1, 0);
             return;
           }
           if (done || sequence !== seq) return;
           check(c, s, signal, start + 5000, true);
-          emit(s.version, Math.min(t + 20000, c.policy.endsAt, c.policy.grantExpiry));
+          emit(s.version, until, shared);
         } catch {
-          close();
+          if (!qualify || sequence === seq) close();
         }
       }
       dispose = close;

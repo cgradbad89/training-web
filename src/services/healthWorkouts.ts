@@ -217,7 +217,11 @@ export async function fetchHealthWorkouts(
     collection(db, "users", uid, "healthWorkouts"),
     ...constraints
   );
-  const snap = await (opts.serverOnly ? getDocsFromServer(q) : getDocs(q));
+  const snap = await (opts.serverOnly || routineEnabled() ? getDocsFromServer(q) : getDocs(q));
+  if (routineEnabled() && (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites)) {
+    invalidateRoutineRuns();
+    throw Error("Unverified native history");
+  }
   if(routineEnabled() && opts.limitCount && snap.docs.length>=opts.limitCount){
     invalidateRoutineRuns();
     throw Error("Incomplete native history");

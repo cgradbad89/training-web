@@ -9,7 +9,23 @@ import { routineFirestore } from "../../../../tools/garmin-private-worker/routin
 import { routineObjects, type Transport } from "../../../../tools/garmin-private-worker/routineTransport.mts";
 import { spawnSync } from "node:child_process";
 import { createHmac, randomUUID, generateKeyPairSync, createHash, randomBytes } from "node:crypto";
-import { expect, it } from "vitest";
+import { expect, it, describe, beforeAll, afterAll } from "vitest";
+import { withOwnerSync } from "../routineOwnerRegistration.server";
+import { routineMembership } from "../routineMembership.server";
+import { registerRoutineWorker } from "../../../../tools/garmin-private-worker/routineEntry.mts";
+import { ownerWorkoutInventory } from "@/services/ownerWorkoutInventory.server";
+import { syncNow } from "@/services/routineSyncAction";
+import { registeredMileage } from "../routineMileage.server";
+import { ownerEmulator, ownerOperation, emulatorPort } from "./ownerEmulator";
+import { matchPlanToActual } from "@/utils/planMatching";
+import { totalShoeMileage } from "@/utils/shoeMileage";
+import { POST as submit } from "@/app/api/garmin/workouts/manual/route";
+import { POST as status } from "@/app/api/garmin/workouts/manual/status/route";
+import { POST as select } from "@/app/api/garmin/workouts/manual/select/route";
+import { POST as discoverRoute } from "@/app/api/garmin/workouts/manual/discover/route";
+import { POST as history } from "@/app/api/garmin/workouts/manual/history/route";
+import { POST as detail } from "@/app/api/garmin/workouts/manual/detail/route";
+import { POST as pause } from "@/app/api/garmin/workouts/manual/pause/route";
 import { TRAINING_WEB_OWNER_EMAIL } from "@/lib/trainingAuthorization";
 import { effectiveRunHistory, qualifyRun } from "@/utils/effectiveRunHistory";
 import { activity, jwt } from "./fixtures";
@@ -42,8 +58,8 @@ import { issueCommand, type Invocation } from "../../../../tools/garmin-private-
 const day = 86400000;
 const origin = "https://app.invalid",
   uid = "generated";
-function fixture(physical?: Broker, transport?: Transport, uid = "generated", endsAt?: number) {
-  const startMs = physical ? Math.floor(Date.now() / 1000) * 1000 - 3600000 : baseStart;
+function fixture(physical?: Broker, transport?: Transport, uid = "generated", endsAt?: number, clock?: () => number, shifted = false) {
+  const startMs = physical ? Math.floor((clock ?? Date.now)() / 1000) * 1000 - 3600000 : shifted ? Date.parse("2026-03-02T16:00:00Z") : baseStart;
   const pairs = Object.fromEntries(
     ["root", "dispatch", "budget", "outdoor", "witness", "coverage", "recovery", "selection"].map((k) => [
       k,
@@ -144,7 +160,7 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
   };
   const base: Context = {
     store: routineStore(p, broker),
-    now: () => (physical ? (f.time = Date.now()) : f.time),
+    now: () => (physical ? (f.time = (clock ?? Date.now)()) : f.time),
     policy: p,
     enabled: () => true,
   };
@@ -173,7 +189,7 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
       bucket,
       name: key,
       generation: String(++f.creates),
-      timeFinalized: new Date(physical ? Date.now() : ++f.time).toISOString(),
+      timeFinalized: new Date(physical ? base.now() : ++f.time).toISOString(),
       size: String(bytes.length),
       contentType: q.contentType!,
       md5Hash: createHash("md5").update(bytes).digest("base64"),
@@ -283,6 +299,7 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
         f.count++;
         if (step === "token") {
           await f.onToken?.();
+          if (f.fail === "429") return { ...response("limited"), status: 429 };
           if (f.fail === "pause")
             await registry.control.pause((await c.store.read()).fence, new AbortController().signal);
           if (!physical) f.time += f.fail === "timeout" ? 31000 : 6000;
@@ -297,7 +314,7 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
                 startTimeGMT: utcStamp() + ".000",
                 distance: 1609.344,
                 elapsedDuration: 600,
-                duration: 600,
+                duration: clock || shifted ? 540 : 600,
               },
               metadataDTO: { manualActivity: false, isOriginal: true },
               timeZoneUnitDTO: { timeZone: sourceTimeZone },
@@ -318,7 +335,7 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
               avgHeartRate: 145,
               avgCadenceRpm: 85,
               elapsedSeconds: 600,
-              timerSeconds: 600,
+              timerSeconds: clock || shifted ? 540 : 600,
               distanceM: 1609.344,
             },
           ],
@@ -517,6 +534,7 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
   }
   return {
     base,
+    input, authority, reader, discover, objects,
     advance,
     server,
     stop,
@@ -1107,3 +1125,282 @@ it.skipIf(process.env.TW_GARMIN_LOOPBACK_E2E !== "1")(
   },
   45000,
 );
+
+async function assertConsumers(ids:string[],rows:ReturnType<typeof effectiveRunHistory>,
+  post:(path:"detail",input:object)=>Promise<{rows:import("@/utils/effectiveRunHistory").RunWire[]}>,
+  workouts:ReturnType<typeof includeMileage>,owner:string,start:number,now:number,signal:AbortSignal,timer:number) {
+
+    expect(rows.map(r=>r.workoutId)).toEqual([...ids].reverse());
+    for (const id of ids) {
+      const wire=(await post("detail",{workoutId:id})).rows[0];
+      expect(qualifyRun(wire)).toMatchObject({ distanceMiles:wire.distanceMeters/1609.344,avgPaceSecPerMile:timer,elapsedSeconds:600 });
+    }
+    expect(summarizeWeekActivity(rows,new Date(start-2*day),new Date(now)).runMiles).toBe(2);
+    expect(totalShoeMileage({id:"s",name:"",brand:"",model:"",addedAt:"",isRetired:false,startMileageOffset:0},
+      rows,Object.fromEntries(ids.map(id=>[id,"s"])))).toBe(2);
+    const plan={ id:"p", name:"Plan", planType:"running" as const, startDate:"2026-03-02", isActive:true,
+      status:"active" as const, createdAt:"2026-03-02",updatedAt:"2026-03-02",
+      weeks:[{weekNumber:1,entries:ids.map((_,i)=>({id:String(i),weekIndex:0,dayOfWeek:i,weekday:i+1,distanceMiles:1,runType:"outdoor" as const}))}] };
+    expect(matchPlanToActual(plan,rows).size).toBe(2);
+
+    expect(deriveTrainingWeek({plans:[],workouts,overrides:{},now:new Date(start),timeZone:"America/New_York"}).data.totals)
+      .toMatchObject({miles:2,runs:2});
+    for (const row of rows) {
+      const watch=await readTraining265Summary({readPlans:async()=>[{id:"p",data:plan}],
+        readMatchingInputs:async()=>({workouts,overrides:{}}),readRaces:async()=>[]},owner,row.startDate,signal);
+      expect(watch.today?.[0].status).toBe("completed");
+    }
+}
+
+it("qualifies two private days in a cold Node process and checks the same consumer projections", async () => {
+  const j = fixture(undefined,undefined,uid,undefined,undefined,true);
+  const { f, c, keys, objects, deployment, call } = j;
+  f.start = Date.parse("2026-03-02T16:00:00Z");
+  f.time = f.start + 3600000;
+  const ids: string[] = [];
+  for (let i=0;i<2;i++) {
+    if (i) {
+      f.start+=day;
+      f.time+=day;
+      f.id="456";
+    }
+    const {result}=await j.run();
+    expect(result.state).toBe("completed");
+    ids.push(result.workoutId);
+  }
+  const page=await call("history",{version:null,offset:0,from:0,through:f.time});
+  const scoped=await mileageScope(j.registry)(uid,0,f.time,j.stop.signal);
+  await scoped.verify();
+  await assertConsumers(ids,effectiveRunHistory([],page.rows.map(qualifyRun),{}),call,includeMileage([],scoped.rows,500),
+    uid,f.start,f.time,j.stop.signal,540);
+  // Transfer only durable row bytes, public verification material and
+  // generation-pinned object data. No process-local qualification cache.
+  const snapshot={
+    rows:[...f.rows],objects:[...objects].map(([name,obj])=>[name,{meta:obj.meta,bytes:obj.bytes.toString("base64")}]),
+    policy:c.policy,now:f.time,deployment,
+    keys:Object.fromEntries(Object.entries(keys).map(([k,v])=>[k,v.export({type:"spki",format:"pem"})])),
+  };
+  const cold=spawnSync(process.execPath,["--experimental-transform-types","--import","./tools/garmin-hosted/bootstrap.mjs",
+    "./src/lib/garmin/__tests__/ownerColdStatus.mts"],{input:JSON.stringify(snapshot),encoding:"utf8",timeout:15000});
+  expect(cold.status,cold.stderr).toBe(0);
+  expect(JSON.parse(cold.stdout)).toMatchObject({state:"completed",workoutId:ids[1]});
+  expect([f.count,f.searches,f.creates]).toEqual([8,6,6]);
+});
+
+describe.skipIf(process.env.D19_EMULATOR !== "isolated")("D19 owner Sync Now", () => {
+  let env: Awaited<ReturnType<typeof ownerEmulator>>;
+  beforeAll(async () => { env = await ownerEmulator(); });
+  afterAll(async () => { await env?.db.terminate(); await env?.rpc.close(); });
+  async function journey(owner: string) {
+    const clock = { shift: Date.parse("2026-03-02T17:00:00Z") - Math.floor(Date.now()/1000)*1000, rollover: Infinity };
+    const now = () => Date.now() + clock.shift + (Date.now() >= clock.rollover ? day : 0);
+    const { send, faults } = emulatorPort(env,clock);
+    const broker = () => routineFirestore(owner,"demo-training","r1-fixture",send);
+    const fx = fixture(broker(),undefined,owner,undefined,now);
+    expect((await fx.c.store.read()).version).toBe(0);
+    const { f, base, keys, pairs, authority, input, reader, discover } = fx;
+    const state = { active: true, admission: true, verified: true, exclusive: true };
+    const open = () => ownerWorkoutInventory(env.db,{ project: env.project, ownerID: owner,
+      epoch: base.policy.epoch, policyRevision: 1, now, current: () => state.active,
+      exclusiveThrough: () => state.exclusive ? base.policy.endsAt : 0 });
+    const inventory = open();
+    await inventory.initialize({ expectedParents: 0, complete: true, authorized: () => true });
+    function boot() {
+      const inventory = open();
+      const c = { ...base, store: routineStore(base.policy,broker()), enabled: () => state.active };
+      const binding: Parameters<typeof withOwnerSync>[0] = {
+        context: c, kind: "owner-sync/v1", inventory, origin, authority, releaseHash: c.policy.deploymentHash,
+        auth: async () => ({ verifyIdToken: async () => ({ uid: owner,email: TRAINING_WEB_OWNER_EMAIL,email_verified: state.verified }) }),
+        current: () => state.active, flags: () => ({...fx.registry.flags(),GARMIN_R1_DISPATCH: state.admission}),
+        subscribe: notify => { notify(); return () => {}; }, reader, discover, selection: pairs.selection.privateKey,
+        witness: createReceiptIssuer(c,reader,pairs.witness.privateKey,keys.witness),
+        coverage: pairs.coverage.privateKey, dispatchKey: pairs.dispatch.privateKey,
+        grants: async (selectionHash,pin) => ({
+          outdoor: seal("outdoor",{selectionHash,affirmative:true as const,deadline:pin.deadline},pairs.outdoor.privateKey),
+          budget: seal("budget",{pinHash:digest(pin),requests:4 as const,bytes:8388608 as const,deadline:pin.deadline},pairs.budget.privateKey),
+        }),
+        async invoke(command,signal) {
+          // Read-only requests must not try to boot a worker with admission closed.
+          const member = routineMembership(c,inventory,keys,pairs.coverage.privateKey);
+          const worker = registerRoutineWorker({ ...input, context: c, kind: "owner-sync/v1", firestore: send,
+            releaseHash: c.policy.deploymentHash, current: () => state.active && state.admission,
+            reserved: member.reserved, cover: member.exact }, fx.stop.signal);
+          const invoke = routineClient({ context: c, ...authority }, async () => "generated", req => worker.handle(req));
+          f.dispatch = command;
+          try { await invoke(command,signal); } catch (e) { f.error = e; throw e; }
+        },
+      };
+      let selection: object | undefined;
+      const routes = new Map(Object.entries({ "": submit, discover: discoverRoute, select, status, history, detail, pause }));
+      function request(path: string, body: object, from = origin) {
+        return new Request(origin + "/api/garmin/workouts/manual" + (path ? "/"+path : ""),{
+          method:"POST",headers:{origin:from,"content-type":"application/json",authorization:"Bearer generated"},body:JSON.stringify(body),
+        });
+      }
+      async function post(path: string, body: object) {
+        if (!path) selection = body;
+        const response = await withOwnerSync(binding,() => routes.get(path)!(request(path,body)));
+        return response.json();
+      }
+      return { post, request, binding, sync: (choice?:string) => syncNow(post,choice),
+        check: () => post("status",{operationRef:null}), replay: () => post("",selection!),
+        page: () => post("history",{version:null,offset:0,from:0,through:now()}),
+        async mileage() {
+          const scoped = await withOwnerSync(binding,() => registeredMileage(owner,0,now(),fx.stop.signal));
+          await scoped!.verify();
+          return includeMileage([],scoped!.rows,500);
+        },
+      };
+    }
+    const native = inventory.native("owner@example.invalid",async () => ({ ...inventory.session,
+      email:"owner@example.invalid", emailVerified:state.verified }));
+    return { ...fx, boot, inventory, native, faults, state, now, clock, owner };
+  }
+
+  it("rejects absent, contradictory, unauthorized and revoked registrations without effects", async () => {
+    const { boot, f, faults, inventory, state } = await journey("denied19");
+    const { request, binding, post } = boot(), intent = {intent:randomUUID()};
+    expect((await discoverRoute(request("discover",intent))).status).toBe(404);
+    expect((await withOwnerSync(binding,() => discoverRoute(request("discover",intent,"https://other.invalid")))).status).toBe(403);
+    expect((await withOwnerSync(binding,() => withOwnerSync(binding,() => discoverRoute(request("discover",intent))))).status).toBe(404);
+    state.verified=false;
+    expect((await post("discover",intent)).state).toBe("denied");
+    state.verified=true;
+    state.active=false;
+    expect((await post("discover",intent)).state).toBe("disabled");
+    state.active=true;
+    binding.releaseHash = "0".repeat(64);
+    expect((await post("discover",intent)).state).toBe("disabled");
+    expect([f.searches,f.count,faults.commits,(await inventory.view()).version]).toEqual([0,0,0,1]);
+  },20000);
+
+  it("requires explicit choice, joins tabs, survives restart and counts two days exactly once before a late duplicate", async () => {
+    const j = await journey("twoDays19");
+    const { f, boot, inventory, native, c, owner, state, clock } = j;
+    const ids: string[] = [];
+    for (let i=0; i<2; i++) {
+      const a=boot(), b=boot();
+      f.fail="multi";
+      const found = await a.sync();
+      expect(found.state, JSON.stringify([f.searches,j.faults.commits,await a.check()])).toBe("choose");
+      expect(found.choices).toHaveLength(2);
+      expect(f.count).toBe(4*i);
+      const started = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+      let acquiring = false;
+      f.onToken = async () => {
+        acquiring = true;
+        started.resolve();
+        await resume.promise;
+        acquiring = false;
+      };
+      // Each browser enters its own server request scope. Never nest the
+      // second registration in the first tab's authenticated token callback.
+      const first = a.sync(found.choices![0].choiceRef);
+      try {
+        await Promise.race([started.promise,first.then(() => { throw f.error ?? Error("No acquisition"); })]);
+        const active = await c.store.read();
+        if (!("operationRef" in found) || typeof found.operationRef !== "string") throw Error("Missing search");
+        const ref = active.searches[found.operationRef].selection!.ref;
+        expect(active.active).toBeTruthy();
+        expect(acquiring).toBe(true);
+        const before = [f.count, j.faults.commits];
+        expect(await b.post("",{selectionRef:ref})).toMatchObject({state:"pending"});
+        expect(acquiring).toBe(true);
+        expect([f.count, j.faults.commits]).toEqual(before);
+        console.info("Owner day", i+1, "choice submitted, worker acquiring, sibling pending, duplicate writes 0");
+      } finally { resume.resolve(); }
+      const result = await first;
+      if (f.error) throw f.error;
+      expect(result.state).toBe("completed");
+      ids.push(result.workoutId!);
+      console.info("Owner day", i+1, "completed, sends", f.count, "creates", f.creates);
+      const commits=j.faults.commits;
+      expect(await a.replay()).toMatchObject({state:"completed",workoutId:ids[i]});
+      state.admission=false;
+      expect(await boot().check()).toMatchObject({state:"completed",workoutId:ids[i]});
+      expect((await boot().page()).rows).toHaveLength(i+1);
+      expect(j.faults.commits).toBe(commits);
+      console.info("Owner day", i+1, "replay and closed-admission reads verified, additional commits 0");
+      state.admission=true;
+      if (!i) {
+        await new Promise(resolve => setTimeout(resolve,5));
+        clock.rollover=Date.now();
+        f.start+=day;
+        f.id="456";
+      }
+    }
+    expect(new Set(ids).size).toBe(2);
+    const ledger=await c.store.read();
+    expect(Object.values(ledger.epochs)).toEqual([{imports:2,requests:8,bytes:16777216}]);
+    expect(Object.values(ledger.days)).toEqual([1,1]);
+    expect([f.count,f.creates,f.searches]).toEqual([8,6,6]);
+    expect(Object.keys(ledger.claims)).toHaveLength(2);
+    expect(Object.values(ledger.commands).filter(a=>a.receipt && a.publication)).toHaveLength(2);
+    console.info("Owner totals", { debits: Object.values(ledger.days), sends: f.count, discovery: f.searches,
+      creates: f.creates, distinct: new Set(ids).size });
+    const client=boot();
+    const page=await client.page();
+    await assertConsumers(ids,effectiveRunHistory([],page.rows.map(qualifyRun),{}),client.post,await client.mileage(),
+      owner,f.start,j.now(),j.stop.signal,540);
+    // Separate cold-read regression against these exact databases. Only
+    // synthetic boundary inputs travel by pipe, never the ledger or result IDs.
+    const prior = await inventory.view();
+    const cold = spawnSync(process.execPath,["--experimental-transform-types","--import",
+      "./tools/garmin-hosted/bootstrap.mjs","./src/lib/garmin/__tests__/ownerColdStatus.mts"],{
+      input: JSON.stringify({
+        policy:c.policy, now:j.now(), clock, deployment:j.deployment,
+        keys:Object.fromEntries(Object.entries(j.keys).map(([k,v])=>[k,v.export({type:"spki",format:"pem"})])),
+        coverage:j.pairs.coverage.privateKey.export({type:"pkcs8",format:"der"}).toString("base64"),
+        objects:[...j.objects].map(([name,obj])=>[name,{meta:obj.meta,bytes:obj.bytes.toString("base64")}]),
+      }),
+      encoding:"utf8",timeout:15000,
+    });
+    expect(cold.status,cold.stderr).toBe(0);
+    expect(cold.pid).not.toBe(process.pid);
+    expect(JSON.parse(cold.stdout)).toEqual({status:"completed",latest:digest(ids[1]),
+      ids:digest([...ids].reverse()),miles:2,pace:[540,540],commits:0});
+    expect(digest(await c.store.read())).toBe(digest(ledger));
+    expect(digest(await inventory.view())).toBe(digest(prior));
+    expect([f.count,f.creates,f.searches]).toEqual([8,6,6]);
+    console.info("Owner cold process verified both IDs, 2 miles, 540 seconds per mile, unchanged stores");
+    const late=ownerOperation(owner,randomUUID().toUpperCase(),f.start+599999);
+    expect(await native.submit(null,late)).toMatchObject({receipt:{outcome:{heldForReview:{}}}});
+    const lift=ownerOperation(owner,randomUUID().toUpperCase(),f.start+600000,true);
+    expect(await native.submit(null,lift)).toMatchObject({receipt:{outcome:{accepted:{}}}});
+    expect(await boot().check()).toMatchObject({state:"review",reviews:1});
+    expect((await boot().page()).rows).toHaveLength(2);
+    expect((await inventory.view()).rows.map(r=>r.kind)).toEqual(["publication","publication","native"]);
+    const user=env.db.doc("users/"+owner);
+    expect((await user.collection("healthWorkouts").get()).docs.map(d=>d.id)).toEqual([lift.workoutID]);
+    expect((await user.collection("ownerWorkoutReceipts").get()).size).toBe(2);
+    console.info("Owner late duplicate held, adjacent strength accepted, receipts 2, publications 2");
+  },60000);
+
+  it.each(["/publications/","/completions/"])("recovers a lost %s acknowledgement by status only",async drop=>{
+    const j=await journey(drop.includes("publications")?"journal19":"settled19");
+    j.faults.drop=drop;
+    const a=j.boot();
+    await a.sync();
+    expect(j.faults.drop).toBe("");
+    expect(await j.boot().check()).toMatchObject({state:"completed"});
+    expect((await a.replay()).state).toBe("completed");
+    expect([j.f.count,j.f.creates]).toEqual([4,3]);
+    expect((await j.inventory.view()).rows.map(r=>r.kind)).toEqual(["publication"]);
+  },30000);
+
+  it.each(["pause","429","create","session"])("holds %s without orphan visibility or retry",async fault=>{
+    const j=await journey("hold19"+fault);
+    j.f.fail=fault;
+    if (fault==="session") j.f.onToken=async()=>{ j.state.active=false; };
+    const a=j.boot();
+    expect((await a.sync()).state).not.toBe("completed");
+    j.state.active=true;
+    const count=j.f.count;
+    expect(count).toBe(fault==="create"?4:1);
+    expect((await j.boot().check()).state).not.toBe("completed");
+    await a.replay();
+    expect(j.f.count).toBe(count);
+    expect((await j.inventory.view()).rows.map(r=>r.kind)).toEqual(["reservation"]);
+    expect((await j.boot().page()).rows).toEqual([]);
+  },30000);
+});
