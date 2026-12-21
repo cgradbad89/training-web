@@ -76,3 +76,41 @@ it("blocks stale owner responses, missing pages, old generations and reappearing
   await expect(load()).rejects.toThrow();
   stop();
 });
+
+it("drops incomplete totals on hiding or disconnect, and only replaces a planned stream", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GARMIN_R1_FIXTURE", "true");
+  vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "demo-training");
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = () => new Response(new ReadableStream({ start(c){controller=c;} }),
+    {headers:{"content-type":"application/x-ndjson"}});
+  const send=vi.fn().mockImplementation(stream);
+  vi.stubGlobal("fetch",send);
+  const changed=vi.fn();
+  const visibility=vi.spyOn(document,"visibilityState","get").mockReturnValue("visible");
+  const stop=watchRuns("test",changed);
+  try {
+    const push=(version:number,until:number)=>controller.enqueue(new TextEncoder().encode(
+      JSON.stringify({version,until,shared:5})+"\n"));
+    await vi.waitFor(()=>expect(send).toHaveBeenCalledTimes(1));
+    push(7,Date.now()+19000);
+    await vi.waitFor(()=>expect(changed).toHaveBeenCalledWith(true));
+    send.mockResolvedValueOnce(Response.json({version:7,shared:5,next:null,rows:[run]}));
+    await combinedRuns("test",[]);
+    expect(incompleteRuns()).toBe(false);
+    push(-2,0);
+    await vi.waitFor(()=>expect(send).toHaveBeenCalledTimes(3));
+    expect(incompleteRuns()).toBe(true);
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(changed).toHaveBeenLastCalledWith(false);
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(()=>expect(send).toHaveBeenCalledTimes(4));
+    push(7,Date.now()+19000);
+    await vi.waitFor(()=>expect(changed).toHaveBeenLastCalledWith(true));
+    controller.close();
+    await vi.waitFor(()=>expect(changed).toHaveBeenLastCalledWith(false));
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(incompleteRuns()).toBe(true);
+  } finally { stop(); visibility.mockRestore(); }
+});

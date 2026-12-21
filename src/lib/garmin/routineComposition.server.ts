@@ -12,6 +12,7 @@ import { discoveryPort, type ProviderPort } from "./routineProvider.server";
 // provider import credential and object create access out of the Web registry.
 export function composeRoutine(
   input: Pick<RoutineRegistry, "authority" | "context" | "origin" | "flags" | "auth" | "current" | "subscribe"> & {
+    membership?: import("./routineMembership.server").RoutineMembership;
     selection: KeyObject;
     discover: ProviderPort;
     reader: Parameters<typeof createRoutineRead>[1];
@@ -57,17 +58,20 @@ export function composeRoutine(
       );
     },
   };
-  const read = createRoutineRead(c, reader, keys.witness, clear);
-  const settle = settlement(c, witness, keys.witness);
+  const { membership } = input;
+  const read = createRoutineRead(c, reader, keys.witness, clear, membership);
+  const settle = settlement(membership ? admit : c, witness, keys.witness);
   const control = createStatus(
     c,
     settle,
     async (id, signal) =>
       (await read(signal, { from: 0, through: Number.MAX_SAFE_INTEGER, offset: 0 }, id)).rows[0],
+    membership,
   );
   const search = createDiscovery(admit, () => discoveryPort(admit, discover), selection);
   return {
     context: c,
+    membership,
     origin,
     auth,
     flags,

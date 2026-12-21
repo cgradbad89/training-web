@@ -17,7 +17,7 @@ const retired = new Set<string>();
 const known = new Map<string, string>();
 const starts = new Map<string, number>();
 let incomplete = true;
-let lease: { user: User; version: number; until: number } | undefined;
+let lease: { user: User; version: number; shared?: number; until: number } | undefined;
 const live = (user: User | null) => !!lease && lease.user === user && lease.until > Date.now();
 export const incompleteRuns = () => routineEnabled() && (incomplete || !live(owner));
 export const routineGeneration = () => generation;
@@ -46,15 +46,15 @@ export function watchRuns(uid: string, refresh: (live: boolean) => void) {
       const { auth } = await import("@/lib/firebase");
       const user = auth.currentUser;
       if (!current() || user?.uid !== uid) return;
-      const renew = await observeRevisions(user, active.signal, (revision, until) => {
+      const renew = await observeRevisions(user, active.signal, (revision, until, shared) => {
         if (!current()) return;
         if (revision < 0) {
           drop();
           return;
         }
-        const changed = !live(user) || lease?.version !== revision;
+        const changed = !live(user) || lease?.version !== revision || lease?.shared !== shared;
         clearTimeout(timer);
-        lease = { user, version: revision, until };
+        lease = { user, version: revision, shared, until };
         timer = setTimeout(
           () => {
             if (current()) close();
@@ -137,7 +137,7 @@ async function snapshot(uid: string, from: number, through: number, id?: string)
     offset = 0;
   const items = new Map<string, QualifiedRun>();
   do {
-    const page: { version: number; rows: RunWire[]; removed?: boolean; next: number | null } = await routinePost(
+    const page: { version: number; shared?: number; rows: RunWire[]; removed?: boolean; next: number | null } = await routinePost(
       user,
       id ? "detail" : "history",
       id ? { workoutId: id } : { from, through, version: current, offset },
@@ -147,6 +147,7 @@ async function snapshot(uid: string, from: number, through: number, id?: string)
       epoch !== generation ||
       !live(user) ||
       lease?.version !== page.version ||
+      lease?.shared !== page.shared ||
       user !== auth.currentUser ||
       !Number.isSafeInteger(page.version) ||
       page.version < 0 ||

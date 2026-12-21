@@ -62,15 +62,16 @@ export function createManualActivityReview(config?: {
 }
 
 export function createManualActivityFirestoreReview(config: {
+  inventory?: import("./ownerWorkoutInventory.server").OwnerInventory;
   context?:Context;authenticate?:typeof verifyHubOwner;
   origin: string; expectedUid: string; timeZone: string; firestore: import("firebase-admin/firestore").Firestore;
 }) {
   const db = config.firestore;
-  if (!workoutTarget(db,config.context,config.origin)) {
+  if (!workoutTarget(db,config.context,config.origin,config.inventory)) {
     throw Error("Wrong manual review database");
   }
   return createManualActivityReview({ ...config, async read(uid, id) {
-    const current=()=>workoutTarget(db,config.context,config.origin)&&(!config.context||uid===config.context.policy.ownerUid);
+    const current=()=>workoutTarget(db,config.context,config.origin,config.inventory)&&(!config.context||uid===config.context.policy.ownerUid);
     if(!current())throw Error("Unavailable");
     const snapshot = await db.doc("users/" + uid + "/healthWorkouts/" + id).get();
     if(!current())throw Error("Unavailable");

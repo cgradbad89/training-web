@@ -52,21 +52,28 @@ export function createManualStandaloneCreate(ports?: {
   };
 }
 
-export function composeManualStandaloneFirestoreCreate(db: import("firebase-admin/firestore").Firestore, timeZone: string, receiptKey?:string,owner?:typeof verifyHubOwner,context?:Context) {
-  if (!workoutTarget(db,context)) {
+export function composeManualStandaloneFirestoreCreate(db: import("firebase-admin/firestore").Firestore, timeZone: string, receiptKey?:string,owner?:typeof verifyHubOwner,context?:Context,inventory?:import("./ownerWorkoutInventory.server").OwnerInventory) {
+  if (!workoutTarget(db,context,undefined,inventory)) {
     throw Error("Manual create unavailable");
   }
-  return createManualStandaloneCreate({ timeZone,owner,transact: (uid, id, run) => db.runTransaction(async tx => {
+  return createManualStandaloneCreate({ timeZone,owner,now:inventory ? context?.now : undefined,transact: (uid, id, run) => db.runTransaction(async tx => {
     const row = db.doc("users/" + uid + "/healthWorkouts/" + id);
     const guard = db.doc("garminEnrollmentWriteGuards/" + uid);
+    const mutation = await inventory?.edit(tx,id,() => uid === inventory.session.ownerID && !!context?.enabled());
+    let held = false;
     const result=await run({
       async read() {
         const [existing, marker] = await tx.getAll(row, guard);
         return { exists: existing.exists, marker: marker.exists ? (marker.get("workoutRef") ?? null) : undefined };
       },
-      create: data => { tx.create(row, data); },
+      create: data => {
+        if (mutation && !mutation.manual(data)) { held = true; return; }
+        tx.create(row, data);
+      },
     });
-    if(receiptKey && result!=="unavailable")tx.create(db.doc("users/"+uid+"/workoutWriteReceipts/"+receiptKey),{key:receiptKey,result});
-    return result;
+    const outcome = held ? "held" : result;
+    if (inventory && !context?.enabled()) throw Error("Authorization expired");
+    if(receiptKey && outcome!=="unavailable")tx.create(db.doc("users/"+uid+"/workoutWriteReceipts/"+receiptKey),{key:receiptKey,result:outcome});
+    return outcome;
   }, { maxAttempts: 1 }) });
 }

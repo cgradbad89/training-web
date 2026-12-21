@@ -70,12 +70,19 @@ export async function guardedDerivedRoute(
   const { context, read, origin, auth } = r;
   const enabled = () => context.enabled() && r.current() && r.flags().GARMIN_GUARDED_WORKOUT_WRITES;
   if (!enabled()) return derivedRoute();
+  const derive = derivedService(derivedStorage(db, enabled, { context, read, membership: r.membership }));
   return derivedRoute({
     context,
     auth,
     origin,
     uid: context.policy.ownerUid,
     enabled,
-    run: derivedService(derivedStorage(db, enabled, { context, read })),
+    async run(uid, command, signal) {
+      if (String(command.action) === "override" && r.membership) {
+        const { ownerOverride } = await import("@/services/ownerWorkoutOverride.server");
+        return ownerOverride(r,uid,command,signal);
+      }
+      return derive(uid,command,signal);
+    },
   });
 }

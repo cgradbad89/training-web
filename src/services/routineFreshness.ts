@@ -5,7 +5,7 @@ import type { User } from "firebase/auth";
 export async function consumeRevisions(
   response: Response,
   signal: AbortSignal,
-  accept: (version: number, until: number) => void,
+  accept: (version: number, until: number, shared?: number) => void,
 ) {
   if (!response.ok || response.headers.get("content-type") !== "application/x-ndjson" || !response.body)
     throw Error("Unavailable");
@@ -16,7 +16,7 @@ export async function consumeRevisions(
   };
   signal.addEventListener("abort", cancel, { once: true });
   let pending = "",
-    highest = -1;
+    highest = -1, history = -1;
   try {
     while (!signal.aborted) {
       const chunk = await reader.read();
@@ -27,7 +27,7 @@ export async function consumeRevisions(
       const lines = pending.split("\n");
       pending = lines.pop()!;
       for (const line of lines) {
-        const { version, until } = JSON.parse(line);
+        const { version, until, shared } = JSON.parse(line);
         if (version === -2 && until === 0) return true;
         if (version === -1 && until === 0) {
           accept(-1, 0);
@@ -38,13 +38,16 @@ export async function consumeRevisions(
           !Number.isSafeInteger(version) ||
           version < 0 ||
           version < highest ||
+          (shared === undefined ? history >= 0 : !Number.isSafeInteger(shared) || shared < 1 || shared < history) ||
           !Number.isSafeInteger(until) ||
           until <= now ||
           until > now + 20000
         )
           throw Error("Invalid lease");
         highest = version;
-        accept(version, until);
+        history = shared ?? history;
+        if (shared === undefined) accept(version, until);
+        else accept(version, until, shared);
       }
     }
   } finally {
@@ -55,7 +58,7 @@ export async function consumeRevisions(
 export async function observeRevisions(
   user: User,
   signal: AbortSignal,
-  accept: (version: number, until: number) => void,
+  accept: (version: number, until: number, shared?: number) => void,
 ) {
   const { auth } = await import("@/lib/firebase");
   const token = await user.getIdToken();
@@ -71,8 +74,9 @@ export async function observeRevisions(
     headers: { "content-type": "application/json", authorization: "Bearer " + token },
     signal,
   });
-  return consumeRevisions(response, signal, (version, until) => {
+  return consumeRevisions(response, signal, (version, until, shared) => {
     if (user !== auth.currentUser) throw Error("Session ended");
-    accept(version, until);
+    if (shared === undefined) accept(version, until);
+    else accept(version, until, shared);
   });
 }

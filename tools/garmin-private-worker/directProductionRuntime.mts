@@ -60,6 +60,7 @@ type Ports = {
   deployment: Signed<Release>;
   identify(): Release;
   fresh(): Acquirer;
+  reserved?: (a: Attempt) => Promise<void>;
   cover: ReturnType<typeof coverageIssuer>;
   publish(input: Invocation, result: Prepared, signal: AbortSignal, effect: GuardedEffect): Promise<void>;
 };
@@ -112,7 +113,8 @@ export function initializeDirectProductionRuntime(ports: Ports) {
     signal = AbortSignal.any([signal, AbortSignal.timeout(remaining)]);
     const rows = await c.store.read();
     check(c, rows, signal, deadline);
-    authorize(c, rows, input, keys);
+    const attempt = authorize(c, rows, input, keys);
+    await ports.reserved?.(attempt);
     const effect: GuardedEffect = (work) =>
       change(
         {
@@ -142,6 +144,7 @@ export function initializeDirectProductionRuntime(ports: Ports) {
         requireR1(a.steps.length === ordinal && !a.steps.includes(step));
         a.steps.push(step);
       });
+      if (ports.reserved) await ports.reserved(attempt);
       live();
       const response = await port.send(step, id, signal);
       const parts: Buffer[] = [];
@@ -243,6 +246,8 @@ export function initializeDirectProductionRuntime(ports: Ports) {
         a.exact = exact;
         a.meterSeal = digest([cmd, binding, hash, a.steps, a.bytes, fit.evidence.normalizedSha256]);
       });
+      if (ports.reserved) await ports.reserved(attempt);
+      live();
       await ports.publish(input, { pin: finalPin, compact, fit, exact, binding }, signal, effect);
     } finally {
       bytes.fill(0);

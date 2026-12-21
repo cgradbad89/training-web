@@ -198,6 +198,7 @@ interface AppDataProviderProps {
   children: React.ReactNode;
   uid: string;
   trainingActive?: boolean;
+  historyFallback?: React.ReactNode;
   sessionEpoch?: number;
   /** Invalidates async work synchronously in the existing auth observer. */
   isSessionCurrent?: (epoch: number) => boolean;
@@ -207,6 +208,7 @@ export function AppDataProvider({
   children,
   uid,
   trainingActive = true,
+  historyFallback,
   sessionEpoch = 0,
   isSessionCurrent,
 }: AppDataProviderProps) {
@@ -214,6 +216,7 @@ export function AppDataProvider({
     <AppDataProviderGeneration
       key={`${uid}:${sessionEpoch}`}
       uid={uid}
+      historyFallback={historyFallback}
       trainingActive={trainingActive}
       sessionEpoch={sessionEpoch}
       isSessionCurrent={isSessionCurrent}
@@ -228,6 +231,7 @@ function AppDataProviderGeneration({
   children,
   uid,
   trainingActive,
+  historyFallback,
   sessionEpoch,
   isSessionCurrent,
 }: Required<Pick<AppDataProviderProps, "trainingActive" | "sessionEpoch">> & AppDataProviderProps) {
@@ -958,7 +962,7 @@ function AppDataProviderGeneration({
       {routineEnabled() && workoutsResolution==="error" && <p role="alert" className="p-3 text-sm text-danger">Workout history is incomplete. Mileage and plan totals are unavailable.</p>}
       <PlanDraftProvider plans={plans} resolved={effectivePlansResolution === "success"}>
         {routineEnabled()&&trainingActive&&(!workoutsHistoryComplete||workoutsResolution==="error")?
-          <p role="status" className="p-3 text-sm text-textSecondary">{workoutsResolution==="error"?"Refresh to verify workout history.":"Verifying workout history…"}</p>:children}
+          <>{historyFallback}<p role="status" className="p-3 text-sm text-textSecondary">{workoutsResolution==="error"?"Refresh to verify workout history.":"Verifying workout history…"}</p></>:children}
       </PlanDraftProvider>
     </AppDataContext.Provider>
   );

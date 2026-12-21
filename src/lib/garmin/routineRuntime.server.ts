@@ -47,6 +47,7 @@ export type RoutineRegistry = {
   current: () => boolean;
   auth: Parameters<typeof verifyHubOwner>[1];
   subscribe?: Subscribe;
+  membership?: import("./routineMembership.server").RoutineMembership;
   search: ReturnType<typeof createDiscovery>;
   control: ReturnType<typeof createStatus>;
   read: ReturnType<typeof createRoutineRead>;
@@ -188,8 +189,18 @@ export function routineRoute(action: Action, registration?: RoutineRegistration)
           },
           request.signal,
           () => r.read.reconcile(request.signal),
+          r.membership?.pulse,
         );
         // The signal never grants provider access.
+      }
+      if (r.membership && admission) {
+        const view = await r.membership.inventory.view();
+        if (view.reviews) {
+          const state = await c.store.read({controlOnly:true});
+          check(c,state,entry,at+5000,true);
+          return reply(409,{ state:"review", reviews:view.reviews, fence:state.fence });
+        }
+        requireR1(enabled() && r.current() && c.enabled() && !entry.aborted && c.now() < at + 5000);
       }
       let ref: string | null = null;
       if (
@@ -274,13 +285,22 @@ export function routineRoute(action: Action, registration?: RoutineRegistration)
         ref = data.operationRef;
       else return reply(400, { state: "invalid" });
       const outcome = await r.control.status(ref, signal);
+      if (r.membership) {
+        const { reviews } = await r.membership.inventory.view();
+        const owner = await bounded(verifyHubOwner(request, r.auth), signal);
+        requireR1(owner.ok && owner.uid === p.ownerUid && r.current() && c.enabled());
+        if (reviews) return reply(409,{ state: "review", fence: outcome.fence, reviews });
+      }
       return reply(outcome.state === "pending" ? 202 : outcome.state === "review" ? 409 : 200, outcome);
     } catch {
       return sent ? reply(202, { state: "pending" }) : reply(503, { state: "unavailable" });
     }
   };
 }
-// Fail-closed lazy resolver. Stays disabled (404) unless production, compiled root
-// key, signed r1Control/registration, and open r1Control/admission all verify.
-export const registeredRoutine: RoutineRegistration | undefined = (signal) =>
-  resolveSupervisedRoutine(signal);
+// The host selects a server binding before handling a request. A failed
+// candidate never falls through to the historical supervised registration.
+import { ownerRegistration } from "./routineOwnerRegistration.server";
+export const registeredRoutine: RoutineRegistration = async (signal) => {
+  const selected = ownerRegistration();
+  return selected ? selected(signal) : resolveSupervisedRoutine(signal);
+};

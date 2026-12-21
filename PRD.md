@@ -49,6 +49,8 @@
 
 ## Section 2 — Page Inventory
 
+**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — The existing Settings card uses an explicit action and choice. When the training shell withholds incomplete history it offers the same status, review and pause controls without starting a search. No background imports or resubmission.
+
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Settings has an opt-in generated-data Sync Now flow for one new outdoor run. Production registration is absent. Existing Runs and Plans navigation remains in place.
 
 | Page | Route | Status | Summary |
@@ -114,6 +116,8 @@ Per-source mutation versions reject a pre-write P/R/O/H snapshot when a successf
 The Plan Insights **Current Performance** tile keeps the experimental half-marathon estimate, pace, basis and dates. **View Estimate Details** opens its methodology and race-evidence diagnostics. **Retired 2026-11-08:** the **Performance Analysis** button/dialog, the Saved Performance Analysis section, **Update Performance**, the run-selection review, the read budget, the "new/unprocessed/potentially changed" freshness prompts and `PerformanceEvidenceProvider` mounting in the app shell. The old query `/plan-insights?performance-analysis=1` (and the `#performance-analysis` hash on Personal Insights) now shows a dismissible notice, then removes the query; no focus is moved and nothing is read. `PerformanceAnalysisPanel`, `PerformanceEvidenceStatus`, `PerformanceEvidenceContext`, `services/manualPerformance.ts`, `services/performancePersistence.ts` and every saved document are **preserved unmounted** (reversible; see §4 #17). See §4 #13 and #16 and `docs/shared-performance-evidence-phase-b.md`.
 
 ## Section 3 — Data Model
+
+**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — The injected default-store adapter adds ownerWorkoutControl/current, ownerWorkoutInventory pages and ownerWorkoutReceipts below users/{uid}. Explicit initialization checks existing HealthKit and manual parents plus overrides. Reservation and publication are inventory entries only. No direct Garmin healthWorkouts parent. The proposed mea-workout/v1 mapping is unapproved for installed clients.
 
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Separate versioned rows in the named private database and exact object generations hold a stable direct UUID, reverse claim, compact V1 and separate normalized manifest, publication journal and completion receipt. The default workout collection retains native and manual parents.
 
@@ -269,6 +273,8 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 ## Section 4 — Domain Invariants
 
+**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — Require a durable shared reservation before import, a fresh exact elapsed check before staging, and a matching settled private claim, journal, witness, generation and completion before promotion. Use UTC half-open intervals across classes. Conflicts retain their originals for review. Effective changes must wait out granted leases.
+
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — One effective contribution requires exact coverage, a timely publication, signed witness and settled head. Uncertainty retains the claim and spend. Incomplete history blocks derived writeback.
 
 1. **User scoping**: All data lives under `users/{uid}/…`. The only exception is `stravaActivities`, a legacy single-user global collection.
@@ -304,6 +310,8 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 ---
 
 ## Section 5 — Key Calculations & Business Logic
+
+**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — Routine membership uses the shared history revision and private visibility version together. Keep recorded meters / 1609.344 for distance, timer seconds for pace and start plus elapsed duration for overlap. No automatic linking.
 
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Direct distance uses recorded meters divided by 1609.344. Timer seconds determine pace and elapsed seconds determine overlap. Energy remains unavailable. Exact detail may supply measured HR, cadence, gain, geometry and device laps. Derived splits require suitable route evidence. Existing override and exclusion calculations apply once.
 
@@ -504,6 +512,8 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 56. **Supplementary marathon equivalent from race performance (owner approved 2026-11-12; `experimental-marathon-equivalent-v1`).** Immediately below Personal Insights → Race Readiness → Predicted Race Times, a separate named section shows **Estimated equivalent**, **Low confidence · Performance extrapolation**, and: “This is a race-performance equivalent, not a prediction of your current marathon readiness. Your recent endurance training may not support this result.” It never replaces the marathon cell or supplies a goal/forecast. The pure read-only selector `src/utils/performance/marathonPerformanceEquivalent.ts` reuses the official marathon row's exact retained `estimate.combination.baseSeconds`, before physiology/endurance-change adjustments and final readiness withholding. React only formats the output. `CurrentFitness` adds nullable `marathonEquivalent`, versioning its output as `experimental-hybrid-v1.1-targets-2`; target policy, row contracts and estimator versions stay unchanged. Eligibility requires an available, finite positive marathon base, **known endurance readiness**, no contradictory within-group evidence, and a genuinely confirmed half-marathon race in BOTH qualified independent evidence and the actual combination with positive effective share. Confirmed hard/nonmaximal races count only when admitted by the active maximal-assumption or demonstrated-race policy; no alternative calculation bypasses rollback. Unconfirmed-only, invalid, conflicting, future, expired (>180 days), superseded or zero-weight half evidence cannot establish eligibility. Unknown readiness omits the section rather than using the optimistic default exponent. Existing integrity, expiry, precision/recency weighting, deduplication and effective shares stay authoritative. Shared finish/pace formatters show nearest-minute time and five-second pace. Visible attribution names an actual contributing half date; expandable sources show kind, date, age, achieved time, distance and effective share for every contributor. Assumptions disclose the actual readiness-dependent conversion exponent, active confirmation policy and unvalidated engineering choices. No subjective effort discount, new formula, physiology adjustment, future-training/taper credit, probability interval or accuracy range is added. The benchmark may exist while the official marathon prediction is withheld; it never changes official confidence, explanations or gates. It inherits existing display/hybrid/v1.1 gates and source-loading state, using loaded data with no new Firestore read/write, schema, rule, index, ingestion or service change. The separate November 12 current-fitness explanation-improvement proposal remains **deferred**.
 
 ## Section 6 — Known Sharp Edges
+
+**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — Lost acknowledgements can leave a charged operation or a conservative reservation held. Explicit status can verify or finish an exact settlement. It cannot redispatch. An expired or conflicting lease, missing writer evidence, unresolved history or a failed guard must withhold totals. A writer can require a new explicit action after lease expiry.
 
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — An ambiguous write or late settlement can leave a durable hold. Never retry acquisition to clear it. A blanket client write fence could interrupt native non-run history, derived writes and delayed health coverage.
 
@@ -763,6 +773,8 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 ## Section 7 — Feature Backlog
 
+**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — Local candidate only. D7 HOLD continues. The connected emulator test stopped at the concurrent-tab assertion. Repeat the corrected test on two fresh emulators before claiming end-to-end acceptance. Confirm installed MEA compatibility and drain, all writers, permissions, backup, releases, custody and rollback before any activation.
+
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Qualification still requires generated hosted and browser evidence, effective permissions, retention, backup and native drain decisions. Keep Garmin Sync disabled.
 
 **Automated prospective Hybrid validation (2026-11-10):** implemented behind `PREDICTION_VALIDATION_ENABLED`; pending production activation/first-write verification. Reuses the existing capture route, keyless readers, private GCS writer/verifier and race-outcome qualification. Weekly Sundays and automatic saved-active-race day-before checkpoints target 09 Eastern; one added 14 UTC invocation complements existing 13 UTC across DST. Four distances, Plan Insights capability/forecast/v2/HR estimates, private reports and bounded two-attempt claims; formulas/UI/uploader unchanged. Exact-minute timing on Hobby, invalid historical confirmation observations and owner-hosted activation are outstanding.
@@ -852,6 +864,8 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 ---
 
 ## Section 8 — External Services & Keys
+
+**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — No production binding, spending or environment authority. Owner registration and worker boot require explicit server capabilities. Keep the historical supervised entry and exception closed. Garmin workout sharing to Apple Health remains off. No Console changes or live data operations.
 
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Web, read, dispatch, worker, publication and guarded write controls have no live registration. The isolated R1 entry verifies separate signed deployment and command evidence. An authenticated visibility stream expires closed. Guarded writes recheck source revisions. No provider credentials or SDK are required.
 
