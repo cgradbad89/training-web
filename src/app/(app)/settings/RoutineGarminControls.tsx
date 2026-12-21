@@ -11,10 +11,11 @@ const labels = {
   disabled: "Sync is disabled.",
   idle: "Ready to check for new outdoor runs.",
   empty: "No new eligible outdoor runs. Other workout types are skipped.",
-  choose: "Choose one outdoor run.",
+  choose: "Choose one run to check for outdoor eligibility.",
   pending: "Sync may still be running. Check status before trying again.",
   completed: "Run synced.",
   paused: "Sync is paused.",
+  rejected: "This activity was not eligible for outdoor running. Its daily import allowance was used.",
   withdrawn: "This run has been withdrawn.",
   review: "Sync needs review. No new import will start.",
   expired: "Selection expired. A new search uses another discovery allowance.",
@@ -106,7 +107,7 @@ export function RoutineGarminControls({
         <>
           <p>Today and yesterday in Eastern time, up to 48 hours. Closing this page may leave a sync running.</p>
           <div className="flex flex-wrap gap-2">
-            {!statusOnly && ["idle", "empty", "expired", "completed", "withdrawn"].includes(status.state) && (
+            {!statusOnly && ["idle", "empty", "expired", "completed", "withdrawn", "rejected"].includes(status.state) && (
               <button className={style} disabled={!!busy} onClick={() => run("discover")}>
                 Sync Now
               </button>

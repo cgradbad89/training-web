@@ -7,7 +7,11 @@
 
 ## Section 1 — App Overview
 
-**Purpose**: Private single-owner running and fitness dashboard. Syncs workouts from Apple Watch via iOS HealthKit, visualizes training load, manages race goals and training plans, and provides an AI coaching interface.
+**[GAR-R1-03-D22](docs/garmin/GAR-R1-02.md#d22-post-acquisition-outdoor-verification)** — On 2026-12-21 John approved bounded acquisition of a selected prospective running candidate before outdoor verification. The daily debit stands even after rejection. Require independent affirmative verification before publication. This supersedes older pre-download outdoor proof requirements. Offline candidate only, D7 HOLD.
+
+**[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — John retired MEA for all uses on 2026-12-21. Direct Garmin API to Training Web is the intended prospective workout path. Preserve historical Apple Health, workouts, manual entry and analytics. No iOS build, Swift integration or future native delivery is required. D21 is local and disabled under D7 HOLD.
+
+**Purpose**: Private single-owner running and fitness dashboard. Reads historical Apple Watch and manual workouts, visualizes training load, manages race goals and training plans, and provides an AI coaching interface.
 
 **Auth / authorization invariant**: Google OAuth via Firebase Auth proves identity, but Firebase authentication alone does **not** grant Training Web access. Application authorization additionally requires a normalized (`trim().toLowerCase()`) email equal to `folstromjohn@gmail.com` and `emailVerified === true`. `AuthContext` is the single client auth observer and exposes a user only after this owner check; wrong or unverified accounts are signed out before private children, AppData, or background runners can mount. Private server routes independently enforce the same canonical policy from `src/lib/trainingAuthorization.ts`.
 
@@ -49,7 +53,9 @@
 
 ## Section 2 — Page Inventory
 
-**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — The existing Settings card uses an explicit action and choice. When the training shell withholds incomplete history it offers the same status, review and pause controls without starting a search. No background imports or resubmission.
+**[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Existing Settings Sync Now, choice and guarded manual routes resolve a fresh server host in each bundle. Settings distinguishes rejected (allowance consumed) from pending and review. No new browser endpoint. The D20 native submit/lookup code stays dormant and receives no automatic binding.
+
+**[GAR-R1-03-D19 disabled foundation](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — The existing Settings card uses an explicit action and choice. When the training shell withholds incomplete history it offers the same status, review and pause controls without starting a search. No background imports or resubmission.
 
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Settings has an opt-in generated-data Sync Now flow for one new outdoor run. Production registration is absent. Existing Runs and Plans navigation remains in place.
 
@@ -117,7 +123,9 @@ The Plan Insights **Current Performance** tile keeps the experimental half-marat
 
 ## Section 3 — Data Model
 
-**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — The injected default-store adapter adds ownerWorkoutControl/current, ownerWorkoutInventory pages and ownerWorkoutReceipts below users/{uid}. Explicit initialization checks existing HealthKit and manual parents plus overrides. Reservation and publication are inventory entries only. No direct Garmin healthWorkouts parent. The proposed mea-workout/v1 mapping is unapproved for installed clients.
+**[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Keep the D20 shared inventory, immutable receipts, private ledger and exact object generations. An approved transition can advance only the shared control generation after exact private rearm readback. D22 adds signed eligibility and rejection records, an acquisition digest and a shared rejection marker. Never persist rejected raw archives or coordinates. No reseed, migration or deletion.
+
+**[GAR-R1-03-D19 disabled foundation](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — The injected default-store adapter adds ownerWorkoutControl/current, ownerWorkoutInventory pages and ownerWorkoutReceipts below users/{uid}. Explicit initialization checks existing HealthKit and manual parents plus overrides. Reservation and publication are inventory entries only. No direct Garmin healthWorkouts parent. The proposed mea-workout/v1 mapping is unapproved for installed clients.
 
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Separate versioned rows in the named private database and exact object generations hold a stable direct UUID, reverse claim, compact V1 and separate normalized manifest, publication journal and completion receipt. The default workout collection retains native and manual parents.
 
@@ -132,7 +140,7 @@ Legacy Strava data synced from iOS. **Not uid-scoped** (single-user legacy desig
 Key fields: `id`, `name`, `type` (ActivityType), `start_date`, `distance_m`, `moving_time_s`, `avg_speed_mps`, `avg_heartrate`, `pace_sec_per_mile`, `gear_id`, `efficiencyScore`.
 
 ### `users/{uid}/healthWorkouts/{workoutId}`
-Primary workout data written by iOS HealthKitSyncService; the web also creates manual workout documents and writes selected derived caches.
+Historical workouts include records from iOS HealthKitSyncService. Training Web creates manual workout documents and writes selected derived caches.
 Key fields: `workoutId`, `activityType` (raw HK string), `displayType` (human-readable), `startDate` (Timestamp), `endDate`, `durationSeconds`, `sourceName`, `isRunLike` (boolean, pre-computed on iOS), `hasRoute`, `routeComplete` (boolean | absent — iOS route-completion marker: `true` = full route written, `false` = partial/still completing, **absent on legacy docs ⇒ treated as complete**; web reads it as a display-hint only and never gates route availability on it), `hasHRStream` (boolean — true when iOS wrote a per-sample HR `hrStream` subcollection for this workout; absent/false ⇒ no stream), `calories`, `avgHeartRate`, `distanceMiles`, `distanceMeters`, `avgPaceSecPerMile`, `avgSpeedMPS`, `hrDriftPct`, `cadenceSPM`, `elevationGainM`, `prBadges` (string[]), `bestEfforts` (map keyed by `1mi`/`5k`/`10k`/`10mi`/`half` → `timeSeconds | null`, plus freshness basis `computedFromRouteComplete`, `computedFromPointCount`, and `computationVersion`), `trainingLoadV2` (number | null — Banister HR-reserve load, null renders "—"), `trainingLoadMethod` (`"streamed"` | `"avg-hr-fallback"` | `"none"` — which V2 path produced the score; `"none"` is the existing no-usable-HR streamed sentinel), and `trainingLoadBasisComplete` (boolean | absent). These training-load fields are written client-side by `computeAndStoreTrainingLoad` via owner `setDoc(merge:true)` (same write path as `bestEfforts`; deployed permission must be verified against owner-supplied Console rules). `weather` (map | absent) is a `WeatherSnapshot` — historical conditions at the run's start: `tempF`, `feelsLikeF`, `humidity`, `windMph`, `dewPointF`, `conditionText`, `conditionCode` (WMO code), `fetchedAt` (ISO). Fetched **client-side** from the Open-Meteo archive API — by the always-mounted `WeatherBackfillRunner` (Phase 3J: bounded, owner-session-driven, last 60 days) or by the run detail page — when GPS exists and no snapshot is stored yet, then persisted by `saveWeatherForWorkoutIfAbsent`, an owner transaction that never replaces an existing snapshot (same owner merge-write permission; no new rule). Start coordinates come from the `route` subcollection's first point — there is **no `startLat`/`startLng`** on the doc. Fields `efficiencyRaw` and `efficiencyScore` are legacy; no UI reads them.
 
 Two further web-written cache fields (same owner `setDoc(merge:true)` path; deployed permission requires owner verification): `routeClusterId` (string | absent — deterministic route-cluster ID `v1_d<mileBucket>_<latGrid>_<lngGrid>` derived by `deriveRouteClusterId` in `src/utils/routeClusterId.ts` from the RAW `distanceMiles` rounded to the nearest integer mile + the route's first point snapped to a 0.003° grid; `v1_d<bucket>_noloc` when no start point. Written lazily on run-detail view and backfilled for all run-like routed workouts missing it by `backfillRouteClusterIds`. Drives the Route Performance card's narrow `where('routeClusterId','==',…)` query — see Section 6 #30). `overlayChartCache` (map | absent — decimated overlay-chart series `{distancesMiles[], paceSecPerMile[] (null = line break), heartRateBpm[], elevationFt[], gapSecPerMile[] (null = stopped/glitch break), sourcePointCount, computedAt}`, ≤200 evenly sampled points computed by `computeOverlayChartCache` with the same smoothing pipeline as `RunOverlayChart`; written lazily on run-detail view, skipped while `routeComplete === false`, and recomputed when `sourcePointCount` no longer matches the route length **or** the `gapSecPerMile` array is absent/short — the GAP series is computed full-resolution from `computeRunGap.perPointGap` and only THEN decimated, so a cache written before GAP was cached self-heals on next view; `parseOverlayChartCache` tolerates the legacy shape by defaulting `gapSecPerMile` to `[]`).
@@ -273,7 +281,9 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 ## Section 4 — Domain Invariants
 
-**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — Require a durable shared reservation before import, a fresh exact elapsed check before staging, and a matching settled private claim, journal, witness, generation and completion before promotion. Use UTC half-open intervals across classes. Conflicts retain their originals for review. Effective changes must wait out granted leases.
+**[GAR-R1-03-D20](docs/garmin/GAR-R1-02.md#d20-production-adapters)** — Bind the owner, account, writer generation, release, original evidence, claim and shared reservation through settlement. D22 requires the signed acquisition budget first. The independent outdoor issuer then evaluates authenticated detail, associations and the bounded original FIT under owner-outdoor-v2. Require matching identity, single unstructured running session, clocks, distance, credible route coverage and movement. Recheck the signed outcome and digests before staging, witnessing and settlement. Generic running or GPS alone cannot qualify. Preserve ambiguous reservations. Only a verified rejection can retire its exact reservation without a contribution. Require fresh signed writer participation through each lease. Unknown or lost authority prevents contributions and new sends.
+
+**[GAR-R1-03-D19 disabled foundation](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — Require a durable shared reservation before import, a fresh exact elapsed check before staging, and a matching settled private claim, journal, witness, generation and completion before promotion. Use UTC half-open intervals across classes. Conflicts retain their originals for review. Effective changes must wait out granted leases.
 
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — One effective contribution requires exact coverage, a timely publication, signed witness and settled head. Uncertainty retains the claim and spend. Incomplete history blocks derived writeback.
 
@@ -311,7 +321,9 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 ## Section 5 — Key Calculations & Business Logic
 
-**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — Routine membership uses the shared history revision and private visibility version together. Keep recorded meters / 1609.344 for distance, timer seconds for pace and start plus elapsed duration for overlap. No automatic linking.
+**[GAR-R1-03-D20](docs/garmin/GAR-R1-02.md#d20-production-adapters)** — Use the existing effective history and seven projections. Only interval protection rounds historical sub-millisecond HealthKit starts down and ends up. Preserve stored source timestamps, elapsed and timer semantics, measured values, pace and distance.
+
+**[GAR-R1-03-D19 disabled foundation](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — Routine membership uses the shared history revision and private visibility version together. Keep recorded meters / 1609.344 for distance, timer seconds for pace and start plus elapsed duration for overlap. No automatic linking.
 
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Direct distance uses recorded meters divided by 1609.344. Timer seconds determine pace and elapsed seconds determine overlap. Energy remains unavailable. Exact detail may supply measured HR, cadence, gain, geometry and device laps. Derived splits require suitable route evidence. Existing override and exclusion calculations apply once.
 
@@ -513,7 +525,9 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 ## Section 6 — Known Sharp Edges
 
-**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — Lost acknowledgements can leave a charged operation or a conservative reservation held. Explicit status can verify or finish an exact settlement. It cannot redispatch. An expired or conflicting lease, missing writer evidence, unresolved history or a failed guard must withhold totals. A writer can require a new explicit action after lease expiry.
+**[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Inactivity cannot fence obsolete clients. Require reviewed client denial, privileged writer restrictions, committed-write drain, signed exclusion and live drift checks. Keep the guarded manual path and historical reads working. An expired policy or authority disagreement holds guarded operations and totals.
+
+**[GAR-R1-03-D19 disabled foundation](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — Lost acknowledgements can leave a charged operation or a conservative reservation held. Explicit status can verify or finish an exact settlement. It cannot redispatch. An expired or conflicting lease, missing writer evidence, unresolved history or a failed guard must withhold totals. A writer can require a new explicit action after lease expiry.
 
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — An ambiguous write or late settlement can leave a durable hold. Never retry acquisition to clear it. A blanket client write fence could interrupt native non-run history, derived writes and delayed health coverage.
 
@@ -773,7 +787,11 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 ## Section 7 — Feature Backlog
 
-**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — Local candidate only. D7 HOLD continues. The connected emulator test stopped at the concurrent-tab assertion. Repeat the corrected test on two fresh emulators before claiming end-to-end acceptance. Confirm installed MEA compatibility and drain, all writers, permissions, backup, releases, custody and rollback before any activation.
+**[GAR-R1-03-D25A](docs/garmin/GAR-R1-02.md#d25a-closed-worker-startup)** — The private worker can start on a correctly pinned, signed closed deployment. Every execution request still requires fresh signed admission bound to the startup identity. The Web release remains disabled under D7 HOLD. D25B covers separately approved infrastructure and closed hosted rehearsal.
+
+**[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Host and issuer software is local. D22 eliminates the per-activity fact source and producer. Remaining work includes owner review of the quantitative thresholds and privacy policy, independent writer and deployment qualification, real licensed decoder, target provisioning, release checks, rollback and explicit authorization. No MEA dependency. No scheduling, history import or additional classes.
+
+**GAR-R1-03-D19A through D19C** — The corrected connected and writer suites passed twice on disposable emulators. PR #151 merged at `2b70ceb8` and deployed disabled per the D19C release record. That qualification used synthetic external dependencies. D7 HOLD continues.
 
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Qualification still requires generated hosted and browser evidence, effective permissions, retention, backup and native drain decisions. Keep Garmin Sync disabled.
 
@@ -865,7 +883,9 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 ## Section 8 — External Services & Keys
 
-**[GAR-R1-03-D19 local candidate](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — No production binding, spending or environment authority. Owner registration and worker boot require explicit server capabilities. Keep the historical supervised entry and exception closed. Garmin workout sharing to Apple Health remains off. No Console changes or live data operations.
+**[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Protected host inputs include GARMIN_OWNER_TRUST, GARMIN_OWNER_PROJECT_NUMBER and issuer-only GARMIN_OWNER_ROLE. D22 removes the outdoor source public key and facts secret. Qualify the licensed decoder for the worker and independent outdoor issuer. See the linked record for Vercel OIDC, Google identities, signed Secret Manager records, role access and the six server switches. Leave all switches and Garmin sharing to Apple Health off.
+
+**[GAR-R1-03-D19 disabled foundation](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — D19 supplied no production binding, spending or environment authority. Owner registration and worker boot require explicit server capabilities. Keep the historical supervised entry and exception closed. Garmin workout sharing to Apple Health remains off. No Console changes or live data operations.
 
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Web, read, dispatch, worker, publication and guarded write controls have no live registration. The isolated R1 entry verifies separate signed deployment and command evidence. An authenticated visibility stream expires closed. Guarded writes recheck source revisions. No provider credentials or SDK are required.
 
@@ -877,7 +897,7 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 **Prospective validation:** server-only `PREDICTION_VALIDATION_ENABLED=true` and `PREDICTION_VALIDATION_START_DATE=YYYY-MM-DD` enable the extension on `/api/half-marathon-capture`; existing `HM_CAPTURE_*` and `CRON_SECRET` are reused. Default off. No secret values or Firebase rule changes. See [activation, read-only modes, rollback, cost measurements](docs/automated-prediction-validation.md).
 
-**GAR-ARCH-02 owner-approved direction (December 10, 2026).** Following separately approved reliability and production acceptance, replace active MEA HealthKit synchronization with the official Garmin Personal API and server-side staging/publication. Keep Firestore for summaries, eligible daily projections and historical native reads. Retain manual activities and the existing analytical methods. Use approved private object storage for detailed Garmin workout data. Keep the five historical rings and propose four prospective rings with effective-dated data and goal policies. MEA supplies the present HealthKit integration until a separately approved cutover. Whole-app retirement depends on separate disposition of unrelated native workflows. [Architecture and dependency disposition](docs/garmin/GARMIN_ARCHITECTURE.md#approved-garmin-only-target)
+**GAR-ARCH-02 owner-approved direction (December 10, 2026).** Following separately approved reliability and production acceptance, use the official Garmin Personal API and server-side staging/publication. Keep Firestore for summaries, eligible daily projections and historical native reads. Retain manual activities and the existing analytical methods. Use approved private object storage for detailed Garmin workout data. Keep the five historical rings and propose four prospective rings with effective-dated data and goal policies. D21 supersedes the transition assumption. John no longer uses MEA for any workflow. Protect the old records and fence outstanding writes at the server. [Architecture and dependency disposition](docs/garmin/GARMIN_ARCHITECTURE.md#approved-garmin-only-target)
 
 | Service | Purpose | Credential(s) — env var names only |
 |---|---|---|
@@ -895,7 +915,7 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 | Google Auth | User authentication (Google OAuth via Firebase) | Uses Firebase config above |
 | Google Maps | Route draw (Maps JS API + Directions API + WALKING mode + Places Autocomplete) | `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` |
 | Vercel AI Gateway | AI Coach — configured model: `anthropic/claude-sonnet-5` | Vercel OIDC on deployments; `AI_GATEWAY_API_KEY` is the optional static-key alternative for local/CI use |
-| HealthKit iOS sync | Syncs Apple Watch workouts, health metrics, GPS routes to Firestore | iOS repo: `cgradbad89/MEA.git` — do not modify from this repo |
+| HealthKit historical data | Preserve existing workouts, health metrics and routes | MEA retired by owner decision, no ongoing sync dependency |
 | Hub App | Sibling app nav links in HubBanner top bar | `NEXT_PUBLIC_HUB_URL` |
 | Open-Meteo | Historical weather for runs (archive API) — fetched client-side, hour-matched to the run start, cached on `healthWorkouts.weather`; bounded automatic acquisition (Phase 3J) ≈ 0.6 requests/day at current volume vs a 10,000/day free allowance | none (free, no API key) |
 

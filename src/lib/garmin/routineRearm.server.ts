@@ -4,12 +4,12 @@ import { routineRelease } from "./routineOperationalHold.server";
 import { routineEasternDay } from "./routineManualAdmission.server";
 import { derive } from "./routinePrivateRows.server";
 import {
-  keySetHash,
+  keySetHash, policyRoot,
   verifyDeployment,
   type Keys,
 } from "./routineDeployment.server";
 
-type Permit = {
+export type Permit = {
   previous: string;
   next: string;
   fence: number;
@@ -43,6 +43,7 @@ export function rearm(
       previous.enabled() &&
         previous.store.database === a.database &&
         old.mode === r.mode &&
+        old.policyRoot === policyRoot(a) &&
         old.project === r.project &&
         digest(old) === a.deploymentHash &&
         old.keySetHash === keySetHash(keys) &&

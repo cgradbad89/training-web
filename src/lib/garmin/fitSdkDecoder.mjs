@@ -63,8 +63,8 @@ async function pinnedDecoder() {
 
 /** Called once inside the bounded worker after independent ZIP and FIT checks. */
 export async function decodeFit(fit, intake, ordinals, source) {
-  if (intake.counts.sessions > 1) return heldActivity("multisession");
-  if (intake.counts.sessions !== 1 || source.manual !== false) return heldActivity();
+  if (!source.routine && intake.counts.sessions > 1) return heldActivity("multisession");
+  if ((!source.routine && intake.counts.sessions !== 1) || source.manual !== false) return heldActivity();
 
   let sdk;
   try {
@@ -101,20 +101,25 @@ export async function decodeFit(fit, intake, ordinals, source) {
 
   if (fileIdMesgs[0]?.type !== 4 || activityMesgs.length !== 1) return heldActivity();
   const reportedSessions = activityMesgs[0].numSessions;
-  const hold = fitActivityHold(source, sessionMesgs[0], reportedSessions, workoutMesgs.length > 0 || workoutStepMesgs.length > 0);
+  const hold = !source.routine && fitActivityHold(source, sessionMesgs[0], reportedSessions, workoutMesgs.length > 0 || workoutStepMesgs.length > 0);
   if (hold) return hold;
 
   const { normalizeFitProjection } = await import("./fitNormalization.ts");
   try {
-    const result = normalizeFitProjection({
-      environment: source.environment,
+    const projection = {
       manual: source.manual,
       reportedSessions,
       records: recordMesgs.map((row, i) => ({ ...numericFields(row, recordFields), ordinal: ordinals.records[i] })),
       events: eventMesgs.map((row, i) => ({ ...numericFields(row, eventFields), ordinal: ordinals.events[i] })),
       sessions: sessionMesgs.map(row => numericFields(row, sessionFields)),
       laps: lapMesgs.map(row => numericFields(row, summaryFields)),
-    });
+    };
+    if (source.routine) {
+      const { assessProjection } = await import("./outdoorPolicy.ts");
+      return assessProjection(projection, workoutMesgs.length > 0 || workoutStepMesgs.length > 0,
+        source.routine, intake);
+    }
+    const result = normalizeFitProjection({ ...projection, environment: source.environment });
     if (result.status !== "normalized") return result;
     return {
       ...result,

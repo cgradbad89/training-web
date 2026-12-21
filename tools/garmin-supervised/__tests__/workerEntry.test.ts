@@ -662,7 +662,7 @@ describe("workerEntry boot gates, secrets, and Option A dormant mode", () => {
     )
       .trim()
       .split("\n");
-    expect(files).toHaveLength(45);
+    expect(files).toHaveLength(48);
     expect(files).toContain("tools/garmin-supervised/workerEntry.mts");
     for (const forbidden of [
       "tools/garmin-supervised/authority.mts",
@@ -676,7 +676,7 @@ describe("workerEntry boot gates, secrets, and Option A dormant mode", () => {
       expect(files).not.toContain(forbidden);
     }
 
-    // Copy ONLY the 45 archive files into an isolated temp directory and import workerEntry.mts
+    // Copy ONLY the 48 archive files into an isolated temp directory and import workerEntry.mts
     const stage = mkdtempSync(join(tmpdir(), "gar-r1-archive-closure-"));
     try {
       for (const rel of files) {

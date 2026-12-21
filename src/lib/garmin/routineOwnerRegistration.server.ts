@@ -1,3 +1,5 @@
+import { productionOwnerWeb, type ProductionOwnerWeb } from "./routineProductionWeb.server";
+import type { OwnerPins } from "./routineOwnerAuthority.server";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createPublicKey, type KeyObject } from "node:crypto";
 import { composeRoutine } from "./routineComposition.server";
@@ -11,7 +13,55 @@ import { issueCommand, type Invocation } from "../../../tools/garmin-private-wor
 
 type Resolver = (signal: AbortSignal) => Promise<RoutineRegistry | undefined>;
 const registrations = new AsyncLocalStorage<Resolver>();
-export const ownerRegistration = () => registrations.getStore();
+type Host = (signal: AbortSignal) => Promise<ProductionOwnerWeb>;
+const disabled: Resolver = async () => undefined;
+let installed: Resolver | undefined;
+export const ownerRegistration = () => registrations.getStore() ?? installed;
+
+// Resolve independently in every Node route bundle. Native submission deliberately
+// does not select this factory. A malformed configured host has no legacy fallback.
+export function routeOwnerRegistration():Resolver|undefined {
+  if (!process.env.GARMIN_OWNER_TRUST) return ownerRegistration();
+  if (ownerRegistration() || process.env.GARMIN_R1_WEB!=="true" || process.env.GARMIN_R1_READ!=="true")
+    return disabled;
+  return async signal=>{
+    try {
+      signal.throwIfAborted();
+      const { loadWeb }=await import("./ownerWebHost.server");
+      const {pins,ports}=await loadWeb(signal);
+      return await withProductionOwner(pins,async()=>ports,()=>ownerRegistration()!(signal));
+    } catch { return undefined; }
+  };
+}
+
+function resolver(pins: OwnerPins, load: Host): Resolver {
+  const selected: Resolver = async signal => {
+    try {
+      signal.throwIfAborted();
+      const ports = await load(signal);
+      signal.throwIfAborted();
+      const live = () => installed === undefined || installed === selected;
+      requireR1(live());
+      return productionOwnerWeb(pins,{ ...ports, current: () => live() && ports.current() });
+    } catch { return undefined; }
+  };
+  return selected;
+}
+
+// A trusted host can either wrap an individual request or install a factory
+// at boot. Only the factory is shared. A conflict permanently closes that host.
+export function installProductionOwner(pins: OwnerPins, load: Host) {
+  if (ownerRegistration()) {
+    installed = disabled;
+    throw Error("Conflicting owner host");
+  }
+  installed = disabled;
+  requireR1(typeof load === "function" && Object.isFrozen(pins));
+  installed = resolver(pins,load);
+}
+export function withProductionOwner<T>(pins: OwnerPins, load: Host, run: () => T) {
+  return registrations.run(ownerRegistration() ? disabled : resolver(pins,load),run);
+}
 
 type Binding = Omit<Parameters<typeof composeRoutine>[0],"dispatch"|"membership"|"clear"> & {
   kind: "owner-sync/v1";

@@ -74,7 +74,7 @@ export type Coverage = {
   basisHash: string;
 };
 export type Command = {
-  v: "r1-run-1";
+  v: "r1-run-1" | "r1-acquire-2";
   deploymentHash: string;
   policyHash: string;
   intent: string;
@@ -86,7 +86,7 @@ export type Command = {
   stableClaim: string;
   bindingRevision: string;
   evidence: Signed<Coverage>;
-  outdoorGrantHash: string;
+  outdoorGrantHash?: string;
   budgetGrantHash: string;
   issuedMs: number;
   deadlineMs: number;
@@ -103,6 +103,7 @@ export type ExactObject = {
 };
 export type Publication = {
   v: "r1-publication-1";
+  outdoor?: import("./routineOutdoor.server").OutdoorProof;
   commandHash: string;
   ticketHash: string;
   claimKey: string;
@@ -163,6 +164,10 @@ export type Attempt = {
   workoutId: string;
   dispatched?: Signed<Command>;
   started?: boolean;
+  acquired?: string;
+  decisionRevision?: string;
+  decision?: import("./routineOutdoor.server").OutdoorProof;
+  rejected?: { proof: string; at: number };
   steps: string[];
   bytes: number;
   proofs: ExactObject[];
@@ -183,6 +188,7 @@ export type Attempt = {
 // One private owner partition. The broker must compare its entire read set,
 // including absences, and supply authoritative revisions on subsequent reads.
 export type ReadScope = {
+  transitionApproval?:string;
   intent?: string;
   selection?: string;
   search?: string;
@@ -239,6 +245,7 @@ export interface RoutineStore {
   once<T>(guard: () => void, mutate: (rows: Ledger) => T, scope?: ReadScope): Promise<T>;
 }
 export type Context = {
+  eligibilityKeys?: Pick<import("./routineDeployment.server").Keys,"dispatch"|"outdoor">;
   // Separately supplied by the release custodian. Never read from an invocation.
   trust?: Readonly<{ releaseHash: string; keysHash: string; webOrigin: string }>;
   policy: Policy;

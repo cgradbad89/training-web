@@ -41,6 +41,15 @@ export function createStatus(
       if (key) {
         const a = s.commands[key];
         if (a.quarantine) return { ...base, state: "review" };
+        if (a.decision && a.decision.payload.state!=="eligible") {
+          if (a.decision.payload.state==="ineligible" && membership) {
+            try {
+              if (await membership.reject(key,signal,a.ref)) return {...base,state:"rejected"};
+            } catch { return {...base,state:"review"}; }
+            return {...base,state:"pending"};
+          }
+          return {...base,state:"review"};
+        }
         if (a.withdrawn) return { ...base, state: "withdrawn" };
         if (a.publication && !a.receipt) {
           if (t >= a.ticket.cutoff) return { ...base, state: "review" };

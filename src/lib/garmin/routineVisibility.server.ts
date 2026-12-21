@@ -6,6 +6,8 @@ import { verifySeal } from "./routineIssuer.server";
 import { planRoutineTerminalSettlement, sameRoutineTicket } from "./routineTerminalSettlement.server";
 import { timely } from "./routinePublication.server";
 
+import { publicationDecision } from "./routineOutdoor.server";
+
 function head(s: Ledger, key: string, c: Context) {
   const a = s.commands[key],
     p = a?.publication,
@@ -34,6 +36,7 @@ function head(s: Ledger, key: string, c: Context) {
       p.terminal.commandKey === key &&
       p.fence === a.ticket.fence,
   );
+  publicationDecision(c,a);
   timely(a.revision, p.authorizedMs, a.ticket.cutoff, c.now());
   timely(a.accepted, a.ticket.acceptedAt, a.ticket.cutoff, c.now());
   return a;

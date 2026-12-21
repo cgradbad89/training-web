@@ -35,9 +35,10 @@ export async function ownerEmulator() {
 // External clock fixture. Move the entire emulator time axis (including CAS
 // preconditions) by whole seconds. Preserve independent server ordering,
 // sub-millisecond timestamps and every application payload byte.
-export function emulatorPort(env: Awaited<ReturnType<typeof ownerEmulator>>, clock: { shift: number; rollover: number }) {
-  const base = "projects/demo-training/databases/r1-fixture/documents";
-  const target = base.replace("demo-training",env.project);
+export function emulatorPort(env: Awaited<ReturnType<typeof ownerEmulator>>, clock: { shift: number; rollover: number }, productionShape = false) {
+  const base = productionShape ? "projects/malignant-metro/databases/training-garmin-private/documents"
+    : "projects/demo-training/databases/r1-fixture/documents";
+  const target = "projects/"+env.project+"/databases/r1-fixture/documents";
   function translate(stamp: string, inverse: boolean) {
     const at = Date.parse(stamp);
     const offset = clock.shift + (at >= clock.rollover + (inverse ? clock.shift : 0) ? 86400000 : 0);
@@ -56,6 +57,9 @@ export function emulatorPort(env: Awaited<ReturnType<typeof ownerEmulator>>, clo
       if (w.currentDocument.updateTime) w.currentDocument.updateTime = translate(w.currentDocument.updateTime,true);
       if (faults.drop && w.update.name.includes(faults.drop)) lose = true;
     }
+    // No outgoing gRPC document name may escape the disposable database.
+    for (const name of [...(data.documents ?? []), ...(data.writes ?? []).map((w:{update:{name:string}})=>w.update.name)])
+      requireR1(name.startsWith(target+"/"));
     const { rpc } = env;
     const database = target.slice(0,-"/documents".length);
     const options = { retry: null, timeout: 5000 };
@@ -98,4 +102,12 @@ export function emulatorPort(env: Awaited<ReturnType<typeof ownerEmulator>>, clo
     return Buffer.from(JSON.stringify({commitTime:stamp(reply.commitTime!),writeResults:reply.writeResults}));
   };
   return { send, faults };
+}
+
+// Mock the independently observed service identity only. All SDK methods
+// remain bound to the original, endpoint-pinned demo client.
+export function sharedDouble(env: Awaited<ReturnType<typeof ownerEmulator>>) {
+  requireR1("projectId" in env.db && env.db.projectId === env.project && env.project.startsWith("demo-d18-"));
+  return { projectId:"malignant-metro", databaseId:"(default)",
+    doc:env.db.doc.bind(env.db), runTransaction:env.db.runTransaction.bind(env.db) } as unknown as typeof env.db;
 }

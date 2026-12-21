@@ -8,14 +8,31 @@ import { rearm } from "../routineRearm.server";
 import { routineFirestore } from "../../../../tools/garmin-private-worker/routineFirestore.mts";
 import { routineObjects, type Transport } from "../../../../tools/garmin-private-worker/routineTransport.mts";
 import { spawnSync } from "node:child_process";
-import { createHmac, randomUUID, generateKeyPairSync, createHash, randomBytes } from "node:crypto";
-import { expect, it, describe, beforeAll, afterAll } from "vitest";
-import { withOwnerSync } from "../routineOwnerRegistration.server";
+import { sign, createHmac, randomUUID, generateKeyPairSync, createHash, randomBytes } from "node:crypto";
+import { expect, it, describe, beforeAll, afterAll, vi } from "vitest";
+import { ownerGrantIssuer } from "../routineOwnerGrants.server";
+import { transitionOwner } from "../ownerTransition.server";
+import { ownerConfigHash } from "../routineOwnerAuthority.server";
+import { hostHarness } from "./ownerHostHarness";
+import { syntheticRelease } from "./ownerRelease";
+import { sharedDouble } from "./ownerEmulator";
+import { productionOwnerInventory } from "@/services/ownerWorkoutInventory.server";
+import { POST as nativeRoute } from "@/app/api/workouts/native/route";
+import { ownerBucket, ownerOrigin, verifyOwnerRelease } from "../routineOwnerAuthority.server";
+import type { ProductionOwnerWeb } from "../routineProductionWeb.server";
+import { registerProductionWorker } from "../../../../tools/garmin-private-worker/ownerProduction.mts";
+import * as sdk from "../../../../tools/garmin-private-worker/ownerSdk.mts";
+import { assessProjection, type Observation } from "../outdoorPolicy";
+import { issueOutdoor } from "../../../../tools/garmin-private-worker/ownerAssessment.mts";
+import { verifyDecision, type OutdoorRequest } from "../routineOutdoor.server";
+import * as decoder from "../../../../tools/garmin-private-worker/ordinaryFitDecode.mts";
+import { withProductionOwner, withOwnerSync } from "../routineOwnerRegistration.server";
 import { routineMembership } from "../routineMembership.server";
 import { registerRoutineWorker } from "../../../../tools/garmin-private-worker/routineEntry.mts";
 import { ownerWorkoutInventory } from "@/services/ownerWorkoutInventory.server";
 import { syncNow } from "@/services/routineSyncAction";
 import { registeredMileage } from "../routineMileage.server";
+import { decodeOwnerSummary } from "@/services/ownerWorkoutParent.server";
 import { ownerEmulator, ownerOperation, emulatorPort } from "./ownerEmulator";
 import { matchPlanToActual } from "@/utils/planMatching";
 import { totalShoeMileage } from "@/utils/shoeMileage";
@@ -186,7 +203,7 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
     expect(q.method).toBe("POST");
     if (objects.has(key)) throw Error("Duplicate");
     const meta = {
-      bucket,
+      bucket: q.url.includes("/"+ownerBucket+"/") ? ownerBucket : bucket,
       name: key,
       generation: String(++f.creates),
       timeFinalized: new Date(physical ? base.now() : ++f.time).toISOString(),
@@ -222,7 +239,7 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
     const garmin_guid = f.fail === "wrong-account" ? "wrong" : "generated-guid";
     return [
       h,
-      Buffer.from(JSON.stringify({ exp: Math.ceil((f.time + 3600000) / 1000), garmin_guid })).toString(
+      Buffer.from(JSON.stringify({ exp: Math.ceil((f.time + (f.fail === "expired-token" ? -1000 : 3600000)) / 1000), garmin_guid })).toString(
         "base64url",
       ),
       sig,
@@ -273,7 +290,9 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
     const q = { step, start };
     f.searches++;
     if (q.step === "token") return response(token());
-    const run = activity(f.id, localStamp(), utcStamp().replace("T", " "));
+    if (f.fail === "malformed-page") return response("[");
+    const run = activity(f.id, localStamp(), utcStamp().replace("T", " "),
+      f.fail === "unknown-class" ? "mystery_activity" : "running");
     return response(
       (q.start && f.fail !== "repeat") || f.fail === "empty"
         ? "[]"
@@ -281,7 +300,10 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
             run +
             (f.fail === "multi"
               ? "," + activity("444", localStamp(), utcStamp().replace("T", " "))
-              : "") +
+              : f.fail==="include-rejected"
+                ? "," + activity("123",new Date(f.start-day).toLocaleString("sv-SE",{timeZone:sourceTimeZone}),
+                    new Date(f.start-day).toISOString().slice(0,19).replace("T"," "))
+                : "") +
             "]",
     );
   });
@@ -308,7 +330,7 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
         if (step === "detail")
           return response(
             JSON.stringify({
-              activityId: Number(f.id),
+              activityId: f.fail==="id-conflict" ? 9944 : Number(f.id),
               summaryDTO: {
                 startTimeLocal: localStamp().replace(" ", "T") + ".000",
                 startTimeGMT: utcStamp() + ".000",
@@ -316,12 +338,13 @@ function fixture(physical?: Broker, transport?: Transport, uid = "generated", en
                 elapsedDuration: 600,
                 duration: clock || shifted ? 540 : 600,
               },
-              metadataDTO: { manualActivity: false, isOriginal: true },
+              metadataDTO: { manualActivity: f.fail==="manual-run", isOriginal: true },
               timeZoneUnitDTO: { timeZone: sourceTimeZone },
               activityTypeDTO: { typeKey: "running" },
             }),
           );
-        return response(step === "associated" ? "[]" : Buffer.alloc(512));
+        if (step === "fit" && f.fail === "missing-fit") return { ...response("missing"),status:404 };
+        return response(step === "associated" ? (f.fail==="structured-run" ? '[{"index":0,"steps":[]}]' : "[]") : Buffer.alloc(512));
       },
       async decode(bytes) {
         const startTime = (f.start - Date.UTC(1989, 11, 31)) / 1000;
@@ -943,7 +966,7 @@ it("refuses expired options and rejects a changed deployment policy", async () =
   f.time += 60000;
   expect((await call("select", { choiceRef: q.choices[0].choiceRef })).selectionRef).toBeUndefined();
   expect((await call("status", { operationRef: null })).state).toBe("expired");
-  c.policy.accountLineage = "other";
+  Object.assign(c.policy, { accountLineage: "other" });
   expect(boot).toThrow();
   expect(f.count).toBe(0);
 });
@@ -1403,4 +1426,572 @@ describe.skipIf(process.env.D19_EMULATOR !== "isolated")("D19 owner Sync Now", (
     expect((await j.inventory.view()).rows.map(r=>r.kind)).toEqual(["reservation"]);
     expect((await j.boot().page()).rows).toEqual([]);
   },30000);
+});
+
+function syntheticOriginal(start:number,bytes:Uint8Array,observation:Observation, fault:string) {
+  const startTime=(start-Date.UTC(1989,11,31))/1000;
+  const archiveSha256=createHash("sha256").update(bytes).digest("hex");
+  // Simulate only the private SDK's scaled field projection. No verdict or normalized rows.
+  return assessProjection({
+    reportedSessions:1,manual:false,
+    sessions:[{sport:1,subSport:fault==="treadmill"?1:0,startTime,avgHeartRate:145,avgCadenceRpm:85,
+      elapsedSeconds:600,timerSeconds:540,distanceM:1609.344}],
+    events:[],laps:[],records:Array.from({length:21},(_,ordinal)=>({
+      ordinal,timestamp:startTime+ordinal*30,
+      positionLat:10000+(fault==="stationary"?0:ordinal*8634),positionLong:10000,heartRate:145,altitudeM:10,
+    })),
+  },false,observation,{archiveSha256,archiveBytes:bytes.length,fitSha256:digest("generated"),
+    compressedBytes:256,uncompressedBytes:256,fitProfileVersion:21184,protocolVersion:16,
+    counts:{definitions:4,messages:23,fieldValues:88,records:21,events:0,laps:0,sessions:1}});
+}
+
+describe.skipIf(process.env.D19_EMULATOR !== "isolated")("D20 isolated Firestore production composition",()=>{
+  let env: Awaited<ReturnType<typeof ownerEmulator>>;
+  beforeAll(async()=>{ env=await ownerEmulator(); });
+  afterAll(async()=>{ await env?.db.terminate(); await env?.rpc.close(); });
+
+  const google=generateKeyPairSync("rsa",{modulusLength:2048});
+  async function connect(owner:string, seedHistory=false) {
+    const clock={shift:Date.parse("2026-03-02T17:00:00Z")-Math.floor(Date.now()/1000)*1000,rollover:Infinity};
+    const real=Date.now;
+    const now=()=>real()+clock.shift+(real()>=clock.rollover?day:0);
+    const {send,faults}=emulatorPort(env,clock,true);
+    // Borrow only the provider, generated normalized projection and object
+    // doubles. D20 has its own keys, signed release, store and listener.
+    const fx=fixture(routineFirestore(owner,"demo-training","r1-fixture",async()=>{throw Error("wrong broker");}),
+      undefined,owner,undefined,now);
+    const {f,input,discover,stop}=fx;
+    const {writer,state,pins,ports,release,pairs,keys,policy}=syntheticRelease(owner,now,send,fx.base.policy.accountDigest);
+    const authority=verifyOwnerRelease(pins,ports), c=authority.context;
+    const shared=sharedDouble(env);
+    if (seedHistory) {
+      const old=ownerOperation(owner,randomUUID().toUpperCase(),f.start-2*day);
+      const parent=env.db.doc("users/"+owner+"/healthWorkouts/"+old.workoutID);
+      await parent.create({...decodeOwnerSummary(Buffer.from(old.payload,"base64"),old).parent,
+        syncedAt:new Date(f.start-day),hasRoute:true});
+      await parent.collection("route").doc("000").create({index:0});
+    }
+    const expectedParents=seedHistory?1:0;
+    const seed={complete:true as const,expectedParents,authorized:()=>true};
+    await expect(productionOwnerInventory(shared,authority).initialize(seed)).rejects.toThrow();
+    const preview=await productionOwnerInventory(shared,authority).preview();
+    expect(preview).toEqual({expectedParents,expectedOverrides:0,
+      inventoryHash:seedHistory?expect.stringMatching(/^[a-f0-9]{64}$/):digest([]),conflicts:0});
+    const approval=seal("r1-owner-initialize/v1",{ownerUid:owner,releaseHash:pins.releaseHash,generation:1,
+      expectedParents,expectedOverrides:0,inventoryHash:preview.inventoryHash,expiresMs:now()+10000},pairs.root.privateKey);
+    await productionOwnerInventory(shared,authority,approval).initialize(seed);
+    const inventory=productionOwnerInventory(shared,authority);
+    const member=routineMembership(c,inventory,keys,pairs.coverage.privateKey);
+    const {reader}=routineObjects(policy,input.readObject,input.createObject);
+    function idToken() {
+      const part=(x:object)=>Buffer.from(JSON.stringify(x)).toString("base64url");
+      const iat=Math.floor(now()/1000);
+      const text=part({kid:"generated",alg:"RS256",typ:"JWT"})+"."+part({iss:release.issuer,
+        sub:release.subject,aud:release.audience,email:release.invokerPrincipal,email_verified:true,iat,exp:iat+300});
+      return text+"."+sign("RSA-SHA256",Buffer.from(text),google.privateKey).toString("base64url");
+    }
+    const worker={
+      ...ports,kind:"production-owner-worker/v1" as const,pins,provider:input.provider,
+      catalog:input.catalog,readObject:input.readObject,createObject:input.createObject,
+      current:()=>state.active && state.admit,cover:member.exact,reservation:member.attestReservation,
+      outdoor:(data:OutdoorRequest, signal:AbortSignal)=>issueOutdoor(c,keys,pairs.outdoor.privateKey,data,signal),
+      async googleKeys(url:RequestInfo | URL){
+        expect(String(url)).toBe("https://www.googleapis.com/oauth2/v3/certs");
+        return Response.json({keys:[{...google.publicKey.export({format:"jwk"}),kid:"generated",alg:"RS256",use:"sig"}]});
+      },
+    };
+    let last:Request | undefined;
+    const dispatch=vi.fn(async(request:Request)=>{
+      expect(request.headers.get("x-serverless-authorization")).toBe(request.headers.get("authorization"));
+      last=request.clone();
+      const runtime=await registerProductionWorker(worker,stop.signal);
+      const invalid=request.clone();
+      invalid.headers.set("authorization","Bearer unauthorized");
+      expect((await runtime.handle(invalid)).status).toBe(404);
+      expect(f.count%4).toBe(0);
+      return runtime.handle(request);
+    });
+    const web:ProductionOwnerWeb={
+      ...ports,kind:"production-owner-web/v1",shared,
+      watch:{projectId:release.project,databaseId:policy.database,doc:vi.fn()} as never,
+      observedWeb:()=>({origin:ownerOrigin,project:"prj_4SL79DFdWu56fzRrLSzxCQeA8fRd",environment:"production",sha:pins.webSha}),
+      flags:()=>({...fx.registry.flags(),GARMIN_R1_DISPATCH:state.admit}),
+      auth:async()=>({verifyIdToken:async()=>({uid:owner,email:TRAINING_WEB_OWNER_EMAIL,email_verified:state.verified})}),
+      selection:pairs.selection.privateKey,dispatchKey:pairs.dispatch.privateKey,coverage:pairs.coverage.privateKey,
+      discovery:discover.credential,providerTransport:discover.sendOnce,objectRead:input.readObject,
+      identityToken:async audience=>{expect(audience).toBe(release.audience);return idToken();},sendOnce:dispatch,
+      witness:createReceiptIssuer(c,reader,pairs.witness.privateKey,keys.witness),
+      grants:ownerGrantIssuer(authority,pairs.budget.privateKey,()=>state.admit),
+    };
+    const routes=new Map(Object.entries({"":submit,discover:discoverRoute,select,status,history,detail,native:nativeRoute}));
+    const scope=<T,>(run:()=>T)=>withProductionOwner(pins,async()=>web,run);
+    const post=async(path:string,body:object,host=false)=>{
+      const mobile=path==="native";
+      const route=mobile?"/api/workouts/native":"/api/garmin/workouts/manual"+(path?"/"+path:"");
+      const req=new Request(ownerOrigin+route,{method:"POST",body:JSON.stringify(body),headers:{
+        ...(!mobile?{origin:ownerOrigin}:{}),"content-type":"application/json",authorization:"Bearer synthetic"}});
+      return (await (host?routes.get(path)!(req):scope(()=>routes.get(path)!(req)))).json();
+    };
+    return {writer,state,web,worker,now,clock,f,c,faults,pins,pairs,ports,keys,inventory,objects:fx.objects,dispatch,scope,post,stop,
+      sync:(choice?:string)=>syncNow(post,choice),status:()=>post("status",{operationRef:null}),
+      async replay(){
+        const runtime=await registerProductionWorker(worker,stop.signal);
+        expect((await runtime.handle(last!.clone())).status).toBe(404);
+      },
+      simulateDecoder(sdkModule=sdk, decoderModule=decoder){
+        vi.spyOn(sdkModule,"qualifyOwnerSdk").mockResolvedValue(undefined);
+        return vi.spyOn(decoderModule,"decodeOwnerOriginal").mockImplementation(async (bytes,_cutoff,signal,observation)=>{
+          signal.throwIfAborted();
+          if (f.fail==="during-decode") state.active=false;
+          return syntheticOriginal(f.start,bytes,observation,f.fail);
+        });
+      }
+    };
+  }
+
+  it.each(["wrong","timeout","budget"] as const)("D21 blocks %s at the issuer and keeps the unresolved reservation",async fault=>{
+    const j=await connect("issuer21"+fault);
+    try {
+      const host=await hostHarness(j);
+      host.bad[fault]=true;
+      const post=(path:string,body:object)=>j.post(path,body,true);
+      await syncNow(post);
+      await post("status",{operationRef:null});
+      await syncNow(post);
+      expect(host.dispatch).not.toHaveBeenCalled();
+      expect([j.f.searches,j.f.count,j.f.creates]).toEqual([3,0,0]);
+      expect((await j.inventory.view()).rows.map(r=>r.kind)).toEqual(["reservation"]);
+      expect(Object.values((await j.c.store.read()).days)).toEqual([1]);
+      expect(host.methods.filter(m=>m==="grants")).toHaveLength(1);
+    } finally { j.stop.abort();vi.unstubAllGlobals();vi.unstubAllEnvs();vi.restoreAllMocks(); }
+  },20000);
+
+  it("D21 boots both hosts and authenticated issuer roles for two days and all seven consumers",async()=>{
+    const real=Date.now;
+    const owner="integration21",j=await connect(owner);
+    const {f,c,state,clock}=j;
+    const post=(path:string,body:object)=>j.post(path,body,true);
+    const sync=(choice?:string)=>syncNow(post,choice);
+    const decode=j.simulateDecoder(),ids:string[]=[];
+    try {
+      const host=await hostHarness(j);
+      state.admit=false;
+      const runtime=await host.boot();
+      expect(host.methods).toEqual([]);
+      expect([...new Set(host.secretNames)].sort()).toEqual(["r1-owner-pins","r1-owner-release","r1-owner-status"]);
+      state.admit=true;
+      for(const k of ["artifact","rules","iam"] as const) {
+        host.bad[k]=true;
+        expect((await sync()).state).toBe("disabled");
+        host.bad[k]=false;
+      }
+      expect([f.count,f.searches,f.creates]).toEqual([0,0,0]);
+      expect((await post("native",{})).kind).toBe("unknown");
+      state.verified=false;
+      expect((await sync()).state).toBe("denied");
+      state.verified=true;
+      state.guarded=false;
+      expect((await sync()).state).toBe("disabled");
+      state.guarded=true;
+      expect([f.searches,f.count]).toEqual([0,0]);
+      for(let i=0;i<2;i++){
+        f.fail="multi";
+        const choice=await sync();
+        expect(choice.state).toBe("choose");
+        const start=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>();
+        f.onToken=async()=>{start.resolve();await resume.promise;};
+        const result=sync(choice.choices![0].choiceRef);
+        try {
+          await Promise.race([start.promise,result.then(r=>{throw Error("No token "+r.state);})]);
+          const ledger=await c.store.read();
+          const selectionRef=ledger.searches[ledger.current!].selection!.ref;
+          expect((await post("",{selectionRef})).state).toBe("pending");
+          expect((await j.inventory.view()).rows.at(-1)?.kind).toBe("reservation");
+        } finally { resume.resolve(); }
+        const done=await result;
+        expect(done.state).toBe("completed");
+        ids.push(done.workoutId!);
+
+        state.admit=false;
+        expect(await post("status",{operationRef:null})).toMatchObject({state:"completed",workoutId:ids[i]});
+        state.admit=true;
+        expect((await sync()).state).toBe("completed");
+        expect([f.searches,f.count,f.creates]).toEqual([3*(i+1),4*(i+1),3*(i+1)]);
+        if (!i) {
+          await new Promise(resolve=>setTimeout(resolve,10));
+          clock.rollover=real(); host.rotate(); f.start+=day; f.time=j.now(); f.id="456";
+        }
+      }
+      expect(host.dispatch).toHaveBeenCalledTimes(2);
+      const attempts=Object.values((await c.store.read()).commands);
+      const [one,two]=attempts;
+      expect(verifyDecision(c,one,j.keys,one.decision!).state).toBe("eligible");
+      expect(()=>verifyDecision(c,two,j.keys,one.decision!)).toThrow();
+      expect(()=>verifyDecision(c,one,j.keys,{...one.decision!,payload:{...one.decision!.payload,
+        release:digest("other")}})).toThrow();
+      expect(()=>verifyDecision(c,{...one,acquired:digest("altered")},j.keys,one.decision!)).toThrow();
+      expect(()=>verifyDecision(c,one,j.keys,one.dispatched as never)).toThrow();
+      for (const a of attempts) {
+        expect(a.dispatched?.payload.v).toBe("r1-acquire-2");
+        expect(a.dispatched?.payload).not.toHaveProperty("outdoorGrantHash");
+        expect(a.publication?.outdoor).toEqual(a.decision);
+      }
+      expect(decode).toHaveBeenCalledTimes(4);
+      const ledger=await c.store.read();
+      expect(Object.values(ledger.days)).toEqual([1,1]);
+      expect(Object.values(ledger.epochs)).toEqual([{imports:2,requests:8,bytes:16777216}]);
+      expect(Object.values(ledger.commands).filter(a=>a.receipt && a.publication)).toHaveLength(2);
+      expect(new Set(ids).size).toBe(2);
+      const page=await post("history",{version:null,offset:0,from:0,through:j.now()});
+      const mileage=await registeredMileage(owner,0,j.now(),j.stop.signal);
+      await mileage!.verify();
+      await assertConsumers(ids,effectiveRunHistory([],page.rows.map(qualifyRun),{}),post,
+        includeMileage([],mileage!.rows,500),owner,f.start,j.now(),j.stop.signal,540);
+      const cold=spawnSync(process.execPath,["--experimental-transform-types","--import","./tools/garmin-hosted/bootstrap.mjs",
+        "./src/lib/garmin/__tests__/ownerColdStatus.mts"],{encoding:"utf8",timeout:15000,input:JSON.stringify({
+          policy:c.policy,clock,deployment:j.ports.deployment,writers:j.ports.writers(),now:j.now(),
+          pins:{...j.pins,root:undefined,writerKey:j.pins.writerKey.export({format:"pem",type:"spki"})},
+          keys:Object.fromEntries(Object.entries(j.keys).map(([k,v])=>[k,v.export({type:"spki",format:"pem"})])),
+          coverage:j.pairs.coverage.privateKey.export({type:"pkcs8",format:"der"}).toString("base64"),
+          objects:[...j.objects].map(([name,obj])=>[name,{meta:obj.meta,bytes:obj.bytes.toString("base64")}]),
+        })});
+      expect(cold.status,cold.stderr).toBe(0);
+      expect(JSON.parse(cold.stdout)).toEqual({status:"completed",latest:digest(ids[1]),
+        ids:digest([...ids].reverse()),miles:2,pace:[540,540],commits:0});
+      console.info("D21 cold process, 2 settled miles, 540 s/mile, 6 discovery sends, 8 import sends, zero recovery commits");
+      for(const method of ["initial","outdoor","grants","exact","witness"])
+        expect(host.methods.filter(m=>m===method)).toHaveLength(2);
+      expect(host.methods.filter(m=>m==="reservation")).toHaveLength(12);
+      const methodCount=host.methods.length, secretCount=host.secretNames.length, objectCreates=f.creates;
+      state.admit=false;
+      const denied=await runtime.handle(new Request(runtime.audience+"/r1/run",{
+        method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+host.token()},body:"{}",
+      }));
+      expect([denied.status,await denied.text()]).toEqual([404,""]);
+      expect(host.methods).toHaveLength(methodCount);
+      expect([...new Set(host.secretNames.slice(secretCount))].sort())
+        .toEqual(["r1-owner-pins","r1-owner-release","r1-owner-status"]);
+      expect([f.count,f.creates]).toEqual([8,objectCreates]);
+      expect((await j.inventory.view()).decisions).toHaveLength(0);
+      const opensAt=c.policy.endsAt,endsAt=opensAt+day;
+      const policy={...c.policy,epoch:"second21",opensAt,endsAt,grantExpiry:endsAt};
+      const base={...j.pins,generation:2};
+      const release={...j.ports.identify(),policyRoot:policyRoot(policy),validFromMs:opensAt,expiresMs:endsAt,
+        configHash:ownerConfigHash(base)};
+      policy.deploymentHash=digest(release);
+      const pins=Object.freeze({...base,releaseHash:policy.deploymentHash});
+      const next=verifyOwnerRelease(pins,{...j.ports,policy,now:()=>opensAt+1,identify:()=>release,
+        deployment:seal("deployment",release,j.pairs.root.privateKey),
+        writers:()=>seal("r1-owner-writers/v1",{...j.ports.writers().payload,issuedMs:opensAt,
+          exclusiveThrough:opensAt+30000,generation:2,releaseHash:pins.releaseHash},j.writer.privateKey)});
+      const permit=seal("rearm",{previous:digest(c.policy),next:digest(policy),fence:ledger.fence,
+        version:ledger.version,validFrom:opensAt,expires:opensAt+30000},j.pairs.recovery.privateKey);
+      const head=(await j.web.shared.doc("users/"+owner+"/ownerWorkoutControl/current").get()).get("checksum");
+      const handoff=seal("r1-owner-handoff/v1",{previous:digest(c.policy),next:digest(policy),approval:digest(permit),
+        head,expires:opensAt+30000},j.pairs.root.privateKey);
+      const advance=()=>transitionOwner("begin",j.web.shared,j.ports.firestore,next,c.policy,j.ports.deployment,
+        permit,handoff,j.stop.signal);
+      await advance();
+      await expect(advance()).rejects.toThrow();
+      await expect(j.inventory.view()).rejects.toThrow();
+      const renewed=productionOwnerInventory(j.web.shared,next);
+      const member=routineMembership(next.context,renewed,j.keys,j.pairs.coverage.privateKey);
+      const later=await next.context.store.read();
+      expect(later.fence).toBe(ledger.fence+1);
+      expect(await member.verify(later,j.stop.signal)).toBe((await renewed.view()).history);
+      expect((await renewed.view()).rows.map(r=>r.workoutID)).toEqual(ids);
+    } finally { j.stop.abort();vi.unstubAllGlobals();vi.unstubAllEnvs();vi.restoreAllMocks(); }
+  },60000);
+
+  it("imports two days, joins tabs, reboots, verifies all consumers and fences delayed native writes",async()=>{
+    const owner="integration20",j=await connect(owner);
+    const {f,c,state,post,clock}=j;
+    const decode=j.simulateDecoder(),ids:string[]=[];
+    try {
+      state.verified=false;
+      expect((await j.sync()).state).toBe("denied");
+      state.verified=true;
+      state.guarded=false;
+      expect((await j.sync()).state).toBe("disabled");
+      state.guarded=true;
+      expect([f.searches,f.count]).toEqual([0,0]);
+      for(let i=0;i<2;i++){
+        f.fail="multi";
+        const choice=await j.sync();
+        expect(choice.state).toBe("choose");
+        const start=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>();
+        f.onToken=async()=>{start.resolve();await resume.promise;};
+        const result=j.sync(choice.choices![0].choiceRef);
+        try {
+          await Promise.race([start.promise,result.then(r=>{throw Error("No token "+r.state);})]);
+          const ledger=await c.store.read();
+          const selectionRef=ledger.searches[ledger.current!].selection!.ref;
+          expect((await post("",{selectionRef})).state).toBe("pending");
+          expect((await j.inventory.view()).rows.at(-1)?.kind).toBe("reservation");
+        } finally { resume.resolve(); }
+        const done=await result;
+        expect(done.state).toBe("completed");
+        ids.push(done.workoutId!);
+        await j.replay();
+        state.admit=false;
+        expect(await j.status()).toMatchObject({state:"completed",workoutId:ids[i]});
+        state.admit=true;
+        expect((await j.sync()).state).toBe("completed");
+        expect([f.searches,f.count,f.creates]).toEqual([3*(i+1),4*(i+1),3*(i+1)]);
+        if (!i) {
+          await new Promise(resolve=>setTimeout(resolve,10));
+          clock.rollover=Date.now(); f.start+=day; f.time=j.now(); f.id="456";
+        }
+      }
+      expect(j.dispatch).toHaveBeenCalledTimes(2);
+      expect(decode).toHaveBeenCalledTimes(4);
+      const ledger=await c.store.read();
+      expect(Object.values(ledger.days)).toEqual([1,1]);
+      expect(Object.values(ledger.epochs)).toEqual([{imports:2,requests:8,bytes:16777216}]);
+      expect(Object.values(ledger.commands).filter(a=>a.receipt && a.publication)).toHaveLength(2);
+      expect(new Set(ids).size).toBe(2);
+      const page=await post("history",{version:null,offset:0,from:0,through:j.now()});
+      const mileage=await j.scope(()=>registeredMileage(owner,0,j.now(),j.stop.signal));
+      await mileage!.verify();
+      await assertConsumers(ids,effectiveRunHistory([],page.rows.map(qualifyRun),{}),post,
+        includeMileage([],mileage!.rows,500),owner,f.start,j.now(),j.stop.signal,540);
+      const cold=spawnSync(process.execPath,["--experimental-transform-types","--import","./tools/garmin-hosted/bootstrap.mjs",
+        "./src/lib/garmin/__tests__/ownerColdStatus.mts"],{encoding:"utf8",timeout:15000,input:JSON.stringify({
+          policy:c.policy,clock,deployment:j.ports.deployment,writers:j.ports.writers(),now:j.now(),
+          pins:{...j.pins,root:undefined,writerKey:j.pins.writerKey.export({format:"pem",type:"spki"})},
+          keys:Object.fromEntries(Object.entries(j.keys).map(([k,v])=>[k,v.export({type:"spki",format:"pem"})])),
+          coverage:j.pairs.coverage.privateKey.export({type:"pkcs8",format:"der"}).toString("base64"),
+          objects:[...j.objects].map(([name,obj])=>[name,{meta:obj.meta,bytes:obj.bytes.toString("base64")}]),
+        })});
+      expect(cold.status,cold.stderr).toBe(0);
+      expect(JSON.parse(cold.stdout)).toEqual({status:"completed",latest:digest(ids[1]),
+        ids:digest([...ids].reverse()),miles:2,pace:[540,540],commits:0});
+      console.info("D20 cold process, 2 settled miles, 540 s/mile, 6 discovery sends, 8 import sends, zero recovery commits");
+      for (const strength of [false,true]) {
+        const operation=ownerOperation(owner,randomUUID().toUpperCase(),f.start+(strength?600000:599999),strength);
+        const answer=await post("native",{action:"submit",operation});
+        expect(answer.receipt.outcome).toHaveProperty(strength?"accepted":"heldForReview");
+        expect(await post("native",{action:"lookup",operation})).toEqual(answer);
+        expect(await post("native",{action:"submit",operation})).toEqual(answer);
+      }
+      expect((await j.inventory.view()).decisions).toHaveLength(2);
+      expect((await j.status()).state).toBe("review");
+      expect([f.count,f.searches]).toEqual([8,6]);
+    } finally { vi.restoreAllMocks(); }
+  },60000);
+
+  it.each([["malformed-page",2],["unknown-class",3],["expired-token",1]] as const)(
+    "holds %s and coalesces the next intent without a provider retry",async(fault,sends)=>{
+      const j=await connect("discovery20"+fault);
+      j.f.fail=fault;
+      expect((await j.sync()).state).toBe("review");
+      expect((await j.sync()).state).toBe("review");
+      expect([j.f.searches,j.f.count]).toEqual([sends,0]);
+      expect(Object.values((await j.c.store.read()).discoveryDays!)).toEqual([1]);
+    },15000);
+
+  it("closes discovery after two empty searches and refuses missing acquisition authority",async()=>{
+    const j=await connect("empty20");
+    j.f.fail="empty";
+    expect((await j.sync()).state).toBe("empty");
+    expect((await j.sync()).state).toBe("empty");
+    expect((await j.sync()).state).not.toBe("choose");
+    expect([j.f.searches,j.f.count]).toEqual([4,0]);
+    expect(Object.values((await j.c.store.read()).discoveryDays!)).toEqual([2]);
+    const denied=await connect("outdoor20");
+    denied.web.grants=async()=>{throw Error("no budget authority");};
+    await denied.sync();
+    expect(denied.dispatch).not.toHaveBeenCalled();
+    expect([denied.f.searches,denied.f.count]).toEqual([3,0]);
+    expect((await denied.inventory.view()).rows.map(r=>r.kind)).toEqual(["reservation"]);
+  },20000);
+
+  it("refuses an expired command, a stale writer and a failed original decoder startup",async()=>{
+    const j=await connect("startup20");
+    j.state.lag=30000;
+    await expect(registerProductionWorker(j.worker,j.stop.signal)).rejects.toThrow();
+    j.state.lag=0;
+    const sdkCheck=vi.spyOn(sdk,"qualifyOwnerSdk").mockRejectedValue(Error("missing SDK"));
+    try {
+      await expect(registerProductionWorker(j.worker,j.stop.signal)).rejects.toThrow("missing SDK");
+      sdkCheck.mockResolvedValue(undefined);
+      const send=j.web.sendOnce;
+      j.web.sendOnce=async request=>{j.clock.shift+=31000;return send(request);};
+      await j.sync();
+      expect(j.dispatch).toHaveBeenCalledOnce();
+      expect([j.f.searches,j.f.count,j.f.creates]).toEqual([3,0,0]);
+    } finally { vi.restoreAllMocks(); }
+  },20000);
+
+  it.each(["/publications/","/completions/","429","lost","revoked","wrong-account","missing-fit"])(
+    "retains exact charges without reacquisition after %s",async fault=>{
+      const j=await connect("fault20"+fault.replaceAll("/",""));
+      j.simulateDecoder();
+      const ack=fault.startsWith("/");
+      if (ack) j.faults.drop=fault;
+      else if (fault==="wrong-account") j.f.onToken=async()=>{j.f.fail=fault;};
+      else j.f.fail=fault;
+      if (fault==="lost") j.f.onToken=async()=>{throw Error("response lost");};
+      if (fault==="revoked") j.f.onToken=async()=>{j.state.active=false;};
+      try {
+        await j.sync();
+        j.state.active=true;
+        const sent=ack || fault==="missing-fit"?4:1;
+        expect(j.f.count).toBe(sent);
+        expect(j.faults.drop).toBe("");
+        const outcome=await j.status();
+        expect(outcome.state==="completed").toBe(ack);
+        await j.status();
+        await j.replay();
+        expect(j.f.count).toBe(sent);
+        expect(j.dispatch).toHaveBeenCalledOnce();
+        expect(Object.values((await j.c.store.read()).days)).toEqual([1]);
+        expect((await j.inventory.view()).rows.map(r=>r.kind)).toEqual([ack?"publication":"reservation"]);
+      } finally { vi.restoreAllMocks(); }
+    },30000);
+  it("D21 restarts with a held reservation, refuses missing SDK and never reacquires on lost participation",async()=>{
+    const j=await connect("restart21");
+    const post=(path:string,body:object)=>j.post(path,body,true);
+    const reset=()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();vi.restoreAllMocks();vi.resetModules();};
+    try {
+      reset();
+      const start=async()=>{
+        const {hostHarness}=await import("./ownerHostHarness");
+        return hostHarness(j);
+      };
+      const initial=await start();
+      await expect(initial.boot()).rejects.toMatchObject({code:"ENOENT"});
+      expect([j.f.count,j.f.creates,j.f.searches]).toEqual([0,0,0]);
+      reset();
+      const held=await start();
+      const mocked=await import("../../../../tools/garmin-private-worker/ownerSdk.mts");
+      vi.spyOn(mocked,"qualifyOwnerSdk").mockResolvedValue(undefined);
+      await held.boot();
+      j.f.onToken=async()=>{ j.state.guarded=false; };
+      await syncNow(post);
+      expect(held.dispatch).toHaveBeenCalledTimes(1);
+      expect([j.f.count,j.f.creates,j.f.searches]).toEqual([1,0,3]);
+      reset();
+      j.state.guarded=true;
+      const restarted=await start();
+      const reloaded=await import("../../../../tools/garmin-private-worker/ownerSdk.mts");
+      vi.spyOn(reloaded,"qualifyOwnerSdk").mockResolvedValue(undefined);
+      await restarted.boot();
+      expect((await post("status",{operationRef:null})).state).toBe("pending");
+      await syncNow(post);
+      expect(restarted.dispatch).not.toHaveBeenCalled();
+      expect([j.f.count,j.f.creates,j.f.searches]).toEqual([1,0,3]);
+      expect((await j.inventory.view()).rows.map(r=>r.kind)).toEqual(["reservation"]);
+    } finally {reset();j.stop.abort();}
+  },30000);
+
+  function unload() {
+    vi.unstubAllGlobals();vi.unstubAllEnvs();vi.restoreAllMocks();vi.resetModules();
+  }
+  async function coldBoot(j:Awaited<ReturnType<typeof connect>>) {
+    unload();
+    const harness=await import("./ownerHostHarness");
+    const host=await harness.hostHarness(j);
+    const decode=j.simulateDecoder(await import("../../../../tools/garmin-private-worker/ownerSdk.mts"),
+      await import("../../../../tools/garmin-private-worker/ordinaryFitDecode.mts"));
+    await host.boot();
+    return {host,decode};
+  }
+  it.each(["outdoor","tamper","forge","stationary","id-conflict","during-decode","revoked"] as const)(
+    "D22 holds %s through restart without publication or an automatic retry",async fault=>{
+      const j=await connect("held22"+fault);
+      try {
+        const {host}=await coldBoot(j);
+        if (fault==="outdoor" || fault==="tamper" || fault==="forge") host.bad[fault]=true;
+        if (fault==="revoked") j.f.onToken=async()=>{j.state.active=false;};
+        else j.f.fail=fault==="forge"?"stationary":fault;
+        const post=(path:string,body:object)=>j.post(path,body,true);
+        await syncNow(post);
+        j.state.active=true;
+        const count=fault==="revoked"?1:fault==="id-conflict"?2:4;
+        expect([j.f.searches,j.f.count,j.f.creates]).toEqual([3,count,0]);
+        expect(host.dispatch).toHaveBeenCalledOnce();
+        const ledger=await j.c.store.read();
+        expect(ledger.active).toBeTruthy();
+        const a=ledger.commands[ledger.active!];
+        if (fault==="stationary") expect(a.decision?.payload.state).toBe("uncertain");
+        else expect(a.decision).toBeUndefined();
+        expect(a.publication).toBeUndefined();
+        expect(a.rejected).toBeUndefined();
+        expect(Object.values(ledger.days)).toEqual([1]);
+        expect(j.objects.size).toBe(0);
+        const {host:restart}=await coldBoot(j);
+        const status=await post("status",{operationRef:null});
+        expect(status.state).toBe(fault==="stationary"?"review":"pending");
+        await syncNow(post);
+        expect(restart.dispatch).not.toHaveBeenCalled();
+        expect([j.f.searches,j.f.count,j.f.creates]).toEqual([3,count,0]);
+        expect((await j.inventory.view()).rows.map(r=>r.kind)).toEqual(["reservation"]);
+      } finally {j.stop.abort();unload();}
+    },30000);
+
+  it.each([["manual-run",2],["structured-run",3],["treadmill",4]] as const)(
+    "D22 terminal %s keeps its charge, recovers lost acknowledgement and allows a later day",async(fault,count)=>{
+      const real=Date.now;
+      const owner="rejected22"+fault;
+      const j=await connect(owner,true);
+      const history=(await j.inventory.view()).rows;
+      expect(history).toHaveLength(1);
+      const parent=env.db.doc("users/"+owner+"/healthWorkouts/"+history[0].workoutID);
+      const child=parent.collection("route").doc("000");
+      const prior=[(await parent.get()).updateTime,(await child.get()).updateTime];
+      const {c,f,clock}=j;
+      try {
+        const {host,decode}=await coldBoot(j);
+        f.fail=fault;
+        j.faults.drop="/rejections/";
+        const post=(path:string,body:object)=>j.post(path,body,true);
+        await syncNow(post);
+        expect(j.faults.drop).toBe("");
+        expect(host.dispatch).toHaveBeenCalledOnce();
+        expect(decode).toHaveBeenCalledTimes(count===4?2:0);
+        const status=await post("status",{operationRef:null});
+        expect(status.state).toBe("rejected");
+        const ledger=await c.store.read();
+        expect(ledger.active).toBeNull();
+        expect(ledger.current).toBeNull();
+        expect(Object.values(ledger.days)).toEqual([1]);
+        expect(Object.values(ledger.epochs)).toEqual([{imports:1,requests:4,bytes:8388608}]);
+        const [a]=Object.values(ledger.commands);
+        expect(a.rejected?.proof).toBe(digest(a.decision));
+        expect(a.decision?.payload.state).toBe("ineligible");
+        expect(a.receipt || a.publication).toBeUndefined();
+        expect(ledger.intervals).toEqual([]);
+        expect((await j.inventory.view()).rows).toEqual(history);
+        expect([(await parent.get()).updateTime,(await child.get()).updateTime]).toEqual(prior);
+        expect((await post("history",{version:null,offset:0,from:0,through:j.now()})).rows).toEqual([]);
+        expect(j.objects.size).toBe(0);
+        const cold=spawnSync(process.execPath,["--experimental-transform-types","--import","./tools/garmin-hosted/bootstrap.mjs",
+          "./src/lib/garmin/__tests__/ownerColdStatus.mts"],{encoding:"utf8",timeout:15000,input:JSON.stringify({
+            rejection:true,policy:c.policy,clock:{...clock,rollover:Number.MAX_SAFE_INTEGER},deployment:j.ports.deployment,writers:j.ports.writers(),now:j.now(),
+            pins:{...j.pins,root:undefined,writerKey:j.pins.writerKey.export({format:"pem",type:"spki"})},
+            keys:Object.fromEntries(Object.entries(j.keys).map(([k,v])=>[k,v.export({type:"spki",format:"pem"})])),
+            coverage:j.pairs.coverage.privateKey.export({type:"pkcs8",format:"der"}).toString("base64"),
+            objects:[],
+          })});
+        expect(cold.status,cold.stderr).toBe(0);
+        expect(JSON.parse(cold.stdout)).toEqual({status:"rejected",miles:0,commits:0});
+        const {host:restart}=await coldBoot(j);
+        expect((await syncNow(post)).state).toBe("rejected");
+        expect(restart.dispatch).not.toHaveBeenCalled();
+        expect([f.searches,f.count,f.creates]).toEqual([3,count,0]);
+        if (fault==="treadmill") {
+          await new Promise(resolve=>setTimeout(resolve,10));
+          clock.rollover=real();restart.rotate();
+          f.fail="include-rejected";f.start+=day;f.id="456";f.time=j.now();
+          expect((await syncNow(post)).state).toBe("completed");
+          const later=await c.store.read();
+          expect(Object.values(later.days)).toEqual([1,1]);
+          expect(later.intervals).toHaveLength(1);
+          expect([f.searches,f.count,f.creates]).toEqual([6,8,3]);
+          expect(restart.dispatch).toHaveBeenCalledOnce();
+          expect((await post("status",{operationRef:status.operationRef})).state).toBe("rejected");
+        }
+      } finally {j.stop.abort();unload();}
+    },40000);
 });

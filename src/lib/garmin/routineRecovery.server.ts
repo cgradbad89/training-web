@@ -120,7 +120,7 @@ import {
 import { firestoreRevisionInstant, millisecondInstant } from "./routineFirestoreTime.server";
 import { keySetHash, type Keys } from "./routineDeployment.server";
 import { exact, type Signed, type Release, type Ledger } from "./routineContracts.server";
-type Isolation = {
+export type Isolation = {
   basis: string;
   stoppedAt: number;
   sealedAt: number;

@@ -38,6 +38,7 @@ export function freshness(
   signal: AbortSignal,
   reconcile: () => Promise<boolean>,
   qualify?: import("./routineMembership.server").RoutineMembership["pulse"],
+  renew?:(signal:AbortSignal)=>Promise<void>,
 ) {
   let cancelled = false;
   let dispose = () => {};
@@ -72,6 +73,7 @@ export function freshness(
           if (done) return;
           if (revoke) emit(-1, 0);
           const start = c.now();
+          if (renew) await renew(AbortSignal.any([signal,AbortSignal.timeout(5000)]));
           const s = await c.store.read({ controlOnly: true });
           requireR1(await authorized());
           if (done || sequence !== seq) return;

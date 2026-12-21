@@ -35,7 +35,7 @@ export function registerRoutineWorker(binding: OwnerBinding, signal: AbortSignal
     binding.catalog.currentFence].every(port => typeof port === "function"));
   return runtimeFor({ ...binding, context: { ...context, enabled } },signal);
 }
-function serverFor(runtime: ReturnType<typeof startRoutine>, signal: AbortSignal) {
+export function serverFor(runtime: ReturnType<typeof startRoutine>, signal: AbortSignal) {
   const server = createServer(
     { maxHeaderSize: 12288, headersTimeout: 5000, requestTimeout: 5000 },
     async (req, res) => {

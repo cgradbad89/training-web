@@ -28,7 +28,12 @@ export function keySetHash(keys: Keys) {
 export function policyRoot(p: Context["policy"]) {
   return digest({ ...p, deploymentHash: "" });
 }
-export function verifyDeployment(c: Context, proof: Signed<Release>, keys: Keys, observed: Release) {
+export function verifyDeploymentBinding(
+  c: Pick<Context, "policy" | "now" | "trust">,
+  proof: Signed<Release>,
+  keys: Keys,
+  observed: Release,
+) {
   const r = verifySeal(proof, "deployment", keys.root),
     p = c.policy,
     t = c.now();
@@ -83,7 +88,6 @@ export function verifyDeployment(c: Context, proof: Signed<Release>, keys: Keys,
       r.policyRoot === policyRoot(p) &&
       r.keySetHash === keySetHash(keys) &&
       r.storeBindingHash === digest([r.project, p.database, p.bucket, p.prefix]) &&
-      c.store.database === p.database &&
       /^r1\/[a-z0-9-]+\/$/.test(p.prefix) &&
       r.revision === p.target &&
       [r.subject, r.issuer, r.service, r.region, r.revision].every((x) => typeof x === "string" && x.length > 0) &&
@@ -93,8 +97,13 @@ export function verifyDeployment(c: Context, proof: Signed<Release>, keys: Keys,
       [t, r.validFromMs, r.expiresMs, p.grantExpiry].every(Number.isSafeInteger) &&
       r.validFromMs <= t &&
       t < r.expiresMs &&
-      p.grantExpiry <= r.expiresMs &&
-      c.enabled(),
+      p.grantExpiry <= r.expiresMs,
   );
   return r;
+}
+
+export function verifyDeployment(c: Context, proof: Signed<Release>, keys: Keys, observed: Release) {
+  const release = verifyDeploymentBinding(c, proof, keys, observed);
+  requireR1(c.store.database === c.policy.database && c.enabled());
+  return release;
 }
