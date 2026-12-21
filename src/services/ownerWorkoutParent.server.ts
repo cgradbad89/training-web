@@ -19,7 +19,7 @@ function instant(value: unknown, round: (n: number) => number = n => n) {
 }
 
 // Distinguish wall elapsed from active duration. Never shrink an interval for a pause.
-export function parentFacts(id: string, data: Parent) {
+function workoutFacts(id: string, data: Parent, storedNative: boolean) {
   const manual = manualId.test(id);
   requireR1(data.workoutId === id && (manual
     ? data.source === "manual" && data.entrySource === "manual" && data.syncedAt === undefined &&
@@ -35,17 +35,26 @@ export function parentFacts(id: string, data: Parent) {
   // Retain the original native Timestamp. Protect every touched millisecond
   // when a legacy Firestore timestamp has finer precision than the inventory.
   const startMs = instant(data.startDate,manual ? undefined : Math.floor);
-  const endMs = instant(data.endDate,manual ? undefined : Math.ceil);
+  const wallEndMs = instant(data.endDate,manual ? undefined : Math.ceil);
   const seconds = data.durationSeconds;
   requireR1(typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 &&
-    endMs > startMs && seconds * 1000 <= endMs - startMs &&
-    (!manual || seconds * 1000 === endMs - startMs));
+    wallEndMs > startMs && seconds * 1000 <= wallEndMs - startMs + (storedNative ? 1000 : 0) &&
+    (!manual || seconds * 1000 === wallEndMs - startMs));
+  // Older HealthKit parents can store duration rounded to whole seconds. Keep
+  // both bounds occupied so that legacy rounding cannot admit an overlapping import.
+  const endMs = storedNative ? Math.max(wallEndMs, startMs + Math.ceil(seconds * 1000)) : wallEndMs;
+  requireR1(Number.isSafeInteger(endMs) && Number.isFinite(+new Date(endMs)));
   const miles = data.distanceMiles, meters = data.distanceMeters;
-  if (activity.isRunLike || miles !== undefined || meters !== undefined) {
+  // An already-stored run with neither distance field still occupies its time interval.
+  if ((!storedNative && activity.isRunLike) || miles !== undefined || meters !== undefined) {
     requireR1(typeof miles === "number" && miles > 0 && Number.isFinite(miles) &&
       typeof meters === "number" && Number.isFinite(meters) && Math.abs(miles * 1609.344 - meters) < 1e-6);
   }
   return { startMs, endMs, activity: activity.activityType };
+}
+
+export function parentFacts(id: string, data: Parent) {
+  return workoutFacts(id, data, false);
 }
 
 // Proposed wire contract, not inferred from Swift Data. Only negotiated v1 fields
@@ -73,5 +82,5 @@ export function decodeOwnerSummary(bytes: Uint8Array, op: SummaryOperation) {
 
 export function historicalRow(ownerID: string, id: string, data: Parent, generation: number): Membership {
   return { ownerID, workoutID: id, generation, kind: "native",
-    key: digest(["legacy/v1", ownerID, id, generation]), ...parentFacts(id, data) };
+    key: digest(["legacy/v1", ownerID, id, generation]), ...workoutFacts(id, data, nativeId.test(id)) };
 }

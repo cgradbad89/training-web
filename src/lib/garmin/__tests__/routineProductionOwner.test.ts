@@ -9,7 +9,7 @@ import { discoveryPort, importPort } from "../routineProvider.server";
 import { POST } from "@/app/api/workouts/native/route";
 
 import { ownerOperation } from "./ownerEmulator";
-import { decodeOwnerSummary, parentFacts } from "@/services/ownerWorkoutParent.server";
+import { decodeOwnerSummary, historicalRow, parentFacts } from "@/services/ownerWorkoutParent.server";
 import { nextRoutineCharges, firstRoutineManualLimits } from "../routineManualAdmission.server";
 
 const create = () => syntheticRelease("owner",()=>1800000000000,vi.fn());
@@ -92,6 +92,18 @@ it.each(["traditional_strength_training","rowing","yoga"])("accepts MEA's actual
     startDate:{toMillis:()=>facts.startMs+0.123},endDate:{toMillis:()=>facts.endMs+0.123}}))
     .toEqual({...facts,endMs:facts.endMs+1});
   expect(()=>decodeOwnerSummary(Buffer.from('{"schema":"other",'+bytes.toString().slice(1)),op)).toThrow();
+});
+it("conservatively projects a stored native run with rounded duration and unknown distance",()=>{
+  const start=1700000000000, id="00000000-0000-4000-8000-000000000001";
+  const op=ownerOperation("owner",id,start);
+  const { parent }=decodeOwnerSummary(Buffer.from(op.payload,"base64"),op);
+  const { distanceMiles, distanceMeters, ...stored }=parent;
+  const legacy={...stored,syncedAt:new Date(start+700000),endDate:new Date(start+599500),durationSeconds:600};
+  expect(historicalRow("owner",id,legacy,1)).toMatchObject({startMs:start,endMs:start+600000});
+  expect(()=>parentFacts(id,legacy)).toThrow();
+  expect(()=>historicalRow("owner",id,{...legacy,durationSeconds:601},1)).toThrow();
+  expect(()=>historicalRow("owner",id,{...legacy,distanceMiles},1)).toThrow();
+  expect(()=>historicalRow("owner",id,{...legacy,distanceMiles,distanceMeters,source:"other"},1)).toThrow();
 });
 it("rejects daily and epoch import exhaustion at the exact charge ceilings",()=>{
   const max=firstRoutineManualLimits;

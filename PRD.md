@@ -885,6 +885,8 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 **[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Protected host inputs include GARMIN_OWNER_TRUST, GARMIN_OWNER_PROJECT_NUMBER and issuer-only GARMIN_OWNER_ROLE. D22 removes the outdoor source public key and facts secret. Qualify the licensed decoder for the worker and independent outdoor issuer. See the linked record for Vercel OIDC, Google identities, signed Secret Manager records, role access and the six server switches. Leave all switches and Garmin sharing to Apple Health off.
 
+**[GAR-R1-03-D25C supervised cutover](docs/garmin/GAR-R1-02.md#d25c-owner-supervised-cutover)** — The owner verifies the exact release and writer drain, then signs status with a distinct offline key. The initial root-approved inventory preserves existing overlapping native history and protects every occupied interval against a new Garmin reservation. The first import remains separately authorized.
+
 **[GAR-R1-03-D19 disabled foundation](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — D19 supplied no production binding, spending or environment authority. Owner registration and worker boot require explicit server capabilities. Keep the historical supervised entry and exception closed. Garmin workout sharing to Apple Health remains off. No Console changes or live data operations.
 
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Web, read, dispatch, worker, publication and guarded write controls have no live registration. The isolated R1 entry verifies separate signed deployment and command evidence. An authenticated visibility stream expires closed. Guarded writes recheck source revisions. No provider credentials or SDK are required.
