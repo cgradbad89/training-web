@@ -15,23 +15,52 @@ import {
   providerSecret,
 } from "../../src/lib/garmin/ownerHost.server";
 import { garminHttpsTransport } from "../../src/lib/garmin/client";
+import { verifyOwnerDeployment } from "../../src/lib/garmin/routineOwnerAuthority.server";
+import type { OwnerWorkerReadiness } from "./ownerBinding.mts";
 import type { ProductionOwnerWorker } from "./ownerProduction.mts";
+import { qualifyOwnerSdk } from "./ownerSdk.mts";
 
 type CatalogRecord = { keys: Record<string, string>; suppressed: string[]; historical: string[] };
-export async function loadWorker(signal: AbortSignal): Promise<ProductionOwnerWorker> {
+async function loadWorkerHost(signal: AbortSignal) {
   const trust = hostTrust();
   const google = metadataGoogle();
   const observation = await google.observe(signal);
   requireR1(observation.email === trust.callers.worker.email);
   const host = await loadHost(trust, google, signal);
-  const { pins, admitted, rpc, refresh } = host;
   const release = host.identify();
   requireR1(
-    admitted() &&
-      observation.revision === release.revision &&
+    observation.revision === release.revision &&
       observation.service === release.service &&
       observation.region === release.region,
   );
+  return host;
+}
+
+function workerIdentity(host: Awaited<ReturnType<typeof loadWorkerHost>>): OwnerWorkerReadiness {
+  requireR1(host.current());
+  const { audience, revision } = verifyOwnerDeployment(host.pins, host);
+  return Object.freeze({ audience, revision, releaseHash: host.pins.releaseHash, deploymentId: host.deploymentId });
+}
+
+export async function readyWorker(signal: AbortSignal): Promise<OwnerWorkerReadiness> {
+  const host = await loadWorkerHost(signal);
+  const identity = workerIdentity(host);
+  await qualifyOwnerSdk();
+  // Preflight may finish after the startup budget or signed validity window.
+  signal.throwIfAborted();
+  await host.refresh(signal);
+  requireR1(host.current() && host.now() < host.identify().expiresMs);
+  return identity;
+}
+
+export async function loadWorker(signal: AbortSignal, startup: OwnerWorkerReadiness): Promise<ProductionOwnerWorker> {
+  const host = await loadWorkerHost(signal);
+  const { pins, admitted, rpc, refresh, google } = host;
+  requireR1(admitted());
+  const identity = workerIdentity(host);
+  requireR1(identity.releaseHash === startup.releaseHash && identity.deploymentId === startup.deploymentId &&
+    identity.audience === startup.audience && identity.revision === startup.revision);
+  signal.throwIfAborted();
   const { firestore, read } = dataPorts(google);
   const [{ ports, authority }, credential, record] = await Promise.all([
     host.participate(firestore, signal),

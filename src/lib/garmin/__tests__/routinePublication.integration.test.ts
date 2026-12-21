@@ -1575,7 +1575,11 @@ describe.skipIf(process.env.D19_EMULATOR !== "isolated")("D20 isolated Firestore
     const decode=j.simulateDecoder(),ids:string[]=[];
     try {
       const host=await hostHarness(j);
-      await host.boot();
+      state.admit=false;
+      const runtime=await host.boot();
+      expect(host.methods).toEqual([]);
+      expect([...new Set(host.secretNames)].sort()).toEqual(["r1-owner-pins","r1-owner-release","r1-owner-status"]);
+      state.admit=true;
       for(const k of ["artifact","rules","iam"] as const) {
         host.bad[k]=true;
         expect((await sync()).state).toBe("disabled");
@@ -1658,6 +1662,16 @@ describe.skipIf(process.env.D19_EMULATOR !== "isolated")("D20 isolated Firestore
       for(const method of ["initial","outdoor","grants","exact","witness"])
         expect(host.methods.filter(m=>m===method)).toHaveLength(2);
       expect(host.methods.filter(m=>m==="reservation")).toHaveLength(12);
+      const methodCount=host.methods.length, secretCount=host.secretNames.length, objectCreates=f.creates;
+      state.admit=false;
+      const denied=await runtime.handle(new Request(runtime.audience+"/r1/run",{
+        method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+host.token()},body:"{}",
+      }));
+      expect([denied.status,await denied.text()]).toEqual([404,""]);
+      expect(host.methods).toHaveLength(methodCount);
+      expect([...new Set(host.secretNames.slice(secretCount))].sort())
+        .toEqual(["r1-owner-pins","r1-owner-release","r1-owner-status"]);
+      expect([f.count,f.creates]).toEqual([8,objectCreates]);
       expect((await j.inventory.view()).decisions).toHaveLength(0);
       const opensAt=c.policy.endsAt,endsAt=opensAt+day;
       const policy={...c.policy,epoch:"second21",opensAt,endsAt,grantExpiry:endsAt};
@@ -1883,17 +1897,18 @@ describe.skipIf(process.env.D19_EMULATOR !== "isolated")("D20 isolated Firestore
     await host.boot();
     return {host,decode};
   }
-  it.each(["outdoor","tamper","forge","stationary","id-conflict","during-decode"] as const)(
+  it.each(["outdoor","tamper","forge","stationary","id-conflict","during-decode","revoked"] as const)(
     "D22 holds %s through restart without publication or an automatic retry",async fault=>{
       const j=await connect("held22"+fault);
       try {
         const {host}=await coldBoot(j);
         if (fault==="outdoor" || fault==="tamper" || fault==="forge") host.bad[fault]=true;
-        j.f.fail=fault==="forge"?"stationary":fault;
+        if (fault==="revoked") j.f.onToken=async()=>{j.state.active=false;};
+        else j.f.fail=fault==="forge"?"stationary":fault;
         const post=(path:string,body:object)=>j.post(path,body,true);
         await syncNow(post);
         j.state.active=true;
-        const count=fault==="id-conflict"?2:4;
+        const count=fault==="revoked"?1:fault==="id-conflict"?2:4;
         expect([j.f.searches,j.f.count,j.f.creates]).toEqual([3,count,0]);
         expect(host.dispatch).toHaveBeenCalledOnce();
         const ledger=await j.c.store.read();

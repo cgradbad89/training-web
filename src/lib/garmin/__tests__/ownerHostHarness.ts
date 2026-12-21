@@ -13,7 +13,6 @@ import * as transport from "../../../../tools/garmin-private-worker/routineTrans
 import type { syntheticRelease } from "./ownerRelease";
 import type { ProductionOwnerWeb } from "../routineProductionWeb.server";
 import type { ProductionOwnerWorker } from "../../../../tools/garmin-private-worker/ownerProduction.mts";
-import type { Context } from "../routineContracts.server";
 
 const encode = (key: KeyObject) =>
   key.export({ format: "der", type: key.type === "private" ? "pkcs8" : "spki" }).toString("base64");
@@ -23,9 +22,10 @@ const part = (v: object) => Buffer.from(JSON.stringify(v)).toString("base64url")
 export async function hostHarness(
   j: Pick<ReturnType<typeof syntheticRelease>, "pins" | "ports" | "pairs" | "writer" | "keys" | "state"> & {
     now: () => number;
-    web: ProductionOwnerWeb;
-    worker: ProductionOwnerWorker;
-    c: Context;
+    web: { flags: () => Partial<ReturnType<ProductionOwnerWeb["flags"]>> } &
+      Pick<ProductionOwnerWeb, "providerTransport" | "discovery"> &
+      Partial<Pick<ProductionOwnerWeb, "auth" | "shared" | "watch">>;
+    worker: Pick<ProductionOwnerWorker, "provider" | "createObject" | "readObject" | "googleKeys">;
     stop: AbortController;
   },
 ) {
@@ -61,7 +61,12 @@ export async function hostHarness(
   const service = project + "/locations/" + release.region + "/services/" + release.service;
   const revision = service + "/revisions/" + release.revision;
   const catalog = { keys: { v1: randomBytes(32).toString("base64") }, suppressed: [], historical: [] };
-  const deploymentId = "dpl_synthetic";
+  const observed = {
+    project: release.project,
+    region: release.region,
+    email: release.runtimePrincipal,
+    deploymentId: "dpl_synthetic",
+  };
   const oidc = () =>
     part({}) +
     "." +
@@ -70,7 +75,7 @@ export async function hostHarness(
       aud: "https://vercel.com/folstromjohn-1883s-projects",
       project_id: "prj_4SL79DFdWu56fzRrLSzxCQeA8fRd",
       owner_id: "team_tsBCiUJBISkxn8eXQuT6EXkx",
-      deployment_id: deploymentId,
+      deployment_id: observed.deploymentId,
       environment: "production",
       exp: Math.floor(now() / 1000) + 3600,
     }) +
@@ -98,6 +103,11 @@ export async function hostHarness(
     budget: false,
     wrong: false,
     timeout: false,
+    statusSignature: false,
+    expiredStatus: false,
+    releaseSignature: false,
+    policyBinding: false,
+    keyBinding: false,
   };
   const id = (caller: keyof typeof callers, aud: string) => {
     const { email, subject } = callers[caller],
@@ -117,6 +127,7 @@ export async function hostHarness(
     return raw + "." + sign("RSA-SHA256", Buffer.from(raw), google.privateKey).toString("base64url");
   };
   const methods: string[] = [];
+  const secretNames: string[] = [];
   const services = new Map(
     roles.map((role) => [
       trust.endpoints[role],
@@ -137,16 +148,18 @@ export async function hostHarness(
           claimVersion: pins.claimVersion,
           writerKey: encode(pins.writerKey),
           releaseHash: pins.releaseHash,
-          deploymentId,
+          deploymentId: observed.deploymentId,
           trustHash: digest(trust),
         },
         pairs.root.privateKey,
       );
     if (name === "release")
       return {
-        policy,
-        deployment: ports.deployment,
-        keys: Object.fromEntries(Object.entries(keys).map(([k, v]) => [k, encode(v)])),
+        policy: bad.policyBinding ? { ...policy, namespace: "other" } : policy,
+        deployment: bad.releaseSignature ? { ...ports.deployment, signature: "generated" } : ports.deployment,
+        keys: Object.fromEntries(Object.entries(keys).map(([k, v]) => [
+          k, encode(bad.keyBinding && k === "dispatch" ? observer.publicKey : v),
+        ])),
       };
     if (name === "status")
       return seal(
@@ -157,7 +170,7 @@ export async function hostHarness(
           active: state.active,
           admit: state.admit,
           validFrom: policy.opensAt,
-          expires: policy.endsAt,
+          expires: bad.expiredStatus ? now() - 1 : policy.endsAt,
           ruleDigest: digest([rules.name, rules.rulesetName]),
           iamDigest: digest([project, "approved"]),
           drainedAt: policy.opensAt,
@@ -165,7 +178,7 @@ export async function hostHarness(
           privilegedGuarded: true,
           catalogHash: digest(catalog),
         },
-        observer.privateKey,
+        bad.statusSignature ? pairs.root.privateKey : observer.privateKey,
       );
     if (name === "web")
       return { selection: encode(pairs.selection.privateKey), dispatch: encode(pairs.dispatch.privateKey) };
@@ -188,9 +201,11 @@ export async function hostHarness(
     expect(roles).toContain(role);
     return { key: encode(role === "writer" ? j.writer.privateKey : pairs[role].privateKey) };
   }
-  vi.spyOn(database, "database").mockImplementation((name) =>
-    name === "(default)" ? j.web.shared : j.web.watch,
-  );
+  vi.spyOn(database, "database").mockImplementation((name) => {
+    const db = name === "(default)" ? j.web.shared : j.web.watch;
+    if (!db) throw Error("Unexpected application database access");
+    return db;
+  });
   vi.spyOn(identity, "firebaseOwner").mockImplementation(async () => (await j.web.auth!()) as never);
   vi.spyOn(transport, "singleAttempt").mockImplementation((host) =>
     host === "firestore.googleapis.com"
@@ -217,11 +232,11 @@ export async function hostHarness(
       const key = u.pathname.split("/").at(-1);
       const value =
         key === "project-id"
-          ? release.project
+          ? observed.project
           : key === "region"
-            ? release.region
+            ? observed.region
             : key === "email"
-              ? release.runtimePrincipal
+              ? observed.email
               : key === "identity"
                 ? id("worker", u.searchParams.get("audience")!)
                 : JSON.stringify({ access_token: "generated", token_type: "Bearer", expires_in: 600 });
@@ -275,6 +290,7 @@ export async function hostHarness(
     if (u.hostname === "secretmanager.googleapis.com") {
       expect(h.get("authorization")).toBe("Bearer generated");
       const name = u.pathname.split("/")[5];
+      secretNames.push(name);
       const bytes = Buffer.from(JSON.stringify(await record(name.slice(9))));
       return Response.json({
         name: "projects/123456789/secrets/" + name + "/versions/1",
@@ -307,6 +323,8 @@ export async function hostHarness(
     const { bootOwner } = await import("../../../../tools/garmin-private-worker/ownerMain.mts");
     runtime = await bootOwner(j.stop.signal);
     expect(runtime.audience).toBe(release.audience);
+    return runtime;
   }
-  return { boot, bad, methods, dispatch, rotate: () => vi.stubEnv("VERCEL_OIDC_TOKEN", oidc()) };
+  return { boot, bad, observed, methods, secretNames, dispatch, token: () => id("web", release.audience),
+    rotate: () => vi.stubEnv("VERCEL_OIDC_TOKEN", oidc()) };
 }

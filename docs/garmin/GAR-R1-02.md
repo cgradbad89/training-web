@@ -221,6 +221,16 @@ After authorization, use `transitionOwner("begin", ...)` offline with unchanged 
 
 The D21 emulator journey uses the real route factory, preload, boot function, authenticated handlers and command ingress. Transport is in-process with synthetic Google, Vercel, Firebase, control, Garmin, object and decoder boundaries. Real local Firestore emulators perform transactions. The SDK refusal uses the actual absent layer. The successful test substitutes SDK qualification and decode only in the isolated test process. The separate cold process reads settled state without provider or signing-service calls. No hosted latency, browser automation, active deployment, Console policy or genuine FIT qualification is claimed.
 
+## D25A closed worker startup
+
+D24 reproduced a startup failure when a valid signed status was active with admission closed. The worker previously attempted to obtain an admitted binding, writer participation, import credentials and the catalog before opening its private listener.
+
+D25A keeps the existing trusted preload and startup deadline. Readiness checks the Google Cloud project, runtime service account, service, revision and region against the signed release. It validates the independent release and deployment pins, current signed status, configuration, keys, policy, validity window and genuine pinned FIT SDK preflight. Startup retains only the audience, revision, release hash and deployment ID. A valid signed closed release can listen without writer participation, credentials, catalog, provider calls or application Firestore and object storage operations. Invalid initialization still exits with status 78.
+
+Every request loads and verifies the current release and status again. Closed admission or an identity mismatch returns the existing empty 404 before obtaining execution capabilities. Admitted requests still require writer participation, caller identity, signed command and reservation checks, and revalidation at protected effects. Readiness never constructs an execution context or grants access to the provider or stores.
+
+D7 HOLD continues. The separate D25B package requires explicit authorization for scoped provisioning and a closed hosted rehearsal. Keep the D23 decoder evidence and the D24 inventory, cost model and Console proposal as historical records.
+
 ## D22 post-acquisition outdoor verification
 
 John approved bounded acquisition before outdoor verification on 2026-12-21. He accepts losing that Eastern day's import allowance even if the run is rejected. This supersedes every earlier requirement for affirmative outdoor evidence **before download**, including D20 and D21. It does not authorize activation. D7 HOLD continues. The thresholds below are candidate policy for offline validation and require John's approval before live use.

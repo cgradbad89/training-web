@@ -1,7 +1,17 @@
 import type { ProductionOwnerWorker as Worker } from "./ownerProduction.mts";
 import { requireR1 } from "../../src/lib/garmin/routineContracts.server";
 
-type Binding = { kind: "production-owner-factory/v1"; load: (signal: AbortSignal) => Promise<Worker> };
+export type OwnerWorkerReadiness = Readonly<{
+  audience: string;
+  revision: string;
+  releaseHash: string;
+  deploymentId: string;
+}>;
+type Binding = {
+  kind: "production-owner-factory/v1";
+  ready(signal: AbortSignal): Promise<OwnerWorkerReadiness>;
+  load(signal: AbortSignal, startup: OwnerWorkerReadiness): Promise<Worker>;
+};
 let supplied: Binding | undefined;
 let closed = false;
 const conflict = new AbortController();
@@ -14,7 +24,8 @@ export function installOwnerBinding(binding: Binding) {
     throw Error("Conflicting worker registration");
   }
   closed = true;
-  requireR1(binding.kind === "production-owner-factory/v1" && typeof binding.load === "function");
+  requireR1(binding.kind === "production-owner-factory/v1" &&
+    typeof binding.ready === "function" && typeof binding.load === "function");
   supplied = binding;
 }
 export function takeOwnerBinding() {

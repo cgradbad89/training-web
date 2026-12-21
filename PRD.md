@@ -787,6 +787,8 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 ## Section 7 — Feature Backlog
 
+**[GAR-R1-03-D25A](docs/garmin/GAR-R1-02.md#d25a-closed-worker-startup)** — The private worker can start on a correctly pinned, signed closed deployment. Every execution request still requires fresh signed admission bound to the startup identity. The Web release remains disabled under D7 HOLD. D25B covers separately approved infrastructure and closed hosted rehearsal.
+
 **[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Host and issuer software is local. D22 eliminates the per-activity fact source and producer. Remaining work includes owner review of the quantitative thresholds and privacy policy, independent writer and deployment qualification, real licensed decoder, target provisioning, release checks, rollback and explicit authorization. No MEA dependency. No scheduling, history import or additional classes.
 
 **GAR-R1-03-D19A through D19C** — The corrected connected and writer suites passed twice on disposable emulators. PR #151 merged at `2b70ceb8` and deployed disabled per the D19C release record. That qualification used synthetic external dependencies. D7 HOLD continues.

@@ -6,7 +6,7 @@ import { firstRoutineManualLimits } from "../routineManualAdmission.server";
 import { ownerBucket, ownerConfigHash, ownerDatabase, ownerProject, type OwnerRelease, type Participation } from "../routineOwnerAuthority.server";
 
 export function syntheticRelease(ownerUid: string, now: () => number, firestore: OwnerRelease["firestore"],
-  accountDigest = digest("account")) {
+  accountDigest = digest("account"), releaseExpiresMs?: number) {
   const pairs = Object.fromEntries(["root","dispatch","coverage","budget","outdoor","witness","selection","recovery"]
     .map(k => [k,generateKeyPairSync("ed25519")]));
   const keys = Object.fromEntries(Object.entries(pairs).map(([k,v])=>[k,v.publicKey])) as Keys;
@@ -26,7 +26,7 @@ export function syntheticRelease(ownerUid: string, now: () => number, firestore:
     issuer:"https://accounts.google.com", subject:"123456789012", ociDigest:"sha256:"+digest("synthetic"),
     sourceTree:"b".repeat(40), configHash:ownerConfigHash({...base,releaseHash:""}), policyRoot:policyRoot(policy),
     keySetHash:keySetHash(keys), storeBindingHash:digest([ownerProject,policy.database,policy.bucket,policy.prefix]),
-    validFromMs:opensAt, expiresMs:endsAt,
+    validFromMs:opensAt, expiresMs:releaseExpiresMs ?? endsAt,
   };
   policy.deploymentHash = digest(release);
   const pins = Object.freeze({...base,releaseHash:policy.deploymentHash});
