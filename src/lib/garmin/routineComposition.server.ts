@@ -11,7 +11,7 @@ import { discoveryPort, type ProviderPort } from "./routineProvider.server";
 // Explicit server capabilities. Keep the witness signing key, deployment root,
 // provider import credential and object create access out of the Web registry.
 export function composeRoutine(
-  input: Pick<RoutineRegistry, "authority" | "context" | "origin" | "flags" | "auth" | "current" | "subscribe"> & {
+  input: Pick<RoutineRegistry, "authority" | "context" | "origin" | "flags" | "auth" | "current" | "subscribe" | "renew"> & {
     membership?: import("./routineMembership.server").RoutineMembership;
     selection: KeyObject;
     discover: ProviderPort;
@@ -79,6 +79,7 @@ export function composeRoutine(
     authority,
     authorityKey: keys.selection,
     subscribe,
+    renew:input.renew,
     control,
     search,
     read,

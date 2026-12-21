@@ -18,8 +18,9 @@ import { sameRoutineTicket } from "../../src/lib/garmin/routineTerminalSettlemen
 import type { RoutineDispatchPin } from "../../src/lib/garmin/routineManualComposition.server";
 import type { Keys } from "./routineDeployment.mts";
 
+import { ownerV2 } from "../../src/lib/garmin/routineOutdoor.server";
 export type Grants = {
-  outdoor: Signed<{ selectionHash: string; affirmative: true; deadline: number }>;
+  outdoor?: Signed<{ selectionHash: string; affirmative: true; deadline: number }>;
   budget: Signed<{ pinHash: string; requests: 4; bytes: 8388608; deadline: number }>;
 };
 export type Invocation = Grants & { command: Signed<Command> };
@@ -53,21 +54,21 @@ export async function issueCommand(
   signal: AbortSignal,
   key: KeyObject,
   cover: (pin: RoutineDispatchPin, end: number, signal: AbortSignal) => Promise<Signed<Coverage>>,
-  grant: (selectionHash: string, pin: RoutineDispatchPin) => Promise<Grants>,
+  grant: (selectionHash: string, pin: RoutineDispatchPin, signal:AbortSignal) => Promise<Grants>,
 ): Promise<Invocation> {
   const rows = await c.store.read();
   check(c, rows, signal, pin.deadline);
   const { q, selection } = selectedAttempt(rows, pin);
   const selectionHash = digest(selection);
   const evidence = await cover(pin, Math.min(q.through, pin.ticket.workoutStartMs + 21600000), signal);
-  const grants = await grant(selectionHash, pin);
+  const grants = await grant(selectionHash, pin, signal);
   return change(c, signal, pin.deadline, (s, issuedMs) => {
     const current = selectedAttempt(s, pin);
     requireR1(!current.a.dispatched && digest(current.selection) === selectionHash && s.version === rows.version);
     const command = seal<Command>(
       "dispatch",
       {
-        v: "r1-run-1",
+        v: ownerV2(c) ? "r1-acquire-2" : "r1-run-1",
         deploymentHash: c.policy.deploymentHash,
         policyHash: digest(c.policy),
         intent: q.intent,
@@ -79,7 +80,7 @@ export async function issueCommand(
         stableClaim: pin.ticket.claimKey,
         bindingRevision: c.policy.bindingRevision,
         evidence,
-        outdoorGrantHash: digest(grants.outdoor),
+        ...(!ownerV2(c) ? { outdoorGrantHash: digest(grants.outdoor) } : {}),
         budgetGrantHash: digest(grants.budget),
         issuedMs,
         deadlineMs: pin.deadline,
@@ -92,23 +93,29 @@ export async function issueCommand(
   });
 }
 export function authorize(c: Context, s: Ledger, input: Invocation, keys: Keys) {
-  exact(input, "command budget outdoor");
+  const owner = ownerV2(c);
+  exact(input, owner ? "command budget" : "command budget outdoor");
   const cmd = verifySeal(input.command, "dispatch", keys.dispatch);
   exact(
     cmd,
-    "v deploymentHash policyHash intent selectionHash discoveryReceiptHash selected admission lineageHash stableClaim bindingRevision evidence outdoorGrantHash budgetGrantHash issuedMs deadlineMs nonce",
+    "v deploymentHash policyHash intent selectionHash discoveryReceiptHash selected admission lineageHash stableClaim bindingRevision evidence" + (owner ? "" : " outdoorGrantHash") + " budgetGrantHash issuedMs deadlineMs nonce",
   );
   const pin = cmd.admission,
     p = c.policy,
     t = pin.ticket;
   exact(pin, "ticket executionTarget deadline");
   const { a, q, selection } = selectedAttempt(s, pin);
-  const outdoor = verifySeal(input.outdoor, "outdoor", keys.outdoor),
-    budget = verifySeal(input.budget, "budget", keys.budget);
-  exact(outdoor, "selectionHash affirmative deadline");
+  const budget = verifySeal(input.budget,owner ? "r1-acquisition-budget/v2" : "budget",keys.budget);
+  if (!owner) {
+    const outdoor = verifySeal(input.outdoor!, "outdoor", keys.outdoor);
+    exact(outdoor,"selectionHash affirmative deadline");
+    requireR1(cmd.outdoorGrantHash===digest(input.outdoor) && outdoor.affirmative===true &&
+      outdoor.selectionHash===cmd.selectionHash && outdoor.deadline===pin.deadline);
+  }
   exact(budget, "pinHash requests bytes deadline");
   requireR1(
-    cmd.v === "r1-run-1" &&
+    cmd.v === (owner ? "r1-acquire-2" : "r1-run-1") &&
+      !a.rejected && (!a.decision || a.decision.payload.state==="eligible") &&
       digest(a.dispatched) === digest(input.command) &&
       cmd.policyHash === digest(p) &&
       cmd.deploymentHash === p.deploymentHash &&
@@ -126,11 +133,7 @@ export function authorize(c: Context, s: Ledger, input: Invocation, keys: Keys) 
       cmd.issuedMs >= t.acceptedAt &&
       cmd.issuedMs <= c.now() &&
       /^[\w-]{43}$/.test(cmd.nonce) &&
-      cmd.outdoorGrantHash === digest(input.outdoor) &&
       cmd.budgetGrantHash === digest(input.budget) &&
-      outdoor.affirmative === true &&
-      outdoor.selectionHash === cmd.selectionHash &&
-      outdoor.deadline === pin.deadline &&
       budget.pinHash === digest(pin) &&
       budget.deadline === pin.deadline &&
       budget.requests === 4 &&

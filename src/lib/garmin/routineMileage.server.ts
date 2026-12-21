@@ -76,9 +76,9 @@ export type MileageScope = (
   through: number,
   signal: AbortSignal,
 ) => Promise<Awaited<ReturnType<ReturnType<typeof mileageScope>>> | undefined>;
-import { ownerRegistration } from "./routineOwnerRegistration.server";
+import { routeOwnerRegistration } from "./routineOwnerRegistration.server";
 export const registeredMileage: MileageScope = async (uid, from, through, signal) => {
-  const selected = ownerRegistration();
+  const selected = routeOwnerRegistration();
   if (!selected) return resolveSupervisedMileage(uid, from, through, signal);
   const registry = await selected(signal);
   requireR1(registry?.membership);

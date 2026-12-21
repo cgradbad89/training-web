@@ -37,16 +37,17 @@ if (!input.clock) {
     (await read(signal,{offset:0,from:0,through:now},id)).rows[0]);
   process.stdout.write(JSON.stringify(await control.status(null,AbortSignal.timeout(5000))));
 } else {
-  requireR1(!input.rows && policy.database === "r1-fixture" && deployment.payload.mode === "fixture");
-  const { ownerEmulator, emulatorPort } = await import("./ownerEmulator");
+  requireR1(!input.rows && (input.pins ? policy.database === "training-garmin-private" && deployment.payload.mode === "production"
+    : policy.database === "r1-fixture" && deployment.payload.mode === "fixture"));
+  const { ownerEmulator, emulatorPort, sharedDouble } = await import("./ownerEmulator");
   const { routineFirestore } = await import("../../../../tools/garmin-private-worker/routineFirestore.mts");
-  const { ownerWorkoutInventory } = await import("@/services/ownerWorkoutInventory.server");
+  const { ownerWorkoutInventory, productionOwnerInventory } = await import("@/services/ownerWorkoutInventory.server");
   const { routineMembership } = await import("../routineMembership.server");
   const { effectiveRunHistory, qualifyRun } = await import("@/utils/effectiveRunHistory");
   const env = await ownerEmulator();
   try {
-    const { send, faults } = emulatorPort(env,input.clock);
-    const privateDB = routineFirestore(policy.ownerUid,"demo-training",policy.database,send);
+    const { send, faults } = emulatorPort(env,input.clock,!!input.pins);
+    const privateDB = routineFirestore(policy.ownerUid,deployment.payload.project,policy.database,send);
     const store = routineStore(policy,{
       database: privateDB.database,
       transact(write,run) {
@@ -54,9 +55,12 @@ if (!input.clock) {
         return privateDB.transact(false,run);
       },
     });
-    const c = { store, policy, now: () => now, enabled: () => true };
+    const authority = input.pins && (await import("../routineOwnerAuthority.server")).verifyOwnerRelease(
+      Object.freeze({...input.pins,root:keys.root,writerKey:createPublicKey(input.pins.writerKey)}),
+      { policy,keys,deployment,identify:()=>deployment.payload,now:()=>now,current:()=>true,writers:()=>input.writers,firestore:send });
+    const c = authority ? { ...authority.context,store } : { store, policy, now: () => now, enabled: () => true };
     verifyDeployment(c,deployment,keys,deployment.payload);
-    const inventory = ownerWorkoutInventory(env.db,{
+    const inventory = authority ? productionOwnerInventory(sharedDouble(env),authority) : ownerWorkoutInventory(env.db,{
       project: env.project, ownerID: policy.ownerUid, epoch: policy.epoch, policyRevision: 1,
       now: c.now, current: c.enabled, exclusiveThrough: () => policy.endsAt,
     });
@@ -69,13 +73,19 @@ if (!input.clock) {
     const control = createStatus(c,denied,async(id,signal)=>(await read(signal,range,id)).rows[0],member);
     const status = await control.status(null,AbortSignal.timeout(5000));
     const page = await read(AbortSignal.timeout(5000),range);
-    requireR1(status.state === "completed" && "workoutId" in status && page.next === null && faults.commits === 0);
     const runs = effectiveRunHistory([],page.rows.map(qualifyRun),{});
-    process.stdout.write(JSON.stringify({
-      status: status.state, latest: digest(status.workoutId), ids: digest(runs.map(r=>r.workoutId)),
-      miles: runs.reduce((sum,r)=>sum+(r.distanceMiles ?? 0),0), pace: runs.map(r=>r.avgPaceSecPerMile),
-      commits: faults.commits,
-    }));
+    const miles=runs.reduce((sum,r)=>sum+(r.distanceMiles ?? 0),0);
+    if (input.rejection) {
+      requireR1(status.state==="rejected" && !page.rows.length && page.next===null && faults.commits===0);
+      process.stdout.write(JSON.stringify({status:status.state,miles,commits:faults.commits}));
+    } else {
+      requireR1(status.state === "completed" && "workoutId" in status && page.next === null && faults.commits === 0);
+      process.stdout.write(JSON.stringify({
+        status: status.state, latest: digest(status.workoutId), ids: digest(runs.map(r=>r.workoutId)),
+        miles, pace: runs.map(r=>r.avgPaceSecPerMile),
+        commits: faults.commits,
+      }));
+    }
   } finally {
     await env.db.terminate();
     await env.rpc.close();

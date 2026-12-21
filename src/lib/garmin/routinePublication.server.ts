@@ -1,3 +1,4 @@
+import { ownerV2, verifyDecision } from "./routineOutdoor.server";
 import type { HealthWorkout } from "@/types/healthWorkout";
 import type { GuardedEffect, Prepared } from "../../../tools/garmin-private-worker/directProductionRuntime.mts";
 import type { Invocation } from "../../../tools/garmin-private-worker/routineCommand.mts";
@@ -75,6 +76,14 @@ export function createRoutinePublication(c: Context, writer: Writer, reader: Rea
     const p = c.policy,
       cmd = input.command.payload,
       t = cmd.admission.ticket;
+    function eligible(a: import("./routineContracts.server").Attempt) {
+      if (!ownerV2(c)) return;
+      requireR1(c.eligibilityKeys && a.decision && !a.rejected);
+      const d=verifyDecision(c,a,c.eligibilityKeys,a.decision);
+      requireR1(d.state==="eligible" && d.end===pin.end && d.start===pin.start &&
+        d.normalized===fit.evidence.normalizedSha256 && d.archive===fit.evidence.archiveSha256 &&
+        a.meterSeal===digest([cmd,binding,d.archive,a.steps,a.bytes,d.normalized,digest(a.decision)]));
+    }
     const { header, parts } = prepareStaging(
       scope(p),
       { activityKey: t.claimKey, sourceDate: routineEasternDay(pin.start), sourceTimeZone: "America/New_York" },
@@ -83,6 +92,7 @@ export function createRoutinePublication(c: Context, writer: Writer, reader: Rea
     );
     const guard = async () => {
       await effect((a) => {
+        eligible(a);
         requireR1(
           a.meterSeal &&
             digest(a.exact) === digest(exact) &&
@@ -141,6 +151,7 @@ export function createRoutinePublication(c: Context, writer: Writer, reader: Rea
           catalog.currentFence(exact.payload.fenceRevision, exact.payload.snapshot) &&
           digest(a.proofs) === digest(prepared.proofs),
       );
+      eligible(a);
       const canonicalKey = allocate(c, s, commandKey, catalog, now);
       const pendingDigest = pendingFingerprint(a.pending);
       const terminal = {
@@ -163,6 +174,7 @@ export function createRoutinePublication(c: Context, writer: Writer, reader: Rea
       };
       a.publication = {
         v: "r1-publication-1",
+        ...(a.decision ? {outdoor:a.decision} : {}),
         commandHash: digest(input.command),
         ticketHash: routineTicketFingerprint(t),
         claimKey: t.claimKey,

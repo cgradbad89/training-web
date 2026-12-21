@@ -27,6 +27,14 @@ import { encodeCompactWorkout } from "./compactWorkoutEnvelope.mts";
 import { verifyDeployment, type Keys } from "./routineDeployment.mts";
 import { authorize, type Invocation } from "./routineCommand.mts";
 
+import { assess, commitEvidence, evidenceRequest, screen, type Evidence } from "./ownerAssessment.mts";
+import {
+  ownerV2,
+  verifyDecision,
+  type OutdoorPort,
+  type OutdoorProof,
+} from "../../src/lib/garmin/routineOutdoor.server";
+
 type Step = "token" | "detail" | "associated" | "fit";
 export type Caller = {
   issuer: string;
@@ -60,6 +68,7 @@ type Ports = {
   deployment: Signed<Release>;
   identify(): Release;
   fresh(): Acquirer;
+  outdoor?: OutdoorPort;
   reserved?: (a: Attempt) => Promise<void>;
   cover: ReturnType<typeof coverageIssuer>;
   publish(input: Invocation, result: Prepared, signal: AbortSignal, effect: GuardedEffect): Promise<void>;
@@ -152,7 +161,9 @@ export function initializeDirectProductionRuntime(ports: Ports) {
       for await (const chunk of response.chunks) {
         length += chunk.length;
         const cumulative = await effect((a) => (a.bytes += chunk.length));
-        requireR1(cumulative <= pin.ticket.maxBytes && chunk.length > 0 && length <= acquisitionStepCaps[step]);
+        requireR1(
+          cumulative <= pin.ticket.maxBytes && chunk.length > 0 && length <= acquisitionStepCaps[step],
+        );
         parts.push(Buffer.from(chunk));
       }
       const used = await effect((a) => a.bytes);
@@ -165,62 +176,114 @@ export function initializeDirectProductionRuntime(ports: Ports) {
     } finally {
       token.fill(0);
     }
-    const detail = readActivityDetail(await acquire("detail", 1), id);
-    const local = new Intl.DateTimeFormat("sv-SE", {
-      timeZone: "America/New_York",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hourCycle: "h23",
-    }).format(start);
-    requireR1(
-      detail.typeKey === "running" &&
-        detail.timeZone === "America/New_York" &&
-        detail.manualActivity === false &&
-        detail.isOriginal === true &&
-        detail.startTimeLocal.slice(0, 19).replace("T", " ") === local &&
-        Date.parse(detail.startTimeGMT + "Z") === start &&
-        !readAssociatedWorkouts(await acquire("associated", 2)).length,
-    );
-    const bytes = await acquire("fit", 3);
+    const data: Evidence = {
+      detail: await acquire("detail", 1),
+      associated: Buffer.alloc(0),
+      archive: Buffer.alloc(0),
+    };
     try {
-      const hash = createHash("sha256").update(bytes).digest("hex");
-      requireR1(!c.trust || !port.decode);
-      const fit = port.decode
-        ? await port.decode(bytes, signal)
-        : await createOrdinaryOutdoorFitDecoder({ activityId: id, utcStartMs: start, cutoff: deadline })({
-            original: { activityId: id, contentType: "application/x-zip-compressed", bytes },
-            detail,
-            associated: [],
-            signal,
-            source: {
-              activityId: id,
-              utcStartMs: start,
-              environment: "outdoor",
-              manual: false,
-              structured: false,
-            },
-          });
-      requireR1(fit.status === "normalized");
+      let fit: GarminNormalizedResult;
+      let decision: OutdoorProof | undefined;
+      let environment: "outdoor" | "unknown" = "unknown";
+      if (ownerV2(c)) {
+        requireR1(ports.outdoor && !port.decode && c.trust && cmd.v === "r1-acquire-2");
+        if (screen(attempt, data) === "associated") data.associated = await acquire("associated", 2);
+        if (screen(attempt, data) === "fit") data.archive = await acquire("fit", 3);
+        const acquired = commitEvidence(data);
+        const bound = await effect((a) => {
+          requireR1(!a.acquired && !a.decision && !a.proofs.length);
+          a.acquired = acquired;
+          return structuredClone(a);
+        });
+        const local = await assess(bound, data, signal);
+        live();
+        await effect((a) => requireR1(a.acquired === acquired && !a.decision));
+        const signed = await ports.outdoor(
+          evidenceRequest(pin.ticket.commandKey, data, input.budget),
+          signal,
+        );
+        live();
+        const approved = verifyDecision(c, bound, keys, signed);
+        for (const k of Object.keys(local.result) as (keyof typeof local.result)[])
+          requireR1(approved[k] === local.result[k]);
+        await effect((a) => {
+          requireR1(a.acquired === acquired && !a.decision && !a.proofs.length && !a.meterSeal);
+          a.decision = signed;
+        });
+        if (approved.state !== "eligible") return;
+        requireR1(local.fit);
+        decision = signed;
+        environment = approved.state === "eligible" ? "outdoor" : "unknown";
+        fit = local.fit;
+      } else {
+        // Historical supervised and fixture contracts require their own v1 proof.
+        environment = input.outdoor?.payload.affirmative === true ? "outdoor" : "unknown";
+        requireR1(cmd.v === "r1-run-1" && environment === "outdoor");
+        const detail = readActivityDetail(data.detail, id);
+        const local = new Intl.DateTimeFormat("sv-SE", {
+          timeZone: "America/New_York",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hourCycle: "h23",
+        }).format(start);
+        requireR1(
+          detail.typeKey === "running" &&
+            detail.timeZone === "America/New_York" &&
+            detail.manualActivity === false &&
+            detail.isOriginal === true &&
+            detail.startTimeLocal.slice(0, 19).replace("T", " ") === local &&
+            Date.parse(detail.startTimeGMT + "Z") === start &&
+            !readAssociatedWorkouts(await acquire("associated", 2)).length,
+        );
+        const bytes = (data.archive = await acquire("fit", 3));
+        requireR1(!c.trust || !port.decode);
+        const decoded = port.decode
+          ? await port.decode(bytes, signal)
+          : await createOrdinaryOutdoorFitDecoder({ activityId: id, utcStartMs: start, cutoff: deadline })({
+              original: { activityId: id, contentType: "application/x-zip-compressed", bytes },
+              detail,
+              associated: [],
+              signal,
+              source: {
+                activityId: id,
+                utcStartMs: start,
+                environment,
+                manual: false,
+                structured: false,
+              },
+            });
+        requireR1(decoded.status === "normalized");
+        fit = decoded;
+      }
       live();
+      const bytes = data.archive;
+      const hash = createHash("sha256").update(bytes).digest("hex");
       requireR1(fit.evidence.archiveSha256 === hash && fit.evidence.archiveBytes === bytes.length);
+      const detail = readActivityDetail(data.detail, id);
       const compact = encodeCompactWorkout(
         { workoutId: id, startMs: start },
-        { workoutId: id, manual: false, structured: false, environment: "outdoor" },
+        { workoutId: id, manual: false, structured: false, environment },
         fit,
       );
       const session = fit.detail.sessions[0],
         end = start + Math.round(session.elapsedSeconds * 1000);
-      requireR1(
-        end <= cmd.evidence.payload.throughMs &&
+      requireR1(end <= cmd.evidence.payload.throughMs);
+      if (decision) {
+        requireR1(
+          decision.payload.end === end && decision.payload.normalized === fit.evidence.normalizedSha256,
+        );
+      } else {
+        requireR1(
           detail.summaryDTO.elapsedDuration === session.elapsedSeconds &&
-          detail.summaryDTO.duration === session.timerSeconds &&
-          detail.summaryDTO.distance === session.recordedDistanceM,
-      );
-      corroborate(fit, start, end);
+            detail.summaryDTO.duration === session.timerSeconds &&
+            detail.summaryDTO.distance === session.recordedDistanceM,
+        );
+        corroborate(fit, start, end);
+      }
       const exact = await ports.cover(pin, end, signal);
       const evidence = verifyCoverage(c, exact, keys.coverage, pin, end, rows.version);
       const { partition, snapshot, retirementDigest, committedThrough, reconciledThrough } = evidence;
@@ -243,14 +306,27 @@ export function initializeDirectProductionRuntime(ports: Ports) {
       const { binding } = directPrivateStageTarget(finalPin);
       await effect((a) => {
         requireR1(!a.meterSeal && a.steps.length === 4 && a.bytes <= a.ticket.maxBytes);
+        if (decision)
+          requireR1(
+            digest(a.decision) === digest(decision) &&
+              verifyDecision(c, a, keys, decision).state === "eligible",
+          );
         a.exact = exact;
-        a.meterSeal = digest([cmd, binding, hash, a.steps, a.bytes, fit.evidence.normalizedSha256]);
+        a.meterSeal = digest([
+          cmd,
+          binding,
+          hash,
+          a.steps,
+          a.bytes,
+          fit.evidence.normalizedSha256,
+          ...(decision ? [digest(decision)] : []),
+        ]);
       });
       if (ports.reserved) await ports.reserved(attempt);
       live();
       await ports.publish(input, { pin: finalPin, compact, fit, exact, binding }, signal, effect);
     } finally {
-      bytes.fill(0);
+      for (const bytes of Object.values(data)) bytes.fill(0);
     }
   };
 }

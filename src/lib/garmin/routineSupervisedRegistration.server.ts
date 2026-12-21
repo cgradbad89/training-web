@@ -1752,7 +1752,7 @@ export function createSupervisedMailboxClients(ports: {
     async grants(selectionHash: string, pin: RoutineDispatchPin): Promise<Grants> {
       requireR1(pendingDispatchBundle && pendingDispatchBundle.grants);
       const { grants } = pendingDispatchBundle;
-      requireR1(grants.outdoor.payload.selectionHash === selectionHash && grants.budget.payload.pinHash === digest(pin));
+      requireR1(grants.outdoor?.payload.selectionHash === selectionHash && grants.budget.payload.pinHash === digest(pin));
       return grants;
     },
     witness: (async (commandKey, signal, guard) => {
@@ -1969,7 +1969,7 @@ function isProductionVercel(): boolean {
 export async function resolveSupervisedWeb(
   signal: AbortSignal,
 ): Promise<SupervisedWebRuntime | undefined> {
-  if (!isProductionVercel() || !SUPERVISED_ROOT_PUBLIC_KEY_SPKI) {
+  if (Date.now() >= SUPERVISED_WINDOW_DEADLINE_MS || !isProductionVercel() || !SUPERVISED_ROOT_PUBLIC_KEY_SPKI) {
     return undefined;
   }
   const webSha = process.env.VERCEL_GIT_COMMIT_SHA;

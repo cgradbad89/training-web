@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Firestore, Transaction } from "@google-cloud/firestore";
-import { digest, requireR1 } from "@/lib/garmin/routineContracts.server";
+import { requireOwnerAuthority, type OwnerAuthority } from "@/lib/garmin/routineOwnerAuthority.server";
+import { verifySeal } from "@/lib/garmin/routineIssuer.server";
+import { digest, requireR1, type Signed } from "@/lib/garmin/routineContracts.server";
 import { createNativeWorkoutAdmission, type AdmissionPorts, type Membership, type Scope, type Snapshot } from "./nativeWorkoutAdmission.server";
 import { checkChange, checkDecision, maxPages, pageSize, validateOwner, validateScope, type Authority } from "./nativeWorkoutInventory.server";
 import { positive, type Decision } from "./nativeWorkoutReceipt.server";
@@ -38,11 +40,45 @@ export function inventoryConflicts(rows: readonly Row[]) {
 // Deliberately separate from D18's synthetic adapter. No SDK initialization,
 // ambient credentials, inferred completeness or automatic seeding.
 export function ownerWorkoutInventory(db: Firestore, fence: OwnerFence) {
+  requireR1(/^demo-[a-z0-9-]+$/.test(fence.project));
+  return buildInventory(db, fence);
+}
+
+export type Initialization = {
+  releaseHash: string; ownerUid: string; generation: number; expectedParents: number;
+  expectedOverrides: number; inventoryHash: string; expiresMs: number;
+};
+const production = new WeakMap<object,OwnerAuthority>();
+export function productionInventoryMatches(inventory: OwnerInventory, releaseHash: string) {
+  const release = production.get(inventory);
+  return release?.pins.releaseHash === releaseHash && release.context.enabled();
+}
+
+export function productionOwnerInventory(db: Firestore, authority: OwnerAuthority, approval?: Signed<Initialization>) {
+  requireOwnerAuthority(authority);
+  const { context, pins, exclusiveThrough } = authority;
+  const result = buildInventory(db, {
+    ownerID: pins.ownerUid, epoch: context.policy.epoch, policyRevision: pins.generation,
+    project: "malignant-metro", now: context.now, current: context.enabled, exclusiveThrough,
+  }, (rows, edits) => {
+    requireOwnerAuthority(authority);
+    requireR1(approval);
+    const pin = verifySeal(approval,"r1-owner-initialize/v1",pins.root);
+    requireR1(pin.releaseHash === pins.releaseHash && pin.ownerUid === pins.ownerUid &&
+      pin.generation === pins.generation && pin.expectedParents === rows.length &&
+      pin.expectedOverrides === edits && pin.inventoryHash === digest(rows) &&
+      Number.isSafeInteger(pin.expiresMs) && context.now() < pin.expiresMs && !inventoryConflicts(rows).length);
+  });
+  production.set(result,authority);
+  return result;
+}
+
+function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows: Row[], edits: number) => void) {
   const { ownerID, epoch, policyRevision, project } = fence;
   const session = { ownerID, epoch, policyRevision };
   validateOwner(ownerID);
   requireR1(db.databaseId === "(default)" && "projectId" in db && db.projectId === project &&
-    /^demo-[a-z0-9-]+$/.test(project) && positive(policyRevision) && /^[\w-]{1,128}$/.test(epoch));
+    positive(policyRevision) && /^[\w-]{1,128}$/.test(epoch));
   const user = db.doc("users/" + ownerID);
   const control = user.collection("ownerWorkoutControl").doc("current");
   const pages = user.collection("ownerWorkoutInventory");
@@ -88,13 +124,15 @@ export function ownerWorkoutInventory(db: Firestore, fence: OwnerFence) {
     }
     return { head, inventory, history, decisions, durations, edits };
   }
-  async function load(tx: Transaction) {
+  async function load(tx: Transaction, previous?:{epoch:string;head:string}) {
     guard();
     const { head, inventory, history, decisions, durations, edits } = await scan(tx);
     const body = head.get("body");
     requireR1(head.exists && typeof body === "string" && head.get("checksum") === digest(body));
     const m = JSON.parse(body);
-    requireR1(m.ownerID === ownerID && m.epoch === epoch && m.policyRevision === policyRevision &&
+    if(previous) requireR1(head.get("checksum")===previous.head);
+    requireR1(m.ownerID === ownerID && m.epoch === (previous?.epoch??epoch) &&
+      m.policyRevision === (previous?policyRevision-1:policyRevision) &&
       positive(m.version) && positive(m.history) && [m.lease,m.draining].every(n => Number.isSafeInteger(n) && n >= 0) &&
       m.chunks.length === inventory.size && inventory.size === Math.ceil(m.count / pageSize) &&
       m.decisions.length === decisions.size);
@@ -130,7 +168,7 @@ export function ownerWorkoutInventory(db: Firestore, fence: OwnerFence) {
       const d = doc.data() as Decision;
       const workoutID = d.original.workoutID;
       const receipt = checkDecision({ ownerID, key: doc.id, workoutID }, d, m.history);
-      requireR1(receipt.policyRevision === policyRevision);
+      requireR1(positive(receipt.policyRevision) && receipt.policyRevision <= m.policyRevision);
       if ("accepted" in receipt.outcome) {
         const row = ids.get(workoutID);
         requireR1(row?.kind === "native" && row.key === doc.id && row.generation === receipt.outcome.accepted.generation);
@@ -142,20 +180,36 @@ export function ownerWorkoutInventory(db: Firestore, fence: OwnerFence) {
       rows, decisions: m.decisions };
     return { state, records, size: inventory.size };
   }
+  async function baseline(tx: Transaction, expectedParents?: number) {
+    guard();
+    const { head, inventory, history, decisions, durations, edits } = await scan(tx);
+    requireR1(!head.exists && inventory.empty && decisions.empty &&
+      (expectedParents === undefined || history.size === expectedParents));
+    const rows = history.docs.map(d => {
+      const row = historicalRow(ownerID,d.id,d.data(),1);
+      const duration = durations.get(d.id);
+      return duration ? { ...row, protectedEndMs: row.startMs + duration * 1000 } : row;
+    });
+    const ids = new Set(rows.map(r => r.workoutID));
+    requireR1(edits.docs.every(doc => ids.has(doc.id)));
+    requireR1(new Set(rows.map(r => r.workoutID.toLowerCase())).size === rows.length);
+    guard();
+    return { rows, edits };
+  }
+  async function preview() {
+    const { rows, edits } = await db.runTransaction(tx => baseline(tx),{ readOnly:true });
+    guard();
+    return { expectedParents:rows.length, expectedOverrides:edits.size, inventoryHash:digest(rows),
+      conflicts:inventoryConflicts(rows).length };
+  }
   async function initialize(proof: { complete: true; expectedParents: number; authorized: () => boolean }) {
+    guard();
+    requireR1(proof.authorized() === true);
     return db.runTransaction(async tx => {
-      guard();
-      const { head, inventory, history, decisions, durations, edits } = await scan(tx);
-      requireR1(!head.exists && inventory.empty && decisions.empty && proof.authorized() === true &&
-        proof.complete === true && history.size === proof.expectedParents);
-      const rows = history.docs.map(d => {
-        const row = historicalRow(ownerID,d.id,d.data(),1);
-        const duration = durations.get(d.id);
-        return duration ? { ...row, protectedEndMs: row.startMs + duration * 1000 } : row;
-      });
-      const ids = new Set(rows.map(r => r.workoutID));
-      requireR1(edits.docs.every(doc => ids.has(doc.id)));
-      requireR1(new Set(rows.map(r => r.workoutID.toLowerCase())).size === rows.length);
+      requireR1(Number.isSafeInteger(proof.expectedParents));
+      const { rows, edits } = await baseline(tx,proof.expectedParents);
+      requireR1(proof.complete === true && proof.authorized() === true);
+      authorizeSeed?.(rows, edits.size);
       save(tx, { version: 1, history: 1, rows, decisions: [], lease: 0, draining: 0 }, 0);
       return inventoryConflicts(rows);
     }, single);
@@ -207,6 +261,27 @@ export function ownerWorkoutInventory(db: Firestore, fence: OwnerFence) {
       return row;
     },single);
   }
+  // A lost acknowledgement can only read back the identical exclusion receipt.
+  // Never remove a publication or a changed reservation.
+  async function reject(key: string, proof: string, matches: (row: Row) => boolean, current: () => boolean) {
+    requireR1(hash.test(key) && hash.test(proof));
+    const marker=user.collection("ownerWorkoutControl").doc("rejected-"+key);
+    await db.runTransaction(async tx=>{
+      const prior=await tx.get(marker);
+      const {state,size}=await load(tx);
+      const i=state.rows.findIndex(r=>r.key===key);
+      requireR1(current() && !inventoryConflicts(state.rows).length);
+      const expected={ownerID,key,proof,epoch,policyRevision};
+      if (prior.exists) {
+        requireR1(i<0 && isDeepStrictEqual(prior.data(),expected));
+        return;
+      }
+      requireR1(i>=0 && state.rows[i].kind==="reservation" && matches(state.rows[i]));
+      state.rows.splice(i,1);
+      changed(tx,state,size);
+      tx.create(marker,expected);
+    },single);
+  }
   async function promote(slot: Row, endMs: number, settlement: string, current: () => boolean) {
     return db.runTransaction(async tx => {
       const { state, size } = await load(tx);
@@ -230,7 +305,7 @@ export function ownerWorkoutInventory(db: Firestore, fence: OwnerFence) {
       prior: records.get(scope.key) ?? null, inventory: state.rows.map(r => ({...r,endMs:end(r)})),
       decisionKeys: [...records].filter(([,d]) => d.original.workoutID === scope.workoutID).map(([k]) => k) };
   }
-  function native<C>(ownerEmail: string, authenticate: AdmissionPorts<C>["authenticate"]) {
+  function native<C>(ownerEmail: string, authenticate: AdmissionPorts<C>["authenticate"], current: () => boolean = fence.current) {
     return createNativeWorkoutAdmission<C>({ ownerID, ownerEmail, authenticate,
       decode: (bytes, op) => decodeOwnerSummary(bytes,op).facts,
       store: {
@@ -239,6 +314,7 @@ export function ownerWorkoutInventory(db: Firestore, fence: OwnerFence) {
           const loaded = await load(tx);
           const { state, size } = loaded;
           const { scope } = expected;
+          requireR1(current());
           if (!isDeepStrictEqual(snapshot(loaded,scope), expected)) return "conflict";
           checkChange(expected,change);
           const { original, checksum } = change.decision;
@@ -296,6 +372,12 @@ export function ownerWorkoutInventory(db: Firestore, fence: OwnerFence) {
       },
     };
   }
-  return { db, session, guard, initialize, view, lease, drain, reserve, promote, native, edit };
+  async function checkHandoff(epoch:string,head:string) {
+    const {state,records}=await db.runTransaction(tx=>load(tx,{epoch,head}),{readOnly:true});
+    requireR1(!inventoryConflicts(state.rows).length && !state.rows.some(row=>row.kind==="reservation") &&
+      ![...records.values()].some(d=>"heldForReview" in d.receipt.outcome));
+    guard();
+  }
+  return { db, session, guard, preview, initialize, view, lease, drain, reserve, reject, promote, native, edit, checkHandoff };
 }
 export type OwnerInventory = ReturnType<typeof ownerWorkoutInventory>;

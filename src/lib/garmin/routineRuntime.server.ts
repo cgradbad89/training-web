@@ -47,6 +47,7 @@ export type RoutineRegistry = {
   current: () => boolean;
   auth: Parameters<typeof verifyHubOwner>[1];
   subscribe?: Subscribe;
+  renew?(signal:AbortSignal):Promise<void>;
   membership?: import("./routineMembership.server").RoutineMembership;
   search: ReturnType<typeof createDiscovery>;
   control: ReturnType<typeof createStatus>;
@@ -190,6 +191,7 @@ export function routineRoute(action: Action, registration?: RoutineRegistration)
           request.signal,
           () => r.read.reconcile(request.signal),
           r.membership?.pulse,
+          r.renew,
         );
         // The signal never grants provider access.
       }
@@ -299,8 +301,8 @@ export function routineRoute(action: Action, registration?: RoutineRegistration)
 }
 // The host selects a server binding before handling a request. A failed
 // candidate never falls through to the historical supervised registration.
-import { ownerRegistration } from "./routineOwnerRegistration.server";
+import { routeOwnerRegistration } from "./routineOwnerRegistration.server";
 export const registeredRoutine: RoutineRegistration = async (signal) => {
-  const selected = ownerRegistration();
+  const selected = routeOwnerRegistration();
   return selected ? selected(signal) : resolveSupervisedRoutine(signal);
 };
