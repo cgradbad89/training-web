@@ -251,7 +251,9 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     until: number,
     current: () => boolean,
   ) {
-    return db.runTransaction(async tx => {
+    let prepared = false;
+    const attempt = () => db.runTransaction(async tx => {
+      requireR1(current());
       const loaded = await load(tx);
       const { state, headBody } = loaded;
       // Use the transaction's complete, checked inventory as the pre-lease
@@ -264,8 +266,19 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       const body = JSON.stringify({ ...JSON.parse(headBody), lease: Math.max(until, state.lease) });
       guard(Math.max(until, state.lease));
       tx.set(control, { body, checksum: digest(body) });
+      prepared = true;
       return state.version;
-    },single);
+    }, single);
+    try {
+      return await attempt();
+    } catch (error) {
+      // A concurrent derived update can invalidate the native parent scan.
+      // Only gRPC ABORTED (10) after the callback completed confirms no commit.
+      // Revalidate from scratch once, under the original pulse and lease bounds.
+      if (!prepared || !(error instanceof Error) || !("code" in error) || error.code !== 10 || !current()) throw error;
+      guard(until);
+      return attempt();
+    }
   }
   async function reserve(slot: Omit<Row,"ownerID"|"kind"|"generation"|"reservedThrough">, current: () => boolean) {
     return db.runTransaction(async tx => {

@@ -2,16 +2,16 @@
 import { expect, it, vi } from "vitest";
 import { freshness } from "../routineFreshness.server";
 import { emptyLedger } from "../routineStore.server";
-import { type Context, type Policy } from "../routineContracts.server";
+import { digest, type Context, type Policy } from "../routineContracts.server";
 import { routineMembership } from "../routineMembership.server";
 import type { Keys } from "../routineDeployment.server";
-import { inventoryConflicts, type OwnerInventory } from "@/services/ownerWorkoutInventory.server";
+import { inventoryConflicts, ownerWorkoutInventory, type OwnerInventory } from "@/services/ownerWorkoutInventory.server";
 import { decodeOwnerSummary } from "@/services/ownerWorkoutParent.server";
 import { ownerOperation } from "./ownerEmulator";
 
 function session() {
   const now = Date.parse("2026-01-01T12:00:00Z");
-  const p = { database:"r1-fixture",opensAt:now-1000,endsAt:now+86400000,grantExpiry:now+86400000 } as Policy;
+  const p = { ownerUid:"demo",epoch:"epoch",database:"r1-fixture",opensAt:now-1000,endsAt:now+86400000,grantExpiry:now+86400000 } as Policy;
   const time = { at:now, allowed:true };
   const ledger = emptyLedger(p);
   const read = vi.fn<Context["store"]["read"]>(async()=>ledger);
@@ -138,4 +138,79 @@ it.each(["held","lease","shared","private","revoked"])("withholds the frame on p
   const { reader } = membershipPulse(fault);
   try { expect((await reader.read()).done).toBe(true); }
   finally { await reader.cancel(); }
+});
+
+function contestedLease(codes: number[], afterAbort = () => {}) {
+  const { context, ledger, watch, time, now } = session();
+  ledger.intervals = [];
+  const head = { ownerID: "demo", epoch: "epoch", policyRevision: 1, count: 0, chunks: [], decisions: [],
+    version: 1, history: 1, draining: 0, lease: 0 };
+  const control = {};
+  const user = { collection: () => ({ doc: () => control, limit: () => ({}) }) };
+  const writes: number[] = [];
+  const runTransaction = vi.fn(async (callback: (tx: unknown) => Promise<unknown>, options: { maxAttempts?: number }) => {
+    const body = JSON.stringify(head);
+    let prepared: number | undefined;
+    const result = await callback({
+      get: async (ref: unknown) => ref === control
+        ? { exists: true, get: (key: string) => key === "body" ? body : digest(body) }
+        : { size: 0, docs: [] },
+      set: (ref: unknown, data: { body: string }) => {
+        expect(ref).toBe(control);
+        prepared = JSON.parse(data.body).lease as number;
+        writes.push(prepared);
+      },
+    });
+    if (prepared !== undefined) {
+      expect(options.maxAttempts).toBe(1);
+      const code = codes.shift();
+      if (code !== undefined) {
+        afterAbort();
+        head.history++;
+        throw Object.assign(new Error("commit"), { code });
+      }
+      head.lease = prepared;
+    }
+    return result;
+  });
+  const inventory = ownerWorkoutInventory({ databaseId: "(default)", projectId: "demo-training",
+    doc: () => user, runTransaction } as unknown as Parameters<typeof ownerWorkoutInventory>[0], {
+    ownerID: "demo", epoch: "epoch", policyRevision: 1, project: "demo-training",
+    now: context.now, current: context.enabled, exclusiveThrough: () => now + 60000,
+  });
+  const member = routineMembership(context, inventory, {} as Keys, async () => { throw Error("No coverage"); });
+  return { time, now, writes, runTransaction, stream: () => watch(member.pulse) };
+}
+
+it("revalidates a definitively aborted lease once and emits only the new history at the original expiry", async () => {
+  const trial = contestedLease([10], () => { trial.time.at += 1900; });
+  const stream = trial.stream();
+  try {
+    expect(await stream.frame()).toEqual({ version: 0, shared: 2, until: trial.now + 20000 });
+    expect(trial.writes).toEqual([trial.now + 20000, trial.now + 20000]);
+    expect(trial.runTransaction).toHaveBeenCalledTimes(3);
+  } finally { await stream.reader.cancel(); }
+});
+
+it.each([4, 7, 14, 10])("keeps commit failure %i bounded and never replays an ambiguous lease", async code => {
+  const trial = contestedLease([code, code]);
+  expect(await trial.stream().frame()).toBeNull();
+  expect(trial.runTransaction).toHaveBeenCalledTimes(code === 10 ? 2 : 1);
+});
+
+it.each(["expired", "revoked"])("does not restart an aborted lease after the pulse is %s", async cause => {
+  const trial = contestedLease([10], () => {
+    if (cause === "expired") trial.time.at += 5000;
+    else trial.time.allowed = false;
+  });
+  expect(await trial.stream().frame()).toBeNull();
+  expect(trial.runTransaction).toHaveBeenCalledTimes(1);
+});
+
+it("does not treat an aborted inventory read as a rejected commit", async () => {
+  const trial = contestedLease([]);
+  trial.runTransaction.mockRejectedValueOnce(Object.assign(new Error("read"), { code: 10 }));
+  expect(await trial.stream().frame()).toBeNull();
+  expect(trial.writes).toHaveLength(0);
+  expect(trial.runTransaction).toHaveBeenCalledTimes(1);
 });
