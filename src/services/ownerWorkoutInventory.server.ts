@@ -6,7 +6,7 @@ import { digest, requireR1, type Signed } from "@/lib/garmin/routineContracts.se
 import { createNativeWorkoutAdmission, type AdmissionPorts, type Membership, type Scope, type Snapshot } from "./nativeWorkoutAdmission.server";
 import { checkChange, checkDecision, maxPages, pageSize, validateOwner, validateScope, type Authority } from "./nativeWorkoutInventory.server";
 import { positive, type Decision } from "./nativeWorkoutReceipt.server";
-import { decodeOwnerSummary, historicalRow, manualId, parentFacts } from "./ownerWorkoutParent.server";
+import { decodeOwnerSummary, historicalRow, manualId } from "./ownerWorkoutParent.server";
 
 type Row = Membership & { protectedEndMs?: number; binding?: string; settlement?: string; reservedThrough?: number };
 type State = { version: number; history: number; lease: number; draining: number; rows: Row[]; decisions: string[] };
@@ -22,17 +22,19 @@ const end = (row: Row) => Math.max(row.endMs, row.protectedEndMs ?? 0);
 const overlaps = (a: Row, b: Row) => a.startMs < end(b) && b.startMs < end(a);
 const sameId = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const hash = /^[a-f0-9]{64}$/;
-export function inventoryConflicts(rows: readonly Row[]) {
+export function inventoryConflicts(rows: readonly Row[], allowExistingNativeOverlap = false) {
   requireR1(rows.length <= capacity);
   const sorted = [...rows].sort((a,b) => a.startMs - b.startMs);
   const ids = new Set<string>();
-  let longest: Row | undefined;
+  let longest: Row | undefined, longestGarmin: Row | undefined;
   for (const row of sorted) {
-    if (longest && overlaps(longest, row)) {
-      ids.add(longest.workoutID);
+    const prior = allowExistingNativeOverlap && row.kind === "native" ? longestGarmin : longest;
+    if (prior && overlaps(prior, row)) {
+      ids.add(prior.workoutID);
       ids.add(row.workoutID);
     }
     if (!longest || end(row) > end(longest)) longest = row;
+    if (row.kind !== "native" && (!longestGarmin || end(row) > end(longestGarmin))) longestGarmin = row;
   }
   return [...ids];
 }
@@ -67,7 +69,7 @@ export function productionOwnerInventory(db: Firestore, authority: OwnerAuthorit
     requireR1(pin.releaseHash === pins.releaseHash && pin.ownerUid === pins.ownerUid &&
       pin.generation === pins.generation && pin.expectedParents === rows.length &&
       pin.expectedOverrides === edits && pin.inventoryHash === digest(rows) &&
-      Number.isSafeInteger(pin.expiresMs) && context.now() < pin.expiresMs && !inventoryConflicts(rows).length);
+      Number.isSafeInteger(pin.expiresMs) && context.now() < pin.expiresMs);
   });
   production.set(result,authority);
   return result;
@@ -75,6 +77,9 @@ export function productionOwnerInventory(db: Firestore, authority: OwnerAuthorit
 
 function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows: Row[], edits: number) => void) {
   const { ownerID, epoch, policyRevision, project } = fence;
+  // The production root approves the hash of every existing native interval,
+  // including historical overlaps. All new reservations still check every row.
+  const blockingConflicts = (rows: readonly Row[]) => inventoryConflicts(rows, authorizeSeed !== undefined);
   const session = { ownerID, epoch, policyRevision };
   validateOwner(ownerID);
   requireR1(db.databaseId === "(default)" && "projectId" in db && db.projectId === project &&
@@ -159,7 +164,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     }
     for (const doc of history.docs) {
       const row = ids.get(doc.id), data = doc.data();
-      const facts = parentFacts(doc.id, data);
+      const facts = historicalRow(ownerID, doc.id, data, 1);
       requireR1(row?.kind === "native" && row.activity === facts.activity &&
         row.startMs === facts.startMs && row.endMs === facts.endMs);
     }
@@ -200,7 +205,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     const { rows, edits } = await db.runTransaction(tx => baseline(tx),{ readOnly:true });
     guard();
     return { expectedParents:rows.length, expectedOverrides:edits.size, inventoryHash:digest(rows),
-      conflicts:inventoryConflicts(rows).length };
+      conflicts:blockingConflicts(rows).length };
   }
   async function initialize(proof: { complete: true; expectedParents: number; authorized: () => boolean }) {
     guard();
@@ -211,7 +216,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       requireR1(proof.complete === true && proof.authorized() === true);
       authorizeSeed?.(rows, edits.size);
       save(tx, { version: 1, history: 1, rows, decisions: [], lease: 0, draining: 0 }, 0);
-      return inventoryConflicts(rows);
+      return blockingConflicts(rows);
     }, single);
   }
   function changed(tx: Transaction, state: State, size: number) {
@@ -235,7 +240,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
   async function view() {
     const { state, records } = await db.runTransaction(load, { readOnly: true });
     guard();
-    const conflicts = inventoryConflicts(state.rows);
+    const conflicts = blockingConflicts(state.rows);
     const reviews = conflicts.length + [...records.values()].filter(d => "heldForReview" in d.receipt.outcome).length;
     return { ...state, reviews, conflicts };
   }
@@ -251,7 +256,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
   async function reserve(slot: Omit<Row,"ownerID"|"kind"|"generation"|"reservedThrough">, current: () => boolean) {
     return db.runTransaction(async tx => {
       const { state, size } = await load(tx);
-      requireR1(current() && !inventoryConflicts(state.rows).length && hash.test(slot.key) && slot.binding &&
+      requireR1(current() && !blockingConflicts(state.rows).length && hash.test(slot.key) && slot.binding &&
         hash.test(slot.binding) && positive(slot.startMs) && positive(slot.endMs) && slot.endMs > slot.startMs &&
         slot.endMs - slot.startMs <= 21600000 && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(slot.workoutID));
       const row: Row = { ...slot, ownerID, kind: "reservation", generation: ++state.version, reservedThrough: slot.endMs };
@@ -270,7 +275,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       const prior=await tx.get(marker);
       const {state,size}=await load(tx);
       const i=state.rows.findIndex(r=>r.key===key);
-      requireR1(current() && !inventoryConflicts(state.rows).length);
+      requireR1(current() && !blockingConflicts(state.rows).length);
       const expected={ownerID,key,proof,epoch,policyRevision};
       if (prior.exists) {
         requireR1(i<0 && isDeepStrictEqual(prior.data(),expected));
@@ -287,7 +292,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       const { state, size } = await load(tx);
       const i = state.rows.findIndex(r => r.key === slot.key);
       requireR1(current() && i >= 0 && hash.test(settlement) && positive(endMs) &&
-        endMs > slot.startMs && endMs <= slot.endMs && !inventoryConflicts(state.rows).length);
+        endMs > slot.startMs && endMs <= slot.endMs && !blockingConflicts(state.rows).length);
       const next: Row = { ...slot, endMs, kind: "publication", settlement };
       if (isDeepStrictEqual(state.rows[i],next)) return;
       requireR1(slot.kind === "reservation" && isDeepStrictEqual(state.rows[i],slot));
@@ -325,7 +330,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
           if (change.create) {
             const row = change.create.membership;
             requireR1(isDeepStrictEqual(row,{ ...change.create.parent, kind: "native", ...facts }) &&
-              !state.rows.some(r => sameId(r.workoutID,row.workoutID)));
+              !state.rows.some(r => sameId(r.workoutID,row.workoutID) || overlaps(r,row)));
             tx.create(parents.doc(scope.workoutID), { ...parent, syncedAt: new Date(guard()) });
             state.rows.push(row);
             changed(tx,state,size);
@@ -344,9 +349,21 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     const { state, size } = await load(tx);
     const previous = state.rows.find(r => sameId(r.workoutID,id));
     function allowed(next?: Row) {
-      return current() && guard() >= state.lease && (!previous || previous.workoutID === id) &&
-        previous?.kind !== "reservation" && !state.rows.some(r => r !== previous &&
-          ((previous && overlaps(previous,r)) || (next && overlaps(next,r))));
+      if (!current() || guard() < state.lease || (previous && previous.workoutID !== id) ||
+          previous?.kind === "reservation") return false;
+      return !state.rows.some(other => {
+        if (other === previous) return false;
+        if (authorizeSeed && previous?.kind === "native" && other.kind === "native" &&
+            (!next || next.kind === "native")) {
+          if (!next || !overlaps(next, other)) return false;
+          // An edit may keep or shrink an existing native overlap, but may
+          // neither create a new one nor enlarge its occupied intersection.
+          return !overlaps(previous, other) ||
+            Math.max(next.startMs, other.startMs) < Math.max(previous.startMs, other.startMs) ||
+            Math.min(end(next), end(other)) > Math.min(end(previous), end(other));
+        }
+        return (!!previous && overlaps(previous, other)) || (!!next && overlaps(next, other));
+      });
     }
     return {
       previous, revision: state.version,
@@ -374,7 +391,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
   }
   async function checkHandoff(epoch:string,head:string) {
     const {state,records}=await db.runTransaction(tx=>load(tx,{epoch,head}),{readOnly:true});
-    requireR1(!inventoryConflicts(state.rows).length && !state.rows.some(row=>row.kind==="reservation") &&
+    requireR1(!blockingConflicts(state.rows).length && !state.rows.some(row=>row.kind==="reservation") &&
       ![...records.values()].some(d=>"heldForReview" in d.receipt.outcome));
     guard();
   }

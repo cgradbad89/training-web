@@ -1451,7 +1451,7 @@ describe.skipIf(process.env.D19_EMULATOR !== "isolated")("D20 isolated Firestore
   afterAll(async()=>{ await env?.db.terminate(); await env?.rpc.close(); });
 
   const google=generateKeyPairSync("rsa",{modulusLength:2048});
-  async function connect(owner:string, seedHistory=false) {
+  async function connect(owner:string, seedHistory: boolean | "overlapping" = false) {
     const clock={shift:Date.parse("2026-03-02T17:00:00Z")-Math.floor(Date.now()/1000)*1000,rollover:Infinity};
     const real=Date.now;
     const now=()=>real()+clock.shift+(real()>=clock.rollover?day:0);
@@ -1464,14 +1464,21 @@ describe.skipIf(process.env.D19_EMULATOR !== "isolated")("D20 isolated Firestore
     const {writer,state,pins,ports,release,pairs,keys,policy}=syntheticRelease(owner,now,send,fx.base.policy.accountDigest);
     const authority=verifyOwnerRelease(pins,ports), c=authority.context;
     const shared=sharedDouble(env);
-    if (seedHistory) {
-      const old=ownerOperation(owner,randomUUID().toUpperCase(),f.start-2*day);
+    const expectedParents=seedHistory==="overlapping"?2:seedHistory?1:0;
+    for (let i=0;i<expectedParents;i++) {
+      const old=ownerOperation(owner,randomUUID().toUpperCase(),f.start-2*day+i*1000);
       const parent=env.db.doc("users/"+owner+"/healthWorkouts/"+old.workoutID);
-      await parent.create({...decodeOwnerSummary(Buffer.from(old.payload,"base64"),old).parent,
-        syncedAt:new Date(f.start-day),hasRoute:true});
+      const data: Record<string,unknown> = {...decodeOwnerSummary(Buffer.from(old.payload,"base64"),old).parent,
+        syncedAt:new Date(f.start-day),hasRoute:true};
+      if(i===1){
+        data.durationSeconds=600;
+        data.endDate=new Date(f.start-2*day+1000+599500);
+        delete data.distanceMiles;
+        delete data.distanceMeters;
+      }
+      await parent.create(data);
       await parent.collection("route").doc("000").create({index:0});
     }
-    const expectedParents=seedHistory?1:0;
     const seed={complete:true as const,expectedParents,authorized:()=>true};
     await expect(productionOwnerInventory(shared,authority).initialize(seed)).rejects.toThrow();
     const preview=await productionOwnerInventory(shared,authority).preview();
@@ -1548,6 +1555,29 @@ describe.skipIf(process.env.D19_EMULATOR !== "isolated")("D20 isolated Firestore
       }
     };
   }
+
+  it("retains signed historical overlaps and blocks a reservation or edit that adds overlap",async()=>{
+    const j=await connect("legacyOverlap25c","overlapping");
+    try {
+      const before=await j.inventory.view();
+      const [first,second]=[...before.rows].sort((a,b)=>a.startMs-b.startMs);
+      expect(before.conflicts).toEqual([]);
+      expect(second.endMs).toBe(second.startMs+600000);
+      const reservation={workoutID:randomUUID(),activity:"running",startMs:first.startMs+1,
+        endMs:second.endMs,key:digest("overlap reservation"),binding:digest("overlap binding")};
+      await expect(j.inventory.reserve(reservation,()=>true)).rejects.toThrow();
+      await expect(j.web.shared.runTransaction(async tx=>{
+        (await j.inventory.edit(tx,first.workoutID,()=>true)).override(601);
+      })).rejects.toThrow();
+      expect((await j.inventory.view()).rows).toEqual(before.rows);
+      j.simulateDecoder();
+      const done=await j.sync();
+      expect(done.state).toBe("completed");
+      expect((await j.inventory.view()).rows).toEqual(expect.arrayContaining(before.rows));
+      expect((await j.inventory.view()).rows.map(row=>row.kind)).toEqual(["native","native","publication"]);
+      expect(j.f.count).toBe(4);
+    } finally { j.stop.abort();vi.restoreAllMocks(); }
+  },30000);
 
   it.each(["wrong","timeout","budget"] as const)("D21 blocks %s at the issuer and keeps the unresolved reservation",async fault=>{
     const j=await connect("issuer21"+fault);
