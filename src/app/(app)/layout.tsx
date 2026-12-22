@@ -61,7 +61,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           isSessionCurrent={isSessionCurrent}
           trainingActive={!isHealthRoute}
           historyFallback={pathname === "/settings" ?
-            <RoutineGarminControls user={user} enabled statusOnly refresh={async () => {}} /> :
+            <RoutineGarminControls key={user.uid+"-"+sessionEpoch} user={user} enabled historyUnavailable refresh={async () => {}} /> :
             <Link href="/settings">Garmin settings</Link>}
         >
           <HealthDataProvider

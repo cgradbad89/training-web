@@ -961,6 +961,28 @@ it("denies missing or mismatched registrations, origin, session and malformed bo
   expect((await handle(request())).status).toBe(403);
   expect(f.rows.size + f.count + f.searches).toBe(0);
 });
+it("restores only the frozen choices and independently resolves the clicked reference on the server", async () => {
+  const { f, c, call } = fixture();
+  f.fail = "multi";
+  const started = f.time;
+  const q = await call("discover", { intent: randomUUID() });
+  const searches = f.searches;
+  expect(q.choices).toHaveLength(2);
+  expect(q.choicesExpireAt).toBe(started + 60_000);
+  f.time += 20_000;
+  const restored = await call("status", { operationRef: null });
+  expect(restored.choices).toEqual(q.choices);
+  expect(restored.choicesExpireAt).toBe(q.choicesExpireAt);
+  expect((await call("select", { choiceRef: "a".repeat(43) })).selectionRef).toBeUndefined();
+  expect((await call("select", { choiceRef: restored.choices[1].choiceRef, activityId: "444" })).selectionRef).toBeUndefined();
+  const selected = await call("select", { choiceRef: restored.choices[1].choiceRef });
+  expect(selected.selectionRef).toBeTruthy();
+  const ledger = await c.store.read();
+  expect(ledger.searches[ledger.current!].selection?.selected.activityId).toBe("444");
+  expect((await call("select", { choiceRef: restored.choices[0].choiceRef })).selectionRef).toBeUndefined();
+  expect([f.searches, f.count, f.creates]).toEqual([searches, 0, 0]);
+});
+
 it("refuses expired options and rejects a changed deployment policy", async () => {
   const { f, c, call, boot } = fixture();
   const q = await call("discover", { intent: randomUUID() });

@@ -72,10 +72,12 @@ export function createStatus(
       if (q.selection) return { ...base, state: t >= q.selection.selected.deadline ? "review" : "pending" };
       if (!q.complete) return { ...base, state: "pending" };
       if (!q.choices?.length) return { ...base, state: "empty" };
-      if (t - q.through >= 60000) return { ...base, state: "expired" };
+      const choicesExpireAt = q.through + 60000;
+      if (t >= choicesExpireAt) return { ...base, state: "expired" };
       return {
         ...base,
         state: "choose",
+        choicesExpireAt,
         choices: q.choices.map((x) => ({ choiceRef: x.ref, startUtc: new Date(x.start).toISOString() })),
       };
     },

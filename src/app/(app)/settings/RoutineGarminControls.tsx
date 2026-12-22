@@ -1,12 +1,11 @@
 "use client";
-import { syncNow } from "@/services/routineSyncAction";
+import { syncNow, type SyncStatus } from "@/services/routineSyncAction";
 import Link from "next/link";
 import type { User } from "firebase/auth";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { incompleteRuns, invalidateRoutineRuns, routinePost } from "@/services/routineRuns";
 
-type Choice = { choiceRef: string; startUtc: string };
-type Status = { state: keyof typeof labels; workoutId?: string; fence?: number; choices?: Choice[] };
+type Status = SyncStatus & { state: keyof typeof labels };
 const labels = {
   disabled: "Sync is disabled.",
   idle: "Ready to check for new outdoor runs.",
@@ -32,11 +31,11 @@ export function RoutineGarminControls({
   user,
   enabled,
   refresh,
-  statusOnly = false,
+  historyUnavailable = false,
 }: {
   user: User;
   enabled: boolean;
-  statusOnly?: boolean;
+  historyUnavailable?: boolean;
   refresh: () => Promise<void>;
 }) {
   const [status, setStatus] = useState<Status>({ state: enabled ? "idle" : "disabled" });
@@ -45,6 +44,15 @@ export function RoutineGarminControls({
   useEffect(() => {
     refreshRef.current = refresh;
   }, [refresh]);
+  // A remount reads the same server deadline. Never restart the choice window.
+  useEffect(() => {
+    if (status.state !== "choose") return;
+    const delay = (status.choicesExpireAt ?? 0) - Date.now();
+    const timer = setTimeout(() => {
+      setStatus(current => current === status ? { state: "expired", fence: status.fence } : current);
+    }, Math.max(0, delay));
+    return () => clearTimeout(timer);
+  }, [status]);
   const pausing = useRef(false);
   const active = useRef<AbortController | null>(null);
   const run = useCallback(
@@ -66,11 +74,12 @@ export function RoutineGarminControls({
           result = await send("pause", { fence: current.fence });
         } else if (action === "status") result = await send("status", { operationRef: null });
         else {
-          if (statusOnly || (action === "select" && !choice)) return;
-          result = await syncNow(send,choice) as Status;
+          // Only an explicit server-issued choice can continue without history.
+          if ((action === "discover" && historyUnavailable) || (action === "select" && !choice)) return;
+          result = await syncNow(send, choice) as Status;
         }
         if (task.signal.aborted) return;
-        if (!statusOnly && (result.state === "completed" || result.state === "withdrawn")) {
+        if (!historyUnavailable && (result.state === "completed" || result.state === "withdrawn")) {
           invalidateRoutineRuns();
           await refreshRef.current();
           if (incompleteRuns()) throw Error();
@@ -86,7 +95,7 @@ export function RoutineGarminControls({
         }
       }
     },
-    [enabled, user, statusOnly],
+    [enabled, user, historyUnavailable],
   );
   useEffect(() => {
     setStatus({ state: enabled ? "pending" : "disabled" });
@@ -97,6 +106,14 @@ export function RoutineGarminControls({
       active.current = null;
     };
   }, [enabled, run]);
+  function select(choiceRef: string) {
+    if (status.state !== "choose" || !choiceRef) return;
+    if (!status.choicesExpireAt || Date.now() >= status.choicesExpireAt) {
+      setStatus({ state: "expired", fence: status.fence });
+      return;
+    }
+    void run("select", choiceRef);
+  }
   const disabled = !enabled || status.state === "disabled";
   return (
     <div className="flex min-w-0 flex-col gap-3 text-sm text-textSecondary">
@@ -107,18 +124,18 @@ export function RoutineGarminControls({
         <>
           <p>Today and yesterday in Eastern time, up to 48 hours. Closing this page may leave a sync running.</p>
           <div className="flex flex-wrap gap-2">
-            {!statusOnly && ["idle", "empty", "expired", "completed", "withdrawn", "rejected"].includes(status.state) && (
+            {!historyUnavailable && ["idle", "empty", "expired", "completed", "withdrawn", "rejected"].includes(status.state) && (
               <button className={style} disabled={!!busy} onClick={() => run("discover")}>
                 Sync Now
               </button>
             )}
-            {!statusOnly && status.state === "choose" &&
+            {status.state === "choose" &&
               status.choices?.map((x) => (
                 <button
                   className={style}
                   disabled={!!busy}
                   key={x.choiceRef}
-                  onClick={() => run("select", x.choiceRef)}
+                  onClick={() => select(x.choiceRef)}
                 >
                   Garmin · {date.format(new Date(x.startUtc))} ET
                 </button>
@@ -135,7 +152,7 @@ export function RoutineGarminControls({
                 Pause
               </button>
             )}
-            {!statusOnly && !busy &&
+            {!historyUnavailable && !busy &&
               status.state === "completed" &&
               status.workoutId &&
               /^[a-f0-9-]{36}$/.test(status.workoutId) && (
