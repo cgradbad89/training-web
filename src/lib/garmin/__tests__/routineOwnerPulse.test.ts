@@ -3,7 +3,9 @@ import { expect, it, vi } from "vitest";
 import { freshness } from "../routineFreshness.server";
 import { emptyLedger } from "../routineStore.server";
 import { type Context, type Policy } from "../routineContracts.server";
-import { inventoryConflicts } from "@/services/ownerWorkoutInventory.server";
+import { routineMembership } from "../routineMembership.server";
+import type { Keys } from "../routineDeployment.server";
+import { inventoryConflicts, type OwnerInventory } from "@/services/ownerWorkoutInventory.server";
 import { decodeOwnerSummary } from "@/services/ownerWorkoutParent.server";
 import { ownerOperation } from "./ownerEmulator";
 
@@ -12,7 +14,7 @@ function session() {
   const p = { database:"r1-fixture",opensAt:now-1000,endsAt:now+86400000,grantExpiry:now+86400000 } as Policy;
   const time = { at:now, allowed:true };
   const ledger = emptyLedger(p);
-  const read = vi.fn(async()=>ledger);
+  const read = vi.fn<Context["store"]["read"]>(async()=>ledger);
   const context:Context = { policy:p,store:{database:p.database,read,once:async()=>{throw Error("unexpected write");}},
     enabled:()=>time.allowed,now:()=>time.at };
   let change!:()=>void;
@@ -26,7 +28,7 @@ function session() {
       return row.done ? null : JSON.parse(new TextDecoder().decode(row.value));
     }};
   };
-  return { time,watch,now,detach };
+  return { time,watch,now,detach,context,read,ledger };
 }
 
 it.each([4999,5000])("enforces the strict shared %i ms deadline after qualification",async ms=>{
@@ -76,4 +78,64 @@ it.each([{source:"manual"},{distanceMeters:1},{schema:"mea-workout/v2"},{duratio
   const op=ownerOperation("demo","00000000-0000-4000-8000-000000000001",1700000000000);
   const data=JSON.parse(Buffer.from(op.payload,"base64").toString());
   expect(()=>decodeOwnerSummary(Buffer.from(JSON.stringify({...data,...patch})),op)).toThrow();
+});
+
+function membershipPulse(fault = "") {
+  const { context, ledger, read, time, now } = session();
+  ledger.intervals = [];
+  let lease = 0;
+  const snapshot = () => ({
+    rows: [], conflicts: [], reviews: 0, decisions: [], draining: 0,
+    version: 1, history: 1, lease,
+  });
+  const scans = vi.fn(snapshot);
+  const inventory = {
+    session: { ownerID: context.policy.ownerUid, epoch: context.policy.epoch },
+    async lease(verify: (v: ReturnType<typeof snapshot>) => Promise<void>, until: number) {
+      time.at += 1100;
+      await verify(scans());
+      lease = until;
+      return 1;
+    },
+    async view() {
+      time.at += 850;
+      const second = scans();
+      if (fault === "lease") second.lease--;
+      if (fault === "shared") second.version++;
+      return second;
+    },
+  } as unknown as OwnerInventory;
+  const member = routineMembership(context, inventory, {} as Keys, async () => { throw Error("No coverage"); });
+  read.mockImplementation(async () => {
+    time.at += 450;
+    const n = read.mock.calls.length;
+    return { ...ledger, ...(n === 2 && fault === "held" ? { held: true } : {}),
+      ...(n === 3 && fault === "private" ? { version: 1 } : {}) };
+  });
+  const auth = vi.fn<() => Promise<boolean>>(async () => {
+    time.at += 250;
+    return fault !== "revoked" || auth.mock.calls.length === 1;
+  });
+  const reader = freshness(context, notify => { notify(); return () => {}; }, auth,
+    new AbortController().signal, async () => false, member.pulse, async () => { time.at += 650; }).body!.getReader();
+  return { reader, auth, read, scans, time, now };
+}
+
+it("fits two complete scans, two authorizations and final control into one bounded pulse", async () => {
+  const { reader, auth, read, scans, time, now } = membershipPulse();
+  try {
+    const frame = await reader.read();
+    expect(frame.done).toBe(false);
+    expect(JSON.parse(new TextDecoder().decode(frame.value))).toEqual({ version: 0, shared: 1, until: now + 21350 });
+    expect(time.at - now).toBe(4450);
+    expect(scans).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls.map(args => args[0])).toEqual([undefined, undefined, { controlOnly: true }]);
+    expect(auth).toHaveBeenCalledTimes(2);
+  } finally { await reader.cancel(); }
+});
+
+it.each(["held","lease","shared","private","revoked"])("withholds the frame on post-lease %s failure", async fault => {
+  const { reader } = membershipPulse(fault);
+  try { expect((await reader.read()).done).toBe(true); }
+  finally { await reader.cancel(); }
 });

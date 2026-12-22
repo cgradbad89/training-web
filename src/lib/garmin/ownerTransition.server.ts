@@ -33,6 +33,7 @@ export async function transitionOwner(
   permit: Signed<Permit>,
   handoff: Signed<Handoff>,
   signal: AbortSignal,
+  previousWebSha = next.pins.webSha,
 ) {
   const {
     pins,
@@ -48,7 +49,10 @@ export async function transitionOwner(
     (stage === "begin" || stage === "finish") &&
       pins.generation > 1 &&
       previous.ownerUid === pins.ownerUid &&
-      old.configHash === ownerConfigHash({ ...pins, generation: pins.generation - 1 }) &&
+      // The two root-signed releases may pin different Web commits. Only
+      // generation and SHA may differ in the configuration preimage.
+      /^[a-f0-9]{40}$/.test(previousWebSha) &&
+      old.configHash === ownerConfigHash({ ...pins, webSha: previousWebSha, generation: pins.generation - 1 }) &&
       old.policyRoot === policyRoot(previous) &&
       old.keySetHash === keySetHash(keys) &&
       previous.endsAt <= c.policy.opensAt &&

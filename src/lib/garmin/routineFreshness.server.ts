@@ -74,7 +74,9 @@ export function freshness(
           if (revoke) emit(-1, 0);
           const start = c.now();
           if (renew) await renew(AbortSignal.any([signal,AbortSignal.timeout(5000)]));
-          const s = await c.store.read({ controlOnly: true });
+          // One consistent snapshot supplies both control and pre-lease evidence.
+          // The post-commit membership and final control reads stay independent.
+          const s = await c.store.read(qualify ? undefined : { controlOnly: true });
           requireR1(await authorized());
           if (done || sequence !== seq) return;
           const t = check(c, s, signal, start + 5000, true);
@@ -83,7 +85,7 @@ export function freshness(
             c.now() >= start && c.now() < start + 5000;
           let shared: number | undefined;
           if (qualify && !s.barrier && !s.active) {
-            shared = await qualify(s.version,until,signal,current);
+            shared = await qualify(s, until, signal, current);
             if (done || sequence !== seq) return;
             const last = await c.store.read({ controlOnly: true });
             requireR1(last.version === s.version && !last.barrier && !last.active && await authorized());

@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { sign, createHmac, randomUUID, generateKeyPairSync, createHash, randomBytes } from "node:crypto";
 import { expect, it, describe, beforeAll, afterAll, vi } from "vitest";
 import { ownerGrantIssuer } from "../routineOwnerGrants.server";
+import { freshness } from "../routineFreshness.server";
 import { transitionOwner } from "../ownerTransition.server";
 import { ownerConfigHash } from "../routineOwnerAuthority.server";
 import { hostHarness } from "./ownerHostHarness";
@@ -1530,7 +1531,7 @@ describe.skipIf(process.env.D19_EMULATOR !== "isolated")("D20 isolated Firestore
       witness:createReceiptIssuer(c,reader,pairs.witness.privateKey,keys.witness),
       grants:ownerGrantIssuer(authority,pairs.budget.privateKey,()=>state.admit),
     };
-    const routes=new Map(Object.entries({"":submit,discover:discoverRoute,select,status,history,detail,native:nativeRoute}));
+    const routes=new Map(Object.entries({"":submit,discover:discoverRoute,select,status,history,detail,pause,native:nativeRoute}));
     const scope=<T,>(run:()=>T)=>withProductionOwner(pins,async()=>web,run);
     const post=async(path:string,body:object,host=false)=>{
       const mobile=path==="native";
@@ -1555,6 +1556,67 @@ describe.skipIf(process.env.D19_EMULATOR !== "isolated")("D20 isolated Firestore
       }
     };
   }
+
+  it("D26 closed pulse checks two snapshots and updates only the lease head", async () => {
+    const j = await connect("pulse26", "overlapping");
+    j.state.admit = false;
+    const page = j.web.shared.doc("users/pulse26/ownerWorkoutInventory/00");
+    const before = await page.get();
+    const transactions = vi.spyOn(j.web.shared, "runTransaction");
+    const auth = vi.fn(async () => j.state.verified);
+    const member = routineMembership(j.c, j.inventory, j.keys, j.pairs.coverage.privateKey);
+    const reader = freshness(j.c, notify => { notify(); return () => {}; }, auth, j.stop.signal,
+      async () => false, member.pulse).body!.getReader();
+    try {
+      const frame = JSON.parse(new TextDecoder().decode((await reader.read()).value));
+      expect(frame).toMatchObject({ version: 0, shared: 1 });
+      expect(frame.until).toBeGreaterThan(j.now());
+      expect(transactions).toHaveBeenCalledTimes(2);
+      expect(auth).toHaveBeenCalledTimes(2);
+      expect((await page.get()).updateTime).toEqual(before.updateTime);
+      expect(await j.inventory.view()).toMatchObject({ lease: frame.until, history: 1, version: 1 });
+      expect([j.f.searches, j.f.count, j.faults.commits]).toEqual([0, 0, 0]);
+    } finally { await reader.cancel(); j.stop.abort(); vi.restoreAllMocks(); }
+  }, 15000);
+
+  it("D26 pauses a pristine ledger and renews closed across a signed Web change without reseeding", async () => {
+    const owner = "renew26", j = await connect(owner, "overlapping");
+    j.state.admit = false;
+    try {
+      const prior = j.c.policy;
+      expect((await j.c.store.read()).controlRevisions).toBeUndefined();
+      const rows = (await j.inventory.view()).rows;
+      expect(await j.post("pause", { fence: 0 })).toEqual({ state: "paused", fence: 1 });
+      const paused = await j.c.store.read();
+      expect(paused).toMatchObject({ paused: true, fence: 1, version: 0, days: {}, epochs: {} });
+      expect(paused.controlRevisions).toBeDefined();
+      const opensAt = prior.endsAt, endsAt = opensAt + 7 * day;
+      const policy = { ...prior, epoch: "renewed26", opensAt, endsAt, grantExpiry: endsAt };
+      const base = { ...j.pins, generation: 2, webSha: "c".repeat(40) };
+      const release = { ...j.ports.identify(), policyRoot: policyRoot(policy), validFromMs: opensAt,
+        expiresMs: endsAt, configHash: ownerConfigHash(base) };
+      policy.deploymentHash = digest(release);
+      const pins = Object.freeze({ ...base, releaseHash: policy.deploymentHash });
+      const root = j.pairs.root.privateKey;
+      const next = verifyOwnerRelease(pins, { ...j.ports, policy, now: () => opensAt + 1,
+        identify: () => release, deployment: seal("deployment", release, root),
+        writers: () => seal("r1-owner-writers/v1", { ...j.ports.writers().payload, issuedMs: opensAt,
+          exclusiveThrough: opensAt + 30000, generation: 2, releaseHash: pins.releaseHash }, j.writer.privateKey) });
+      const permit = seal("rearm", { previous: digest(prior), next: digest(policy), fence: paused.fence,
+        version: paused.version, validFrom: opensAt, expires: opensAt + 30000 }, j.pairs.recovery.privateKey);
+      const head = (await j.web.shared.doc("users/" + owner + "/ownerWorkoutControl/current").get()).get("checksum");
+      const handoff = seal("r1-owner-handoff/v1", { previous: digest(prior), next: digest(policy),
+        approval: digest(permit), head, expires: opensAt + 60000 }, root);
+      const advance = (sha: string) => transitionOwner("begin", j.web.shared, j.ports.firestore, next,
+        prior, j.ports.deployment, permit, handoff, j.stop.signal, sha);
+      await expect(advance("d".repeat(40))).rejects.toThrow();
+      expect(j.faults.commits).toBe(1);
+      await expect(advance(j.pins.webSha)).resolves.toBe(2);
+      expect(await next.context.store.read()).toMatchObject({ fence: 2, version: 1, days: {}, epochs: {}, active: null });
+      expect(await productionOwnerInventory(j.web.shared, next).view()).toMatchObject({ rows, history: 2 });
+      expect([j.f.searches, j.f.count, j.faults.commits]).toEqual([0, 0, 2]);
+    } finally { j.stop.abort(); }
+  }, 15000);
 
   it("retains signed historical overlaps and blocks a reservation or edit that adds overlap",async()=>{
     const j=await connect("legacyOverlap25c","overlapping");

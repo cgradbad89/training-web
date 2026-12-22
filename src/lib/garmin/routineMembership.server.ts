@@ -180,20 +180,19 @@ export function routineMembership(c: Context, inventory: OwnerInventory, keys: K
       await validate(s,view,signal);
       return view.history;
     },
-    async pulse(version: number, until: number, signal: AbortSignal, current: () => boolean) {
-      const inspect = async () => {
-        const s = await c.store.read();
-        requireR1(current() && s.version === version && !s.active);
-        const view = await inventory.view();
+    async pulse(first: Ledger, until: number, signal: AbortSignal, current: () => boolean) {
+      const verify = async (s: Ledger, view: View) => {
         check(c,s,signal,Infinity,true);
-        requireR1(current());
+        requireR1(current() && !s.active && s.version === first.version);
         await validate(s,view,signal);
-        return view;
       };
-      const first = await inspect();
-      await inventory.lease(first.version,until,current);
-      const second = await inspect();
-      requireR1(first.version === second.version && second.lease >= until);
+      const version = await inventory.lease(view => verify(first, view), until, current);
+      requireR1(current());
+      const last = await c.store.read();
+      requireR1(current() && last.version === first.version && !last.active);
+      const second = await inventory.view();
+      await verify(last, second);
+      requireR1(version === second.version && second.lease >= until);
       return second.history;
     },
   };
