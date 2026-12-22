@@ -183,7 +183,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     requireR1(isDeepStrictEqual(m.decisions, [...records].map(([key,d]) => digest([key,d.checksum])).sort()));
     const state: State = { version: m.version, history: m.history, lease: m.lease, draining: m.draining,
       rows, decisions: m.decisions };
-    return { state, records, size: inventory.size };
+    return { state, records, size: inventory.size, headBody: body };
   }
   async function baseline(tx: Transaction, expectedParents?: number) {
     guard();
@@ -237,20 +237,34 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       return false;
     },single);
   }
-  async function view() {
-    const { state, records } = await db.runTransaction(load, { readOnly: true });
+  function checkedView({ state, records }: Loaded) {
     guard();
     const conflicts = blockingConflicts(state.rows);
     const reviews = conflicts.length + [...records.values()].filter(d => "heldForReview" in d.receipt.outcome).length;
     return { ...state, reviews, conflicts };
   }
-  async function lease(version: number, until: number, current: () => boolean) {
-    await db.runTransaction(async tx => {
-      const { state, size } = await load(tx);
+  async function view() {
+    return checkedView(await db.runTransaction(load, { readOnly: true }));
+  }
+  async function lease(
+    expected: number | ((view: ReturnType<typeof checkedView>) => Promise<void>),
+    until: number,
+    current: () => boolean,
+  ) {
+    return db.runTransaction(async tx => {
+      const loaded = await load(tx);
+      const { state, headBody } = loaded;
+      // Use the transaction's complete, checked inventory as the pre-lease
+      // scan. Recheck participation and currency after async verification.
+      if (typeof expected === "number") requireR1(state.version === expected);
+      else await expected(checkedView(loaded));
       const now = guard(until);
-      requireR1(state.version === version && now >= state.draining && now < until && until <= now + 20000 && current());
-      state.lease = Math.max(until,state.lease);
-      save(tx,state,size);
+      requireR1(now >= state.draining && now < until && until <= now + 20000 && current());
+      // Only the head changes. Its verified page digests remain identical.
+      const body = JSON.stringify({ ...JSON.parse(headBody), lease: Math.max(until, state.lease) });
+      guard(Math.max(until, state.lease));
+      tx.set(control, { body, checksum: digest(body) });
+      return state.version;
     },single);
   }
   async function reserve(slot: Omit<Row,"ownerID"|"kind"|"generation"|"reservedThrough">, current: () => boolean) {
