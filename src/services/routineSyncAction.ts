@@ -2,6 +2,7 @@ export type SyncStatus = {
   state: string;
   workoutId?: string;
   fence?: number;
+  choicesExpireAt?: number;
   choices?: { choiceRef: string; startUtc: string }[];
 };
 
