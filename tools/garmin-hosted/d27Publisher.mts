@@ -1,0 +1,37 @@
+import { createServer } from "node:http";
+import { database } from "../../src/lib/garmin/ownerDatabase.server";
+import { detailObjects, parseStoredDetail, workoutSummary, type StoredDetail } from "../../src/lib/garmin/d27Detail.server";
+import { exact, requireR1 } from "../../src/lib/garmin/routineContracts.server";
+import { ineligible } from "../../src/lib/garmin/scheduledSync.server";
+import { standingOwnerInventory } from "../../src/services/ownerWorkoutInventory.server";
+import { account, environment, reply, requestJson, serviceIdentity, verifyCaller } from "../garmin-private-worker/d27Identity.mts";
+
+const { google, audience, uid } = await serviceIdentity("coverage", "training-web-garmin-r1-coverage", AbortSignal.timeout(5000));
+const subject = environment("GARMIN_D27_WORKER_SUBJECT", /^\d{10,30}$/);
+const verify = verifyCaller(account("worker"), subject, audience);
+const db = database("(default)", account("coverage"), () => google);
+const objects = detailObjects(google);
+
+createServer(async (request, response) => {
+  const signal = AbortSignal.timeout(20_000);
+  try {
+    if (request.url !== "/d27/publish") return reply(response, 404, {});
+    const caller = await verify(request, signal);
+    const raw = await requestJson(request, signal, 2048);
+    exact(raw, "claim id startMs workoutId object until importedMs");
+    const body = raw as { claim: string; id: string; startMs: number; workoutId: string;
+      object: StoredDetail; until: number; importedMs: number };
+    exact(body.object, "key generation sha256 bytes");
+    requireR1(/^[a-f0-9]{64}$/.test(body.claim) && /^[1-9]\d{0,18}$/.test(body.id) &&
+      Number.isSafeInteger(body.startMs) && Number.isSafeInteger(body.importedMs) && body.importedMs <= Date.now() &&
+      Number.isSafeInteger(body.until) && body.until > Date.now() && body.until <= Date.now() + 120_000 &&
+      !ineligible({ id: body.id, startMs: body.startMs, type: "running" }));
+    const current = () => !signal.aborted && Date.now() < Math.min(body.until, caller.expires);
+    const object = body.object as StoredDetail;
+    const detail = parseStoredDetail(await objects.read(body.claim, object, signal), { id: body.id, startMs: body.startMs });
+    const summary = workoutSummary(detail, body.workoutId, object.sha256, 1, body.importedMs);
+    const inventory = standingOwnerInventory(db, uid, current);
+    const outcome = await inventory.publishGarmin({ claim: body.claim, id: body.id, startMs: body.startMs, object, summary }, current);
+    reply(response, 200, { outcome });
+  } catch { reply(response, 409, { error: "Publication unavailable" }); }
+}).listen(8080, "0.0.0.0");

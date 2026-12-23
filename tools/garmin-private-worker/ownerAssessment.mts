@@ -45,10 +45,12 @@ export function evidenceRequest(
 }
 
 // Do not spend further sends after authenticated disqualifying detail or an association.
-export function screen(a: Attempt, data: Evidence): Outcome | "associated" | "fit" {
-  const t = a.ticket,
-    start = t.workoutStartMs;
-  const detail = readActivityDetail(data.detail, activityId(t.activityId));
+export function screen(a: Attempt, data: Evidence) {
+  return screenOrdinaryActivity(a.ticket.activityId, a.ticket.workoutStartMs, data);
+}
+
+export function screenOrdinaryActivity(id: string, start: number, data: Pick<Evidence, "detail" | "associated">): Outcome | "associated" | "fit" {
+  const detail = readActivityDetail(data.detail, activityId(id));
   const local = new Intl.DateTimeFormat("sv-SE", {
     timeZone: "America/New_York",
     year: "numeric",
@@ -75,7 +77,7 @@ export function screen(a: Attempt, data: Evidence): Outcome | "associated" | "fi
 
 export async function assess(a: Attempt, data: Evidence, signal: AbortSignal) {
   const t = a.ticket;
-  const screening = screen(a, data);
+  const screening = screenOrdinaryActivity(t.activityId, t.workoutStartMs, data);
   requireR1(screening !== "associated");
   let outcome: Outcome;
   if (screening === "fit") {

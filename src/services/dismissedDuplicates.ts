@@ -25,7 +25,7 @@ export function dismissedPairKey(id1: string, id2: string): string {
 /** Fetch all dismissed pair keys as a Set. One-time read — not a listener. */
 export async function fetchDismissedDuplicates(uid: string): Promise<Set<string>> {
   const snap = await getDocs(collection(db, basePath(uid)));
-  return new Set(snap.docs.map((d) => d.id));
+  return new Set(snap.docs.filter((d) => d.data().withdrawn !== true).map((d) => d.id));
 }
 
 /** Write a dismissed pair to Firestore. Idempotent — overwrites if doc exists. */

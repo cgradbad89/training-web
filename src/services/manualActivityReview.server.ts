@@ -29,7 +29,7 @@ export function createManualActivityReview(config?: {
       if (!auth.ok) return respond(auth.status);
       if (auth.uid !== config.expectedUid || !/^[A-Za-z0-9_-]{1,128}$/.test(auth.uid) || request.signal.aborted) return respond(403);
       const { row, stamp } = await whileGuardedClientOpen(signal, () => config.read(auth.uid, workoutId));
-      if (signal.aborted || row?.entrySource !== "manual" || row.workoutId !== workoutId ||
+      if (signal.aborted || row?.entrySource !== "manual" || row.publicationStatus === "withdrawn" || row.workoutId !== workoutId ||
           (row.userId !== undefined && row.userId !== auth.uid) || (row.ownerUid !== undefined && row.ownerUid !== auth.uid) || !stamp || !Number.isSafeInteger(stamp.seconds) ||
           !Number.isInteger(stamp.nanoseconds) || stamp.nanoseconds < 0 || stamp.nanoseconds >= 1e9) return respond(404);
       const start = row.startDate as { toDate(): Date } | Date;

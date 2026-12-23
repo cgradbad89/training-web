@@ -1,3 +1,7 @@
+import { stripUndefined } from "@/utils/stripUndefined";
+import { qualifyRun, type RunWire } from "@/utils/effectiveRunHistory";
+import type { StoredDetail } from "@/lib/garmin/d27Detail.server";
+import { cutoff } from "@/lib/garmin/scheduledSync.server";
 import { isDeepStrictEqual } from "node:util";
 import type { Firestore, Transaction } from "@google-cloud/firestore";
 import { requireOwnerAuthority, type OwnerAuthority } from "@/lib/garmin/routineOwnerAuthority.server";
@@ -75,18 +79,50 @@ export function productionOwnerInventory(db: Firestore, authority: OwnerAuthorit
   return result;
 }
 
-function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows: Row[], edits: number) => void) {
+const standing = new WeakSet<OwnerInventory>();
+
+export function standingInventoryMatches(inventory: OwnerInventory) {
+  return standing.has(inventory);
+}
+
+/** D27 uses a separate head and pages so the drained R1 inventory stays
+ * available for rollback before the first standing mutation. */
+export function standingOwnerInventory(db: Firestore, ownerID: string, current: () => boolean) {
+  requireR1("projectId" in db && db.projectId === "malignant-metro");
+  return buildStandingInventory(db, ownerID, current, "malignant-metro");
+}
+
+export function fixtureStandingOwnerInventory(db: Firestore, ownerID: string, current: () => boolean) {
+  const project = process.env.D18_PROJECT;
+  requireR1(process.env.D19_EMULATOR === "isolated" && project && /^demo-d18-[a-f0-9]{12}$/.test(project) &&
+    /^127\.0\.0\.1:\d{5}$/.test(process.env.FIRESTORE_EMULATOR_HOST ?? ""));
+  return buildStandingInventory(db, ownerID, current, project);
+}
+
+function buildStandingInventory(db: Firestore, ownerID: string, current: () => boolean, project: string) {
+  const inventory = buildInventory(db, {
+    ownerID, epoch: "garmin-d27", policyRevision: 3,
+    project, now: Date.now, current,
+    exclusiveThrough: () => Number.MAX_SAFE_INTEGER,
+  }, undefined, true);
+  standing.add(inventory);
+  return inventory;
+}
+
+function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows: Row[], edits: number) => void,
+  useStandingAuthority = false) {
   const { ownerID, epoch, policyRevision, project } = fence;
   // The production root approves the hash of every existing native interval,
   // including historical overlaps. All new reservations still check every row.
-  const blockingConflicts = (rows: readonly Row[]) => inventoryConflicts(rows, authorizeSeed !== undefined);
+  const blockingConflicts = (rows: readonly Row[]) => inventoryConflicts(rows, useStandingAuthority || authorizeSeed !== undefined);
   const session = { ownerID, epoch, policyRevision };
   validateOwner(ownerID);
   requireR1(db.databaseId === "(default)" && "projectId" in db && db.projectId === project &&
     positive(policyRevision) && /^[\w-]{1,128}$/.test(epoch));
   const user = db.doc("users/" + ownerID);
-  const control = user.collection("ownerWorkoutControl").doc("current");
-  const pages = user.collection("ownerWorkoutInventory");
+  const legacyControl = user.collection("ownerWorkoutControl").doc("current");
+  const control = useStandingAuthority ? user.collection("ownerWorkoutControl").doc("d27") : legacyControl;
+  const pages = user.collection(useStandingAuthority ? "ownerWorkoutInventoryD27" : "ownerWorkoutInventory");
   const parents = user.collection("healthWorkouts");
   const receipts = user.collection("ownerWorkoutReceipts");
   const overrides = user.collection("workoutOverrides");
@@ -107,7 +143,10 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       tx.set(page(chunks.length), { body });
       chunks.push(digest(body));
     }
-    for (let i = chunks.length; i < oldPages; i++) tx.delete(page(i));
+    for (let i = chunks.length; i < oldPages; i++) {
+      if (useStandingAuthority) tx.set(page(i), { body: "[]" });
+      else tx.delete(page(i));
+    }
     const body = JSON.stringify({ ...session, ...rest, count: rows.length, chunks });
     guard(state.lease);
     tx.set(control, { body, checksum: digest(body) });
@@ -121,6 +160,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     const durations = new Map<string,number>();
     for (const doc of edits.docs) {
       const d = doc.data();
+      if (useStandingAuthority && d.publicationStatus === "withdrawn") continue;
       requireR1(d.workoutId === doc.id && d.userId === ownerID && typeof d.isExcluded === "boolean");
       if (d.durationSecondsOverride != null) {
         requireR1(positive(d.durationSecondsOverride) && d.durationSecondsOverride <= 86400);
@@ -139,9 +179,18 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     requireR1(m.ownerID === ownerID && m.epoch === (previous?.epoch??epoch) &&
       m.policyRevision === (previous?policyRevision-1:policyRevision) &&
       positive(m.version) && positive(m.history) && [m.lease,m.draining].every(n => Number.isSafeInteger(n) && n >= 0) &&
-      m.chunks.length === inventory.size && inventory.size === Math.ceil(m.count / pageSize) &&
+      m.chunks.length === Math.ceil(m.count / pageSize) &&
+      (useStandingAuthority ? m.chunks.length <= inventory.size : m.chunks.length === inventory.size) &&
       m.decisions.length === decisions.size);
+    const liveParents = useStandingAuthority
+      ? history.docs.filter(doc => doc.get("publicationStatus") !== "withdrawn") : history.docs;
+    const liveOverrides = useStandingAuthority
+      ? edits.docs.filter(doc => doc.get("publicationStatus") !== "withdrawn") : edits.docs;
     const rows: Row[] = inventory.docs.flatMap((doc,i) => {
+      if (useStandingAuthority && i >= m.chunks.length) {
+        requireR1(doc.id === page(i).id && doc.get("body") === "[]");
+        return [];
+      }
       const body = doc.get("body");
       requireR1(doc.id === page(i).id && digest(body) === m.chunks[i]);
       const chunk = JSON.parse(body);
@@ -150,8 +199,8 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     });
     const ids = new Map(rows.map(r => [r.workoutID, r]));
     requireR1(rows.length === m.count && new Set(rows.map(r => r.workoutID.toLowerCase())).size === rows.length &&
-      new Set(rows.map(r => r.key)).size === rows.length && rows.filter(r => r.kind === "native").length === history.size);
-    requireR1(edits.docs.every(doc => ids.has(doc.id) && ids.get(doc.id)?.kind !== "reservation"));
+      new Set(rows.map(r => r.key)).size === rows.length && rows.filter(r => r.kind === "native" || (useStandingAuthority && r.kind === "publication")).length === liveParents.length);
+    requireR1(liveOverrides.every(doc => ids.has(doc.id) && ids.get(doc.id)?.kind !== "reservation"));
     for (const row of rows) {
       const duration = durations.get(row.workoutID);
       requireR1(row.protectedEndMs === (duration ? row.startMs + duration * 1000 : undefined));
@@ -162,8 +211,17 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
         row.binding && hash.test(row.binding) && positive(row.reservedThrough) && row.reservedThrough >= row.endMs &&
         (row.kind === "reservation" ? !row.settlement : row.settlement && hash.test(row.settlement)));
     }
-    for (const doc of history.docs) {
+    for (const doc of liveParents) {
       const row = ids.get(doc.id), data = doc.data();
+      if (useStandingAuthority && data.sourceProvider === "garmin") {
+        const run = qualifyRun(data.d27Summary);
+        requireR1(row?.kind === "publication" && doc.id === run.workoutId && data.publicationStatus === "published" &&
+          +run.startDate === row.startMs && +run.endDate === row.endMs && data.startDate.toMillis() === row.startMs &&
+          data.endDate.toMillis() === row.endMs && data.durationSeconds === run.durationSeconds &&
+          data.distanceMeters === run.distanceMeters && data.distanceMiles === run.distanceMiles &&
+          data.activeGeneration === run.activeGeneration && data.publicationRevision === run.publicationRevision);
+        continue;
+      }
       const facts = historicalRow(ownerID, doc.id, data, 1);
       requireR1(row?.kind === "native" && row.activity === facts.activity &&
         row.startMs === facts.startMs && row.endMs === facts.endMs);
@@ -209,7 +267,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
   }
   async function initialize(proof: { complete: true; expectedParents: number; authorized: () => boolean }) {
     guard();
-    requireR1(proof.authorized() === true);
+    requireR1(!useStandingAuthority && proof.authorized() === true);
     return db.runTransaction(async tx => {
       requireR1(Number.isSafeInteger(proof.expectedParents));
       const { rows, edits } = await baseline(tx,proof.expectedParents);
@@ -380,7 +438,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
           previous?.kind === "reservation") return false;
       return !state.rows.some(other => {
         if (other === previous) return false;
-        if (authorizeSeed && previous?.kind === "native" && other.kind === "native" &&
+        if ((useStandingAuthority || authorizeSeed) && previous?.kind === "native" && other.kind === "native" &&
             (!next || next.kind === "native")) {
           if (!next || !overlaps(next, other)) return false;
           // An edit may keep or shrink an existing native overlap, but may
@@ -422,6 +480,73 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       ![...records.values()].some(d=>"heldForReview" in d.receipt.outcome));
     guard();
   }
-  return { db, session, guard, preview, initialize, view, lease, drain, reserve, reject, promote, native, edit, checkHandoff };
+  async function publishGarmin(
+    record: { claim: string; id: string; startMs: number; object: StoredDetail; summary: RunWire },
+    current: () => boolean,
+  ) {
+    requireR1(useStandingAuthority && hash.test(record.claim) && record.startMs >= cutoff &&
+      /^[1-9][0-9]{0,18}$/.test(record.id));
+    const w = qualifyRun(record.summary);
+    requireR1(+w.startDate === record.startMs && w.activeGeneration === record.object.sha256);
+    const receipt = user.collection("ownerWorkoutControl").doc("d27-pub-" + w.workoutId);
+    return db.runTransaction(async tx => {
+      const {state, size} = await load(tx);
+      const [prior, parent] = await tx.getAll(receipt, parents.doc(w.workoutId));
+      requireR1(current());
+      if (prior.exists) {
+        const previous = prior.data();
+        requireR1(previous?.fingerprint === digest([record.claim, record.id, record.startMs, record.object]));
+        return previous.outcome as "published" | "overlap";
+      }
+      const row: Row = {
+        ownerID, workoutID: w.workoutId, generation: state.version + 1, key: record.claim,
+        kind: "publication", startMs: +w.startDate, endMs: +w.endDate, activity: "running",
+        binding: record.object.sha256, settlement: digest(record.object), reservedThrough: +w.endDate,
+      };
+      const fingerprint = digest([record.claim, record.id, record.startMs, record.object]);
+      requireR1(!parent.exists && !state.rows.some(old => sameId(old.workoutID, row.workoutID) || old.key === row.key));
+      if (state.rows.some(old => overlaps(old, row))) {
+        tx.create(receipt, { fingerprint, outcome: "overlap" });
+        return "overlap";
+      }
+      tx.create(parent.ref, stripUndefined({
+        workoutId: w.workoutId, source: "garmin", sourceProvider: "garmin", sourceName: "Garmin",
+        publicationStatus: "published", activeGeneration: w.activeGeneration, publicationRevision: w.publicationRevision,
+        startDate: w.startDate, endDate: w.endDate, syncedAt: w.syncedAt, isRunLike: true,
+        displayType: "Run", activityType: "running", hasRoute: false, durationSeconds: w.durationSeconds,
+        distanceMiles: w.distanceMiles, distanceMeters: w.distanceMeters, d27Summary: record.summary,
+      }));
+      tx.create(receipt, stripUndefined({ ...record, fingerprint, outcome: "published" }));
+      state.rows.push(row);
+      changed(tx, state, size);
+      return "published";
+    }, single);
+  }
+
+  // This is called only by the owner migration tool after inspecting the
+  // paused private ledger, signed closure, writer drain and current backup.
+  // The old head is compared under the same transaction as the standing seed.
+  async function migrateStanding(authorization: { epoch: string; checksum: string; version: number }) {
+    requireR1(useStandingAuthority && /^[\w-]{1,128}$/.test(authorization.epoch) &&
+      hash.test(authorization.checksum) && positive(authorization.version));
+    const legacy = buildInventory(db, { ...fence, epoch: authorization.epoch, policyRevision: 2 }, () => {});
+    return db.runTransaction(async tx => {
+      const { state, size } = await legacy.readStandingSource(tx, authorization.checksum);
+      const [head, targetPages] = await Promise.all([tx.get(control), tx.get(pages.limit(1))]);
+      requireR1(!head.exists && targetPages.empty && size <= maxPages && state.version === authorization.version);
+      save(tx, { ...state, lease: 0, draining: 0 }, 0);
+      return { version: state.version, history: state.history, parents: state.rows.length, receipts: state.decisions.length };
+    }, single);
+  }
+  async function readStandingSource(tx: Transaction, checksum: string) {
+    requireR1(!useStandingAuthority && policyRevision === 2);
+    const loaded = await load(tx);
+    requireR1(digest(loaded.headBody) === checksum && loaded.state.lease <= guard() &&
+      loaded.state.rows.every(row => row.kind === "native") &&
+      ![...loaded.records.values()].some(d => "heldForReview" in d.receipt.outcome));
+    return loaded;
+  }
+  return { db, session, guard, preview, initialize, view, lease, drain, reserve, reject, promote, native, edit,
+    checkHandoff, migrateStanding, readStandingSource, publishGarmin };
 }
 export type OwnerInventory = ReturnType<typeof ownerWorkoutInventory>;

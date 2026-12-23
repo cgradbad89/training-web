@@ -20,7 +20,7 @@ export async function fetchOverride(
   workoutId: string,
 ): Promise<WorkoutOverride | null> {
   const snap = await getDocFromServer(doc(db, overridePath(uid, workoutId)));
-  return snap.exists() ? snap.data() as WorkoutOverride : null;
+  return snap.exists() && snap.data().publicationStatus !== "withdrawn" ? snap.data() as WorkoutOverride : null;
 }
 
 export async function fetchAllOverrides(
@@ -30,7 +30,8 @@ export async function fetchAllOverrides(
   if (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites) {
     throw new Error("Workout overrides are not confirmed by the server");
   }
-  return Object.fromEntries(snap.docs.map((entry) => [entry.id, entry.data() as WorkoutOverride]));
+  return Object.fromEntries(snap.docs.filter(entry => entry.data().publicationStatus !== "withdrawn")
+    .map((entry) => [entry.id, entry.data() as WorkoutOverride]));
 }
 
 const originalFields: WorkoutOverrideFields = {

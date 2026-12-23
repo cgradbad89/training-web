@@ -47,3 +47,26 @@ export function workoutWriteBarrier(c: Context, inventory?: import("./ownerWorko
     return confirmed.result;
   };
 }
+
+
+// Both the mutation and its receipt are staged in one default-database
+// transaction. An ambiguous acknowledgment can be resolved by that receipt.
+export async function standingWorkoutWrite<T>(
+  uid: string,
+  request: unknown,
+  signal: AbortSignal,
+  readReceipt: (key: string) => Promise<{ key: string; result: T } | undefined>,
+  commitOnce: (key: string) => Promise<void>,
+) {
+  signal.throwIfAborted();
+  const key = digest(["workout-write/d27", uid, request]);
+  try {
+    await commitOnce(key);
+  } catch {
+    // Check the receipt even when the transaction response was lost.
+  }
+  signal.throwIfAborted();
+  const receipt = await readReceipt(key);
+  requireR1(receipt && receipt.key === key);
+  return receipt.result;
+}

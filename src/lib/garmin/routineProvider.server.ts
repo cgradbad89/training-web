@@ -24,7 +24,10 @@ export type ProviderPort = {
   sendOnce: GarminTransport;
 };
 const origin = "https://personal.connectapi.garmin.com";
-function session(c: Context, port: ProviderPort, role: "import" | "discovery") {
+type ProviderContext = Pick<Context, "enabled" | "now" | "trust"> & {
+  policy: Pick<Context["policy"], "accountLineage" | "bindingRevision" | "accountDigest">;
+};
+function session(c: ProviderContext, port: ProviderPort, role: "import" | "discovery") {
   let token: ReturnType<typeof readToken> | undefined;
   let opened = false;
   let key: Buffer;
@@ -114,7 +117,7 @@ function session(c: Context, port: ProviderPort, role: "import" | "discovery") {
     return { status: response.status, chunks: stream() };
   };
 }
-export function discoveryPort(c: Context, port: ProviderPort): DiscoveryPort {
+export function discoveryPort(c: ProviderContext, port: ProviderPort): DiscoveryPort {
   const request = session(c, port, "discovery");
   return {
     principal: c.trust ? "production-discovery" : "fixture-discovery",
@@ -142,7 +145,7 @@ export function discoveryPort(c: Context, port: ProviderPort): DiscoveryPort {
     },
   };
 }
-export function importPort(c: Context, port: ProviderPort, decode?: Acquirer["decode"]): Acquirer {
+export function importPort(c: ProviderContext, port: ProviderPort, decode?: Acquirer["decode"]): Acquirer {
   const request = session(c, port, "import");
   requireR1(!c.trust || !decode);
   return {

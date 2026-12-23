@@ -1,3 +1,5 @@
+import { workoutAuthority } from "@/services/workoutAuthority.server";
+import { standingWorkoutWrites } from "@/services/workoutAuthorityMode";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
 import { TRAINING_WEB_OWNER_EMAIL } from "@/lib/trainingAuthorization";
 import { parseProviderJson, providerObject } from "@/lib/garmin/providerResponses";
@@ -16,21 +18,23 @@ export async function POST(request: Request) {
   const reply = (status: number, data: unknown = { kind:"unknown" }) =>
     Response.json(data,{ status, headers: { "cache-control":"private, no-store" } });
   try {
-    const resolve = ownerRegistration();
-    if (!resolve) return reply(404);
     const signal = AbortSignal.any([request.signal,AbortSignal.timeout(5000)]);
-    const r = await whileGuardedClientOpen(signal,() => resolve(signal));
-    if (!r?.membership || !r.context.trust || !r.auth) return reply(404);
-    const inventory = r.membership.inventory;
-    const current = () => !signal.aborted && r.current() && r.context.enabled() &&
+    const resolve = ownerRegistration();
+    const standing = standingWorkoutWrites() ? workoutAuthority(signal) : undefined;
+    const r = !standingWorkoutWrites() && resolve
+      ? await whileGuardedClientOpen(signal,() => resolve(signal)) : undefined;
+    const inventory = standing?.inventory ?? r?.membership?.inventory;
+    const auth = standing?.auth ?? r?.auth;
+    if (!inventory || !auth || (!standing && !r?.context.trust)) return reply(404);
+    const current = standing?.current ?? (() => !signal.aborted && !!r?.current() && r.context.enabled() &&
       r.flags().GARMIN_GUARDED_WORKOUT_WRITES === true &&
-      productionInventoryMatches(inventory,r.context.policy.deploymentHash);
+      productionInventoryMatches(inventory,r.context.policy.deploymentHash));
     const h = request.headers;
     if (!current() || request.method !== "POST" || request.url !== ownerOrigin + "/api/workouts/native" ||
       h.has("origin") || h.has("sec-fetch-site") || h.has("content-encoding") ||
       h.get("content-type") !== "application/json" || !/^Bearer [\w.~-]{1,8192}$/.test(h.get("authorization") ?? ""))
       return reply(403);
-    const verified = await whileGuardedClientOpen(signal,() => verifyHubOwner(request,r.auth));
+    const verified = await whileGuardedClientOpen(signal,() => verifyHubOwner(request,auth));
     if (!verified.ok || verified.uid !== inventory.session.ownerID) return reply(403);
     const reader = request.body?.getReader();
     requireR1(reader);

@@ -1,8 +1,9 @@
+import { standingWorkoutWrites } from "./workoutAuthorityMode";
 import { routineGeneration, incompleteRuns, routineEnabled } from "./routineRuns";
 import type { DerivedIntent } from "./workoutDerived.server";
 
 // Routing hint only. Server authorization is a separate, absent registration.
-export const guardedWrites = () => routineEnabled() || process.env.NEXT_PUBLIC_GARMIN_GUARDED_MANUAL === "true";
+export const guardedWrites = () => standingWorkoutWrites() || routineEnabled() || process.env.NEXT_PUBLIC_GARMIN_GUARDED_MANUAL === "true";
 export async function guardedDerived(uid: string, workoutId: string, action: DerivedIntent | "override", data: object = {}) {
   const { auth } = await import("@/lib/firebase");
   const user = auth.currentUser;
