@@ -533,6 +533,8 @@ D27 keeps outdoor running as the only Garmin import category. The fixed cutoff i
 
 ## Section 6 — Known Sharp Edges
 
+**One server Firestore copy (D27):** Next keeps `firebase-admin` external by default but would compile a direct `@google-cloud/firestore` import into each route. The client then rejects a `FieldValue` or `FieldPath` from `firebase-admin/firestore` before sending the commit, while reads and plain writes still work and single-copy emulator tests pass. `serverExternalPackages` in `next.config.ts` keeps both on the installed copy. `src/services/workoutFirestoreCopy.test.ts` covers it.
+
 **[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Inactivity cannot fence obsolete clients. Require reviewed client denial, privileged writer restrictions, committed-write drain, signed exclusion and live drift checks. Keep the guarded manual path and historical reads working. An expired policy or authority disagreement holds guarded operations and totals.
 
 **[GAR-R1-03-D19 disabled foundation](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — Lost acknowledgements can leave a charged operation or a conservative reservation held. Explicit status can verify or finish an exact settlement. It cannot redispatch. An expired or conflicting lease, missing writer evidence, unresolved history or a failed guard must withhold totals. A writer can require a new explicit action after lease expiry.
