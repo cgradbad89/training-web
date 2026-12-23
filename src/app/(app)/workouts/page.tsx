@@ -24,6 +24,7 @@ import { WorkoutsSkeleton } from "./WorkoutsSkeleton";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { useEnrichTrainingLoads } from "@/hooks/useEnrichTrainingLoads";
+import { DIRECT_WRITE_LIMIT_MS, SAVE_UNCONFIRMED, useSaveWithFeedback } from "@/hooks/useSaveWithFeedback";
 import { withPersistedOverride } from "@/types/workoutOverride";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { applyOverride } from "@/types/workoutOverride";
@@ -346,12 +347,17 @@ function DuplicateSuggestionBanner({
   pair,
   onExclude,
   onDismiss,
+  dismissing,
+  dismissError,
 }: {
   pair: DuplicatePair;
   onExclude: () => Promise<void>;
   onDismiss: () => void;
+  dismissing: boolean;
+  dismissError: string | null;
 }) {
-  const [excluding, setExcluding] = useState(false);
+  const exclude = useSaveWithFeedback<void>(onExclude, { message: SAVE_UNCONFIRMED, onSaved: () => {} });
+  const error = exclude.error ?? dismissError;
 
   return (
     <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3 dark:bg-amber-950/20 dark:border-amber-800">
@@ -367,20 +373,18 @@ function DuplicateSuggestionBanner({
           <span className="font-medium">{pair.manualDisplayType}</span> overlap.
           Exclude the {pair.otfDisplayType}?
         </p>
+        {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
         <div className="flex items-center gap-2 mt-3">
           <button
-            onClick={async () => {
-              setExcluding(true);
-              await onExclude();
-              setExcluding(false);
-            }}
-            disabled={excluding}
+            onClick={() => void exclude.run()}
+            disabled={exclude.saving}
             className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 transition-colors"
           >
-            {excluding ? "Excluding..." : `Exclude ${pair.otfDisplayType}`}
+            {exclude.saving ? "Excluding..." : `Exclude ${pair.otfDisplayType}`}
           </button>
           <button
             onClick={onDismiss}
+            disabled={dismissing}
             className="px-3 py-1.5 rounded-lg text-amber-700 dark:text-amber-400 text-xs font-medium hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-colors"
           >
             Dismiss
@@ -442,6 +446,23 @@ function Workouts() {
   );
   // Ref so the dismiss handler always reads the latest dismissed set.
   const dismissedRef = useRef<Set<string>>(new Set());
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [dismissedPair, setDismissedPair] = useState<DuplicatePair | null>(null);
+  const dismiss = useSaveWithFeedback<{ uid: string; pair: DuplicatePair }>(
+    (value) => dismissDuplicate(value.uid, value.pair.otfWorkoutId, value.pair.manualWorkoutId),
+    {
+      message: SAVE_UNCONFIRMED,
+      timeLimitMs: DIRECT_WRITE_LIMIT_MS,
+      onSaved: (_, { pair }) => {
+        const key = dismissedPairKey(pair.otfWorkoutId, pair.manualWorkoutId);
+        dismissedRef.current = new Set([...dismissedRef.current, key]);
+        setDismissedPairKeys((prev) => new Set([...prev, key]));
+      },
+    }
+  );
+  const dismissedKey = dismissedPair && dismissedPairKey(dismissedPair.otfWorkoutId, dismissedPair.manualWorkoutId);
+  // Hidden from the click. Only a confirmed dismissal joins the set, so a failed one comes back.
+  const pendingDismissKey = dismiss.saving ? dismissedKey : null;
 
   const nonRunWorkouts = useMemo(
     () => contextWorkouts.filter((w) => !w.isRunLike),
@@ -470,9 +491,10 @@ function Workouts() {
           !overrides[pair.otfWorkoutId]?.isExcluded &&
           !dismissedPairKeys.has(
             dismissedPairKey(pair.otfWorkoutId, pair.manualWorkoutId)
-          )
+          ) &&
+          dismissedPairKey(pair.otfWorkoutId, pair.manualWorkoutId) !== pendingDismissKey
       ),
-    [duplicatePairs, overrides, dismissedPairKeys]
+    [duplicatePairs, overrides, dismissedPairKeys, pendingDismissKey]
   );
 
   useEffect(() => {
@@ -763,7 +785,8 @@ function Workouts() {
       </div>}
       <section className="flex-1 min-w-0">
         {reviewPairs.length > 0 && (
-          <details data-part="review" className={s.review}>
+          <details data-part="review" className={s.review} open={suggestionsOpen}
+            onToggle={(event) => { if (event.target === event.currentTarget) setSuggestionsOpen(event.currentTarget.open); }}>
           <ReviewSummary pairs={reviewPairs} loaded={allWorkouts} shown={filteredWorkouts} />
           <p className="pb-2">Suggestions cover {requestedWeek ? "this week" : "loaded history"}.</p>
           <div ref={duplicateReview} tabIndex={-1} role="group" aria-label="Possible duplicates" className="flex flex-col gap-3 mb-4">
@@ -777,24 +800,12 @@ function Workouts() {
                   patchOverrides((previous) => withPersistedOverride(previous, pair.otfWorkoutId, persisted));
                 }}
                 onDismiss={() => {
-                  const key = dismissedPairKey(
-                    pair.otfWorkoutId,
-                    pair.manualWorkoutId
-                  );
-                  // Optimistic UI — remove immediately, update both state and ref
-                  dismissedRef.current = new Set([...dismissedRef.current, key]);
-                  setDismissedPairKeys((prev) => new Set([...prev, key]));
-                  // Persist to Firestore (fire-and-forget)
-                  if (uid) {
-                    dismissDuplicate(
-                      uid,
-                      pair.otfWorkoutId,
-                      pair.manualWorkoutId
-                    ).catch((err) =>
-                      console.error("[Workouts] dismiss write failed:", err)
-                    );
-                  }
+                  if (!uid || dismiss.saving) return;
+                  setDismissedPair(pair);
+                  void dismiss.run({ uid, pair });
                 }}
+                dismissing={dismiss.saving}
+                dismissError={dismissedKey === dismissedPairKey(pair.otfWorkoutId, pair.manualWorkoutId) ? dismiss.error : null}
               />
             ))}
           </div>

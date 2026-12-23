@@ -30,6 +30,7 @@ import { toLocalIsoDateForCalendar } from "@/components/MiniCalendar";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { useEnrichTrainingLoads } from "@/hooks/useEnrichTrainingLoads";
+import { DIRECT_WRITE_LIMIT_MS, SAVE_UNCONFIRMED, useSaveWithFeedback } from "@/hooks/useSaveWithFeedback";
 import { saveManualAssignments } from "@/services/shoes";
 
 import {
@@ -102,7 +103,7 @@ function DuplicateSuggestionBanner({
   onExclude: () => Promise<void>;
   onDismiss: () => void;
 }) {
-  const [excluding, setExcluding] = useState(false);
+  const exclude = useSaveWithFeedback<void>(onExclude, { message: SAVE_UNCONFIRMED, onSaved: () => {} });
 
   return (
     <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3 dark:bg-amber-950/20 dark:border-amber-800">
@@ -118,17 +119,14 @@ function DuplicateSuggestionBanner({
           <span className="font-medium">{pair.manualDisplayType}</span> overlap.
           Exclude the {pair.otfDisplayType}?
         </p>
+        {exclude.error && <p role="alert" className="mt-2 text-sm text-danger">{exclude.error}</p>}
         <div className="flex items-center gap-2 mt-3">
           <button
-            onClick={async () => {
-              setExcluding(true);
-              await onExclude();
-              setExcluding(false);
-            }}
-            disabled={excluding}
+            onClick={() => void exclude.run()}
+            disabled={exclude.saving}
             className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 transition-colors"
           >
-            {excluding ? "Excluding..." : `Exclude ${pair.otfDisplayType}`}
+            {exclude.saving ? "Excluding..." : `Exclude ${pair.otfDisplayType}`}
           </button>
           <button
             onClick={onDismiss}
@@ -215,6 +213,9 @@ function YearStats({ runs, reveal }: { runs: HealthWorkout[]; reveal: (run: Heal
   );
 }
 
+type ShoeChoice = { workoutId: string; shoeId: string | null };
+type FailedShoeChoice = ShoeChoice & { error: string };
+
 interface RunRowProps {
   metric: string;
   columns: string[];
@@ -224,6 +225,9 @@ interface RunRowProps {
   isDropdownOpen: boolean;
   onToggleDropdown: () => void;
   onAssign: (shoeId: string | null) => void;
+  assigning: boolean;
+  /** The last choice for this run, while its save is unconfirmed. */
+  failedChoice: FailedShoeChoice | null;
   onRowClick: () => void;
   onDetailNavigate: () => void;
   isDuplicate?: boolean;
@@ -241,6 +245,8 @@ function RunRow({
   isDropdownOpen,
   onToggleDropdown,
   onAssign,
+  assigning,
+  failedChoice,
   onRowClick,
   onDetailNavigate,
   isDuplicate,
@@ -254,6 +260,7 @@ function RunRow({
   const tag = classifyRun(run.displayType, run.distanceMiles);
 
   const assignedShoe = shoes.find((s) => s.id === assignedShoeId) ?? null;
+  const markedShoeId = failedChoice ? failedChoice.shoeId : assignedShoeId;
   const assignableShoes = isDropdownOpen ? shoes.filter((shoe) => !shoe.isRetired) : [];
   const shoeName = assignedShoe
     ? assignedShoe.name || `${assignedShoe.brand} ${assignedShoe.model}`.trim()
@@ -332,6 +339,7 @@ function RunRow({
               data-shoe-dropdown="true"
               className="absolute right-0 top-full mt-1 bg-card border border-border rounded-xl shadow-lg z-50 min-w-[160px] py-1"
             >
+              {failedChoice && <p role="alert" className="px-4 py-2 text-sm text-danger">{failedChoice.error}</p>}
               {!assignableShoes.length && <Link className="block px-3 py-2" href="/shoes">Manage shoes</Link>}
               {assignableShoes.map((shoe) => {
                 const name = shoe.name || `${shoe.brand} ${shoe.model}`.trim();
@@ -339,9 +347,11 @@ function RunRow({
                   <button
                     key={shoe.id}
                     onClick={() => onAssign(shoe.id)}
+                    disabled={assigning}
+                    aria-current={markedShoeId === shoe.id || undefined}
                     data-shoe-dropdown="true"
                     className={`w-full text-left px-4 py-2 text-sm hover:bg-surface cursor-pointer transition-colors ${
-                      assignedShoeId === shoe.id
+                      markedShoeId === shoe.id
                         ? "font-semibold text-primary"
                         : "text-textPrimary"
                     }`}
@@ -353,9 +363,11 @@ function RunRow({
               <div className="border-t border-border my-1" />
               <button
                 onClick={() => onAssign(null)}
+                disabled={assigning}
+                aria-current={!markedShoeId || undefined}
                 data-shoe-dropdown="true"
                 className={`w-full text-left px-4 py-2 text-sm hover:bg-surface cursor-pointer transition-colors ${
-                  !assignedShoeId
+                  !markedShoeId
                     ? "font-semibold text-primary"
                     : "text-textSecondary"
                 }`}
@@ -380,6 +392,8 @@ interface WeekGroupProps {
   openDropdown: string | null;
   setOpenDropdown: (id: string | null) => void;
   onAssign: (workoutId: string, shoeId: string | null) => void;
+  assigning: boolean;
+  failedChoice: FailedShoeChoice | null;
   onRunClick: (workoutId: string) => void;
   onRunNavigate: (workoutId: string) => void;
   duplicateIds: Set<string>;
@@ -397,6 +411,8 @@ function WeekGroup({
   openDropdown,
   setOpenDropdown,
   onAssign,
+  assigning,
+  failedChoice,
   duplicateIds,
   onRunClick,
   onRunNavigate,
@@ -444,6 +460,8 @@ function WeekGroup({
               setOpenDropdown(openDropdown === run.workoutId ? null : run.workoutId)
             }
             onAssign={(shoeId) => onAssign(run.workoutId, shoeId)}
+            assigning={assigning}
+            failedChoice={failedChoice?.workoutId === run.workoutId ? failedChoice : null}
             onRowClick={() => onRunClick(run.workoutId)}
             onDetailNavigate={() => onRunNavigate(run.workoutId)}
             isDuplicate={duplicateIds.has(run.workoutId)}
@@ -735,28 +753,40 @@ function Runs() {
     "/runs"
   );
 
+  const [shoeChoice, setShoeChoice] = useState<ShoeChoice | null>(null);
+  const assign = useSaveWithFeedback<ShoeChoice & { uid: string }>(
+    (choice) => saveManualAssignments(choice.uid, { [choice.workoutId]: choice.shoeId }),
+    {
+      message: SAVE_UNCONFIRMED,
+      timeLimitMs: DIRECT_WRITE_LIMIT_MS,
+      onSaved: (_, { workoutId }) => setOpenDropdown((open) => (open === workoutId ? null : open)),
+    }
+  );
+  const { saving: assigning, clearError: clearAssignError } = assign;
+  const failedChoice = assign.error && shoeChoice ? { ...shoeChoice, error: assign.error } : null;
+
+  // The dropdown stays open during a save, so a failure has a place to show.
+  const changeDropdown = useCallback((id: string | null) => {
+    if (assigning) return;
+    clearAssignError();
+    setOpenDropdown(id);
+  }, [assigning, clearAssignError]);
+
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (!(e.target as Element).closest("[data-shoe-dropdown]")) {
-        setOpenDropdown(null);
+        changeDropdown(null);
       }
     };
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
-  }, []);
+  }, [changeDropdown]);
 
-  const handleAssign = useCallback(
-    async (workoutId: string, shoeId: string | null) => {
-      if (!uid) return;
-      setOpenDropdown(null);
-      try {
-        await saveManualAssignments(uid, { [workoutId]: shoeId });
-      } catch (err) {
-        console.error(err);
-      }
-    },
-    [uid]
-  );
+  function handleAssign(workoutId: string, shoeId: string | null) {
+    if (!uid || assigning) return;
+    setShoeChoice({ workoutId, shoeId });
+    void assign.run({ uid, workoutId, shoeId });
+  }
 
   const availableYears = useMemo(() => {
     const years = Array.from(
@@ -1187,8 +1217,10 @@ function Runs() {
               manualAssignments={manualAssignments}
               shoes={shoes}
               openDropdown={openDropdown}
-              setOpenDropdown={setOpenDropdown}
+              setOpenDropdown={changeDropdown}
               onAssign={handleAssign}
+              assigning={assigning}
+              failedChoice={failedChoice}
               onRunClick={(id) => {
                 rememberRun(id);
                 router.push(`/runs/${encodeURIComponent(id)}`);

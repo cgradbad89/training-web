@@ -431,3 +431,60 @@ describe("WorkoutsPage — shared overrides wiring", () => {
     });
   });
 });
+
+describe("WorkoutsPage — duplicate banner save feedback", () => {
+  const UNCONFIRMED = "This change wasn't confirmed. Check your connection and try again.";
+  let logged: ReturnType<typeof vi.spyOn>;
+  beforeEach(async () => {
+    logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    h.useAppDataReturn.workouts = [
+      buildWorkout({ workoutId: "otf1", displayType: "HIIT", activityType: "high_intensity_interval_training" }),
+      buildWorkout({ workoutId: "manual1", startDate: new Date("2026-08-15T09:10:00") }),
+    ];
+    await mount();
+  });
+  afterEach(() => logged.mockRestore());
+
+  const alerts = () => [...container.querySelectorAll('[role="alert"]')].map((item) => item.textContent);
+  const button = (label: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === label);
+
+  it("shows a failed exclusion and enables the button again", async () => {
+    h.excludeWorkout.mockRejectedValueOnce(new Error("offline"));
+    clickButtonByText("Exclude HIIT");
+    await flush();
+    expect(alerts()).toEqual([UNCONFIRMED]);
+    expect(button("Exclude HIIT")!.disabled).toBe(false);
+    expect(h.patchOverrides).not.toHaveBeenCalled();
+  });
+
+  it("excludes on retry and clears the error", async () => {
+    h.excludeWorkout.mockRejectedValueOnce(new Error("offline"));
+    clickButtonByText("Exclude HIIT");
+    await flush();
+    clickButtonByText("Exclude HIIT");
+    await flush();
+    expect(h.excludeWorkout).toHaveBeenCalledTimes(2);
+    expect(h.patchOverrides).toHaveBeenCalledTimes(1);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("puts the suggestion back, still open, after a failed dismissal and dismisses on retry", async () => {
+    let fail!: (cause: Error) => void;
+    h.dismissDuplicate.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    const review = () => container.querySelector<HTMLDetailsElement>('details[data-part="review"]');
+    await act(async () => { review()!.open = true; review()!.dispatchEvent(new Event("toggle")); });
+    clickButtonByText("Dismiss");
+    await flush();
+    expect(button("Dismiss")).toBeUndefined();
+
+    await act(async () => fail(new Error("offline")));
+    expect(alerts()).toEqual([UNCONFIRMED]);
+    expect(review()!.open).toBe(true);
+
+    clickButtonByText("Dismiss");
+    await flush();
+    expect(h.dismissDuplicate.mock.calls).toEqual(Array(2).fill(["u1", "otf1", "manual1"]));
+    expect(button("Dismiss")).toBeUndefined();
+    expect(alerts()).toEqual([]);
+  });
+});

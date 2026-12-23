@@ -19,6 +19,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { useShoeData } from "@/contexts/ShoeDataContext";
 import { fetchHealthWorkouts } from "@/services/healthWorkouts";
+import { DIRECT_WRITE_LIMIT_MS, SAVE_UNCONFIRMED, useSaveWithFeedback } from "@/hooks/useSaveWithFeedback";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import {
   changeShoeRule,
@@ -988,13 +989,18 @@ function RuleActionModal({ pending, count, miles, onConfirm, onClose }: {
 
 // ─── Runs Slide-Over Panel ────────────────────────────────────────────────────
 
+type AssignmentChange = { activityId: string; shoeId: string | null };
+
 interface RunsPanelProps {
   shoe: RunningShoe;
   activities: HealthWorkout[];
   assignments: Record<string, string | null>;
   activeRunningPlan: RunningPlan | null;
   onClose: () => void;
-  onAssignmentChange: (activityId: string, shoeId: string | null) => Promise<void>;
+  onAssignmentChange: (activityId: string, shoeId: string | null) => void;
+  saving: boolean;
+  /** The last change, while its save is unconfirmed. */
+  failedChange: (AssignmentChange & { error: string }) | null;
 }
 
 function RunsPanel({
@@ -1004,6 +1010,8 @@ function RunsPanel({
   activeRunningPlan,
   onClose,
   onAssignmentChange,
+  saving,
+  failedChange,
 }: RunsPanelProps) {
   const [isVisible, setIsVisible] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
@@ -1035,6 +1043,7 @@ function RunsPanel({
   );
 
   const miles = displayMileage(shoe, activities, assignments);
+  const failedRun = failedChange && runs.find((run) => run.workoutId === failedChange.activityId);
 
   // Picker: show runs not assigned to any other shoe + runs assigned to this shoe
   const pickerRuns = useMemo(() => {
@@ -1081,6 +1090,26 @@ function RunsPanel({
           </span>
         </div>
 
+        {failedChange && (
+          <div className="flex flex-col items-start gap-2 border-b border-border p-4">
+            <p role="alert" className="text-sm text-danger [overflow-wrap:break-word]">
+              {failedRun && <strong className="block">
+                {formatShortDate(failedRun.startDate)} · {resolveActivityTitle({
+                  customTitle: failedRun.customTitle,
+                  activityType: failedRun.displayType,
+                  distanceMiles: failedRun.distanceMiles,
+                  matchedPlanEntry: runTitleMap.get(failedRun.workoutId) ?? null,
+                })}
+              </strong>}
+              {failedChange.error}
+            </p>
+            <button type="button" className={secondaryButtonClass}
+              onClick={() => onAssignmentChange(failedChange.activityId, failedChange.shoeId)}>
+              Try again
+            </button>
+          </div>
+        )}
+
         {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto p-4">
           {showPicker ? (
@@ -1123,12 +1152,8 @@ function RunsPanel({
                         <input
                           type="checkbox"
                           checked={isChecked}
-                          onChange={async (e) => {
-                            await onAssignmentChange(
-                              run.workoutId,
-                              e.target.checked ? shoe.id : null
-                            );
-                          }}
+                          disabled={saving}
+                          onChange={(e) => onAssignmentChange(run.workoutId, e.target.checked ? shoe.id : null)}
                           className="w-4 h-4 accent-primary shrink-0"
                         />
                         <div className="flex-1 min-w-0">
@@ -1213,9 +1238,8 @@ function RunsPanel({
                         </div>
                       </div>
                       <button
-                        onClick={async () => {
-                          await onAssignmentChange(run.workoutId, null);
-                        }}
+                        onClick={() => onAssignmentChange(run.workoutId, null)}
+                        disabled={saving}
                         type="button"
                         className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-textSecondary transition-opacity hover:bg-surface hover:text-danger focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                         aria-label="Remove assignment"
@@ -1283,6 +1307,11 @@ export default function ShoesPage() {
   const [pending, setPending] = useState<PendingRuleAction | null>(null);
   const [result, setResult] = useState<{ count: number; conflicts: ShoeAssignmentConflict[] } | null>(null);
   const [runsPanel, setRunsPanel] = useState<RunningShoe | null>(null);
+  const [assignmentChange, setAssignmentChange] = useState<AssignmentChange | null>(null);
+  const assignment = useSaveWithFeedback<AssignmentChange & { uid: string }>(
+    (change) => saveManualAssignments(change.uid, { [change.activityId]: change.shoeId }),
+    { message: SAVE_UNCONFIRMED, timeLimitMs: DIRECT_WRITE_LIMIT_MS, onSaved: () => {} },
+  );
 
   useEffect(() => {
     const isOpen = editingShoe !== null || editingRule !== null || !!deleteConfirm || !!deleteRuleConfirm || !!runsPanel || !!pending;
@@ -1334,13 +1363,17 @@ export default function ShoesPage() {
   const ruleMiles = ruleRuns.size ? activities.reduce((sum, run) =>
     sum + (ruleRuns.has(run.workoutId) ? run.distanceMiles : 0), 0) : 0;
 
-  async function handlePanelAssignmentChange(activityId: string, shoeId: string | null) {
-    if (!uid) return;
-    try {
-      await saveManualAssignments(uid, { [activityId]: shoeId });
-    } catch (cause) {
-      console.error("[Shoes] Unable to change the assignment", cause);
-    }
+  function handlePanelAssignmentChange(activityId: string, shoeId: string | null) {
+    if (!uid || assignment.saving) return;
+    setAssignmentChange({ activityId, shoeId });
+    void assignment.run({ uid, activityId, shoeId });
+  }
+
+  // Closing during a save would hide its failure.
+  function closeRunsPanel() {
+    if (assignment.saving) return;
+    assignment.clearError();
+    setRunsPanel(null);
   }
 
   async function handleSaveShoe(shoe: RunningShoe, isNew: boolean) {
@@ -1554,8 +1587,10 @@ export default function ShoesPage() {
           activities={activities}
           assignments={assignments}
           activeRunningPlan={activeRunningPlan}
-          onClose={() => setRunsPanel(null)}
+          onClose={closeRunsPanel}
           onAssignmentChange={handlePanelAssignmentChange}
+          saving={assignment.saving}
+          failedChange={assignment.error && assignmentChange ? { ...assignmentChange, error: assignment.error } : null}
         />
       )}
     </div>
