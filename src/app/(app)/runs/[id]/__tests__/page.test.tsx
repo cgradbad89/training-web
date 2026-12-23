@@ -1009,3 +1009,217 @@ describe("RunDetailPage shared override continuity", () => {
     errorSpy.mockRestore();
   });
 });
+
+describe("RunDetailPage save feedback", () => {
+  const UNCONFIRMED = "This change wasn't confirmed. Check your connection and try again.";
+  const ENTRIES_KEPT = `${UNCONFIRMED} Your entries are still here.`;
+  const SHOE_UNCONFIRMED = "The run details were saved, but the shoe change wasn't confirmed. Try again.";
+  const DURATION_FORMAT = "Enter the duration in a format like 45:30.";
+  const DISTANCE_RANGE = "Distance must be more than 0 and no more than 500.";
+  let container: HTMLDivElement;
+  let root: Root;
+  let logged: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    vi.clearAllMocks();
+    logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(fetchHealthWorkout).mockResolvedValue({
+      workoutId: "workout_123", activityType: "running", displayType: "Run",
+      startDate: new Date("2026-08-29T10:00:00Z"), endDate: new Date("2026-08-29T11:00:00Z"),
+      distanceMiles: 8.1, durationSeconds: 3_600, isRunLike: true, hasRoute: false,
+    } as never);
+    vi.mocked(getMileSplits).mockResolvedValue([]);
+    vi.mocked(getRoutePoints).mockResolvedValue([]);
+    vi.mocked(saveOverrideFields).mockReset().mockImplementation(async (_uid, _id, fields) => workoutOverride(fields));
+    vi.mocked(saveManualAssignments).mockReset().mockResolvedValue(undefined);
+    shoeState.shoes = ["A", "B"].map(id => ({
+      id, name: `Shoe ${id}`, brand: "", model: "", startMileageOffset: 0, isRetired: false, addedAt: "2026-01-01",
+    }));
+    shoeState.assignments = { workout_123: "A" };
+  });
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    container.remove();
+    shoeState.shoes = [];
+    shoeState.assignments = {};
+    logged.mockRestore();
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  async function open(override?: import("@/types/workoutOverride").WorkoutOverride) {
+    if (override) {
+      vi.mocked(fetchOverride).mockResolvedValue(override);
+      appData.overrides = { workout_123: override };
+    }
+    await act(async () => { root = createRoot(container); root.render(<RunDetailPage />); });
+    await act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
+  }
+
+  const button = (label: string, within: ParentNode = container) =>
+    [...within.querySelectorAll("button")].find((item) => item.textContent?.trim() === label)!;
+  const press = (target: HTMLButtonElement) => act(async () => target.click());
+  const edit = () => press(container.querySelector<HTMLButtonElement>('button[title="Edit workout"]')!);
+  const distance = () => container.querySelector<HTMLInputElement>('input[type="number"]')!;
+  const duration = () => container.querySelector<HTMLInputElement>('input[type="text"]')!;
+  const shoe = () => container.querySelector<HTMLSelectElement>("select")!;
+  const panel = () => container.querySelector('[aria-label="Edit Workout Data"]');
+  const alerts = (within: ParentNode = container) =>
+    [...within.querySelectorAll('[role="alert"]')].map((item) => item.textContent);
+
+  const type = (input: HTMLInputElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const chooseShoe = (id: string) => act(async () => {
+    shoe().value = id;
+    shoe().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
+  it("keeps the typed values after a failed save and saves them on retry", async () => {
+    vi.mocked(saveOverrideFields).mockRejectedValueOnce(new Error("Workout update unconfirmed"));
+    await open();
+    await edit();
+    await type(distance(), "4.2");
+    await type(duration(), "40:00");
+    await press(button("Save Changes"));
+
+    expect(alerts(panel()!)).toEqual([ENTRIES_KEPT]);
+    expect(container.textContent).not.toContain("Workout update unconfirmed");
+    expect([distance().value, duration().value]).toEqual(["4.2", "40:00"]);
+    expect(appData.patchOverrides).not.toHaveBeenCalled();
+
+    await press(button("Save Changes"));
+    expect(vi.mocked(saveOverrideFields).mock.calls).toEqual(Array(2).fill(
+      ["u1", "workout_123", { distanceMilesOverride: 4.2, durationSecondsOverride: 2400 }]));
+    expect(appData.patchOverrides).toHaveBeenCalledTimes(1);
+    expect(panel()).toBeNull();
+    expect(alerts()).toEqual([]);
+  });
+
+  it("retries only the shoe once the run details are saved", async () => {
+    vi.mocked(saveManualAssignments).mockRejectedValueOnce(new Error("offline"));
+    await open();
+    await edit();
+    await type(distance(), "4.2");
+    await chooseShoe("B");
+    await press(button("Save Changes"));
+
+    expect(alerts(panel()!)).toEqual([SHOE_UNCONFIRMED]);
+    expect([distance().value, shoe().value]).toEqual(["4.2", "B"]);
+    expect(appData.patchOverrides).toHaveBeenCalledTimes(1);
+
+    await press(button("Save Changes"));
+    expect(saveOverrideFields).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(saveManualAssignments).mock.calls).toEqual(Array(2).fill(["u1", { workout_123: "B" }]));
+    expect(panel()).toBeNull();
+  });
+
+  // "30:15.5" is readable, but the server only takes whole seconds.
+  it.each([["45", "false"], ["abc", "false"], ["30:15.5", "true"]])(
+    "explains the duration %s under its field and sends nothing", async (value, guarded) => {
+      vi.stubEnv("NEXT_PUBLIC_GARMIN_GUARDED_MANUAL", guarded);
+      await open();
+      await edit();
+      await type(duration(), value);
+      await chooseShoe("B");
+      await press(button("Save Changes"));
+
+      expect(alerts()).toEqual([DURATION_FORMAT]);
+      expect(document.getElementById(duration().getAttribute("aria-describedby")!)?.textContent).toBe(DURATION_FORMAT);
+      expect(duration().getAttribute("aria-invalid")).toBe("true");
+      expect(duration().value).toBe(value);
+      expect(saveOverrideFields).not.toHaveBeenCalled();
+      expect(saveManualAssignments).not.toHaveBeenCalled();
+
+      await type(duration(), "30:15");
+      expect(alerts()).toEqual([]);
+      await press(button("Save Changes"));
+      expect(saveOverrideFields).toHaveBeenCalledExactlyOnceWith("u1", "workout_123", { durationSecondsOverride: 1815 });
+    });
+
+  it.each([["0", 0], ["501", 501]])("refuses the distance %s only where the server has the limit", async (text, miles) => {
+    vi.stubEnv("NEXT_PUBLIC_GARMIN_GUARDED_MANUAL", "true");
+    await open();
+    await edit();
+    await type(distance(), text);
+    await press(button("Save Changes"));
+    expect(alerts()).toEqual([DISTANCE_RANGE]);
+    expect(distance().value).toBe(text);
+    expect(saveOverrideFields).not.toHaveBeenCalled();
+
+    vi.stubEnv("NEXT_PUBLIC_GARMIN_GUARDED_MANUAL", "false");
+    await press(button("Save Changes"));
+    expect(saveOverrideFields).toHaveBeenCalledExactlyOnceWith("u1", "workout_123", { distanceMilesOverride: miles });
+  });
+
+  it("reports a failed reset on the page and resets on retry", async () => {
+    vi.mocked(resetOverrideFields).mockReset().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(null);
+    await open(workoutOverride({ distanceMilesOverride: 4 }));
+    await press(button("Reset"));
+    expect(alerts()).toEqual([UNCONFIRMED]);
+    expect(appData.patchOverrides).not.toHaveBeenCalled();
+
+    await press(button("Reset"));
+    expect(resetOverrideFields).toHaveBeenCalledTimes(2);
+    expect(appData.patchOverrides).toHaveBeenCalledTimes(1);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("keeps the exclude dialog open with the error, ignores Cancel in flight, and excludes on retry", async () => {
+    let fail!: (cause: Error) => void;
+    vi.mocked(excludeWorkout).mockReset()
+      .mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }))
+      .mockResolvedValue(workoutOverride({ isExcluded: true }));
+    await open();
+    await press(button("Exclude"));
+    const dialog = () => container.querySelector('[role="dialog"]')!;
+    await press(button("Exclude", dialog()));
+    await press(button("Cancel", dialog()));
+    expect(dialog()).not.toBeNull();
+
+    await act(async () => fail(new Error("offline")));
+    expect(alerts(dialog())).toEqual([UNCONFIRMED]);
+    expect(appData.patchOverrides).not.toHaveBeenCalled();
+
+    await press(button("Exclude", dialog()));
+    expect(excludeWorkout).toHaveBeenCalledTimes(2);
+    expect(appData.patchOverrides).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
+  });
+
+  it("reports a failed restore on the page and restores on retry", async () => {
+    vi.mocked(restoreWorkout).mockReset().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(null);
+    await open(workoutOverride({ isExcluded: true }));
+    await press(button("Restore"));
+    expect(alerts()).toEqual([UNCONFIRMED]);
+    expect(button("Restore").disabled).toBe(false);
+
+    await press(button("Restore"));
+    expect(restoreWorkout).toHaveBeenCalledTimes(2);
+    expect(appData.patchOverrides).toHaveBeenCalledTimes(1);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("disables Cancel while saving and releases it when the shoe write passes its time limit", async () => {
+    vi.mocked(saveManualAssignments).mockReturnValue(new Promise(() => {}));
+    await open();
+    await edit();
+    await chooseShoe("B");
+    vi.useFakeTimers();
+    await press(button("Save Changes"));
+    expect(button("Cancel").disabled).toBe(true);
+    await press(button("Cancel"));
+    expect(panel()).not.toBeNull();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(alerts(panel()!)).toEqual([ENTRIES_KEPT]);
+    expect(shoe().value).toBe("B");
+    await press(button("Cancel"));
+    expect(panel()).toBeNull();
+    expect(alerts()).toEqual([]);
+  });
+});

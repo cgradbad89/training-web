@@ -12,6 +12,8 @@ export interface ConfirmDialogProps {
   onCancel: () => void;
   /** Show a loading state on the confirm button */
   loading?: boolean;
+  /** Shown under the message when the confirmed action failed */
+  error?: string;
 }
 
 export function ConfirmDialog({
@@ -23,6 +25,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   loading = false,
+  error,
 }: ConfirmDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const confirmBtnRef = useRef<HTMLButtonElement>(null);
@@ -95,6 +98,7 @@ export function ConfirmDialog({
           {title}
         </h3>
         <p className="text-sm text-textSecondary">{message}</p>
+        {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
         <div className="flex justify-end gap-2 mt-5">
           <button
             onClick={onCancel}

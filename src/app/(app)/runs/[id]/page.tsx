@@ -40,6 +40,7 @@ import s from "@/components/detail/detail.module.css";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
+import { DIRECT_WRITE_LIMIT_MS, SAVE_UNCONFIRMED, useSaveWithFeedback } from "@/hooks/useSaveWithFeedback";
 import {
   buildEfficiencyBaseline,
   computeEfficiencyScore,
@@ -229,6 +230,28 @@ function parseDuration(s: string): number | null {
   return null;
 }
 
+const ENTRIES_KEPT = `${SAVE_UNCONFIRMED} Your entries are still here.`;
+const SHOE_UNCONFIRMED = "The run details were saved, but the shoe change wasn't confirmed. Try again.";
+
+// The server's own limits (ownerWorkoutOverride.server.ts). A legacy client write has none.
+const MAX_OVERRIDE_MILES = 500;
+const MAX_OVERRIDE_SECONDS = 86_400;
+
+interface EditForm { distance: string; duration: string; type: string }
+interface FieldErrors { distance?: string; duration?: string }
+
+/** Who a save belongs to, fixed at the click. A later session must not publish it. */
+interface RunSave { uid: string; workoutId: string; isCurrent: () => boolean }
+
+interface EditSave extends RunSave {
+  changes: Partial<WorkoutOverrideFields>;
+  form: EditForm;
+  shoeId: string | null;
+  shoeChanged: boolean;
+  /** The edit this save came from: openEdit starts a new one. */
+  basis: EditForm | null;
+}
+
 // ─── Page ────────────────────────────────────────────────────────────────────
 
 export default function RunDetailPage() {
@@ -325,16 +348,90 @@ export default function RunDetailPage() {
 
   // Edit panel state
   const [isEditing, setIsEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const editBasis = useRef<{ distance: string; duration: string; type: string } | null>(null);
+  const editBasis = useRef<EditForm | null>(null);
   const [formDistance, setFormDistance] = useState("");
   const [formDuration, setFormDuration] = useState("");
   const [formRunType, setFormRunType] = useState("");
   const [selectedShoeId, setSelectedShoeId] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  // The run details of this edit are saved, so a failure can only be the shoe.
+  const [detailsSaved, setDetailsSaved] = useState(false);
+
+  const detailsSave = useSaveWithFeedback<EditSave, WorkoutOverride | null>(
+    (edit) => saveOverrideFields(edit.uid, edit.workoutId, edit.changes),
+    {
+      message: ENTRIES_KEPT,
+      onSaved: (persisted, edit) => {
+        if (!edit.isCurrent()) return;
+        setOverride(persisted);
+        patchOverrides((previous) => withPersistedOverride(previous, edit.workoutId, persisted));
+        // From here a retry sends only the shoe.
+        editBasis.current = edit.form;
+        setDetailsSaved(true);
+        finishEdit({ ...edit, basis: edit.form });
+      },
+    }
+  );
+  const shoeSave = useSaveWithFeedback<EditSave>(
+    (edit) => saveManualAssignments(edit.uid, { [edit.workoutId]: edit.shoeId }),
+    {
+      message: ENTRIES_KEPT,
+      timeLimitMs: DIRECT_WRITE_LIMIT_MS,
+      onSaved: (_, edit) => {
+        // A write can land after the time limit. Do not close a newer edit or drop newer entries.
+        const unchanged = edit.basis === editBasis.current && edit.shoeId === selectedShoeId &&
+          edit.form.distance === formDistance && edit.form.duration === formDuration && edit.form.type === formRunType;
+        if (unchanged) setIsEditing(false);
+      },
+    }
+  );
+  const resetSave = useSaveWithFeedback<RunSave, WorkoutOverride | null>(
+    (run) => resetOverrideFields(run.uid, run.workoutId),
+    {
+      message: isEditing ? ENTRIES_KEPT : SAVE_UNCONFIRMED,
+      onSaved: (persisted, run) => {
+        if (!run.isCurrent()) return;
+        setOverride(persisted);
+        patchOverrides((previous) => withPersistedOverride(previous, run.workoutId, persisted));
+        setIsEditing(false);
+      },
+    }
+  );
+  const saving = detailsSave.saving || shoeSave.saving || resetSave.saving;
+  const shoeError = shoeSave.error && detailsSaved ? SHOE_UNCONFIRMED : shoeSave.error;
+  const editError = saving ? null : detailsSave.error ?? shoeError;
+
+  function finishEdit(edit: EditSave) {
+    if (edit.shoeChanged) void shoeSave.run(edit);
+    else setIsEditing(false);
+  }
 
   // Exclude state
-  const [excluding, setExcluding] = useState(false);
   const [showExcludeConfirm, setShowExcludeConfirm] = useState(false);
+  const excludeSave = useSaveWithFeedback<RunSave, WorkoutOverride>(
+    (run) => excludeWorkout(run.uid, run.workoutId),
+    {
+      message: SAVE_UNCONFIRMED,
+      onSaved: (persisted, run) => {
+        if (!run.isCurrent()) return;
+        setOverride(persisted);
+        patchOverrides((prev) => ({ ...prev, [run.workoutId]: persisted }));
+        setShowExcludeConfirm(false);
+      },
+    }
+  );
+  const restoreSave = useSaveWithFeedback<RunSave, WorkoutOverride | null>(
+    (run) => restoreWorkout(run.uid, run.workoutId),
+    {
+      message: SAVE_UNCONFIRMED,
+      onSaved: (persisted, run) => {
+        if (!run.isCurrent()) return;
+        setOverride(persisted);
+        patchOverrides((previous) => withPersistedOverride(previous, run.workoutId, persisted));
+      },
+    }
+  );
+  const excluding = excludeSave.saving || restoreSave.saving;
 
   // Unsaved-changes warning for the edit form
   const editFormDirty = isEditing && (
@@ -1333,12 +1430,20 @@ export default function RunDetailPage() {
     setFormDuration(duration);
     setFormRunType(type);
     setSelectedShoeId(assignedShoeId);
+    setDetailsSaved(false);
+    clearEditErrors();
     setIsEditing(true);
   }
 
-  async function handleSave() {
+  function clearEditErrors() {
+    setFieldErrors({});
+    detailsSave.clearError();
+    shoeSave.clearError();
+    resetSave.clearError();
+  }
+
+  function handleSave() {
     if (!uid || !workout) return;
-    setSaving(true);
     const distance = formDistance ? Number(formDistance) : null;
     const duration = formDuration ? parseDuration(formDuration) : null;
     const type = formRunType !== workout.displayType ? formRunType : null;
@@ -1346,69 +1451,44 @@ export default function RunDetailPage() {
     if (formDistance !== editBasis.current?.distance) changes.distanceMilesOverride = distance;
     if (formDuration !== editBasis.current?.duration) changes.durationSecondsOverride = duration;
     if (formRunType !== editBasis.current?.type) changes.runTypeOverride = type;
-    try {
-      if (Object.keys(changes).length > 0) {
-        const persisted = await saveOverrideFields(uid, workout.workoutId, changes);
-        if (!isCurrentPage()) return;
-        setOverride(persisted);
-        patchOverrides((previous) => withPersistedOverride(previous, workout.workoutId, persisted));
-      }
-      if (selectedShoeId !== assignedShoeId) {
-        await saveManualAssignments(uid, { [workout.workoutId]: selectedShoeId });
-      }
-      setIsEditing(false);
-    } catch (err) {
-      console.error("[RunDetail] save workout override", err);
-    } finally {
-      setSaving(false);
+
+    const limited = guardedManualActivity();
+    const errors: FieldErrors = {};
+    if (limited && changes.distanceMilesOverride != null &&
+      !(changes.distanceMilesOverride > 0 && changes.distanceMilesOverride <= MAX_OVERRIDE_MILES)) {
+      errors.distance = `Distance must be more than 0 and no more than ${MAX_OVERRIDE_MILES}.`;
     }
+    if (changes.durationSecondsOverride !== undefined && formDuration && (duration === null ||
+      (limited && !(Number.isSafeInteger(duration) && duration > 0 && duration <= MAX_OVERRIDE_SECONDS)))) {
+      errors.duration = "Enter the duration in a format like 45:30.";
+    }
+    setFieldErrors(errors);
+    if (errors.distance || errors.duration) return;
+
+    const edit: EditSave = {
+      uid, workoutId: workout.workoutId, isCurrent: isCurrentPage, changes,
+      form: { distance: formDistance, duration: formDuration, type: formRunType },
+      shoeId: selectedShoeId,
+      // An unconfirmed shoe write may still land, so the current choice is sent again after one.
+      shoeChanged: selectedShoeId !== assignedShoeId || shoeSave.error !== null,
+      basis: editBasis.current,
+    };
+    if (Object.keys(changes).length > 0) void detailsSave.run(edit);
+    else finishEdit(edit);
   }
 
-  async function handleReset() {
-    if (!uid) return;
-    setSaving(true);
-    try {
-      const persisted = await resetOverrideFields(uid, workoutId);
-      if (!isCurrentPage()) return;
-      setOverride(persisted);
-      patchOverrides((previous) => withPersistedOverride(previous, workoutId, persisted));
-      setIsEditing(false);
-    } catch (err) {
-      console.error("[RunDetail] reset workout override", err);
-    } finally {
-      setSaving(false);
-    }
+  function handleReset() {
+    if (uid) void resetSave.run({ uid, workoutId, isCurrent: isCurrentPage });
   }
 
-  async function handleExclude() {
-    if (!uid) return;
-    setExcluding(true);
-    try {
-      const persisted = await excludeWorkout(uid, workoutId);
-      if (!isCurrentPage()) return;
-      setOverride(persisted);
-      patchOverrides((prev) => ({ ...prev, [workoutId]: persisted }));
-      setShowExcludeConfirm(false);
-    } catch (err) {
-      console.error("[RunDetail] exclude workout", err);
-    } finally {
-      setExcluding(false);
-    }
+  function handleExclude() {
+    if (uid) void excludeSave.run({ uid, workoutId, isCurrent: isCurrentPage });
   }
 
-  async function handleRestore() {
+  function handleRestore() {
     if (!uid) return;
-    setExcluding(true);
-    try {
-      const persisted = await restoreWorkout(uid, workoutId);
-      if (!isCurrentPage()) return;
-      setOverride(persisted);
-      patchOverrides((previous) => withPersistedOverride(previous, workoutId, persisted));
-    } catch (err) {
-      console.error("[RunDetail] restore workout", err);
-    } finally {
-      setExcluding(false);
-    }
+    resetSave.clearError();
+    void restoreSave.run({ uid, workoutId, isCurrent: isCurrentPage });
   }
 
   // Live pace preview
@@ -1557,7 +1637,7 @@ export default function RunDetailPage() {
             ) : (
               <button
                 type="button"
-                onClick={() => setShowExcludeConfirm(true)}
+                onClick={() => { excludeSave.clearError(); setShowExcludeConfirm(true); }}
                 className={`${s.btn} ${s.btnDanger}`}
               >
                 Exclude
@@ -1570,6 +1650,11 @@ export default function RunDetailPage() {
       {manualDeleteError && (
         <p role="alert" className={s.alertBanner}>
           {manualDeleteError}
+        </p>
+      )}
+      {(resetSave.error ?? restoreSave.error) && (
+        <p role="alert" className={s.alertBanner}>
+          {resetSave.error ?? restoreSave.error}
         </p>
       )}
       {showManualDeleteConfirm && guardedManualActivity() ? (showManualDeleteConfirm && workout?.entrySource === "manual" ? (
@@ -1625,8 +1710,9 @@ export default function RunDetailPage() {
         confirmLabel="Exclude"
         confirmVariant="danger"
         onConfirm={handleExclude}
-        onCancel={() => setShowExcludeConfirm(false)}
+        onCancel={() => { if (!excludeSave.saving) setShowExcludeConfirm(false); }}
         loading={excluding}
+        error={excludeSave.error ?? undefined}
       />
 
       {/* ── Edit Panel ──────────────────────────────────────── */}
@@ -1647,10 +1733,15 @@ export default function RunDetailPage() {
                 type="number"
                 step="0.01"
                 value={formDistance}
-                onChange={(e) => setFormDistance(e.target.value)}
+                onChange={(e) => { setFormDistance(e.target.value); setFieldErrors(({ duration }) => ({ duration })); }}
                 placeholder={workout.distanceMiles.toFixed(2)}
+                aria-invalid={fieldErrors.distance ? true : undefined}
+                aria-describedby={fieldErrors.distance ? "edit-distance-error" : undefined}
                 className="w-full border border-border rounded-lg px-3 py-2 text-sm bg-surface text-textPrimary focus:outline-none focus:ring-2 focus:ring-primary"
               />
+              {fieldErrors.distance && (
+                <p id="edit-distance-error" role="alert" className="mt-1 text-sm text-danger">{fieldErrors.distance}</p>
+              )}
               <span className="text-[11px] text-textSecondary mt-1 block">
                 Original: {workout.distanceMiles.toFixed(2)} mi
               </span>
@@ -1662,10 +1753,15 @@ export default function RunDetailPage() {
               <input
                 type="text"
                 value={formDuration}
-                onChange={(e) => setFormDuration(e.target.value)}
+                onChange={(e) => { setFormDuration(e.target.value); setFieldErrors(({ distance }) => ({ distance })); }}
                 placeholder={formatDuration(workout.durationSeconds)}
+                aria-invalid={fieldErrors.duration ? true : undefined}
+                aria-describedby={fieldErrors.duration ? "edit-duration-error" : undefined}
                 className="w-full border border-border rounded-lg px-3 py-2 text-sm bg-surface text-textPrimary focus:outline-none focus:ring-2 focus:ring-primary"
               />
+              {fieldErrors.duration && (
+                <p id="edit-duration-error" role="alert" className="mt-1 text-sm text-danger">{fieldErrors.duration}</p>
+              )}
               <span className="text-[11px] text-textSecondary mt-1 block">
                 Original: {formatDuration(workout.durationSeconds)}
               </span>
@@ -1732,10 +1828,13 @@ export default function RunDetailPage() {
             </p>
           )}
 
+          {editError && <p role="alert" className={s.alertBanner}>{editError}</p>}
+
           <div className="flex flex-wrap gap-2 pt-3 border-t border-border">
             <button
               type="button"
-              onClick={() => setIsEditing(false)}
+              onClick={() => { clearEditErrors(); setIsEditing(false); }}
+              disabled={saving}
               className={s.btn}
             >
               Cancel
