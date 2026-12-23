@@ -67,6 +67,9 @@ export async function standingWorkoutWrite<T>(
   }
   signal.throwIfAborted();
   const receipt = await readReceipt(key);
-  requireR1(receipt && receipt.key === key);
+  if (!receipt || receipt.key !== key) {
+    console.warn(JSON.stringify({ event: "workout_write_receipt_unavailable" }));
+    throw Error("Workout write unavailable");
+  }
   return receipt.result;
 }

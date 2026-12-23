@@ -114,6 +114,7 @@ export function webIdentity(trust: WebIdentity) {
   return {
     google,
     deploymentId: claims.deployment_id,
+    assertionIsCurrent: fresh,
     observedWeb: () => {
       requireR1(sts && sts.until > now() && fresh());
       return { sha, origin: ownerOrigin, project, environment: "production" };
@@ -122,7 +123,7 @@ export function webIdentity(trust: WebIdentity) {
 }
 
 // Use a dedicated Firebase verifier with token revocation checks. No default app.
-export async function firebaseOwner(trust: WebIdentity) {
+export async function firebaseOwner(trust: WebIdentity, identity: () => Google = () => webIdentity(trust).google) {
   requireR1(!process.env.FIREBASE_AUTH_EMULATOR_HOST);
   const name = "r1-" + digest(trust);
   const app =
@@ -132,7 +133,7 @@ export async function firebaseOwner(trust: WebIdentity) {
         projectId: ownerProject,
         credential: {
           async getAccessToken() {
-            const access_token = await webIdentity(trust).google.access("auth", AbortSignal.timeout(4000));
+            const access_token = await identity().access("auth", AbortSignal.timeout(4000));
             return { access_token, expires_in: 30 };
           },
         },
