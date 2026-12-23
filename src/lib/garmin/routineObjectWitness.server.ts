@@ -122,6 +122,7 @@ export async function witnessObjects(
     requireR1(proof.generation === part.objectGeneration);
     parts.push(decodeSpan(part, await read(proof, p.prefix + "parts/" + part.objectKey, 163840)));
   }
+  if (a.decision) requireR1(a.decision.payload.state==="eligible" && a.decision.payload.normalized===manifest.evidence.normalizedSha256);
   const detail = verifyEnvelope(manifest, Buffer.concat(parts));
   const session = detail.sessions[0];
   requireR1(

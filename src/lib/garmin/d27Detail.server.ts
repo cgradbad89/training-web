@@ -1,0 +1,96 @@
+import { createHash } from "node:crypto";
+import type { NormalizedDetail } from "@/types/workoutDetail";
+import { recordIssue, structureIssue } from "@/utils/normalizedWorkoutDetail";
+import { type RunWire } from "@/utils/effectiveRunHistory";
+import { decodeCompactWorkout } from "./compactWorkoutEnvelope.server";
+import { serializeNormalizedFitDetail } from "./fitNormalization";
+import { binary, readBounded, type Google } from "./ownerCloud.server";
+import { ownerBucket } from "./routineOwnerAuthority.server";
+import { exact, requireR1 } from "./routineContracts.server";
+import { syncLimits, type Candidate } from "./scheduledSync.server";
+
+export const d27Prefix = "r1/owner/d27/";
+const base = "https://storage.googleapis.com";
+const objects = "/storage/v1/b/" + ownerBucket + "/o";
+const hex = /^[a-f0-9]{64}$/;
+const generationPattern = /^[1-9][0-9]{0,29}$/;
+
+export type StoredDetail = { key: string; generation: string; sha256: string; bytes: number };
+function objectKey(claim: string) {
+  requireR1(hex.test(claim));
+  return d27Prefix + claim + ".json";
+}
+export function detailObjects(google: Google) {
+  async function load(url: string, init: RequestInit, signal: AbortSignal, scope: "read" | "create") {
+    const token = await google.access(scope, signal);
+    return fetch(url, { ...init, signal, cache: "no-store", credentials: "omit", redirect: "error",
+      headers: { ...init.headers, authorization: "Bearer " + token, "accept-encoding": "identity" } });
+  }
+  async function metadata(response: Response, key: string) {
+    requireR1(response.ok && !response.redirected);
+    const row = JSON.parse(await readBounded(response.body, AbortSignal.timeout(4000), 32768));
+    requireR1(row.bucket === ownerBucket && row.name === key && generationPattern.test(row.generation) &&
+      typeof row.size === "string" && /^[1-9][0-9]{0,8}$/.test(row.size) &&
+      +row.size <= syncLimits.bytesPerAcquisition && row.contentType === "application/json");
+    return { key, generation: row.generation as string, bytes: +row.size };
+  }
+  const objectURL = (key: string) => base + objects + "/" + encodeURIComponent(key);
+  return {
+    async create(claim: string, bytes: Buffer, sha256: string, signal: AbortSignal): Promise<StoredDetail> {
+      const key = objectKey(claim);
+      requireR1(bytes.length > 0 && bytes.length <= syncLimits.bytesPerAcquisition &&
+        createHash("sha256").update(bytes).digest("hex") === sha256);
+      const url = base + "/upload" + objects + "?uploadType=media&ifGenerationMatch=0&name=" + encodeURIComponent(key);
+      const response = await load(url, { method: "POST", body: new Uint8Array(bytes),
+        headers: { "content-type": "application/json" } }, signal, "create");
+      return { ...await metadata(response, key), sha256 };
+    },
+    // The caller must have a persisted end-to-end digest from before upload.
+    // This metadata lookup is only for recovering a lost create response.
+    async find(claim: string, sha256: string, signal: AbortSignal): Promise<StoredDetail | undefined> {
+      requireR1(hex.test(sha256));
+      const key = objectKey(claim);
+      const response = await load(objectURL(key), {}, signal, "read");
+      if (response.status === 404) return;
+      return { ...await metadata(response, key), sha256 };
+    },
+    async read(claim: string, object: StoredDetail, signal: AbortSignal) {
+      requireR1(object.key === objectKey(claim) && generationPattern.test(object.generation) &&
+        hex.test(object.sha256) && Number.isSafeInteger(object.bytes) && object.bytes > 0 &&
+        object.bytes <= syncLimits.bytesPerAcquisition);
+      const url = objectURL(object.key) + "?alt=media&generation=" + object.generation + "&ifGenerationMatch=" + object.generation;
+      const response = await load(url, {}, signal, "read");
+      requireR1(response.ok && !response.redirected);
+      const raw = await readBounded(response.body, signal, object.bytes);
+      requireR1(Buffer.byteLength(raw) === object.bytes && createHash("sha256").update(raw).digest("hex") === object.sha256);
+      return raw;
+    },
+  };
+}
+
+export function parseStoredDetail(raw: string, candidate: Pick<Candidate, "id" | "startMs">) {
+  const envelope = JSON.parse(raw);
+  exact(envelope, "v compact normalized");
+  requireR1(envelope.v === 1 && typeof envelope.normalized === "string");
+  const compact = decodeCompactWorkout({ workoutId: candidate.id, startMs: candidate.startMs }, binary(envelope.compact));
+  const detail: NormalizedDetail = JSON.parse(envelope.normalized);
+  const session = detail.sessions[0];
+  requireR1(detail.schemaVersion === 1 && detail.sessions.length === 1 && session.sport === "running" &&
+    session.startMs === candidate.startMs && session.elapsedSeconds === compact.elapsedSeconds &&
+    session.timerSeconds === compact.timerSeconds && session.recordedDistanceM === compact.recordedDistanceM &&
+    !recordIssue(detail.records) && !structureIssue(detail) && serializeNormalizedFitDetail(detail) === envelope.normalized);
+  return { compact, detail };
+}
+
+export function workoutSummary(raw: ReturnType<typeof parseStoredDetail>, workoutId: string,
+  activeGeneration: string, publicationRevision: number, importedMs: number): RunWire {
+  const { avgHeartRate, cadenceSPM, elevationGainM } = raw.detail.sessions[0];
+  return {
+    workoutId, activeGeneration, publicationRevision, startMs: Date.parse(raw.compact.startUtc),
+    timerSeconds: raw.compact.timerSeconds, elapsedSeconds: raw.compact.elapsedSeconds,
+    distanceMeters: raw.compact.recordedDistanceM, importedMs,
+    ...(avgHeartRate === undefined ? {} : { avgHeartRate }),
+    ...(cadenceSPM === undefined ? {} : { cadenceSPM }),
+    ...(elevationGainM === undefined ? {} : { elevationGainM }),
+  };
+}

@@ -51,16 +51,16 @@ function makeProductionContext(database: string, enabled = true): Context {
 }
 
 describe("workoutTarget exact-match database allowlist", () => {
-  it("contains exactly training-garmin-private and training-garmin-r1-supervised", () => {
+  it("contains exactly training-garmin-private and training-garmin-r1-supervised-b", () => {
     expect(ALLOWED_WORKOUT_TARGET_DATABASES).toEqual([
       "training-garmin-private",
-      "training-garmin-r1-supervised",
+      "training-garmin-r1-supervised-b",
     ]);
     expect(isAllowedWorkoutTargetDatabase("training-garmin-private")).toBe(true);
-    expect(isAllowedWorkoutTargetDatabase("training-garmin-r1-supervised")).toBe(true);
+    expect(isAllowedWorkoutTargetDatabase("training-garmin-r1-supervised-b")).toBe(true);
   });
 
-  it("refuses near-misses, prefixes, wildcards, default DB, and empty strings", () => {
+  it("refuses old database name, near-misses, prefixes, wildcards, default DB, and empty strings", () => {
     const refused = [
       "",
       "(default)",
@@ -70,13 +70,15 @@ describe("workoutTarget exact-match database allowlist", () => {
       "training-garmin-private ",
       " training-garmin-private",
       "TRAINING-GARMIN-PRIVATE",
-      "training-garmin-r1-supervised-2",
-      "training-garmin-r1-supervised*",
-      "training-garmin-r1-supervised ",
-      " training-garmin-r1-supervised",
-      "TRAINING-GARMIN-R1-SUPERVISED",
+      "training-garmin-r1-supervised",
+      "training-garmin-r1-supervised-",
+      "training-garmin-r1-supervised-b-2",
+      "training-garmin-r1-supervised-b*",
+      "training-garmin-r1-supervised-b ",
+      " training-garmin-r1-supervised-b",
+      "TRAINING-GARMIN-R1-SUPERVISED-B",
       "training-garmin-r1",
-      "training-garmin-r1-supervised/extra",
+      "training-garmin-r1-supervised-b/extra",
       "r1-fixture",
       "*",
     ];
@@ -90,19 +92,20 @@ describe("workoutTarget exact-match database allowlist", () => {
     const origin = "https://training-web-rho.vercel.app";
 
     expect(workoutTarget(prodDb, makeProductionContext("training-garmin-private"), origin)).toBe(true);
-    expect(workoutTarget(prodDb, makeProductionContext("training-garmin-r1-supervised"), origin)).toBe(
+    expect(workoutTarget(prodDb, makeProductionContext("training-garmin-r1-supervised-b"), origin)).toBe(
       true,
     );
   });
 
-  it("refuses workoutTarget for near-miss databases, wrong project, non-default DB, or disabled context", () => {
+  it("refuses workoutTarget for old database name, near-miss databases, wrong project, non-default DB, or disabled context", () => {
     const prodDb = makeDb("malignant-metro", "(default)");
     const origin = "https://training-web-rho.vercel.app";
 
     for (const badDb of [
       "(default)",
       "training-garmin-private-copy",
-      "training-garmin-r1-supervised-copy",
+      "training-garmin-r1-supervised",
+      "training-garmin-r1-supervised-b-copy",
       "training-garmin-r1-supervise",
       "r1-fixture",
     ]) {
@@ -111,24 +114,24 @@ describe("workoutTarget exact-match database allowlist", () => {
     expect(
       workoutTarget(
         makeDb("tw-r1-qual-jf-261218", "(default)"),
-        makeProductionContext("training-garmin-r1-supervised"),
+        makeProductionContext("training-garmin-r1-supervised-b"),
         origin,
       ),
     ).toBe(false);
     expect(
       workoutTarget(
-        makeDb("malignant-metro", "training-garmin-r1-supervised"),
-        makeProductionContext("training-garmin-r1-supervised"),
+        makeDb("malignant-metro", "training-garmin-r1-supervised-b"),
+        makeProductionContext("training-garmin-r1-supervised-b"),
         origin,
       ),
     ).toBe(false);
     expect(
-      workoutTarget(prodDb, makeProductionContext("training-garmin-r1-supervised", false), origin),
+      workoutTarget(prodDb, makeProductionContext("training-garmin-r1-supervised-b", false), origin),
     ).toBe(false);
     expect(
       workoutTarget(
         prodDb,
-        makeProductionContext("training-garmin-r1-supervised"),
+        makeProductionContext("training-garmin-r1-supervised-b"),
         "https://evil.example",
       ),
     ).toBe(false);

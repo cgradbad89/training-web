@@ -1,3 +1,4 @@
+import { standingInventoryMatches } from "./ownerWorkoutInventory.server";
 import {workoutTarget} from "./workoutTarget.server";
 import type {Context} from "@/lib/garmin/routineContracts.server";
 /** Detached server transaction core. No public route or default-flow switch.
@@ -33,7 +34,7 @@ type Changes = Readonly<{
 }>;
 type Tx = Readonly<{
   read(workoutId: string): Promise<Snapshot>;
-  stage(workoutId: string, changes: Changes): void;
+  stage(workoutId: string, changes: Changes): void | false;
 }>;
 type Result = "updated" | "deleted" | "blocked" | "unavailable";
 const denied = () => Error("Manual activity mediation unavailable");
@@ -87,7 +88,7 @@ export function createManualActivityMediation(ports: {
       return await transact<Result>(auth.uid, async tx => {
         const state = await tx.read(workoutId);
         if (request.signal.aborted || state.guard !== "unrelated" || state.revision !== command.expectedRevision || !state.supported ||
-            state.workout?.entrySource !== "manual") return "blocked";
+            (state.workout?.entrySource !== "manual" || state.workout.publicationStatus === "withdrawn")) return "blocked";
         const previous = state.workout;
         const start = instant(previous.startDate);
         if (!Number.isFinite(start)) return "blocked";
@@ -123,9 +124,10 @@ export function createManualActivityMediation(ports: {
             automaticKeys: linked.automaticKeys, dismissed: linked.dismissed }
           : undefined;
         if (request.signal.aborted) return "blocked";
-        tx.stage(workoutId, { workout: edit ? { merge: edit, removeFields: [
+        const staged = tx.stage(workoutId, { workout: edit ? { merge: edit, removeFields: [
           ...MANUAL_OPTIONAL_FIELDS.filter(k => !Object.hasOwn(edit!, k)), ...(changed ? MANUAL_DERIVED_FIELDS : []),
         ] } : null, plans, ...(cleanup ? { cleanup } : {}) });
+        if (staged === false) return "blocked";
         return edit ? "updated" : "deleted";
       });
     } catch { return "unavailable"; }
@@ -140,7 +142,8 @@ export function classifyManualDismissals(rows: readonly { id: string; data(): Re
   let held = false;
   const validId = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(v);
   for (const row of rows) {
-    const { workoutId1: a, workoutId2: b } = row.data();
+    const { workoutId1: a, workoutId2: b, withdrawn } = row.data();
+    if (withdrawn === true) continue;
     const mentions = a === target || b === target;
     if (!validId(a) || !validId(b) || a === b || [a, b].sort().join("_") !== row.id) {
       // Legacy malformed records resembling this target cannot be safely cleaned.
@@ -157,14 +160,31 @@ export function classifyManualDismissals(rows: readonly { id: string; data(): Re
 /** Exact default database binding. Do not use until a reviewed server runtime
  * supplies its effective identity and verifies the legacy fallback is closed. */
 export async function createManualActivityFirestoreMediation(db: import("firebase-admin/firestore").Firestore,
-  timeZone: string, receiptKey?:string, verifyOwner?:typeof verifyHubOwner,context?:Context) {
-  if (!workoutTarget(db,context)) throw denied();
+  timeZone: string, receiptKey?:string, verifyOwner?:typeof verifyHubOwner,context?:Context,inventory?:import("./ownerWorkoutInventory.server").OwnerInventory) {
+  if (!workoutTarget(db,context,undefined,inventory)) throw denied();
+  const standing = inventory !== undefined && standingInventoryMatches(inventory);
+  const allowed = (uid: string) => !inventory || uid === inventory.session.ownerID &&
+    (standing ? inventory.guard() > 0 : !!context?.enabled());
   const { FieldValue, FieldPath } = await import("firebase-admin/firestore");
-  return createManualActivityMediation({ timeZone,verifyOwner,
-    transact: (uid, run) => db.runTransaction(async native => {
+  return createManualActivityMediation({ timeZone,verifyOwner, now:inventory ? context?.now : undefined,
+    transact: (uid, run) => {
+      const started = Date.now();
+      let stage = "transaction";
+      return db.runTransaction(async native => {
       const user = "users/" + uid;
+      if (!allowed(uid)) throw denied();
+      const receipt = receiptKey && db.doc(user+"/workoutWriteReceipts/"+receiptKey);
+      if (standing && receipt) {
+        stage = "receipt";
+        const prior = await native.get(receipt);
+        if (prior.exists && prior.get("key") === receiptKey) return prior.get("result");
+      }
+      let mutation: Awaited<ReturnType<NonNullable<typeof inventory>["edit"]>> | undefined;
       const result=await run({
         async read(id) {
+          stage = "inventory";
+          mutation = await inventory?.edit(native,id,() => allowed(uid));
+          stage = "workout and associations";
           const refs = ["garminEnrollmentWriteGuards/" + uid, user + "/healthWorkouts/" + id,
             user + "/workoutOverrides/" + id, user + "/performanceFeatures/" + id,
             user + "/shoeAssignments/manual", user + "/shoeAssignments/automatic"];
@@ -207,14 +227,23 @@ export async function createManualActivityFirestoreMediation(db: import("firebas
           };
         },
         stage(id, changes) {
+          stage = "workout changes";
+          if (mutation && !mutation.manual(changes.workout?.merge ?? null)) return false;
           const ref = db.doc(user + "/healthWorkouts/" + id);
-          if (!changes.workout) native.delete(ref);
+          if (!changes.workout) {
+            if (standing) native.update(ref, { publicationStatus: "withdrawn", withdrawnAt: new Date() });
+            else native.delete(ref);
+          }
           else native.set(ref, { ...changes.workout.merge, ...Object.fromEntries(
             changes.workout.removeFields.map(field => [field, FieldValue.delete()])) }, { merge: true });
           const cleanup = changes.cleanup;
           if (cleanup?.override) {
             const override = db.doc(user + "/workoutOverrides/" + id);
-            if (cleanup.override === "delete") native.delete(override);
+            if (cleanup.override === "delete" && standing) native.update(override, {
+              publicationStatus: "withdrawn", isExcluded: false, excludedAt: null, excludedReason: null,
+              distanceMilesOverride: null, durationSecondsOverride: null, runTypeOverride: null,
+            });
+            else if (cleanup.override === "delete") native.delete(override);
             else native.update(override, { distanceMilesOverride: null, durationSecondsOverride: null,
               runTypeOverride: null, updatedAt: cleanup.override.clearAt });
           }
@@ -224,15 +253,28 @@ export async function createManualActivityFirestoreMediation(db: import("firebas
             const args = cleanup.automaticKeys.flatMap(k => [new FieldPath(k, id), FieldValue.delete()]);
             native.update(ref, args[0] as InstanceType<typeof FieldPath>, args[1], ...args.slice(2));
           }
-          for (const id of cleanup?.dismissed ?? []) native.delete(db.doc(user + "/dismissedDuplicates/" + id));
+          for (const id of cleanup?.dismissed ?? []) {
+            const ref = db.doc(user + "/dismissedDuplicates/" + id);
+            if (standing) native.update(ref, { withdrawn: true });
+            else native.delete(ref);
+          }
           for (const plan of changes.plans) {
             // Modify only fresh weeks and the legacy touch timestamp. No re-normalization.
             native.update(db.doc(user + "/plans/" + plan.id), { weeks: plan.weeks, updatedAt: plan.updatedAt });
           }
         },
       });
-      if(receiptKey && result!=="unavailable")native.create(db.doc(user+"/workoutWriteReceipts/"+receiptKey),{key:receiptKey,result});
+      if (!allowed(uid)) throw denied();
+      if (receipt && result !== "unavailable") native.create(receipt, { key: receiptKey, result });
+      stage = "commit";
       return result;
-    }, { maxAttempts: 1 }),
+      }, { maxAttempts: 1 }).catch((error: unknown) => {
+        if (standing) {
+          const code = error instanceof Error && "code" in error && Number.isInteger(error.code) ? error.code : undefined;
+          console.warn(JSON.stringify({ event: "workout_edit_failed", stage, elapsedMs: Date.now() - started, code }));
+        }
+        throw error;
+      });
+    },
   });
 }

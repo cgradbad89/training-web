@@ -1,3 +1,5 @@
+import { qualifyRun } from "@/utils/effectiveRunHistory";
+import { standingWorkoutWrites } from "./workoutAuthorityMode";
 import { combinedRuns,routineById,routineEnabled,invalidateRoutineRuns } from "./routineRuns";
 import { guardedDerived, guardedWrites } from "./workoutDerivedClient";
 /**
@@ -199,10 +201,21 @@ export const docToHealthWorkout = withProviderWorkoutSummary<HealthWorkout>((id,
   });
 });
 
+function readWorkoutDocument(id: string, data: Record<string, unknown>): HealthWorkout {
+  if (standingWorkoutWrites() && data.sourceProvider === "garmin") {
+    const summary = data.d27Summary as Parameters<typeof qualifyRun>[0];
+    if (data.publicationStatus !== "published" || !summary || summary.workoutId !== id ||
+      summary.activeGeneration !== data.activeGeneration || summary.publicationRevision !== data.publicationRevision)
+      throw Error("Invalid Garmin workout");
+    return qualifyRun(summary);
+  }
+  return docToHealthWorkout(id, data);
+}
+
 function visibleWorkoutDocuments(documents: readonly { id: string; data(): Record<string, unknown> }[]): HealthWorkout[] {
   return documents.flatMap(document => {
     const data = document.data();
-    return data.publicationStatus === "withdrawn" ? [] : [docToHealthWorkout(document.id, data)];
+    return data.publicationStatus === "withdrawn" ? [] : [readWorkoutDocument(document.id, data)];
   });
 }
 
@@ -217,7 +230,11 @@ export async function fetchHealthWorkouts(
     collection(db, "users", uid, "healthWorkouts"),
     ...constraints
   );
-  const snap = await (opts.serverOnly ? getDocsFromServer(q) : getDocs(q));
+  const snap = await (opts.serverOnly || routineEnabled() ? getDocsFromServer(q) : getDocs(q));
+  if (routineEnabled() && (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites)) {
+    invalidateRoutineRuns();
+    throw Error("Unverified native history");
+  }
   if(routineEnabled() && opts.limitCount && snap.docs.length>=opts.limitCount){
     invalidateRoutineRuns();
     throw Error("Incomplete native history");
@@ -266,7 +283,7 @@ export async function fetchHealthWorkout(
   );
   if (!snap.exists()) return null;
   const data = snap.data() as Record<string, unknown>;
-  return data.publicationStatus === "withdrawn" ? null : docToHealthWorkout(snap.id, data);
+  return data.publicationStatus === "withdrawn" ? null : readWorkoutDocument(snap.id, data);
 }
 
 /** AutoMatch's live page size. This bounds each read, not the total candidate set. */

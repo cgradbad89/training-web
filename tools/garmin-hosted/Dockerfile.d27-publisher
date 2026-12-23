@@ -1,0 +1,12 @@
+FROM docker.io/library/node@sha256:987aaf3d2df4ec9686fff519d7a4f88b30843b1eed8576c14a045db49fcced96
+WORKDIR /app
+ENV NODE_DISABLE_COMPILE_CACHE=1 NODE_ENV=production
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && test "$(uname -m)" = x86_64 && \
+    test "$(node -p 'process.versions.node')" = 24.24.0
+COPY src src
+COPY tools tools
+RUN chmod -R a+rX /app
+USER node
+EXPOSE 8080
+CMD ["node", "--experimental-transform-types", "--disable-warning=ExperimentalWarning", "--import", "./tools/garmin-hosted/bootstrap.mjs", "./tools/garmin-hosted/d27Publisher.mts"]

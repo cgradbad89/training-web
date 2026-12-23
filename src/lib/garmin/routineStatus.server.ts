@@ -3,6 +3,7 @@ export function createStatus(
   c: Context,
   settle: (key: string, signal: AbortSignal) => Promise<boolean>,
   qualify: (id: string, signal: AbortSignal) => Promise<unknown>,
+  membership?: import("./routineMembership.server").RoutineMembership,
 ) {
   return {
     async pause(fence: number, signal: AbortSignal) {
@@ -40,6 +41,15 @@ export function createStatus(
       if (key) {
         const a = s.commands[key];
         if (a.quarantine) return { ...base, state: "review" };
+        if (a.decision && a.decision.payload.state!=="eligible") {
+          if (a.decision.payload.state==="ineligible" && membership) {
+            try {
+              if (await membership.reject(key,signal,a.ref)) return {...base,state:"rejected"};
+            } catch { return {...base,state:"review"}; }
+            return {...base,state:"pending"};
+          }
+          return {...base,state:"review"};
+        }
         if (a.withdrawn) return { ...base, state: "withdrawn" };
         if (a.publication && !a.receipt) {
           if (t >= a.ticket.cutoff) return { ...base, state: "review" };
@@ -49,6 +59,11 @@ export function createStatus(
             return { ...base, state: "review" };
           }
         }
+        if (a.publication && membership) {
+          try {
+            if (!(await membership.promote(key,signal))) return { ...base, state: "pending" };
+          } catch { return { ...base, state: "review" }; }
+        }
         if (a.publication && (await qualify(a.workoutId, signal)))
           return { ...base, state: "completed", workoutId: a.workoutId, revision: a.publication.headRevision };
         return { ...base, state: t >= a.ticket.cutoff ? "review" : "pending" };
@@ -57,10 +72,12 @@ export function createStatus(
       if (q.selection) return { ...base, state: t >= q.selection.selected.deadline ? "review" : "pending" };
       if (!q.complete) return { ...base, state: "pending" };
       if (!q.choices?.length) return { ...base, state: "empty" };
-      if (t - q.through >= 60000) return { ...base, state: "expired" };
+      const choicesExpireAt = q.through + 60000;
+      if (t >= choicesExpireAt) return { ...base, state: "expired" };
       return {
         ...base,
         state: "choose",
+        choicesExpireAt,
         choices: q.choices.map((x) => ({ choiceRef: x.ref, startUtc: new Date(x.start).toISOString() })),
       };
     },

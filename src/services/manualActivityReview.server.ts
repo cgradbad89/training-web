@@ -29,7 +29,7 @@ export function createManualActivityReview(config?: {
       if (!auth.ok) return respond(auth.status);
       if (auth.uid !== config.expectedUid || !/^[A-Za-z0-9_-]{1,128}$/.test(auth.uid) || request.signal.aborted) return respond(403);
       const { row, stamp } = await whileGuardedClientOpen(signal, () => config.read(auth.uid, workoutId));
-      if (signal.aborted || row?.entrySource !== "manual" || row.workoutId !== workoutId ||
+      if (signal.aborted || row?.entrySource !== "manual" || row.publicationStatus === "withdrawn" || row.workoutId !== workoutId ||
           (row.userId !== undefined && row.userId !== auth.uid) || (row.ownerUid !== undefined && row.ownerUid !== auth.uid) || !stamp || !Number.isSafeInteger(stamp.seconds) ||
           !Number.isInteger(stamp.nanoseconds) || stamp.nanoseconds < 0 || stamp.nanoseconds >= 1e9) return respond(404);
       const start = row.startDate as { toDate(): Date } | Date;
@@ -62,15 +62,16 @@ export function createManualActivityReview(config?: {
 }
 
 export function createManualActivityFirestoreReview(config: {
+  inventory?: import("./ownerWorkoutInventory.server").OwnerInventory;
   context?:Context;authenticate?:typeof verifyHubOwner;
   origin: string; expectedUid: string; timeZone: string; firestore: import("firebase-admin/firestore").Firestore;
 }) {
   const db = config.firestore;
-  if (!workoutTarget(db,config.context,config.origin)) {
+  if (!workoutTarget(db,config.context,config.origin,config.inventory)) {
     throw Error("Wrong manual review database");
   }
   return createManualActivityReview({ ...config, async read(uid, id) {
-    const current=()=>workoutTarget(db,config.context,config.origin)&&(!config.context||uid===config.context.policy.ownerUid);
+    const current=()=>workoutTarget(db,config.context,config.origin,config.inventory)&&(!config.context||uid===config.context.policy.ownerUid);
     if(!current())throw Error("Unavailable");
     const snapshot = await db.doc("users/" + uid + "/healthWorkouts/" + id).get();
     if(!current())throw Error("Unavailable");

@@ -56,7 +56,8 @@ function membership(q: Search, s: Ledger, t: number) {
     }
     const prior = Object.values(s.claims).find((x) => x.activityId === row.activityId);
     if (prior) {
-      requireR1(prior.workoutStartMs === start && s.commands[prior.commandKey]?.receipt);
+      const priorAttempt=s.commands[prior.commandKey];
+      requireR1(prior.workoutStartMs===start && (priorAttempt?.receipt || priorAttempt?.rejected));
       q.existing = prior.commandKey;
     } else options.push({ id: row.activityId, start });
   }

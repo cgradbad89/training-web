@@ -1,5 +1,6 @@
 "use client";
 
+import { RoutineGarminControls } from "./settings/RoutineGarminControls";
 import React from "react";
 import "leaflet/dist/leaflet.css";
 import Link from "next/link";
@@ -61,6 +62,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           sessionEpoch={sessionEpoch}
           isSessionCurrent={isSessionCurrent}
           trainingActive={!isHealthRoute}
+          historyFallback={pathname === "/settings" ?
+            <RoutineGarminControls key={user.uid+"-"+sessionEpoch} user={user} enabled historyUnavailable refresh={async () => {}} /> :
+            <Link href="/settings">Garmin settings</Link>}
         >
           <HealthDataProvider
             uid={user.uid}

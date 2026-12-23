@@ -13,6 +13,9 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: repositoryRoot,
   },
+  // firebase-admin is external by default and supplies FieldValue. Load the
+  // Firestore client from the same installed copy, or it rejects those values.
+  serverExternalPackages: ["@google-cloud/firestore"],
   // Keep Next's production build aligned with the repository typecheck gate.
   typescript: {
     tsconfigPath: "tsconfig.build.json",

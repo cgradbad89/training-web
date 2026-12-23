@@ -2,19 +2,40 @@ import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { startRoutine } from "./routineStartup.mts";
-import { requireR1 } from "../../src/lib/garmin/routineContracts.server";
+import { digest, requireR1 } from "../../src/lib/garmin/routineContracts.server";
 import { routineStore } from "../../src/lib/garmin/routineStore.server";
 import { routineFirestore } from "./routineFirestore.mts";
 import type { Transport } from "./routineTransport.mts";
 
 type Input = Parameters<typeof startRoutine>[0];
 type Binding = Omit<Input, "context"> & { context: Omit<Input["context"], "store">; firestore: Transport };
-export function routineEntry(binding: Binding | undefined, signal: AbortSignal) {
-  requireR1(binding);
+function runtimeFor(binding: Binding, signal: AbortSignal) {
+  signal.throwIfAborted();
   const { context, firestore, deployment } = binding,
     p = context.policy;
   const store = routineStore(p, routineFirestore(p.ownerUid, deployment.payload.project, p.database, firestore));
-  const runtime = startRoutine({ ...binding, context: { ...context, store } }, signal);
+  return startRoutine({ ...binding, context: { ...context, store } }, signal);
+}
+
+type OwnerBinding = Binding & {
+  kind: "owner-sync/v1";
+  releaseHash: string;
+  reserved: NonNullable<Input["reserved"]>;
+  current(): boolean;
+};
+export function registerRoutineWorker(binding: OwnerBinding, signal: AbortSignal) {
+  const { context, deployment, releaseHash } = binding;
+  const enabled = () => binding.kind === "owner-sync/v1" && binding.current() === true &&
+    !signal.aborted && context.enabled() && !context.trust && deployment.payload.mode === "fixture" &&
+    context.policy.database === "r1-fixture" && digest(deployment.payload) === releaseHash &&
+    context.policy.deploymentHash === releaseHash && context.policy.endsAt - context.policy.opensAt <= 7 * 86400000 &&
+    context.now() >= context.policy.opensAt && context.now() < Math.min(context.policy.endsAt,context.policy.grantExpiry);
+  requireR1(enabled() && [binding.reserved,binding.cover,binding.verifyToken,binding.firestore,
+    binding.readObject,binding.createObject,binding.provider.sendOnce,binding.provider.credential,
+    binding.catalog.currentFence].every(port => typeof port === "function"));
+  return runtimeFor({ ...binding, context: { ...context, enabled } },signal);
+}
+export function serverFor(runtime: ReturnType<typeof startRoutine>, signal: AbortSignal) {
   const server = createServer(
     { maxHeaderSize: 12288, headersTimeout: 5000, requestTimeout: 5000 },
     async (req, res) => {
@@ -49,15 +70,16 @@ export function routineEntry(binding: Binding | undefined, signal: AbortSignal) 
   signal.addEventListener("abort", () => server.close(), { once: true });
   return server;
 }
-// Only a separately reviewed release can supply a binding. Never inherit pilot
-// configuration, the local environment, credentials or an ambient endpoint.
-function registration(): Binding | undefined {
-  return undefined;
+export function routineEntry(binding: Binding | undefined, signal: AbortSignal) {
+  requireR1(binding);
+  return serverFor(runtimeFor(binding,signal),signal);
+}
+// A reviewed host may provide capabilities at boot. No defaults, filesystem
+// lookup, generic flag, request parameter or inherited pilot environment.
+export function startOwnerWorker(binding: OwnerBinding, signal: AbortSignal) {
+  return serverFor(registerRoutineWorker(binding,signal),signal);
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const stop = new AbortController();
-  process.once("SIGTERM", () => stop.abort());
-  const binding = registration();
-  if (binding) routineEntry(binding, stop.signal).listen(8080, "0.0.0.0");
-  else process.exitCode = 78;
+  // An image without a reviewed host has no release authority.
+  process.exitCode = 78;
 }

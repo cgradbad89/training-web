@@ -1,9 +1,9 @@
-import { type BestEffortsMap } from "@/utils/bestEfforts";
-import { type WeatherSnapshot } from "@/types/weather";
-import { type MileSplit } from "@/utils/mileSplits";
-import { type OverlayChartCache } from "@/utils/overlayChartCache";
-import { type ZoneBreakdownCache } from "@/utils/zoneBreakdown";
-import { type SimplifiedPathPoint } from "@/utils/simplifyPolyline";
+import type { BestEffortsMap } from "@/utils/bestEfforts";
+import type { WeatherSnapshot } from "@/types/weather";
+import type { MileSplit } from "@/utils/mileSplits";
+import type { OverlayChartCache } from "@/utils/overlayChartCache";
+import type { ZoneBreakdownCache } from "@/utils/zoneBreakdown";
+import type { SimplifiedPathPoint } from "@/utils/simplifyPolyline";
 
 /**
  * HealthWorkout — mirrors the Firestore document stored at

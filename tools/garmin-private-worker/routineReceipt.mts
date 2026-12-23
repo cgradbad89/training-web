@@ -8,6 +8,7 @@ import {
 } from "../../src/lib/garmin/routineTerminalSettlement.server";
 import { seal, sealTuple } from "../../src/lib/garmin/routineIssuer.server";
 
+import { publicationDecision } from "../../src/lib/garmin/routineOutdoor.server";
 import { receiptPayload } from "../../src/lib/garmin/routineReceiptPayload.server";
 
 export function createReceiptIssuer(c: Context, reader: Reader, key: KeyObject, publicKey: KeyObject) {
@@ -17,7 +18,9 @@ export function createReceiptIssuer(c: Context, reader: Reader, key: KeyObject, 
     const { publication: p, revision } = payload,
       t = a.ticket,
       object = p.compact;
+    publicationDecision(c,a);
     const verified = await witnessObjects(reader, c.policy, a, p.binding, signal, c.now, guard);
+    if (p.outdoor) requireR1(verified.manifest.evidence.normalizedSha256===p.outdoor.payload.normalized);
     const now = c.now(),
       w = p.terminal;
     const reservation = timely(a.reservationRevision, t.acceptedAt, t.cutoff, now);

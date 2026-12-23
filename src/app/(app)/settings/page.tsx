@@ -1,6 +1,8 @@
 "use client";
 
 import { RoutineGarminControls } from "./RoutineGarminControls";
+import { ScheduledGarminControls } from "./ScheduledGarminControls";
+import { standingWorkoutWrites } from "@/services/workoutAuthorityMode";
 import { routineEnabled } from "@/services/routineRuns";
 import { GarminWorkoutControls } from "./GarminWorkoutControls";
 import { Training265Controls } from "./Training265Controls";
@@ -394,6 +396,7 @@ export default function SettingsPage() {
       ? "Could not load Settings data."
       : null;
   const recomputing = recomputeStatus.state === "running";
+  const standing = standingWorkoutWrites() && isAuthorizedTrainingUser(user?.email,user?.emailVerified);
   const routine = routineEnabled() && isAuthorizedTrainingUser(user?.email,user?.emailVerified);
   const garminPreview = process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_GARMIN_SETTINGS_PREVIEW === "true";
   const garminOwnerPilot = process.env.NODE_ENV === "production" && isAuthorizedTrainingUser(user?.email, user?.emailVerified);
@@ -432,10 +435,11 @@ export default function SettingsPage() {
 
       <div hidden={section !== "integrations"}>
         <div className="space-y-4">
-          {user && (routine || garminPreview || garminOwnerPilot) ? (
+          {user && (standing || routine || garminPreview || garminOwnerPilot) ? (
             <Card>
-              <SectionTitle icon={Activity} title="Garmin" subtitle={!routine && garminOwnerPilot ? "One-time workout import" : "Workout synchronization"} />
-              {routine ? <RoutineGarminControls key={user.uid+"-"+sessionEpoch} user={user} enabled refresh={refreshWorkouts} /> :
+              <SectionTitle icon={Activity} title="Garmin" subtitle={!standing && !routine && garminOwnerPilot ? "One-time workout import" : "Workout synchronization"} />
+              {standing ? <ScheduledGarminControls key={user.uid+"-"+sessionEpoch} user={user} refresh={refreshWorkouts} /> :
+                routine ? <RoutineGarminControls key={user.uid+"-"+sessionEpoch} user={user} enabled refresh={refreshWorkouts} /> :
                 <GarminWorkoutControls key={user.uid} user={user} oneShot={garminOwnerPilot} />}
             </Card>
           ) : null}

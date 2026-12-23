@@ -15,6 +15,8 @@ import { ManualActivityModal } from "@/components/manualActivity/ManualActivityM
 import { ManualSourceBadge } from "@/components/manualActivity/ManualSourceBadge";
 import {hrTimedSamplesFromStream} from "@/utils/hrTarget";
 import {computeAllPRs,buildPRBadgeMap} from "@/utils/prComputation";
+import { standingWorkoutWrites } from "@/services/workoutAuthorityMode";
+import { garminSettledDetail } from "@/services/garminSyncClient";
 import { routineEnabled } from "@/services/routineRuns";
 import { GuardedManualDelete } from "@/components/manualActivity/GuardedManualDelete";
 import { guardedManualActivity, useManualActivityActions } from "@/hooks/useManualActivityActions";
@@ -236,6 +238,8 @@ export default function RunDetailPage() {
   const workoutId = params.id as string;
   const { user, sessionEpoch, isSessionCurrent } = useAuth();
   const uid = user?.uid ?? null;
+  const garminUser = useRef(user);
+  garminUser.current = user;
   // A router may retain a previous page. Its effects own work only while this
   // exact detail route and authenticated session are current.
   const pageActive = pathname === `/runs/${workoutId}`;
@@ -515,10 +519,22 @@ export default function RunDetailPage() {
 
       // A manual activity has no telemetry by definition: no route, split, or
       // cache reads, and nothing route-derived to back-fill onto the doc.
-      if(routineEnabled()&&w.sourceProvider==="garmin"){
-        const projection=(w as import("@/utils/effectiveRunHistory").QualifiedRun).projection;
-        if(projection?.altitudeRoute.status==="available" && !projection.distanceBreaks.length)setRoutePoints(projection.altitudeRoute.values);
-        setRouteLoading(false);
+      if ((routineEnabled() || standingWorkoutWrites()) && w.sourceProvider === "garmin") {
+        let direct = w as import("@/utils/effectiveRunHistory").QualifiedRun;
+        try {
+          const owner = garminUser.current;
+          if (standingWorkoutWrites() && owner?.uid === uid)
+            direct = await garminSettledDetail(owner, direct, AbortSignal.timeout(12000));
+          if (!isCurrent()) return;
+          setWorkout(direct);
+          const projection = direct.projection;
+          if (projection?.altitudeRoute.status === "available" && !projection.distanceBreaks.length)
+            setRoutePoints(projection.altitudeRoute.values);
+        } catch {
+          // The verified workout summary is independent of optional detail.
+        } finally {
+          if (isCurrent()) setRouteLoading(false);
+        }
         return;
       }
       if (w.entrySource === "manual") {

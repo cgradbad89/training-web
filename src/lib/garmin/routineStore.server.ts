@@ -139,6 +139,8 @@ export function routineStore(p: Policy, broker: Broker): RoutineStore {
     const marker = owner + "transitions/" + epochKey;
     await get([marker]);
     if (control) requireR1(read(marker)?.next === digest(p));
+    if (scope.transitionApproval!==undefined)
+      requireR1(control && scope.controlOnly && read(marker)?.approval===scope.transitionApproval);
     let count = 0;
     if (control) {
       requireR1(
@@ -269,6 +271,7 @@ export function routineStore(p: Policy, broker: Broker): RoutineStore {
         owner + "completions/" + k,
         root + "withdrawals/" + k,
         owner + "recoveryJournal/" + k,
+        ...(p.database==="training-garmin-private" ? [owner+"rejections/"+k, owner+"eligibility/"+k] : []),
       ]),
     );
     const pending = readRoutinePendingHold(s.guard, uid);
@@ -316,6 +319,15 @@ export function routineStore(p: Policy, broker: Broker): RoutineStore {
         );
       }
       if (a.prepared) a.accepted = revision(direct(t.activityId));
+      if (p.database==="training-garmin-private") a.decision = read(owner + "eligibility/" + k);
+      if (a.decision) {
+        a.decisionRevision = revision(owner + "eligibility/" + k);
+        if (a.decision.payload.state!=="eligible")
+          requireR1(!pub && !a.meterSeal && !a.exact && !a.prepared && !a.proofs.length);
+      }
+      if (p.database==="training-garmin-private") a.rejected = read(owner + "rejections/" + k);
+      if (a.rejected) requireR1(!pub && a.decision?.payload.state==="ineligible" && !a.proofs.length &&
+        !a.prepared && !a.meterSeal && !a.exact && a.rejected.proof===digest(a.decision) && s.active!==k);
       a.quarantine = read(owner + "recoveryJournal/" + k);
       a.withdrawn = read(root + "withdrawals/" + k);
       a.receipt = read(owner + "completions/" + k);
@@ -381,6 +393,7 @@ export function routineStore(p: Policy, broker: Broker): RoutineStore {
           workoutId,
           dispatched,
           started,
+          acquired, decision,
           steps,
           bytes,
           proofs,
@@ -390,10 +403,12 @@ export function routineStore(p: Policy, broker: Broker): RoutineStore {
           publication: pub,
           receipt,
           withdrawn,
+          rejected,
           quarantine,
         } = a;
         put(cmd(k), ticket);
         put(owner + "claims/" + ticket.claimKey, s.claims[ticket.claimKey]);
+        if (decision) put(owner + "eligibility/" + k,decision);
         put(direct(ticket.activityId), {
           ticketHash: digest(ticket),
           ref,
@@ -401,6 +416,7 @@ export function routineStore(p: Policy, broker: Broker): RoutineStore {
           workoutId,
           dispatched,
           started,
+          acquired,
           steps,
           bytes,
           proofs,
@@ -408,6 +424,7 @@ export function routineStore(p: Policy, broker: Broker): RoutineStore {
           meterSeal,
           prepared,
         });
+        if (rejected) put(owner + "rejections/" + k,rejected);
         if (quarantine) {
           put(owner + "recoveryJournal/" + k, quarantine);
           put(owner + "recoveryReceipts/" + quarantine.permit, k);

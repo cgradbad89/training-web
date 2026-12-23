@@ -1,4 +1,4 @@
-import { type HealthWorkout } from "./healthWorkout";
+import type { HealthWorkout } from "./healthWorkout";
 
 /**
  * User-applied overrides and exclusions for a single workout.

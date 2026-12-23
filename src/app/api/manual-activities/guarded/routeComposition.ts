@@ -92,17 +92,18 @@ export async function createManualActivityFirestoreRoute(config: {
   origin: string;
   expectedUid: string;
   timeZone: string;
+  inventory?: import("@/services/ownerWorkoutInventory.server").OwnerInventory;
   enabled:()=>boolean;context?:import("@/lib/garmin/routineContracts.server").Context;
   verifyOwner:typeof verifyHubOwner;
   mediate:ReturnType<typeof import("@/services/workoutWriteBarrier.server").workoutWriteBarrier>;
   firestore: import("firebase-admin/firestore").Firestore;
 }) {
-  if(!config.enabled() || !workoutTarget(config.firestore,config.context,config.origin) ||
+  if(!config.enabled() || !workoutTarget(config.firestore,config.context,config.origin,config.inventory) ||
     (config.context && config.context.policy.ownerUid!==config.expectedUid))return createManualActivityRoute();
   const {validateManualActivityInput,MANUAL_ACTIVITY_KINDS}=await import("@/utils/manualActivity");
   const {localStart,exactRevision,workoutIdPattern}=await import("@/services/manualActivityMediation.server");
   function valid(input:import("@/utils/manualActivity").ManualActivityInput){
-    try{return Object.hasOwn(MANUAL_ACTIVITY_KINDS,input.kind)&&!Object.keys(validateManualActivityInput(input,new Date())).length&&!!localStart(input,config.timeZone);}
+    try{return Object.hasOwn(MANUAL_ACTIVITY_KINDS,input.kind)&&!Object.keys(validateManualActivityInput(input,new Date(config.inventory && config.context ? config.context.now() : Date.now()))).length&&!!localStart(input,config.timeZone);}
     catch{return false;}
   }
   const { createManualActivityFirestoreMediation } = await import("@/services/manualActivityMediation.server");
@@ -118,11 +119,11 @@ export async function createManualActivityFirestoreRoute(config: {
   };
   return createManualActivityRoute({origin,expectedUid,verifyOwner:verify,
     execute:async(request,cmd)=>!workoutIdPattern.test(cmd.workoutId)||!exactRevision.test(cmd.expectedRevision)||cmd.action==="edit"&&!valid(cmd.input)?"blocked":mediate(expectedUid,cmd,request.signal,read,async key=>{
-      const execute=await createManualActivityFirestoreMediation(db,timeZone,key,verify,config.context);
+      const execute=await createManualActivityFirestoreMediation(db,timeZone,key,verify,config.context,config.inventory);
       await execute(request,cmd);
     }),
     create:async(request,cmd)=>!valid(cmd.input)?"held":mediate(expectedUid,{action:"create",...cmd},request.signal,read,async key=>{
-      await composeManualStandaloneFirestoreCreate(db,timeZone,key,verify,config.context)(request,cmd);
+      await composeManualStandaloneFirestoreCreate(db,timeZone,key,verify,config.context,config.inventory)(request,cmd);
     }),
   });
 }
