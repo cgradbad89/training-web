@@ -137,7 +137,9 @@ describe("Run Detail operation ownership at page boundaries", () => {
     vi.stubEnv("NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV", deployment);
     h.fetchRaces.mockResolvedValue([{ id: "target", name: "Half", raceDate: "2027-03-20", raceDistance: "halfMarathon", isActive: true }]);
     await render();
-    const estimates = container.querySelector('details:has(summary)')!;
+    // TW-03B-10: Training Effect now has its own disclosure, so select by summary text.
+    const estimates = Array.from(container.querySelectorAll("details")).find((candidate) => candidate.querySelector("summary")?.textContent === "Model estimates")!;
+    expect(estimates, "Model estimates disclosure").toBeTruthy();
     expect(estimates.querySelector("summary")?.textContent).toBe("Model estimates");
     expect(estimates.hasAttribute("open")).toBe(false);
     expect(estimates.textContent).toContain("Model outputs");

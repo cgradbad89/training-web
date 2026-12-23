@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useRef, useCallback, useLayoutEffect } from "react";
+import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { ArrowLeft, Pencil, RotateCcw } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, MapPin, Pencil, RotateCcw } from "lucide-react";
 
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { MileSplitsTable } from "@/components/MileSplitsTable";
@@ -17,7 +18,6 @@ import {computeAllPRs,buildPRBadgeMap} from "@/utils/prComputation";
 import { routineEnabled } from "@/services/routineRuns";
 import { GuardedManualDelete } from "@/components/manualActivity/GuardedManualDelete";
 import { guardedManualActivity, useManualActivityActions } from "@/hooks/useManualActivityActions";
-import { StatBlock } from "@/components/ui/StatBlock";
 import { MetricBadge } from "@/components/ui/MetricBadge";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { recordedRunMiles } from "@/utils/reporting/recordedRunMiles";
@@ -27,6 +27,14 @@ import { WeatherTile } from "@/components/runs/WeatherTile";
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
 import { RoutePerformanceSection } from "@/components/runs/RoutePerformanceSection";
 import { RunImpactSection } from "@/components/runs/RunImpactSection";
+import { DetailBadge, DetailCard, DetailLine, DetailMetric } from "@/components/detail/DetailPrimitives";
+import {
+  computeRunWeeklyContribution,
+  extractValidBestEfforts,
+  resolveDetailTrainingLoad,
+  selectSimilarRuns,
+} from "@/components/detail/detailHelpers";
+import s from "@/components/detail/detail.module.css";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
@@ -1401,101 +1409,150 @@ export default function RunDetailPage() {
 
   const contributionMiles = recordedRunMiles(displayWorkout);
   const originalMiles = recordedRunMiles(workout);
+  const detailLoad = resolveDetailTrainingLoad(displayWorkout, resolvedMaxHR, resolvedRestingHR);
+  const validBestEfforts = extractValidBestEfforts(displayWorkout.bestEfforts);
+  const weeklyContribution = computeRunWeeklyContribution(displayWorkout, effectiveSharedWorkouts);
+  const similarRuns = selectSimilarRuns(displayWorkout, effectiveSharedWorkouts, 5);
+  const isGarminRun = displayWorkout.sourceProvider === "garmin";
+
+  const activityTitle = resolveActivityTitle({
+    customTitle: displayWorkout.customTitle,
+    activityType: displayWorkout.displayType,
+    distanceMiles: displayWorkout.distanceMiles,
+    matchedPlanEntry,
+  });
+
+  const fullDateLabel = startDate.toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+  const headerSubtitle = [
+    activitySourceLabel(displayWorkout),
+    fullDateLabel,
+    timeDisplay,
+    displayWorkout.displayType,
+  ].filter(Boolean).join(" · ");
+
+  // Cached vs live GAP calculation (unchanged basis precedence)
+  const useCachedGap =
+    override?.distanceMilesOverride == null &&
+    override?.durationSecondsOverride == null &&
+    displayWorkout.gapSecPerMile != null &&
+    displayWorkout.gapSecPerMile > 0 &&
+    runGap.runGapSecPerMile <= 0;
+  const gapDisplay = useCachedGap
+    ? displayWorkout.gapAggregateGradeFlat
+      ? { mode: "flat" as const, paceSecPerMile: displayWorkout.gapSecPerMile! }
+      : { mode: "value" as const, paceSecPerMile: displayWorkout.gapSecPerMile! }
+    : selectGapDisplay(runGap);
+
+  const planBadgeTone = planMatch
+    ? planMatch.quality === "partial"
+      ? "warning"
+      : "success"
+    : "neutral";
+  const planBadgeText = planMatch
+    ? planMatch.quality === "partial"
+      ? "Partial"
+      : "Matched"
+    : planMatchLabel === "Additional run"
+      ? "Additional"
+      : "Unmatched";
 
   return (
-    <div className="mx-auto flex w-full max-w-[1100px] min-w-0 flex-col gap-4 py-2">
-      {displayWorkout.sourceProvider==="garmin" && displayWorkout.elapsedSeconds!=null &&
-        <p className="text-sm text-textSecondary">Garmin · Timer {formatDuration(workout.durationSeconds)} · Elapsed {formatDuration(displayWorkout.elapsedSeconds)} · Active energy unavailable</p>}
-      {routeError && <p role="alert" className="rounded-xl border border-border p-3 text-sm text-textSecondary">Route details unavailable: {routeError} No partial route cache was saved.</p>}
-      <header className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-3">
+    <div className={s.page}>
+      {isGarminRun && displayWorkout.elapsedSeconds != null && (
+        <p className={s.infoBanner}>
+          Garmin · Timer {formatDuration(workout.durationSeconds)} · Elapsed {formatDuration(displayWorkout.elapsedSeconds)} · Active energy unavailable
+        </p>
+      )}
+      {routeError && (
+        <p role="alert" className={s.alertBanner}>
+          Route details unavailable: {routeError} No partial route cache was saved.
+        </p>
+      )}
+
+      <div className="flex flex-col gap-2">
         <button
+          type="button"
           onClick={() => router.back()}
           aria-label="Back"
-          className="p-2 rounded-xl hover:bg-surface transition-colors text-textSecondary"
+          className={s.backBtn}
         >
-          <ArrowLeft size={20} />
+          <ArrowLeft size={16} aria-hidden="true" />
+          <span>Back</span>
         </button>
-        <div className="flex min-w-[10rem] flex-1 flex-wrap items-center gap-2">
-          <h1 className="break-words text-lg font-bold text-textPrimary sm:text-xl">
-            {resolveActivityTitle({
-              customTitle: displayWorkout.customTitle,
-              activityType: displayWorkout.displayType,
-              distanceMiles: displayWorkout.distanceMiles,
-              matchedPlanEntry,
-            })}{" "}
-            &middot; {dateDisplay}
-          </h1>
-          <ManualSourceBadge workout={displayWorkout} />
-          {!isManual && (
-            <span className="truncate rounded-full bg-surface px-2 py-0.5 text-xs text-textSecondary">
-              {activitySourceLabel(displayWorkout)}
-            </span>
-          )}
-          {hasOverrides && (
-            <span className="text-[10px] bg-warning/15 text-warning px-2 py-0.5 rounded-full font-semibold shrink-0">
-              Edited
-            </span>
-          )}
-          {isExcluded && (
-            <span className="text-[10px] bg-danger/15 text-danger px-2 py-0.5 rounded-full font-semibold shrink-0">
-              Excluded
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          {shoeName && (
-            <span className="text-xs bg-success/10 text-success px-2.5 py-1 rounded-full font-medium">
-              {shoeName}
-            </span>
-          )}
-          {isManual ? (
-            <>
+
+        <header className={s.pageHeader}>
+          <div className={s.titleBlock}>
+            <div className={s.titleRow}>
+              <h1 className={s.pageTitle}>{activityTitle}</h1>
+              <ManualSourceBadge workout={displayWorkout} />
+              {hasOverrides && <DetailBadge tone="warning">Edited</DetailBadge>}
+              {isExcluded && <DetailBadge tone="danger">Excluded</DetailBadge>}
+            </div>
+            <p className={s.subtitle}>{headerSubtitle}</p>
+          </div>
+
+          <div className={s.actionBar}>
+            {isManual ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsEditingManual(true)}
+                  className={s.btn}
+                  title="Edit activity"
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                  <span>Edit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setManualDeleteError(null); setShowManualDeleteConfirm(true); }}
+                  className={`${s.btn} ${s.btnDanger}`}
+                >
+                  Delete
+                </button>
+              </>
+            ) : (
+              !isEditing && (
+                <button
+                  type="button"
+                  onClick={openEdit}
+                  className={s.btn}
+                  title="Edit workout"
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                  <span>Correct</span>
+                </button>
+              )
+            )}
+            {isExcluded ? (
               <button
-                onClick={() => setIsEditingManual(true)}
-                className="p-2 rounded-xl hover:bg-surface transition-colors text-textSecondary"
-                title="Edit activity"
+                type="button"
+                onClick={handleRestore}
+                disabled={excluding}
+                className={s.btn}
               >
-                <Pencil size={16} />
+                Restore
               </button>
+            ) : (
               <button
-                onClick={() => { setManualDeleteError(null); setShowManualDeleteConfirm(true); }}
-                className="text-xs text-danger font-medium hover:underline"
+                type="button"
+                onClick={() => setShowExcludeConfirm(true)}
+                className={`${s.btn} ${s.btnDanger}`}
               >
-                Delete
+                Exclude
               </button>
-            </>
-          ) : (
-            !isEditing && (
-              <button
-                onClick={openEdit}
-                className="p-2 rounded-xl hover:bg-surface transition-colors text-textSecondary"
-                title="Edit workout"
-              >
-                <Pencil size={16} />
-              </button>
-            )
-          )}
-          {isExcluded ? (
-            <button
-              onClick={handleRestore}
-              disabled={excluding}
-              className="text-xs text-primary font-medium hover:underline disabled:opacity-50"
-            >
-              Restore
-            </button>
-          ) : (
-            <button
-              onClick={() => setShowExcludeConfirm(true)}
-              className="text-xs text-danger font-medium hover:underline"
-            >
-              Exclude
-            </button>
-          )}
-        </div>
-      </header>
+            )}
+          </div>
+        </header>
+      </div>
 
       {manualDeleteError && (
-        <p role="alert" className="rounded-xl bg-danger/10 p-3 text-sm text-danger">
+        <p role="alert" className={s.alertBanner}>
           {manualDeleteError}
         </p>
       )}
@@ -1558,14 +1615,13 @@ export default function RunDetailPage() {
 
       {/* ── Edit Panel ──────────────────────────────────────── */}
       {isEditing && (
-        <div className="bg-card rounded-2xl border border-border p-5">
-          <h2 className="text-sm font-semibold text-textPrimary mb-1">
-            Edit Workout Data
-          </h2>
-          <p className="text-xs text-textSecondary mb-4">
-            Overrides are layered on top of HealthKit data. Original data is
-            preserved and can be restored anytime.
-          </p>
+        <section aria-label="Edit Workout Data" className={s.card}>
+          <div>
+            <h2 className={s.cardTitle}>Edit Workout Data</h2>
+            <p className={`${s.caption} mt-1`}>
+              Overrides are layered on top of recorded data. Original values remain preserved and can be restored anytime.
+            </p>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="text-xs text-textSecondary block mb-1">
@@ -1579,7 +1635,7 @@ export default function RunDetailPage() {
                 placeholder={workout.distanceMiles.toFixed(2)}
                 className="w-full border border-border rounded-lg px-3 py-2 text-sm bg-surface text-textPrimary focus:outline-none focus:ring-2 focus:ring-primary"
               />
-              <span className="text-[10px] text-textSecondary mt-0.5 block">
+              <span className="text-[11px] text-textSecondary mt-1 block">
                 Original: {workout.distanceMiles.toFixed(2)} mi
               </span>
             </div>
@@ -1594,14 +1650,14 @@ export default function RunDetailPage() {
                 placeholder={formatDuration(workout.durationSeconds)}
                 className="w-full border border-border rounded-lg px-3 py-2 text-sm bg-surface text-textPrimary focus:outline-none focus:ring-2 focus:ring-primary"
               />
-              <span className="text-[10px] text-textSecondary mt-0.5 block">
+              <span className="text-[11px] text-textSecondary mt-1 block">
                 Original: {formatDuration(workout.durationSeconds)}
               </span>
             </div>
           </div>
 
           {workout.isRunLike && (
-            <div className="mt-4">
+            <div>
               <label className="text-xs text-textSecondary block mb-1.5">
                 Run Type
               </label>
@@ -1609,8 +1665,9 @@ export default function RunDetailPage() {
                 {["Run", "Treadmill Run", "OTF", "Long Run"].map((type) => (
                   <button
                     key={type}
+                    type="button"
                     onClick={() => setFormRunType(type)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-full transition-colors ${
+                    className={`min-h-9 px-3 py-1.5 text-xs font-semibold rounded-full transition-colors ${
                       formRunType === type
                         ? "bg-primary text-white"
                         : "border border-border text-textSecondary hover:text-textPrimary"
@@ -1623,16 +1680,16 @@ export default function RunDetailPage() {
             </div>
           )}
 
-          <div className="mt-4">
+          <div>
             <label className="text-xs text-textSecondary block mb-1">
               Shoe
             </label>
             {assignableShoes.length === 0 ? (
               <p className="text-sm text-textSecondary">
                 No shoes registered —{" "}
-                <a href="/shoes" className="text-primary hover:underline">
+                <Link href="/shoes" className={s.linkBtn}>
                   add shoes on the Shoes page
-                </a>
+                </Link>
               </p>
             ) : (
               <select
@@ -1654,415 +1711,692 @@ export default function RunDetailPage() {
           </div>
 
           {previewPace && (formDistance || formDuration) && (
-            <p className="text-sm text-primary font-medium mt-3">
+            <p className="text-sm text-primary font-medium">
               New pace: {previewPace} /mi
             </p>
           )}
 
-          <div className="flex gap-2 mt-4 pt-4 border-t border-border">
+          <div className="flex flex-wrap gap-2 pt-3 border-t border-border">
             <button
+              type="button"
               onClick={() => setIsEditing(false)}
-              className="px-4 py-2 text-sm text-textSecondary border border-border rounded-lg hover:bg-surface transition-colors"
+              className={s.btn}
             >
               Cancel
             </button>
             <button
+              type="button"
               onClick={handleSave}
               disabled={saving}
-              className="px-4 py-2 text-sm font-semibold text-white bg-primary rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50"
+              className={`${s.btn} ${s.btnPrimary}`}
             >
               {saving ? "Saving..." : "Save Changes"}
             </button>
             {hasOverrides && (
               <button
+                type="button"
                 onClick={handleReset}
                 disabled={saving}
-                className="flex items-center gap-1 px-4 py-2 text-sm text-textSecondary border border-border rounded-lg hover:bg-surface transition-colors disabled:opacity-50 ml-auto"
+                className={`${s.btn} ml-auto`}
               >
-                <RotateCcw size={14} />
+                <RotateCcw size={14} aria-hidden="true" />
                 Reset to Original
               </button>
             )}
           </div>
-        </div>
+        </section>
       )}
 
-      <div className="grid grid-cols-2 gap-4 rounded-xl border border-border bg-card p-4 sm:grid-cols-4"
-        aria-label="Run summary">
-          <StatBlock
+      {/* ── Persistent Summary Card ──────────────────────────── */}
+      <section aria-label="Run summary" className={s.card}>
+        <div className={s.metrics}>
+          <DetailMetric
             label="Distance"
-            value={
-              contributionMiles !== null
-                ? contributionMiles.toFixed(2)
-                : "\u2014"
-            }
+            value={contributionMiles !== null ? contributionMiles.toFixed(2) : "\u2014"}
             unit={contributionMiles !== null ? "mi" : undefined}
-            sublabel={override?.distanceMilesOverride != null && originalMiles !== null && originalMiles !== contributionMiles
-              ? "Recorded " + originalMiles.toFixed(2) + " mi"
-              : undefined}
-          />
-          <StatBlock
-            label="Pace"
-            value={
-              displayWorkout.avgPaceSecPerMile
-                ? formatPace(displayWorkout.avgPaceSecPerMile)
-                : "\u2014"
+            sublabel={
+              override?.distanceMilesOverride != null &&
+              originalMiles !== null &&
+              originalMiles !== contributionMiles
+                ? `Recorded ${originalMiles.toFixed(2)} mi`
+                : undefined
             }
+          />
+          <DetailMetric
+            label="Pace"
+            value={displayWorkout.avgPaceSecPerMile ? formatPace(displayWorkout.avgPaceSecPerMile) : "\u2014"}
             unit={displayWorkout.avgPaceSecPerMile ? "/mi" : undefined}
           />
-          <StatBlock
-            label="Duration"
-            value={formatDuration(displayWorkout.durationSeconds)}
-          />
-          <StatBlock
-            label="Avg HR"
+          <DetailMetric
+            label={isGarminRun ? "Timer" : "Duration"}
             value={
-              displayWorkout.avgHeartRate
-                ? Math.round(displayWorkout.avgHeartRate).toString()
+              Number.isFinite(displayWorkout.durationSeconds) && displayWorkout.durationSeconds > 0
+                ? formatDuration(displayWorkout.durationSeconds)
                 : "\u2014"
             }
+            sublabel={
+              displayWorkout.elapsedSeconds != null &&
+              displayWorkout.elapsedSeconds !== workout.durationSeconds
+                ? `Elapsed ${formatDuration(displayWorkout.elapsedSeconds)}`
+                : undefined
+            }
+          />
+          <DetailMetric
+            label="Avg HR"
+            value={displayWorkout.avgHeartRate ? Math.round(displayWorkout.avgHeartRate) : "\u2014"}
             unit={displayWorkout.avgHeartRate ? "bpm" : undefined}
           />
-      </div>
-      <RunDetailTabs key={workoutId} panels={{
-        overview: (<>
-          <div className="grid gap-3 md:grid-cols-2">
-            <section className="rounded-xl border border-border bg-card p-4">
-              <h2 className="font-semibold text-textPrimary">Plan &amp; Actual</h2>
-              <p className="mt-2 text-sm text-textSecondary">{planMatchLabel ?? "Plan association unavailable"}</p>
-              {planMatch && Number.isFinite(planMatch.entry.distanceMiles) && planMatch.entry.distanceMiles > 0 &&
-                <p className="text-sm text-textSecondary">Planned · {planMatch.entry.distanceMiles.toFixed(1)} mi</p>}
-              <p className="text-sm text-textPrimary">Recorded · {formatDuration(displayWorkout.durationSeconds)}</p>
-            </section>
-            <section className="rounded-xl border border-border bg-card p-4">
-              <h2 className="font-semibold text-textPrimary">Training Effect</h2>
-              <p className="mt-2 text-sm text-textSecondary">Aerobic and anaerobic effects unavailable for this run.</p>
-            </section>
-          </div>
-          <h2 className="font-semibold text-textPrimary">Running metrics</h2>
-              <div className="grid grid-cols-2 gap-4 rounded-xl border border-border bg-card p-4 sm:grid-cols-4">
-          {(() => {
-            // Prefer the cached run-level GAP (no route read) when there is no
-            // distance/duration override \u2014 the cache carries no basis, so an
-            // override falls back to the live route computation. Dead-band/flat
-            // runs show the actual pace labelled "flat"; "\u2014" is reserved for
-            // runs with no route/elevation data at all. On the route-skip path
-            // the cached gapAggregateGradeFlat flag drives the "flat" sublabel,
-            // mirroring selectGapDisplay on the live-compute path.
-            const useCachedGap =
-              override?.distanceMilesOverride == null &&
-              override?.durationSecondsOverride == null &&
-              displayWorkout.gapSecPerMile != null &&
-              displayWorkout.gapSecPerMile > 0 &&
-              runGap.runGapSecPerMile <= 0;
-            const gapDisplay = useCachedGap
-              ? displayWorkout.gapAggregateGradeFlat
-                ? {
-                    mode: "flat" as const,
-                    paceSecPerMile: displayWorkout.gapSecPerMile!,
-                  }
-                : {
-                    mode: "value" as const,
-                    paceSecPerMile: displayWorkout.gapSecPerMile!,
-                  }
-              : selectGapDisplay(runGap);
-            return (
-              <StatBlock
-                label="GAP"
-                value={
-                  gapDisplay.mode === "none"
-                    ? "\u2014"
-                    : formatPace(gapDisplay.paceSecPerMile)
-                }
-                unit={gapDisplay.mode === "none" ? undefined : "/mi"}
-                sublabel={gapDisplay.mode === "flat" ? "flat" : undefined}
-              />
-            );
-          })()}
-          <StatBlock
-            label="Calories"
-            value={
-              displayWorkout.calories
-                ? Math.round(displayWorkout.calories).toString()
-                : "\u2014"
-            }
-            unit={displayWorkout.calories ? "kcal" : undefined}
+          <DetailMetric
+            label="Training Web Load"
+            value={detailLoad ? detailLoad.score : "Unavailable"}
+            unit={detailLoad ? "pts" : undefined}
+            sublabel={detailLoad ? detailLoad.methodLabel : undefined}
+            unavailable={!detailLoad}
           />
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs text-textSecondary uppercase tracking-wide flex items-center">
-              HR Drift
-              <InfoTooltip
-                ariaLabel="About HR Drift"
-                content={
-                  <div className="flex flex-col gap-1.5">
-                    <p>
-                      <strong>HR Drift</strong> measures the percentage change in heart rate between the first and second halves of your run.
-                    </p>
-                    <p>
-                      Thresholds are mileage-dependent and evaluate absolute drift:
-                    </p>
-                    <ul className="list-disc pl-3.5 space-y-0.5 mt-0.5">
-                      <li><strong>1–3 mi:</strong> Good ≤5%, OK ≤10%</li>
-                      <li><strong>3–6 mi:</strong> Good ≤7%, OK ≤12%</li>
-                      <li><strong>6+ mi:</strong> Good ≤10%, OK ≤15%</li>
-                    </ul>
-                  </div>
-                }
-              />
-            </span>
-            <MetricBadge
-              label="Drift"
-              value={driftStr}
-              level={driftStr === "\u2014" ? "neutral" : driftBadgeLevel}
+        </div>
+
+        {hasOverrides && (
+          <div className={s.divider}>
+            <DetailLine
+              label="Recorded before correction"
+              value={
+                <span className="inline-flex flex-wrap items-center justify-end gap-2">
+                  <span>
+                    {originalMiles !== null ? `${originalMiles.toFixed(2)} mi` : "—"} · {formatDuration(workout.durationSeconds)} · {workout.displayType}
+                  </span>
+                  {!isManual && (
+                    <button
+                      type="button"
+                      onClick={handleReset}
+                      disabled={saving}
+                      className={s.linkBtn}
+                    >
+                      Reset
+                    </button>
+                  )}
+                </span>
+              }
             />
           </div>
-          <StatBlock
-            label="Total Ascent"
-            value={
-              displayWorkout.elevationGainM != null
-                ? Math.round(displayWorkout.elevationGainM * 3.28084).toString()
-                : "\u2014"
-            }
-            unit={displayWorkout.elevationGainM != null ? "ft" : undefined}
-            sublabel={netElevationLabel}
-          />
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs text-textSecondary uppercase tracking-wide">
-              {"Date & Time"}
-            </span>
-            <span className="text-sm font-medium text-textPrimary">
-              {dateTimeDisplay}
-            </span>
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs text-textSecondary uppercase tracking-wide">Shoe</span>
-            {assignedShoe ? (
-              <>
-                <span className="text-sm font-semibold text-textPrimary leading-tight">
-                  {assignedShoe.name || `${assignedShoe.brand} ${assignedShoe.model}`.trim()}
-                </span>
-                {assignedShoe.brand && assignedShoe.name && (
-                  <span className="text-xs text-textSecondary">{assignedShoe.brand}</span>
-                )}
-              </>
-            ) : (
-              <span className="text-sm text-textSecondary italic">
-                {assignments[workout.workoutId] === null ? "No shoe selected" : "No shoe assigned"}
-              </span>
-            )}
-          </div>
-          {displayWorkout.weather && (
-            <WeatherTile weather={displayWorkout.weather} />
-          )}
-              </div>
-      {/* ── Heart rate vs target (only when the run matches a plan entry with a target) ── */}
-      {planMatch && hrTarget && (
-        <HrTargetCard
-          target={hrTarget}
-          avgHr={displayWorkout.avgHeartRate}
-          isWholeRunWorkout={planMatch.entry.workoutType === "tempo"}
-          timeAbove={timeAbove}
-          timeAboveLoading={hrSamplesLoading}
-        />
-      )}
-
-      {/* ── PR Badges ───────────────────────────────────────── */}
-      {displayWorkout.prBadges && displayWorkout.prBadges.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {displayWorkout.prBadges.map((badge) => (
-            <span
-              key={badge}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-500 border border-amber-500/25"
-            >
-              🏅 {badge}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {isManual && displayWorkout.notes && (
-        <div className="bg-card rounded-2xl border border-border p-5">
-          <h2 className="text-sm font-semibold text-textPrimary mb-2">Notes</h2>
-          <p className="whitespace-pre-wrap text-sm text-textSecondary">
-            {displayWorkout.notes}
-          </p>
-        </div>
-      )}
-
-              {isManual ? (
-        <div className="bg-card rounded-2xl border border-border p-5">
-          <p className="text-sm text-textSecondary">
-            Manually entered — no GPS route, splits, or elevation were recorded for this run.
-          </p>
-        </div>
-              ) : (
-      <div className="bg-card rounded-2xl border border-border overflow-hidden">
-        {routeLoading ? (
-          <div className="h-14 bg-surface animate-pulse" />
-        ) : effectiveHasRoute && hasRoutePath ? (
-          <>
-            <button type="button" aria-expanded={mapOpenFor === workoutId}
-              onClick={() => setMapOpenFor(mapOpenFor === workoutId ? null : workoutId)}
-              className="min-h-11 px-4 py-2 text-sm font-semibold text-primary hover:underline">
-              {mapOpenFor === workoutId ? "Hide route map" : "Show route map"}
-            </button>
-            {mapOpenFor === workoutId && <RunMap
-              points={routePoints}
-              simplifiedPath={cachedMapPath ?? undefined}
-            />}
-            {routeSyncing && (
-              <div className="px-4 py-2 border-t border-border">
-                <p className="text-xs text-textSecondary">
-                  Route still syncing — showing the portion received so far.
-                </p>
-              </div>
-            )}
-          </>
-        ) : effectiveHasRoute ? (
-          <div className="flex items-center px-4 py-3">
-            <p className="text-sm text-textSecondary">
-              Route data not yet synced
-            </p>
-          </div>
-        ) : (
-          <div className="flex items-center px-4 py-3">
-            <p className="text-sm text-textSecondary">
-              No GPS route available for this run
-            </p>
-          </div>
         )}
-      </div>
+      </section>
 
+      <RunDetailTabs
+        key={workoutId}
+        panels={{
+          overview: (
+            <>
+              <div className={s.twoCol}>
+                <DetailCard
+                  title="Plan & Actual"
+                  ariaLabel="Plan & Actual"
+                  action={<DetailBadge tone={planBadgeTone}>{planBadgeText}</DetailBadge>}
+                >
+                  {planMatch && activeRunningPlan ? (
+                    <div className={s.lineList}>
+                      <Link
+                        href={`/plans?id=${encodeURIComponent(activeRunningPlan.id)}`}
+                        className={s.linkBtn}
+                      >
+                        {activeRunningPlan.name}
+                        {planMatch.entry.workoutType ? ` · ${planMatch.entry.workoutType}` : ""}
+                      </Link>
+                      {Number.isFinite(planMatch.entry.distanceMiles) && planMatch.entry.distanceMiles > 0 && (
+                        <DetailLine
+                          label="Planned"
+                          value={
+                            `${planMatch.entry.distanceMiles.toFixed(1)} mi` +
+                            (planMatch.entry.paceTarget ? ` · ${planMatch.entry.paceTarget} /mi` : "")
+                          }
+                        />
+                      )}
+                      <DetailLine
+                        label="Actual"
+                        value={
+                          `${contributionMiles !== null ? `${contributionMiles.toFixed(2)} mi` : "—"}` +
+                          (displayWorkout.avgPaceSecPerMile
+                            ? ` · ${formatPace(displayWorkout.avgPaceSecPerMile)} /mi`
+                            : "")
+                        }
+                      />
+                      <DetailLine
+                        label="Recorded"
+                        value={formatDuration(displayWorkout.durationSeconds)}
+                      />
+                      {planMatch.entry.description && (
+                        <p className={s.caption}>{planMatch.entry.description}</p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className={s.lineList}>
+                      <p className={s.bodyText}>{planMatchLabel ?? "Plan association unavailable"}</p>
+                      <DetailLine
+                        label="Recorded"
+                        value={formatDuration(displayWorkout.durationSeconds)}
+                      />
+                    </div>
+                  )}
+                </DetailCard>
+
+                <DetailCard title="Training Effect" ariaLabel="Training Effect">
+                  {/* TW-03B-10: the scores are never recorded for these runs, so they sit
+                      behind one disclosure instead of two large "Unavailable" tiles. */}
+                  <div className={s.lineList}>
+                    <DetailLine
+                      label="Activity calories"
+                      value={
+                        isGarminRun
+                          ? "Active energy unavailable"
+                          : displayWorkout.calories != null &&
+                              Number.isFinite(displayWorkout.calories) &&
+                              displayWorkout.calories > 0
+                            ? `${Math.round(displayWorkout.calories)} kcal`
+                            : "Unavailable"
+                      }
+                    />
+                  </div>
+                  <details className={s.divider}>
+                    <summary className="flex min-h-6 cursor-pointer items-center text-sm text-textSecondary hover:text-textPrimary">
+                      Aerobic, anaerobic and benefit scores · Unavailable
+                    </summary>
+                    <div className={`${s.lineList} mt-2`}>
+                      <DetailLine label="Aerobic (out of 5)" value="Unavailable" />
+                      <DetailLine label="Anaerobic (out of 5)" value="Unavailable" />
+                      <DetailLine label="Primary Training Benefit" value="Unavailable" />
+                    </div>
+                    <p className={`${s.caption} mt-2`}>
+                      Aerobic and anaerobic effects unavailable for this run.
+                    </p>
+                  </details>
+                </DetailCard>
+              </div>
+
+              {/* ── Heart rate vs target (only when matched plan entry defines a target) ── */}
+              {planMatch && hrTarget && (
+                <HrTargetCard
+                  target={hrTarget}
+                  avgHr={displayWorkout.avgHeartRate}
+                  isWholeRunWorkout={planMatch.entry.workoutType === "tempo"}
+                  timeAbove={timeAbove}
+                  timeAboveLoading={hrSamplesLoading}
+                />
               )}
 
-              {displayWorkout.isRunLike && (predictionImpact || ctlImpact || currentEstimateImpact) && (
-                <details className="rounded-2xl border border-border bg-card p-4">
-                  <summary className="cursor-pointer text-sm font-semibold text-textPrimary">Model estimates</summary>
-                  <p className="mt-2 text-sm text-textSecondary">Model outputs for race performance and training load. Treat them as estimates.</p>
-                  <RunImpactSection
-                    currentEstimate={currentEstimateImpact}
-                    hrEnhancedEstimate={hrEnhancedImpact}
-                    prediction={
-                      predictionImpact && activeRace
-                        ? {
-                            impact: predictionImpact,
-                            raceName: activeRace.name,
-                            raceDateIso: activeRace.raceDate,
-                          }
-                        : null
-                    }
-                    ctl={ctlImpact}
+              {/* ── Running metrics ──────────────────────────────────── */}
+              <DetailCard title="Running metrics" ariaLabel="Running metrics">
+                <div className={s.metrics}>
+                  <DetailMetric
+                    label="GAP"
+                    value={gapDisplay.mode === "none" ? "\u2014" : formatPace(gapDisplay.paceSecPerMile)}
+                    unit={gapDisplay.mode === "none" ? undefined : "/mi"}
+                    sublabel={gapDisplay.mode === "flat" ? "flat" : undefined}
                   />
+                  <DetailMetric
+                    label="Cadence"
+                    value={displayWorkout.cadenceSPM != null ? Math.round(displayWorkout.cadenceSPM) : "\u2014"}
+                    unit={displayWorkout.cadenceSPM != null ? "spm" : undefined}
+                  />
+                  <div className={s.metric}>
+                    <span className={s.metricLabel}>Efficiency</span>
+                    <div className="pt-0.5">
+                      {runEfficiency ? (
+                        <EfficiencyScoreBadge
+                          result={runEfficiency.result}
+                          baselineRunCount={runEfficiency.baselineRunCount}
+                        />
+                      ) : (
+                        <span className={`${s.metricValue} ${s.metricValueMuted}`}>{"\u2014"}</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className={s.metric}>
+                    <span className={s.metricLabel}>
+                      HR Drift
+                      <InfoTooltip
+                        ariaLabel="About HR Drift"
+                        content={
+                          <div className="flex flex-col gap-1.5">
+                            <p>
+                              <strong>HR Drift</strong> measures the percentage change in heart rate between the first and second halves of your run.
+                            </p>
+                            <p>
+                              Thresholds are mileage-dependent and evaluate absolute drift:
+                            </p>
+                            <ul className="list-disc pl-3.5 space-y-0.5 mt-0.5">
+                              <li><strong>1–3 mi:</strong> Good ≤5%, OK ≤10%</li>
+                              <li><strong>3–6 mi:</strong> Good ≤7%, OK ≤12%</li>
+                              <li><strong>6+ mi:</strong> Good ≤10%, OK ≤15%</li>
+                            </ul>
+                          </div>
+                        }
+                      />
+                    </span>
+                    <div className="pt-0.5">
+                      <MetricBadge
+                        label="Drift"
+                        value={driftStr}
+                        level={driftStr === "\u2014" ? "neutral" : driftBadgeLevel}
+                      />
+                    </div>
+                  </div>
+                  <DetailMetric
+                    label="Total Ascent"
+                    value={
+                      displayWorkout.elevationGainM != null
+                        ? Math.round(displayWorkout.elevationGainM * 3.28084)
+                        : "\u2014"
+                    }
+                    unit={displayWorkout.elevationGainM != null ? "ft" : undefined}
+                    sublabel={netElevationLabel}
+                  />
+                </div>
+
+                {hasOverrides && (
+                  <p className={s.caption}>
+                    GAP, elevation, splits, and sample charts retain the original recording.
+                  </p>
+                )}
+
+                <div className={`${s.divider} ${s.lineList}`}>
+                  {displayWorkout.elapsedSeconds != null ? (
+                    <DetailLine
+                      label="Recorded timer / elapsed"
+                      value={`${formatDuration(workout.durationSeconds)} · ${formatDuration(displayWorkout.elapsedSeconds)}`}
+                    />
+                  ) : (
+                    <DetailLine
+                      label="Recorded duration"
+                      value={formatDuration(workout.durationSeconds)}
+                    />
+                  )}
+                  <DetailLine label="Date & Time" value={dateTimeDisplay} />
+                  <DetailLine
+                    label="Shoes"
+                    value={
+                      <span className="inline-flex flex-wrap items-center justify-end gap-2">
+                        {assignedShoe ? (
+                          <span>
+                            {shoeName}
+                            {assignedShoe.brand && assignedShoe.name ? ` · ${assignedShoe.brand}` : ""}
+                          </span>
+                        ) : (
+                          <span className="text-textSecondary font-normal italic">
+                            {assignments[workout.workoutId] === null ? "No shoe selected" : "No shoe assigned"}
+                          </span>
+                        )}
+                        {!isManual && !isEditing && (
+                          <button type="button" onClick={openEdit} className={s.linkBtn}>
+                            {assignedShoe ? "Change" : "Assign"}
+                          </button>
+                        )}
+                      </span>
+                    }
+                  />
+                  {displayWorkout.weather && (
+                    <div className="pt-1 flex flex-wrap items-start justify-between gap-3">
+                      <span className={s.lineLabel}>Recorded weather</span>
+                      <WeatherTile weather={displayWorkout.weather} />
+                    </div>
+                  )}
+                </div>
+              </DetailCard>
+
+              {/* ── PR Badges ───────────────────────────────────────── */}
+              {displayWorkout.prBadges && displayWorkout.prBadges.length > 0 && (
+                <div className="flex flex-wrap gap-2" aria-label="Personal records">
+                  {displayWorkout.prBadges.map((badge) => (
+                    <DetailBadge key={badge} tone="warning">
+                      🏅 {badge}
+                    </DetailBadge>
+                  ))}
+                </div>
+              )}
+
+              {/* ── Best Efforts (saved effort evidence only) ────────── */}
+              {validBestEfforts.length > 0 && (
+                <DetailCard title="Best efforts" ariaLabel="Best efforts">
+                  <div className={s.tableWrap}>
+                    <table className={s.table}>
+                      <thead>
+                        <tr>
+                          <th>Distance</th>
+                          <th className={s.numCell}>Time</th>
+                          <th className={s.numCell}>Pace</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {validBestEfforts.map((effort) => (
+                          <tr key={effort.key}>
+                            <td className="font-medium">{effort.label}</td>
+                            <td className={s.numCell}>{formatDuration(Math.round(effort.timeSeconds))}</td>
+                            <td className={s.numCell}>{formatPace(effort.paceSecPerMile)} /mi</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className={s.caption}>Saved effort evidence · original distance stream</p>
+                </DetailCard>
+              )}
+
+              {isManual && displayWorkout.notes && (
+                <DetailCard title="Notes" ariaLabel="Notes">
+                  <p className="whitespace-pre-wrap text-sm text-textPrimary leading-relaxed">
+                    {displayWorkout.notes}
+                  </p>
+                </DetailCard>
+              )}
+
+              {/* ── Route (on-demand) ───────────────────────────────── */}
+              <DetailCard title="Route" ariaLabel="Route">
+                {isManual ? (
+                  <div className={s.insetNotice}>
+                    Manually entered — no GPS route, splits, or elevation were recorded for this run.
+                  </div>
+                ) : routeLoading ? (
+                  <div className="h-12 bg-surface rounded-lg animate-pulse" />
+                ) : effectiveHasRoute && hasRoutePath ? (
+                  <div className="flex flex-col gap-3">
+                    <button
+                      type="button"
+                      aria-expanded={mapOpenFor === workoutId}
+                      onClick={() => setMapOpenFor(mapOpenFor === workoutId ? null : workoutId)}
+                      className={s.routeToggleBtn}
+                    >
+                      <MapPin size={16} aria-hidden="true" />
+                      <span>{mapOpenFor === workoutId ? "Hide route map" : "Show route map"}</span>
+                    </button>
+                    {mapOpenFor === workoutId && (
+                      <div className="rounded-xl overflow-hidden border border-border">
+                        <RunMap
+                          points={routePoints}
+                          simplifiedPath={cachedMapPath ?? undefined}
+                        />
+                      </div>
+                    )}
+                    {routeSyncing && (
+                      <p className={s.caption}>
+                        Route still syncing — showing the portion received so far.
+                      </p>
+                    )}
+                  </div>
+                ) : effectiveHasRoute ? (
+                  <div className={s.insetNotice}>Route data not yet synced</div>
+                ) : (
+                  <div className={s.insetNotice}>No GPS route available for this run</div>
+                )}
+              </DetailCard>
+
+              {/* ── Secondary Model Estimates Disclosure (closed by default) ── */}
+              {displayWorkout.isRunLike && (predictionImpact || ctlImpact || currentEstimateImpact) && (
+                <details className={s.detailsCard}>
+                  <summary className={s.detailsSummary}>
+                    <span>Model estimates</span>
+                    <ChevronDown size={16} aria-hidden="true" className="text-textSecondary shrink-0" />
+                  </summary>
+                  <div className={s.detailsBody}>
+                    <p className={s.caption}>
+                      Model outputs for race performance and training load. Treat them as estimates.
+                    </p>
+                    <RunImpactSection
+                      currentEstimate={currentEstimateImpact}
+                      hrEnhancedEstimate={hrEnhancedImpact}
+                      prediction={
+                        predictionImpact && activeRace
+                          ? {
+                              impact: predictionImpact,
+                              raceName: activeRace.name,
+                              raceDateIso: activeRace.raceDate,
+                            }
+                          : null
+                      }
+                      ctl={ctlImpact}
+                    />
+                  </div>
                 </details>
               )}
-            </>),
-        performance: (<>
-              <div className="grid grid-cols-2 gap-4 rounded-xl border border-border bg-card p-4 sm:grid-cols-4">
-          <StatBlock
-            label="Cadence"
-            value={
-              displayWorkout.cadenceSPM != null
-                ? Math.round(displayWorkout.cadenceSPM).toString()
-                : "\u2014"
-            }
-            unit={displayWorkout.cadenceSPM != null ? "spm" : undefined}
-          />
-          {runEfficiency && (
-            <div className="flex flex-col gap-0.5">
-              <span className="text-xs text-textSecondary uppercase tracking-wide">
-                Efficiency
-              </span>
-              <EfficiencyScoreBadge
-                result={runEfficiency.result}
-                baselineRunCount={runEfficiency.baselineRunCount}
+            </>
+          ),
+          performance: (
+            <>
+              <DetailCard title="Running dynamics" ariaLabel="Running dynamics">
+                <div className={s.metrics}>
+                  <DetailMetric label="Power avg / max" value="Unavailable" unavailable />
+                  <DetailMetric
+                    label="Cadence"
+                    value={displayWorkout.cadenceSPM != null ? Math.round(displayWorkout.cadenceSPM) : "Unavailable"}
+                    unit={displayWorkout.cadenceSPM != null ? "spm" : undefined}
+                    unavailable={displayWorkout.cadenceSPM == null}
+                  />
+                  <DetailMetric label="Step length" value="Unavailable" unavailable />
+                  <DetailMetric label="Ground contact" value="Unavailable" unavailable />
+                  <DetailMetric label="Oscillation" value="Unavailable" unavailable />
+                  <DetailMetric label="Vertical ratio" value="Unavailable" unavailable />
+                </div>
+                {runEfficiency && (
+                  <div className={s.divider}>
+                    <DetailLine
+                      label="Efficiency"
+                      value={
+                        <EfficiencyScoreBadge
+                          result={runEfficiency.result}
+                          baselineRunCount={runEfficiency.baselineRunCount}
+                        />
+                      }
+                    />
+                  </div>
+                )}
+                <p className={s.caption}>
+                  Running power, W/kg, and power zones remain deferred until qualified power and weight evidence are supported.
+                </p>
+              </DetailCard>
+
+              {effectiveHasRoute &&
+                (routePoints.length > 1 || displayWorkout.overlayChartCache) ? (
+                <RunOverlayChart
+                  points={routePoints}
+                  perPointGap={runGap.perPointGap}
+                  cache={displayWorkout.overlayChartCache}
+                />
+              ) : (
+                <DetailCard title="Recorded samples" ariaLabel="Recorded samples">
+                  <div className={s.insetNotice}>
+                    Route-based performance charts are unavailable for this recording.
+                  </div>
+                </DetailCard>
+              )}
+
+              <ZoneBreakdown
+                points={routePoints}
+                hasRoute={effectiveHasRoute}
+                maxHR={resolvedMaxHR}
+                restingHR={resolvedRestingHR}
+                thresholdPaceSecPerMile={userSettings?.thresholdPaceSecPerMile}
+                cache={displayWorkout.zoneBreakdown}
+                samplesLoading={routeLoading}
               />
-            </div>
-          )}
-              </div>
-      <ZoneBreakdown
-        points={routePoints}
-        hasRoute={effectiveHasRoute}
-        maxHR={resolvedMaxHR}
-        restingHR={resolvedRestingHR}
-        thresholdPaceSecPerMile={userSettings?.thresholdPaceSecPerMile}
-        cache={displayWorkout.zoneBreakdown}
-        samplesLoading={routeLoading}
-      />
-      {/* ── Overlaid Analysis Chart (elevation + pace + GAP + HR) ─
-          Renders from the persisted decimated cache while the route
-          subcollection is still loading; switches to the raw points (with the
-          GAP overlay) once they arrive. */}
-      {effectiveHasRoute &&
-        (routePoints.length > 1 || displayWorkout.overlayChartCache) && (
-          <RunOverlayChart
-            points={routePoints}
-            perPointGap={runGap.perPointGap}
-            cache={displayWorkout.overlayChartCache}
-          />
-        )}
+            </>
+          ),
+          splits: (
+            <>
+              {!isManual ? (
+                <>
+                  <MileSplitsTable
+                    splits={mileSplits}
+                    routeLoading={routeLoading}
+                    hasRoute={effectiveHasRoute}
+                    gapPerMile={gapPerMile}
+                    hrTarget={hrTarget}
+                  />
+                  <MileSplitCharts
+                    splits={mileSplits}
+                    hasRoute={effectiveHasRoute}
+                  />
+                </>
+              ) : (
+                <DetailCard title="App splits" ariaLabel="App splits">
+                  <div className={s.insetNotice}>Manual runs have no recorded splits.</div>
+                </DetailCard>
+              )}
 
-              {!effectiveHasRoute && <p className="rounded-xl border border-border bg-card p-4 text-sm text-textSecondary">
-                Route-based performance charts are unavailable for this recording.
-              </p>}
-            </>),
-        splits: (<>
-              {!isManual ? <>
-      {/* ── Mile Splits ────────────────────────────────────── */}
-      <MileSplitsTable
-        splits={mileSplits}
-        routeLoading={routeLoading}
-        hasRoute={effectiveHasRoute}
-        gapPerMile={gapPerMile}
-        hrTarget={hrTarget}
-      />
-
-      {/* ── Pace & HR Charts ───────────────────────────────── */}
-      <MileSplitCharts
-        splits={mileSplits}
-        hasRoute={effectiveHasRoute}
-      />
-              </> : <p className="rounded-xl border border-border bg-card p-4 text-sm text-textSecondary">
-                Manual runs have no recorded splits.
-              </p>}
-              <section className="rounded-xl border border-border bg-card p-4">
-                <h2 className="font-semibold">Device laps</h2>
-                {direct?.laps?.length?<ol>{direct.laps.map(lap=><li key={lap.lapIndex}>
-                  Lap {lap.lapIndex+1} · Timer {formatDuration(lap.timerSeconds)} · Elapsed {formatDuration(lap.elapsedSeconds)}
-                  {lap.distanceM!=null&&" · "+(lap.distanceM/1609.344).toFixed(2)+" mi"}
-                  {lap.avgHeartRate!=null&&" · "+lap.avgHeartRate+" bpm"}
-                </li>)}</ol>:<p className="mt-1 text-sm text-textSecondary">Device lap evidence is unavailable for this recording.</p>}
-              </section>
-            </>),
-        comparisons: (
-          <>
-            {displayWorkout.isRunLike && (
-              <section aria-label="Training contribution" className="rounded-2xl border border-border bg-card p-5">
-                <h2 className="text-sm font-semibold text-textPrimary">Training contribution</h2>
-                <p className="mt-1 text-sm text-textSecondary">
-                  {isExcluded ? "Excluded from training totals." : (
+              <DetailCard title="Device laps" ariaLabel="Device laps">
+                {direct?.laps?.length ? (
+                  <>
+                    <div className={s.tableWrap}>
+                      <table className={s.table}>
+                        <thead>
+                          <tr>
+                            <th>Lap</th>
+                            <th className={s.numCell}>Distance</th>
+                            <th className={s.numCell}>Timer</th>
+                            <th className={s.numCell}>Elapsed</th>
+                            <th className={s.numCell}>Avg HR</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {direct.laps.map((lap) => (
+                            <tr key={lap.lapIndex}>
+                              <td className="font-medium">Lap {lap.lapIndex + 1}</td>
+                              <td className={s.numCell}>
+                                {lap.distanceM != null
+                                  ? `${(lap.distanceM / 1609.344).toFixed(2)} mi`
+                                  : "\u2014"}
+                              </td>
+                              <td className={s.numCell}>{formatDuration(lap.timerSeconds)}</td>
+                              <td className={s.numCell}>{formatDuration(lap.elapsedSeconds)}</td>
+                              <td className={s.numCell}>
+                                {lap.avgHeartRate != null ? `${Math.round(lap.avgHeartRate)} bpm` : "\u2014"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className={s.caption}>
+                      Recorded device aggregates · original lap order preserved with no inferred interval association.
+                    </p>
+                  </>
+                ) : (
+                  <div className={s.insetNotice}>
+                    Device lap evidence is unavailable for this recording.
+                  </div>
+                )}
+              </DetailCard>
+            </>
+          ),
+          comparisons: (
+            <>
+              {displayWorkout.isRunLike && (
+                <DetailCard title="Training contribution" ariaLabel="Training contribution">
+                  {isExcluded ? (
+                    <div className={s.insetNotice}>Excluded from training totals.</div>
+                  ) : (
                     <>
-                      {contributionMiles === null ? "Recorded distance unavailable." : contributionMiles.toFixed(2) + " mi in weekly mileage"}
-                      {planMatchLabel && " · " + planMatchLabel}
+                      <div className={s.metrics}>
+                        <DetailMetric
+                          label="Run / week"
+                          value={
+                            contributionMiles === null
+                              ? "Recorded distance unavailable"
+                              : weeklyContribution.weekTotalMiles != null
+                                ? `${contributionMiles.toFixed(2)} / ${weeklyContribution.weekTotalMiles.toFixed(2)}`
+                                : contributionMiles.toFixed(2)
+                          }
+                          unit={contributionMiles !== null ? "mi" : undefined}
+                          sublabel={
+                            weeklyContribution.weekRunCount > 0
+                              ? `${weeklyContribution.weekRunCount} effective ${weeklyContribution.weekRunCount === 1 ? "run" : "runs"} in week`
+                              : "Observed effective mileage"
+                          }
+                          unavailable={contributionMiles === null}
+                        />
+                        <DetailMetric
+                          label="Training Web Load"
+                          value={detailLoad ? detailLoad.score : "Unavailable"}
+                          unit={detailLoad ? "pts" : undefined}
+                          sublabel={detailLoad ? detailLoad.methodLabel : undefined}
+                          unavailable={!detailLoad}
+                        />
+                        <DetailMetric
+                          label="Plan session"
+                          value={planMatchLabel ?? "Unmatched"}
+                          unavailable={!planMatch}
+                        />
+                      </div>
+                      <p className={s.caption}>
+                        {contributionMiles !== null
+                          ? `${contributionMiles.toFixed(2)} mi in weekly mileage · observed from effective activity history.`
+                          : "Observed contribution from effective activity history. One effective activity contributes once."}
+                      </p>
                     </>
                   )}
-                </p>
-              </section>
-            )}
-            <section aria-label="Run Durability" className="rounded-2xl border border-border bg-card p-5">
-              <h2 className="text-sm font-semibold text-textPrimary">Run Durability</h2>
-              <p className="mt-1 text-sm text-textSecondary">Unavailable. This run has no qualified durability evidence.</p>
-            </section>
-            {routePerformance && routeDistanceMiles != null && (
-              <RoutePerformanceSection
-                performance={routePerformance}
-                matchedRuns={matchedSummaries}
-                currentRunId={workoutId}
-                routeDistanceMiles={routeDistanceMiles}
-              />
-            )}
-          </>
-        ),
-      }} />
+                </DetailCard>
+              )}
+
+              <DetailCard title="Run Durability" ariaLabel="Run Durability">
+                <div className={s.insetNotice}>
+                  Unavailable. This run has no qualified durability evidence.
+                </div>
+              </DetailCard>
+
+              {similarRuns.length > 0 && (
+                <DetailCard title="Similar distance & setting" ariaLabel="Similar distance & setting">
+                  <div className="flex flex-col">
+                    {similarRuns.map((peer) => {
+                      const peerMiles = recordedRunMiles(peer);
+                      const peerDate = peer.startDate.toLocaleDateString("en-US", {
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                      });
+                      return (
+                        <Link
+                          key={peer.workoutId}
+                          href={`/runs/${encodeURIComponent(peer.workoutId)}`}
+                          className={s.listItemLink}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-textPrimary truncate">
+                              {resolveActivityTitle({
+                                customTitle: peer.customTitle,
+                                activityType: peer.displayType,
+                                distanceMiles: peer.distanceMiles,
+                              })}
+                            </div>
+                            <div className={s.caption}>
+                              {peerDate} · {activitySourceLabel(peer)}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3 shrink-0 tabular-nums text-right">
+                            <div>
+                              <div className="text-sm font-semibold text-textPrimary">
+                                {peerMiles !== null ? `${peerMiles.toFixed(2)} mi` : "\u2014"}
+                              </div>
+                              <div className={s.caption}>
+                                {peer.avgPaceSecPerMile ? `${formatPace(peer.avgPaceSecPerMile)} /mi` : "\u2014"}
+                              </div>
+                            </div>
+                            <ChevronRight size={15} aria-hidden="true" className="text-textSecondary" />
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </DetailCard>
+              )}
+
+              {routePerformance && routeDistanceMiles != null && (
+                <RoutePerformanceSection
+                  performance={routePerformance}
+                  matchedRuns={matchedSummaries}
+                  currentRunId={workoutId}
+                  routeDistanceMiles={routeDistanceMiles}
+                />
+              )}
+            </>
+          ),
+        }}
+      />
     </div>
   );
 }

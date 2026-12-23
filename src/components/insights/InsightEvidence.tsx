@@ -18,8 +18,11 @@ type Evidence = ReportProps & {
   rows: HealthWorkout[]; remember: (key: string) => void; max: number; rest: number;
 };
 
-export function Recordings({ rows, remember, max, rest, prefix }: Pick<Evidence, "rows" | "remember" | "max" | "rest"> & { prefix: string ;}) {
-  return <div className={s.list} data-activity-report-scroll="">
+/** `nested` lists sit inside another scrolling list (TW-03B-10). They do not
+ *  scroll themselves, so the outer list is the one panel whose position is
+ *  remembered and restored around detail navigation. */
+export function Recordings({ rows, remember, max, rest, prefix, nested = false }: Pick<Evidence, "rows" | "remember" | "max" | "rest"> & { prefix: string; nested?: boolean }) {
+  return <div className={nested ? undefined : s.list} data-activity-report-scroll={nested ? undefined : ""}>
     {rows.map((w, i) => {
       const key = prefix + "-" + w.workoutId;
       const day = toLocalIsoDate(w.startDate);
@@ -87,7 +90,7 @@ export function Endurance({ rows, range, view, change, remember, max, rest }: Ev
             const peak = observedRunningStats(w.rows).longestMiles;
             return <details key={w.day} data-disclosure={"run-" + w.day}>
               <summary>{w.start} – {w.end}{w.partial ? " · Partial" : ""} · {w.rows.length} runs · Longest {recordedMiles(peak)}</summary>
-              <Recordings rows={w.rows} remember={remember} max={max} rest={rest} prefix="endurance" />
+              <Recordings rows={w.rows} remember={remember} max={max} rest={rest} prefix="endurance" nested />
             </details>;
           })}
         </div>

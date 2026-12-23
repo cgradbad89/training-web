@@ -16,7 +16,7 @@
 .metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:.75rem;padding:.65rem 0}
 .metrics dd {font-size:1.18rem;font-weight:650;line-height:1.35}
 .table {max-height:20rem; overflow:auto; font-size:.8125rem; margin-top:.5rem}
-.table table {width:100%;border-collapse:collapse}
+.table table {width:100%;border-collapse:collapse;overflow-wrap:normal} /* TW-03B-10: whole words; .table scrolls when the columns need more room */
 .table th,.table td {text-align:right; padding:.5rem .32rem; border-bottom:1px solid var(--color-border)}
 .table :is(th,td):first-child {text-align:left}
 .table th {color:var(--color-textSecondary);font-weight:550}

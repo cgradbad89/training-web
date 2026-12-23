@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import s from "@/components/detail/detail.module.css";
 
 const TABS = [
   { id: "overview", label: "Overview" },
@@ -31,29 +32,36 @@ export function RunDetailTabs({ panels }: { panels: Record<RunTab, ReactNode> })
   }
 
   return (
-    <div className="min-w-0 space-y-4">
-      <div role="tablist" aria-label="Run detail sections"
-        className="grid min-w-0 grid-cols-4 gap-1 rounded-xl border border-border bg-card p-1">
+    <div className={s.tabsWrap}>
+      <div role="tablist" aria-label="Run detail sections" className={s.tabList}>
         {TABS.map((tab, index) => (
-          <button key={tab.id} type="button" role="tab"
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
             ref={(element) => { tabRefs.current[index] = element; }}
             id={prefix + "-tab-" + tab.id}
             aria-controls={prefix + "-panel-" + tab.id}
             aria-selected={selectedIndex === index}
             tabIndex={selectedIndex === index ? 0 : -1}
-            className="min-h-11 min-w-0 rounded-lg px-1 text-xs leading-tight text-textSecondary sm:px-3 sm:text-sm
-              aria-selected:bg-primary/10 aria-selected:font-semibold aria-selected:text-primary
-              focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+            className={s.tabBtn}
             onClick={() => setSelectedIndex(index)}
-            onKeyDown={(event) => handleKey(event, index)}>
+            onKeyDown={(event) => handleKey(event, index)}
+          >
             {tab.label}
           </button>
         ))}
       </div>
       {TABS.map((tab, index) => (
-        <section key={tab.id} role="tabpanel" id={prefix + "-panel-" + tab.id}
-          aria-labelledby={prefix + "-tab-" + tab.id} hidden={selectedIndex !== index}
-          tabIndex={selectedIndex === index ? 0 : -1} className="min-w-0 space-y-4">
+        <section
+          key={tab.id}
+          role="tabpanel"
+          id={prefix + "-panel-" + tab.id}
+          aria-labelledby={prefix + "-tab-" + tab.id}
+          hidden={selectedIndex !== index}
+          tabIndex={selectedIndex === index ? 0 : -1}
+          className={s.tabPanel}
+        >
           {selectedIndex === index && panels[tab.id]}
         </section>
       ))}

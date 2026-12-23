@@ -276,24 +276,25 @@ export default function WorkoutDetailPage() {
       <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3">
         <header>
           <h1 className="text-lg font-bold text-textPrimary">{session.label || plan.name}</h1>
-          <p className="text-sm text-textSecondary">{session.label && plan.name + " · "}Week {weekIndex + 1} · {sessionDate?.toLocaleDateString("en-US")}</p>
+          <p className="text-sm text-textSecondary">{session.label && plan.name + " · "}Week {weekIndex + 1}{sessionDate && ` · ${DAY_NAMES[weekday]}, ${sessionDate.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`}</p>
           {session.notes && <p className="mt-2 text-sm text-textSecondary">{session.notes}</p>}
         </header>
         {/* Progress */}
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <button
+            type="button"
             onClick={() => {
               setActiveMode(false);
               setCurrentExIdx(0);
             }}
-            className="text-sm text-textSecondary hover:text-textPrimary"
+            aria-label="Exit follow-along"
+            className="flex min-h-11 items-center gap-1 rounded-xl border border-border bg-card px-3 text-sm font-semibold text-textPrimary hover:bg-surface"
           >
-            ← Exit
+            <ArrowLeft className="w-4 h-4" aria-hidden /> Exit
           </button>
-          <span className="text-xs text-textSecondary font-medium">
+          <span className="text-sm text-textSecondary font-semibold tabular-nums" aria-live="polite">
             Exercise {currentExIdx + 1} of {exercises.length}
           </span>
-          <div className="w-12" />
         </div>
 
         {/* Progress bar */}
@@ -341,13 +342,12 @@ export default function WorkoutDetailPage() {
           <div className="flex min-w-0 flex-col gap-5 rounded-2xl border border-border bg-card p-4 sm:p-6">
             <div>
               {sectionForExercise.has(ex.id) && (
-                // TODO: review for dark mode — text-purple-600 workout section accent
-                <p className="text-xs font-semibold text-purple-600 uppercase tracking-wide mb-1">
+                <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide mb-1">
                   {sectionForExercise.get(ex.id)}
                 </p>
               )}
               <h2 className="text-xl font-bold text-textPrimary">{ex.name}</h2>
-              <p className="text-sm text-textSecondary mt-1">
+              <p className="mt-2 inline-flex flex-wrap items-center gap-x-1 rounded-lg bg-surface px-2 py-1 text-sm text-textPrimary">
                 Prescribed: {ex.sets} sets × {ex.reps} reps
                 {ex.weight_lbs > 0 && ` @ ${ex.weight_lbs} lbs`}
               </p>
@@ -358,8 +358,10 @@ export default function WorkoutDetailPage() {
               )}
             </div>
 
-            <h3 className="font-semibold text-textPrimary">Actual sets</h3>
-            <p className="text-xs text-textSecondary">Set entries are for this follow-along session only. Finish Workout records session completion.</p>
+            <div>
+              <h3 className="font-semibold text-textPrimary">Actual sets</h3>
+              <p className="mt-1 rounded-lg border border-border bg-surface px-3 py-2 text-xs leading-5 text-textSecondary">Set entries are for this follow-along session only. Finish Workout records session completion. Sets are not saved, and are never filled in from Garmin or Apple recordings.</p>
+            </div>
             {/* Set rows */}
             <div className="flex flex-col gap-2">
               {exLog?.sets.map((setLog, setIdx) => (
@@ -429,12 +431,13 @@ export default function WorkoutDetailPage() {
         </div>
 
         {finishError && <p role="alert" className="text-sm text-danger">Could not finish updating this session. Try again.</p>}
-        {/* Navigation */}
-        <div className="flex items-center justify-between gap-3">
+        {/* Navigation (static: a sticky bar would sit under the fixed mobile tab bar) */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <button
+            type="button"
             onClick={() => setCurrentExIdx((i) => i - 1)}
             disabled={isFirst}
-            className="flex items-center gap-1 px-4 py-2 text-sm border border-border rounded-xl text-textSecondary hover:bg-surface disabled:opacity-30"
+            className="flex min-h-11 items-center gap-1 px-4 text-sm border border-border rounded-xl text-textPrimary hover:bg-surface disabled:opacity-30"
           >
             <ChevronLeft className="w-4 h-4" />
             Previous
@@ -442,16 +445,18 @@ export default function WorkoutDetailPage() {
 
           {isLast ? (
             <button
+              type="button"
               onClick={handleFinish}
               disabled={finishing}
-              className="px-6 py-2 text-sm font-semibold text-white bg-success rounded-xl hover:bg-success/90 disabled:opacity-50"
+              className="min-h-11 px-6 text-sm font-semibold text-white bg-success rounded-xl hover:bg-success/90 disabled:opacity-50"
             >
               {finishing ? "Saving…" : "Finish Workout"}
             </button>
           ) : (
             <button
+              type="button"
               onClick={() => setCurrentExIdx((i) => i + 1)}
-              className="flex items-center gap-1 px-4 py-2 text-sm font-semibold text-white bg-primary rounded-xl hover:bg-primary/90"
+              className="flex min-h-11 items-center gap-1 px-5 text-sm font-semibold text-white bg-primary rounded-xl hover:bg-primary/90"
             >
               Next
               <ChevronRight className="w-4 h-4" />
@@ -465,22 +470,23 @@ export default function WorkoutDetailPage() {
   // ── Full view (default) ─────────────────────────────────────────────────
 
   const dateLabel = sessionDate
-    ? `${DAY_NAMES[weekday]}, ${sessionDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+    ? `${DAY_NAMES[weekday]}, ${sessionDate.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} · Week ${weekIndex + 1}`
     : null;
 
   return (
     <div className="max-w-2xl mx-auto p-4 lg:p-6 flex flex-col gap-6">
       {/* Header */}
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <button
+          type="button"
           aria-label="Back"
           onClick={() => router.back()}
-          className="p-2 rounded-xl hover:bg-surface transition-colors text-textSecondary"
+          className="grid size-11 place-items-center rounded-xl border border-border hover:bg-surface transition-colors text-textSecondary"
         >
           <ArrowLeft size={20} />
         </button>
         <div className="flex-1 min-w-0">
-          <h1 className="text-lg font-bold text-textPrimary truncate">
+          <h1 className="text-lg font-bold text-textPrimary [overflow-wrap:anywhere]">
             {plan.name}
             {session.label && ` · ${session.label}`}
           </h1>
@@ -490,8 +496,9 @@ export default function WorkoutDetailPage() {
         </div>
         {!isDuration && exercises.length > 0 && !session.completed && (
           <button
+            type="button"
             onClick={handleStartWorkout}
-            className="flex items-center gap-2 px-4 py-2 bg-primary text-white text-sm font-semibold rounded-xl hover:bg-primary/90 shrink-0"
+            className="flex min-h-11 items-center justify-center gap-2 px-4 bg-primary text-white text-sm font-semibold rounded-xl hover:bg-primary/90 shrink-0 max-sm:w-full"
           >
             <Play className="w-4 h-4" />
             Start Workout
@@ -540,16 +547,20 @@ export default function WorkoutDetailPage() {
       {!isDuration && allItems.length > 0 && (() => {
         let exNum = 0;
         return (
-          <div className="bg-card rounded-2xl border border-border divide-y divide-border">
+          <section aria-labelledby="planned-exercises" className="bg-card rounded-2xl border border-border divide-y divide-border">
+            <div className="px-4 py-3">
+              <h2 id="planned-exercises" className="font-semibold text-textPrimary">Planned exercises</h2>
+              <p className="text-xs text-textSecondary">From this plan. Start Workout to log sets for this visit; set entries are not saved.</p>
+            </div>
             {allItems.map((item) => {
               if (isSectionItem(item)) {
                 return (
-                  // TODO: review for dark mode — bg-purple-50/text-purple-600 workout section accent
+                  // Section header (neutral surface tones work in light and dark)
                   <div
                     key={item.id}
-                    className="px-4 py-2.5 bg-purple-50"
+                    className="px-4 py-2.5 bg-surface"
                   >
-                    <p className="text-xs font-bold text-purple-600 uppercase tracking-wide">
+                    <p className="text-xs font-bold text-textSecondary uppercase tracking-wide">
                       {item.title}
                     </p>
                   </div>
@@ -583,7 +594,7 @@ export default function WorkoutDetailPage() {
               }
               return null;
             })}
-          </div>
+          </section>
         );
       })()}
 

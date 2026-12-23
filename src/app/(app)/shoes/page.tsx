@@ -3,8 +3,8 @@
 import React, { useState, useEffect, useMemo, useId, useRef } from "react";
 import { Pencil, Trash2, Plus, X, Footprints, History } from "lucide-react";
 
-import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { CardHeading, Chip, SurfaceHeader, Tile, TileGrid, cardClass, selectClass, iconButtonClass, primaryButtonClass, secondaryButtonClass, segmentButtonClass, segmentGroupClass } from "@/components/secondary/SurfacePrimitives";
 import { ShoesSkeleton } from "./ShoesSkeleton";
 import { ShoeRotation, ShoeUsage } from "./ShoeUsage";
 import { shoeRotation } from "@/utils/reporting/shoeRotation";
@@ -178,42 +178,38 @@ function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns, year, u
     : "—";
 
   return (
-    <div data-shoe-id={shoe.id} className="bg-card rounded-2xl shadow-sm border border-border p-5 flex flex-col gap-4">
-      {/* Top row */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Footprints size={16} className="text-textSecondary shrink-0" />
-            <h3 className="text-lg font-semibold text-textPrimary leading-tight">{shoe.name}</h3>
+    <div data-shoe-id={shoe.id} className={`${cardClass} flex flex-col gap-3`}>
+      <CardHeading
+        icon={
+          <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${shoe.isRetired ? "bg-surface text-textSecondary" : "bg-primary/10 text-primary"}`} aria-hidden="true">
+            <Footprints size={18} />
+          </span>
+        }
+        actions={
+          <button
+            type="button"
+            onClick={() => onEdit(shoe)}
+            aria-label="Edit shoe"
+            title={`Edit ${shoe.name}`}
+            className={iconButtonClass}
+          >
+            <Pencil size={16} aria-hidden="true" />
+          </button>
+        }
+      >
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h3 className="min-w-0 text-lg font-semibold leading-tight text-textPrimary [overflow-wrap:break-word]">{shoe.name}</h3>
+            <Chip tone={shoe.isRetired ? "neutral" : "success"}>{shoe.isRetired ? "Retired" : "Active"}</Chip>
           </div>
           {(shoe.brand || shoe.model) && (
-            <p className="text-sm text-textSecondary mt-0.5">
+            <p className="mt-0.5 text-sm text-textSecondary [overflow-wrap:break-word]">
               {[shoe.brand, shoe.model].filter(Boolean).join(" ")}
             </p>
           )}
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <span
-            className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
-              shoe.isRetired
-                ? "bg-surface text-textSecondary"
-                : "bg-success/10 text-success"
-            }`}
-          >
-            {shoe.isRetired ? "Retired" : "Active"}
-          </span>
-          <button
-            onClick={() => onEdit(shoe)}
-            aria-label="Edit shoe"
-            className="p-1.5 rounded-lg hover:bg-surface text-textSecondary transition-colors"
-          >
-            <Pencil size={14} />
-          </button>
-        </div>
-      </div>
+      </CardHeading>
 
       {/* Mileage bar + replacement projection */}
-      <div>
+      <div className="rounded-xl bg-surface px-3 py-2.5">
         <p className="mb-1 text-xs text-textSecondary">Lifetime mileage</p>
         <MileageBar miles={miles} target={shoe.retirementMileageTarget} />
         {projection && (
@@ -235,37 +231,31 @@ function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns, year, u
                   )} at current pace`}
           </p>
         )}
+        {projection && (
+          <p className="mt-0.5 text-xs tabular-nums text-textSecondary">
+            Last 28 days · {projection.recentMilesPerWeek.toFixed(1)} mi/week
+          </p>
+        )}
       </div>
 
-      {/* Stats row */}
-      <div className="grid grid-cols-3 gap-3 pt-1 border-t border-border">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-textSecondary">Runs</span>
-          <span className="text-base font-bold text-textPrimary tabular-nums">
-            {assigned.length}
-          </span>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-textSecondary">Avg Pace</span>
-          <span className="text-base font-bold text-textPrimary tabular-nums">
-            {avgPaceSec > 0 ? `${formatPace(avgPaceSec)} /mi` : "—"}
-          </span>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-textSecondary">Purchased</span>
-          <span className="text-base font-bold text-textPrimary">{purchaseDateDisplay}</span>
-        </div>
-      </div>
+      <TileGrid columns={3}>
+        <Tile label="Runs" value={assigned.length} />
+        <Tile label="Avg Pace" value={avgPaceSec > 0 ? `${formatPace(avgPaceSec)} /mi` : "—"} />
+        <Tile label="Purchased" value={purchaseDateDisplay} />
+      </TileGrid>
+      {shoe.startMileageOffset > 0 && Number.isFinite(shoe.startMileageOffset) && (
+        <p className="-mt-1 text-xs text-textSecondary">Includes {shoe.startMileageOffset.toFixed(1)} mi starting offset.</p>
+      )}
 
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-border pt-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
         {usageReady && (
           <button type="button" aria-expanded={showUsage} aria-label={`Usage history for ${shoe.name}`}
-            onClick={toggleUsage} className="rounded text-left text-sm font-medium text-primary hover:underline">
+            onClick={toggleUsage} className="min-h-11 rounded-lg px-1 text-left text-sm font-semibold text-primary hover:underline">
             {year} usage · {usageRuns.reduce((sum, run) => sum + run.distanceMiles, 0).toFixed(1)} mi · {usageRuns.length} {usageRuns.length === 1 ? "run" : "runs"}
           </button>
         )}
         <button type="button" onClick={() => onManageRuns(shoe)}
-          className="rounded text-left text-xs font-medium text-primary hover:underline">
+          className="ml-auto min-h-11 rounded-lg px-1 text-left text-sm font-semibold text-primary hover:underline">
           Manage Runs →
         </button>
       </div>
@@ -322,12 +312,12 @@ function Modal({
     >
       <div role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={handleKeys} className="relative z-10 bg-card rounded-2xl shadow-xl border border-border w-full max-w-[480px] flex flex-col max-h-[90vh]">
         <div className="flex items-center justify-between p-4 border-b border-border sticky top-0 bg-card z-10">
-          <button ref={cancel} onClick={onClose} className="text-sm text-textSecondary">
+          <button ref={cancel} type="button" onClick={onClose} className="min-h-11 rounded-lg px-2 text-sm font-medium text-textSecondary hover:bg-surface">
             Cancel
           </button>
           <h2 id={titleId} className="text-sm font-semibold text-textPrimary">{title}</h2>
           {onSave ? (
-            <button onClick={onSave} className="text-sm font-semibold text-primary">
+            <button type="button" onClick={onSave} className="min-h-11 rounded-lg px-2 text-sm font-semibold text-primary hover:bg-primary/10">
               Save
             </button>
           ) : (
@@ -825,21 +815,22 @@ function AutoAssignRulesSection({
   const shoeMap = Object.fromEntries(shoes.map((s) => [s.id, s]));
 
   return (
-    <div className="mt-8">
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="text-sm font-semibold uppercase tracking-widest text-textSecondary">
+    <section aria-label="Auto-assignment rules" className={cardClass}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-textPrimary">
           Auto-Assignment Rules
         </h2>
         <button
+          type="button"
           onClick={onAddRule}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-primary rounded-lg hover:bg-primary/90 transition-colors"
+          className={secondaryButtonClass}
         >
-          <Plus size={13} />
+          <Plus size={16} aria-hidden="true" />
           Add Rule
         </button>
       </div>
 
-      <p className="text-sm text-textSecondary mb-4">
+      <p className="mt-1 mb-3 text-sm text-textSecondary">
         Rules assign shoes to runs automatically. Manual assignments always override rules.
         More specific rules take priority. The first match wins among equally specific rules.
       </p>
@@ -858,62 +849,69 @@ function AutoAssignRulesSection({
           }
         />
       ) : (
-        <div className="flex flex-col gap-2">
+        <ul className="flex flex-col divide-y divide-border">
           {allRules.map(({ rule, shoe }) => (
-            <div
+            <li
               key={`${shoe.id}:${rule.id}`}
-              className={`bg-card rounded-xl border border-border p-4 flex items-center gap-3 ${
-                !rule.isEnabled ? "opacity-50" : ""
-              }`}
+              className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-2"
             >
               {/* Enabled toggle */}
               <button
+                type="button"
                 onClick={() => onToggleRule({ rule, shoe })}
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors
-                  ${rule.isEnabled ? "bg-primary" : "bg-border"}`}
+                className="inline-flex min-h-11 shrink-0 items-center rounded-lg px-1"
                 aria-label={rule.isEnabled ? "Disable rule" : "Enable rule"}
               >
-                <span
-                  className={`inline-block h-3.5 w-3.5 rounded-full bg-card shadow transition-transform
-                    ${rule.isEnabled ? "translate-x-[18px]" : "translate-x-0.5"}`}
-                />
+                <span aria-hidden="true" className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors
+                  ${rule.isEnabled ? "bg-primary" : "bg-border"}`}>
+                  <span
+                    className={`inline-block h-3.5 w-3.5 rounded-full bg-card shadow transition-transform
+                      ${rule.isEnabled ? "translate-x-[18px]" : "translate-x-0.5"}`}
+                  />
+                </span>
               </button>
 
               {/* Description */}
-              <p className="flex-1 text-sm text-textPrimary min-w-0">
+              <p className={`min-w-0 flex-1 basis-56 text-sm ${rule.isEnabled ? "text-textPrimary" : "text-textSecondary"}`}>
                 {buildRuleDescription(rule, shoeMap[rule.shoeId]?.name ?? "Unknown Shoe")}
+                {!rule.isEnabled && <span className="ml-2"><Chip tone="neutral">Disabled</Chip></span>}
               </p>
 
               {/* Actions */}
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
                 {rule.isEnabled && <button
+                  type="button"
                   onClick={() => onApplyRule({ rule, shoe })}
                   aria-label="Apply rule to past runs"
                   title="Apply rule to past runs"
-                  className="p-1.5 rounded-lg hover:bg-surface text-textSecondary transition-colors"
+                  className={iconButtonClass}
                 >
-                  <History size={13} />
+                  <History size={16} aria-hidden="true" />
                 </button>}
                 <button
+                  type="button"
                   onClick={() => onEditRule({ rule, shoe })}
                   aria-label="Edit rule"
-                  className="p-1.5 rounded-lg hover:bg-surface text-textSecondary transition-colors"
+                  title="Edit rule"
+                  className={iconButtonClass}
                 >
-                  <Pencil size={13} />
+                  <Pencil size={16} aria-hidden="true" />
                 </button>
                 <button
+                  type="button"
                   onClick={() => onDeleteRule({ rule, shoe })}
                   aria-label="Delete rule"
-                  className="p-1.5 rounded-lg hover:bg-surface text-danger transition-colors"
+                  title="Delete rule"
+                  className={`${iconButtonClass} text-danger hover:bg-danger/10 hover:text-danger`}
                 >
-                  <Trash2 size={13} />
+                  <Trash2 size={16} aria-hidden="true" />
                 </button>
               </div>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -1218,7 +1216,8 @@ function RunsPanel({
                         onClick={async () => {
                           await onAssignmentChange(run.workoutId, null);
                         }}
-                        className="p-1.5 rounded-lg text-textSecondary hover:text-danger hover:bg-surface opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                        type="button"
+                        className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-textSecondary transition-opacity hover:bg-surface hover:text-danger focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                         aria-label="Remove assignment"
                       >
                         <X size={14} />
@@ -1385,30 +1384,26 @@ export default function ShoesPage() {
   }
 
   return (
-    <div className="p-4 lg:p-6">
-      {/* Header */}
-      <PageHeader
+    <div className="mx-auto flex min-w-0 max-w-6xl flex-col gap-4">
+      <SurfaceHeader
         title="Shoes"
-        subtitle="Mileage tracking and auto-assignment"
+        subtitle="Lifetime mileage, 28-day rotation and automatic assignment."
         action={
-          <button
-            onClick={() => setEditingShoe("new")}
-            className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-primary rounded-xl hover:bg-primary/90 transition-colors"
-          >
-            <Plus size={15} />
+          <button type="button" onClick={() => setEditingShoe("new")} className={primaryButtonClass}>
+            <Plus size={16} aria-hidden="true" />
             Add Shoe
           </button>
         }
       />
 
-      {error && <p role="alert" className="mb-4 text-sm text-danger">{error}</p>}
-      {historyError && <p role="alert" className="mb-4 text-sm text-danger">Older activities could not be loaded. Displayed mileage may be incomplete.</p>}
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5" aria-label="Shoe inventory">
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      {historyError && <p role="alert" className="text-sm text-danger">Older activities could not be loaded. Displayed mileage may be incomplete.</p>}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div role="group" className={segmentGroupClass} aria-label="Shoe inventory">
           {(["active", "retired", "all"] as const).map((value) => (
             <button key={value} type="button" aria-pressed={inventory === value}
               onClick={() => { setInventory(value); setUsage(null); setUsageSource(null); }}
-              className={`rounded-lg px-3 py-2 text-sm font-semibold ${inventory === value ? "bg-primary text-[color:var(--tw-card)]" : "bg-surface text-textPrimary"}`}>
+              className={`${segmentButtonClass} sm:min-w-24`}>
               {value === "all" ? "All shoes" : value === "active" ? "Active" : "Retired"}
             </button>
           ))}
@@ -1416,25 +1411,25 @@ export default function ShoesPage() {
         <label className="grid gap-1 text-sm text-textSecondary">
           Usage year
           <select ref={returnFallback} value={year} onChange={(event) => { setYear(event.currentTarget.value); setUsageSource(null); }}
-            className="rounded-lg border border-border bg-card px-3 py-2 text-textPrimary">
+            className={selectClass}>
             {years.map((value) => <option key={value}>{value}</option>)}
           </select>
         </label>
       </div>
       {usageReady ? <ShoeRotation shoes={shoes} rotation={rotation} /> : (
-        <p role="status" className="mb-4 text-sm text-textSecondary">
+        <p role="status" className="text-sm text-textSecondary">
           {workoutsResolution === "loading" || overridesResolution === "loading"
             ? "Loading shoe usage…" : "Shoe usage unavailable. Activity or assignment data could not be loaded."}
         </p>
       )}
 
-      {usageReady && <section aria-label="Unassigned shoe history" className="mb-5 rounded-xl border border-border bg-card p-3">
+      {usageReady && <section aria-label="Unassigned shoe history" className="min-w-0 rounded-2xl border border-border bg-card px-4 py-1">
         <button type="button" aria-expanded={usage?.shoeId === null} onClick={() => toggleUsage(null)}
-          className="rounded text-sm font-semibold text-primary hover:underline">
+          className="min-h-11 rounded-lg text-sm font-semibold text-primary hover:underline">
           Unassigned runs in {year} · {yearRuns.filter((run) => assignments[run.workoutId] == null).length}
         </button>
-        {usage?.shoeId === null && <ShoeUsage runs={yearRuns.filter((run) => assignments[run.workoutId] == null)} assignments={assignments}
-          source={usageSource} onSource={setUsageSource} onNavigate={openUsageRun} />}
+        {usage?.shoeId === null && <div className="pb-3"><ShoeUsage runs={yearRuns.filter((run) => assignments[run.workoutId] == null)} assignments={assignments}
+          source={usageSource} onSource={setUsageSource} onNavigate={openUsageRun} /></div>}
       </section>}
 
       {/* Shoe inventory */}
@@ -1445,8 +1440,9 @@ export default function ShoesPage() {
           icon={<Footprints />}
           action={
             <button
+              type="button"
               onClick={() => setEditingShoe("new")}
-              className="text-sm text-primary hover:underline"
+              className="min-h-11 text-sm font-semibold text-primary hover:underline"
             >
               Add your first shoe →
             </button>
@@ -1455,18 +1451,18 @@ export default function ShoesPage() {
       ) : (
         <>
           {activeShoes.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6">
+            <section aria-label="Active shoes" className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {activeShoes.map(shoeCard)}
-            </div>
+            </section>
           )}
 
           {retiredShoes.length > 0 && (
-            <>
-              <p className="text-sm text-textSecondary mb-4 mt-2">Retired Shoes</p>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6 opacity-70">
+            <section aria-label="Retired shoes" className="grid gap-3">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-textSecondary">Retired Shoes</h2>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 {retiredShoes.map(shoeCard)}
               </div>
-            </>
+            </section>
           )}
         </>
       )}
@@ -1485,7 +1481,7 @@ export default function ShoesPage() {
         onApplyRule={(item) => setPending({ ...item, mode: "apply" })}
       />
 
-      {result && <div className="bg-card rounded-xl border border-border p-4 mt-4">
+      {result && <div className={cardClass}>
         <p role="status" className="text-sm text-textPrimary">{result.count} {result.count === 1 ? "assignment" : "assignments"} saved.</p>
         {result.conflicts.length > 0 && <details className="mt-2 text-sm text-textSecondary">
           <summary className="cursor-pointer">{result.conflicts.length} {result.conflicts.length === 1 ? "conflict" : "conflicts"} to review</summary>

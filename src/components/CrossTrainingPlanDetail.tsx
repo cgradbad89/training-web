@@ -21,7 +21,6 @@ import React, {
   useState,
   useRef,
   useLayoutEffect,
-  useEffect,
 } from "react";
 import Link from "next/link";
 import {
@@ -32,6 +31,7 @@ import {
   Check,
   Copy,
   CalendarPlus,
+  ChevronDown,
 } from "lucide-react";
 import { usePlanNavigation } from "@/contexts/PlanNavigationContext";
 import { usePlanDraftEdit } from "@/hooks/usePlanDraftEdit";
@@ -56,6 +56,7 @@ import { snapToMonday, upcomingMonday } from "@/utils/planDateEdit";
 import { formatCompletedAt } from "@/utils/planFormat";
 import { PlanCompletionSummary } from "@/components/PlanCompletionSummary";
 import { PlanEditor, PlanWeekMetrics, type PlanEditorConfig } from "@/components/PlanEditor";
+import { PlanStatusBadge, planSpanLabel, workoutDisplayStatus, type PlanDisplayStatus } from "@/components/plans/PlanEntryStatus";
 import {
   makeNewWorkoutEntry,
   workoutWeekSummaryLabel,
@@ -478,7 +479,9 @@ function DayCard({
   onCopyDay,
   detailHref,
   isEditingPlan,
+  status,
 }: {
+  status: PlanDisplayStatus;
   entry: PlannedWorkoutEntry;
   onEdit: () => void;
   onDelete: () => void;
@@ -493,10 +496,15 @@ function DayCard({
   const [notesOpen, setNotesOpen] = useState(!!entry.notes?.trim());
   const [notesDraft, setNotesDraft] = useState(entry.notes ?? "");
 
-  useEffect(() => {
+  // Resync the local notes draft whenever the entry or its stored notes change
+  // (adjust-state-during-render; same trigger as the former effect deps).
+  const notesSource = `${entry.id}\u0000${entry.notes ?? ""}`;
+  const [syncedNotesSource, setSyncedNotesSource] = useState(notesSource);
+  if (syncedNotesSource !== notesSource) {
+    setSyncedNotesSource(notesSource);
     setNotesDraft(entry.notes ?? "");
     setNotesOpen(!!entry.notes?.trim());
-  }, [entry.id, entry.notes]);
+  }
 
   const isDurationOnly = isDurationOnlyEntry(entry);
   const allItems = entry.exercises ?? [];
@@ -512,11 +520,16 @@ function DayCard({
         completed ? "bg-surface" : ""
       }`}
     >
-      <div className="flex items-start gap-2">
+      <div className="flex flex-wrap items-start gap-2">
         <button
+          type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="flex-1 min-w-0 text-left flex items-center gap-2 flex-wrap"
+          aria-expanded={allItems.length > 0 ? expanded : undefined}
+          className="flex min-h-11 flex-1 min-w-0 text-left items-center gap-2 flex-wrap"
         >
+          {allItems.length > 0 && (
+            <ChevronDown aria-hidden className={`w-4 h-4 shrink-0 text-textSecondary transition-transform ${expanded ? "rotate-180" : ""}`} />
+          )}
           <span className="text-xs font-bold uppercase tracking-wide text-purple-600">
             {isDurationOnly ? "Session" : "Workout"}
           </span>
@@ -534,17 +547,19 @@ function DayCard({
               · {exCount} {exCount === 1 ? "exercise" : "exercises"}
             </span>
           )}
-          {completed && (
-            <span className="text-xs text-success font-medium">
-              ✓ Completed{completedLabel ? ` · ${completedLabel}` : ""}
+          {!isEditingPlan && <PlanStatusBadge status={status} />}
+          {completed && completedLabel && (
+            <span className="text-xs text-textSecondary">
+              {status === "matched-workout" ? "Recording linked" : "Marked by you"} · {completedLabel}
             </span>
           )}
         </button>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex flex-wrap items-center gap-1">
           {completed && (
             <button
+              type="button"
               onClick={onUnmatch}
-              className="text-[10px] text-textSecondary hover:text-textPrimary border border-border rounded px-1.5 py-0.5"
+              className="min-h-11 rounded-lg border border-border px-3 text-xs text-textSecondary hover:text-textPrimary"
               title="Unmatch this session"
             >
               Unmatch
@@ -552,8 +567,9 @@ function DayCard({
           )}
           {!completed && (
             <button
+              type="button"
               onClick={onMarkComplete}
-              className="text-[10px] text-orange-600 hover:text-orange-700 border border-orange-300 rounded px-1.5 py-0.5 font-medium"
+              className="min-h-11 rounded-lg border border-border px-3 text-xs font-semibold text-textPrimary hover:bg-surface"
               title="Mark this session complete"
             >
               ✓ Mark Complete
@@ -562,26 +578,31 @@ function DayCard({
           {isEditingPlan && (
             <>
               <button
+                type="button"
                 onClick={onCopyDay}
-                className="text-[10px] text-textSecondary hover:text-primary border border-border rounded px-1.5 py-0.5 flex items-center gap-0.5"
+                className="flex min-h-11 items-center gap-1 rounded-lg border border-border px-2 text-xs text-textSecondary hover:text-primary"
                 title="Copy day to another week"
               >
-                <Copy className="w-2.5 h-2.5" />
+                <Copy className="w-3 h-3" aria-hidden />
                 Copy
               </button>
               <button
+                type="button"
                 onClick={onEdit}
-                className="p-1 rounded hover:bg-surface text-textSecondary hover:text-textPrimary"
+                aria-label="Edit session"
+                className="grid size-11 place-items-center rounded-lg hover:bg-surface text-textSecondary hover:text-textPrimary"
                 title="Edit"
               >
-                <Pencil className="w-3.5 h-3.5" />
+                <Pencil className="w-4 h-4" aria-hidden />
               </button>
               <button
+                type="button"
                 onClick={onDelete}
-                className="p-1 rounded hover:bg-danger/10 text-textSecondary hover:text-danger"
+                aria-label="Remove session"
+                className="grid size-11 place-items-center rounded-lg hover:bg-danger/10 text-textSecondary hover:text-danger"
                 title="Remove"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" aria-hidden />
               </button>
             </>
           )}
@@ -589,7 +610,7 @@ function DayCard({
       </div>
 
       {expanded && allItems.length > 0 && (
-        <ul className="mt-2 flex flex-col gap-0.5 pl-1">
+        <ul aria-label="Planned exercises" className="mt-2 flex flex-col gap-0.5 pl-1">
           {allItems.map((item) =>
             isSectionItem(item) ? (
               <li
@@ -599,13 +620,13 @@ function DayCard({
                 {item.title}
               </li>
             ) : isExerciseItem(item) ? (
-              <li key={item.id} className="text-xs text-textSecondary tabular-nums">
+              <li key={item.id} className="text-sm text-textSecondary tabular-nums">
                 <span className="text-textPrimary font-medium">{item.name}</span>
                 {" — "}
                 {item.sets} × {item.reps}
                 {item.weight_lbs > 0 && ` @ ${item.weight_lbs} lbs`}
                 {item.notes?.trim() && (
-                  <span className="block text-[10px] text-textSecondary italic pl-2">
+                  <span className="block text-xs text-textSecondary italic pl-2">
                     {item.notes}
                   </span>
                 )}
@@ -618,7 +639,7 @@ function DayCard({
       {/* Category display (view mode) */}
       {!isEditingPlan && entry.category && (
         <span
-          className={`mt-1.5 inline-flex text-[10px] px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_COLORS[entry.category].active}`}
+          className="mt-1.5 inline-flex text-xs px-2 py-0.5 rounded-full border border-border bg-card font-semibold text-textSecondary"
         >
           {WORKOUT_CATEGORY_LABELS[entry.category]}
         </span>
@@ -672,14 +693,15 @@ function DayCard({
       {detailHref && (
         <Link
           href={detailHref}
-          className="text-xs text-primary hover:text-primary/80 font-medium mt-2 inline-flex items-center gap-0.5"
+          className="mt-2 inline-flex min-h-11 items-center gap-1 rounded-xl border border-border bg-card px-3 text-sm font-semibold text-primary hover:bg-surface"
         >
-          View Workout →
+          {completed ? "View session" : "Start session"}
+          <span aria-hidden>→</span>
         </Link>
       )}
 
       {isEditingPlan && !entry.category && (
-        <p className="text-[10px] text-warning mt-1.5">
+        <p className="text-xs text-warning mt-1.5">
           ⚠ Add category to enable auto-match
         </p>
       )}
@@ -853,7 +875,7 @@ export function CrossTrainingPlanDetail({
 
   const editorConfig: PlanEditorConfig<PlannedWorkoutEntry> = {
     planType: "workout",
-    renderEntryRow: ({ entry, isEditing, onEdit, onDelete, onCopyDay }) => {
+    renderEntryRow: ({ entry, date, isEditing, onEdit, onDelete, onCopyDay }) => {
       const daySessions = [...entriesForWeek(entry.weekIndex)]
         .sort((a, b) => a.weekday - b.weekday)
         .filter((e) => e.weekday === entry.weekday && e.type !== "rest");
@@ -864,6 +886,7 @@ export function CrossTrainingPlanDetail({
           : null;
       return (
         <DayCard
+          status={workoutDisplayStatus(entry, matchedEntryIds ? matchedEntryIds.has(entry.id) : Boolean(entry.matchedWorkoutId), date, new Date())}
           entry={entry}
           onEdit={onEdit}
           onDelete={onDelete}
@@ -893,6 +916,11 @@ export function CrossTrainingPlanDetail({
       return <PlanWeekMetrics scheduled={sessions.length}
         matched={!isEditMode && matchedEntryIds ? sessions.filter(entry => matchedEntryIds.has(entry.id)).length : null} />;
     },
+    renderWeekAccessory: (entries) => entries.some((entry) => entry.type !== "rest") ? (
+      <p className="mt-4 rounded-xl border border-border bg-surface p-3 text-xs leading-5 text-textSecondary">
+        Planned exercises come from this plan. “Marked complete” is your own entry; “Matched workout” means a wearable recording was linked to the session. Sets, reps and weights are never inferred from Garmin or Apple recordings.
+      </p>
+    ) : null,
   };
 
   // ── Copy plan ───────────────────────────────────────────────────────────
@@ -931,9 +959,13 @@ export function CrossTrainingPlanDetail({
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      {/* Stack actions below the title until both fit alongside the plan selector. */}
-      <div className="px-4 py-3 lg:px-6 lg:py-4 border-b border-border bg-card flex flex-col items-start gap-3 xl:flex-row xl:gap-4">
-        <div className="w-full min-w-0 xl:flex-1">
+      {/* Stack actions below the title until the detail panel itself is wide
+          enough for both (TW-03B-10: a container query, so 200 % text and the
+          narrow desktop detail column no longer squeeze the title to one word
+          per line). */}
+      <div className="@container border-b border-border bg-card">
+      <div className="px-4 py-3 lg:px-6 lg:py-4 flex flex-col items-start gap-3 @min-[46rem]:flex-row @min-[46rem]:gap-4">
+        <div className="w-full min-w-0 @min-[46rem]:flex-1">
           <div className="flex items-center gap-3 flex-wrap">
             {isEditMode ? (
               <input
@@ -951,11 +983,11 @@ export function CrossTrainingPlanDetail({
                 }}
                 placeholder="Plan name"
                 aria-label="Plan name"
-                className="w-full max-w-xs min-w-0 border-b border-primary bg-transparent text-lg font-bold text-textPrimary outline-none"
+                className="min-h-11 w-full max-w-xs min-w-0 border-b border-primary bg-transparent text-lg font-bold text-textPrimary outline-none focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 autoFocus
               />
             ) : (
-              <h2 className="text-lg font-bold text-textPrimary [overflow-wrap:anywhere]">
+              <h2 className="min-w-0 text-lg font-bold text-textPrimary [overflow-wrap:break-word]">
                 {editablePlan.name}
               </h2>
             )}
@@ -1002,14 +1034,7 @@ export function CrossTrainingPlanDetail({
               ))}
           </div>
           <p className="text-sm text-textSecondary mt-0.5">
-            Starts{" "}
-            {new Date(editablePlan.startDate + "T00:00:00").toLocaleDateString("en-US", {
-              month: "long",
-              day: "numeric",
-              year: "numeric",
-            })}
-            {" · "}
-            {editablePlan.weeks.length} {editablePlan.weeks.length === 1 ? "week" : "weeks"}
+            {planSpanLabel(editablePlan)}
             {editablePlan.status === "completed" && formatCompletedAt(editablePlan.completedAt) && (
               <>
                 {" · "}
@@ -1046,7 +1071,7 @@ export function CrossTrainingPlanDetail({
             ) : null}
           </div>
         </div>
-        <div className="flex max-w-full flex-wrap items-center gap-2 xl:max-w-[55%] xl:justify-end max-lg:[&>button]:min-h-11">
+        <div className="flex max-w-full flex-wrap items-center gap-2 @min-[46rem]:max-w-[55%] @min-[46rem]:justify-end max-lg:[&>button]:min-h-11">
           {/* Plan-level actions that write or navigate stay out of the way until
               the edit transaction is either saved with Done or discarded. */}
           {!isEditMode && editablePlan.status !== "active" && (
@@ -1120,6 +1145,7 @@ export function CrossTrainingPlanDetail({
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
+      </div>
       </div>
 
       {/* When completed, the summary + editor share ONE scroll region so the

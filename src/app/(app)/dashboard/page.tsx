@@ -1674,7 +1674,10 @@ export default function DashboardPage() {
       </div>
 
 
-      <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2.5 sm:grid-cols-2 lg:grid-cols-4 lg:gap-4">
+      {/* Columns follow the summary row's own width in rem (TW-03B-10), so 200 % text
+          at the 1024 px desktop breakpoint uses two columns instead of splitting words. */}
+      <div className="@container min-w-0">
+      <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2.5 @min-[28rem]:grid-cols-2 @min-[46rem]:grid-cols-4 @min-[46rem]:gap-4">
         <section aria-label="Week Score" aria-live="polite">
           <WeekScoreCard score={weekScore} />
         </section>
@@ -1684,6 +1687,7 @@ export default function DashboardPage() {
         <WeeklyTarget title="Workouts" value={activityReady && plansLoaded && sessionsPlanned ? sessionsCompleted : null}
           target={plansLoaded ? sessionsPlanned : null} unit="planned" purple
           footnote={activityReady ? `${selectWeekNonRuns(activeWorkouts, selectedWeekStart, selectedWeekEnd).length} recorded` : "Unavailable"} />
+      </div>
       </div>
 
       <WeekCalendar
@@ -1737,6 +1741,8 @@ export default function DashboardPage() {
           userId={uid}
           maxHr={maxHr}
           restingHr={restingHr}
+          effectiveWorkouts={activeWorkouts}
+          plans={plans}
           onClose={() => setSelectedWorkout(null)}
           onExcludeChange={(workoutId, persisted) => {
             patchOverrides((previous) => withPersistedOverride(previous, workoutId, persisted));

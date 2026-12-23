@@ -295,6 +295,11 @@
   .comparison tbody tr {
     display: block;
   }
+  /* TW-03B-10: inside a block table, WebKit shrinks a table-caption to its
+     narrowest word, breaking "recorded miles" letter by letter. */
+  .comparison caption {
+    display: block;
+  }
   .comparison tbody th:first-child {
     display: block;
     width: 100%;
@@ -452,6 +457,7 @@
 }
 .trends :is(th, td) {
   padding: 0.4rem 0.25rem;
+  overflow-wrap: break-word;
 }
 .trends thead {
   color: var(--tw-muted);
@@ -597,5 +603,65 @@
   .tools label {
     min-width: 0;
     max-width: 100%;
+  }
+}
+
+/* TW-03B-10: macOS WebKit ignores min-height on the native menulist and draws
+   these selects about 23 px tall. Draw the chevron, as the Personal Insights
+   selects already do, so the 40–44 px target applies. */
+.report select,
+.period select {
+  appearance: none;
+  padding-inline-end: 2.1em;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 1.05em) center, calc(100% - 0.65em) center;
+  background-size: 0.42em 0.42em;
+  background-repeat: no-repeat;
+}
+@media (forced-colors: active) {
+  .report select,
+  .period select {
+    appearance: auto;
+    background-image: none;
+  }
+}
+
+/* TW-03B-10: below 14 rem (320–390 px at 200 % text) three fixed columns cannot
+   hold whole header words such as "Recorded". The headers flow as one wrapped
+   line, and each year becomes a block: year and value, then the bar and dates. */
+@container (width < 14rem) {
+  .trends,
+  .trends thead,
+  .trends tbody {
+    display: block;
+  }
+  .trends thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.75rem;
+  }
+  .trends tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 0.5rem;
+    padding: 0.25rem 0;
+  }
+  .trends :is(th, td):nth-child(n) {
+    width: auto;
+    text-align: left;
+  }
+  .trends thead th {
+    padding: 0.3rem 0;
+  }
+  .trends tbody th {
+    grid-area: 1 / 1;
+  }
+  .trends tbody td:last-child {
+    grid-area: 1 / 2;
+    text-align: right;
+  }
+  .trends tbody td:nth-child(2) {
+    grid-area: 2 / 1 / 3 / 3;
   }
 }

@@ -119,7 +119,9 @@ export function WeeklyRecovery({ rows, source, through, load }: Week & { load?: 
       {observed && <p className="mb-2 text-xs text-textSecondary">Each chart has its own scale. Gaps mark missing observations.</p>}
       {observed && <details data-week-comparison className="mt-1 border-t border-border pt-2">
         <summary className="cursor-pointer text-sm font-medium text-primary">Daily comparison<span className="sr-only"> · Daily recovery observations</span></summary>
-        <table className="mt-2 w-full table-fixed text-left text-xs tabular-nums [overflow-wrap:anywhere]">
+        {/* Auto layout keeps header words whole (TW-03B-10); a narrow card scrolls the table instead. */}
+        <div className="mt-2 overflow-x-auto">
+        <table className="w-full text-left text-xs tabular-nums [overflow-wrap:break-word]">
           <caption className="sr-only">{source} · Daily recovery observations</caption>
           <thead><tr><th scope="col">Date</th>{metrics.map(m => <th scope="col" key={m.key}>{m.label} ({m.unit})</th>)}</tr></thead>
           <tbody>{rows.filter(row => row.date <= through).map(row => <tr key={row.date} className="border-t border-border">
@@ -127,6 +129,7 @@ export function WeeklyRecovery({ rows, source, through, load }: Week & { load?: 
             <td>{row.sleep?.toFixed(1) ?? "—"}</td><td>{row.nightlyHrv ?? "—"}</td><td>{row.resting ?? "—"}</td>
           </tr>)}</tbody>
         </table>
+        </div>
       </details>}
       {!qualified && <p className="mt-2 text-xs text-textSecondary">Garmin Exercise Load unavailable this week</p>}
     </section>

@@ -913,9 +913,9 @@ export default function PlanInsightsPage() {
                   <summary>Legacy readiness · recent training</summary>
                   <SectionHeader icon={Shield} title={`${label} Readiness`} />
 
-                  <div className="bg-card rounded-2xl border border-border p-6">
+                  <div className="@container bg-card rounded-2xl border border-border p-4 sm:p-6">
                     {/* Overall badge */}
-                    <div className="flex items-center gap-3 mb-5">
+                    <div className="flex flex-wrap items-center gap-3 mb-5">
                       <span
                         className={`px-3 py-1 rounded-full text-sm font-bold ${
                           overallReadiness.status === "onTrack"
@@ -929,12 +929,12 @@ export default function PlanInsightsPage() {
                       >
                         {overallReadiness.label}
                       </span>
-                      <p className="text-sm text-textSecondary flex-1">{overallReadiness.detail}</p>
+                      <p className="min-w-[min(100%,12rem)] flex-1 text-sm text-textSecondary [overflow-wrap:break-word]">{overallReadiness.detail}</p>
                     </div>
 
                     {/* 2x2 indicator grid */}
                     {readinessIndicators.length > 0 ? (
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 gap-3 @min-[22rem]:grid-cols-2 [overflow-wrap:break-word]">
                         {readinessIndicators.map((indicator) => (
                           <div key={indicator.title} className="bg-surface rounded-xl border border-border p-4">
                             <div className="flex items-center gap-2 mb-1">

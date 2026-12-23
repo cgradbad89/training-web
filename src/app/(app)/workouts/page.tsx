@@ -408,6 +408,7 @@ function Workouts() {
   // dedicated onSnapshot query); it's now a client-side derivation.
   const {
     workouts: contextWorkouts,
+    plans: contextPlans = [],
     workoutsResolution,
     sourceHasLoaded,
     workoutsLoading,
@@ -837,6 +838,8 @@ function Workouts() {
           userId={uid}
           maxHr={maxHr}
           restingHr={restingHr}
+          effectiveWorkouts={allWorkouts}
+          plans={contextPlans}
           onClose={() => setSelectedWorkout(null)}
           onExcludeChange={(workoutId, persisted) => {
             patchOverrides((previous) => withPersistedOverride(previous, workoutId, persisted));

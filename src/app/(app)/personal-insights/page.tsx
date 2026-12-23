@@ -1153,7 +1153,8 @@ export default function PersonalInsightsPage() {
           <MetricBadge label="Confidence" value={confidence} level={confidenceLevel} />
         </div>
 
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <div className="@container">
+        <div className="grid grid-cols-1 gap-3 @min-[16rem]:grid-cols-2 @min-[34rem]:grid-cols-4">
           {predictions.map((p) => (
             <div key={p.label} className="min-w-0">
               <p className="mb-1 text-xs font-medium text-textSecondary">
@@ -1167,6 +1168,7 @@ export default function PersonalInsightsPage() {
               </p>
             </div>
           ))}
+        </div>
         </div>
 
         {!fit5k && !fitTen && !fitHalf && !fitMarathon && (

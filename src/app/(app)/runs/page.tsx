@@ -504,11 +504,12 @@ function ShoesUsed({ runs, shoes, manualAssignments }: ShoesUsedProps) {
       {rows.map((row) => (
         <li
           key={row.id ?? "__unassigned__"}
-          className="flex items-baseline justify-between gap-2"
+          className="flex flex-wrap items-baseline justify-between gap-x-2"
         >
-          <div className="flex items-baseline gap-2 min-w-0">
+          {/* Names wrap at spaces instead of truncating (TW-03B-10); miles move below when the row is narrow. */}
+          <div className="flex min-w-0 flex-[1_1_10rem] flex-wrap items-baseline gap-x-2">
             <span
-              className={`text-sm truncate ${
+              className={`min-w-0 text-sm [overflow-wrap:break-word] ${
                 row.id ? "text-textPrimary" : "text-textSecondary italic"
               }`}
             >

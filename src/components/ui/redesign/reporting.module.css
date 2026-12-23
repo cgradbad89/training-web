@@ -104,10 +104,13 @@
   align-self: start;
   block-size: 100dvh;
   overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 20px;
   padding: 20px 12px;
   background: var(--tw-card);
   border-inline-end: 1px solid var(--tw-border);
 }
+.brand svg, .profile svg { flex: none; }
 .brand { display: flex; align-items: center; gap: 9px; padding: 0 10px 20px; color: var(--tw-blue); font-size: 1.0625rem; font-weight: 700; }
 .profile { margin-block-start: auto; padding-block: 14px 0; }
 .profile a { background: var(--tw-subtle); border: 1px solid var(--tw-border); font-size: 0.875rem; }
@@ -119,12 +122,41 @@
   padding: 8px 10px;
   text-decoration: none;
   line-height: 1.25;
-  min-block-size: 42px;
+  min-block-size: 44px;
 }
+.rail a { gap: 7px; padding-inline: 6px; }
 .rail a > span:first-child, .more a > span:first-child { display: flex; flex: none; }
 .rail a:hover, .more a:hover { background: var(--tw-subtle); }
-.rail a[aria-current], .more a[aria-current] { color: var(--tw-blue); background: var(--tw-active); font-weight: 620; }
+.rail a[aria-current], .more a[aria-current] {
+  box-shadow: inset 3px 0 var(--tw-blue);
+  color: var(--tw-blue);
+  background: var(--tw-active);
+  font-weight: 650;
+}
+:is(.rail, .more, .mobile) :is(a, button):focus-visible { outline-offset: -3px; }
 .mobile { display: none; }
+
+.visuallyHidden, .skip:not(:focus) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skip:focus {
+  position: fixed;
+  z-index: 50;
+  inset-block-start: max(8px, env(safe-area-inset-top));
+  inset-inline-start: max(8px, env(safe-area-inset-left));
+  max-inline-size: calc(100% - 24px);
+  padding: 10px 14px;
+  background: var(--tw-card);
+  color: var(--tw-blue);
+  border-radius: 9px;
+}
+.container:focus-visible { outline-offset: -3px; }
 
 .heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 12px; }
 .heading p { margin-block-start: 5px; }
@@ -212,44 +244,109 @@
 .dialogContent { display: grid; gap: 12px; padding: 16px; }
 :global(body):has(.dialog[open]) { overflow: hidden; }
 
-@media (max-width: 1023px) {
+/* Match Tailwind's lg (64rem). The range also covers fractional CSS widths. */
+@media (width < 64rem) {
   .surface { --tw-spacing: 16px; display: block; }
   .rail { display: none; }
-  :global(html):has(.mobile) { scroll-padding-block-end: calc(max(92px, 5rem) + env(safe-area-inset-bottom)); }
-  .container { padding: 22px 20px calc(max(92px, 5rem) + env(safe-area-inset-bottom)); }
+  :global(html):has(.mobile) {
+    --tw-nav-bottom-space: calc(var(--tw-nav-height, calc(60px + var(--tw-nav-safe-bottom, env(safe-area-inset-bottom, 0px)))) + 12px);
+    scroll-padding-block-end: var(--tw-nav-bottom-space);
+  }
+  .container { padding: 22px 20px var(--tw-nav-bottom-space); }
   .toolbar { padding-inline: 20px; }
   .mobile {
     display: block;
     position: fixed;
     inset: auto 0 0;
     z-index: 40;
+    container: mobile-nav / inline-size;
+    font-size: 1rem;
     background: var(--tw-card);
     border-block-start: 1px solid var(--tw-border);
-    padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+    padding: 4px max(4px, var(--tw-nav-safe-right, env(safe-area-inset-right)))
+      calc(4px + var(--tw-nav-safe-bottom, env(safe-area-inset-bottom, 0px)))
+      max(4px, var(--tw-nav-safe-left, env(safe-area-inset-left)));
   }
-  .mobile ul { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .mobile a, .mobile button {
+  .mobile ul {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(min-content, 1fr));
+    gap: 2px;
+  }
+  .mobile li { display: grid; min-inline-size: 0; }
+  .mobile :is(a, button) {
     flex-direction: column;
-    justify-content: start;
+    justify-content: center;
     text-align: center;
-    gap: 4px;
+    gap: 3px;
     min-block-size: 50px;
     inline-size: 100%;
-    overflow-wrap: anywhere;
+    hyphens: none;
+    overflow-wrap: normal;
+    word-break: normal;
     font-size: 0.6875rem;
+    font-weight: 550;
     padding: 5px 2px;
     border: 0;
     color: var(--tw-muted);
     background: transparent;
   }
-  .mobile :is([aria-current], [data-active="true"]) { color: var(--tw-blue); font-weight: 650; }
+  .mobile a > span:first-child { display: flex; }
+  .mobile svg { flex: none; }
+  .mobile :is([aria-current], [data-active="true"], [aria-expanded="true"]) {
+    background: var(--tw-active);
+    color: var(--tw-blue);
+    font-weight: 650;
+  }
+  .shortLabel { display: none; }
   .dialog[data-placement="sheet"] {
     inset: auto 0 0;
     inline-size: min(100%, 580px);
-    max-block-size: 80dvh;
+    max-block-size: min(85dvh, calc(100dvh - env(safe-area-inset-top, 0px)));
     border-radius: var(--tw-radius) var(--tw-radius) 0 0;
+    padding-block-end: var(--tw-nav-safe-bottom, env(safe-area-inset-bottom, 0px));
+    padding-inline: var(--tw-nav-safe-left, env(safe-area-inset-left, 0px))
+      var(--tw-nav-safe-right, env(safe-area-inset-right, 0px));
+    overflow: hidden;
   }
-  .dialog[data-placement="sheet"] .dialogContent { padding-block-end: calc(12px + env(safe-area-inset-bottom)); }
+  .dialog[data-placement="sheet"][open] { display: flex; flex-direction: column; }
+  .dialog[data-placement="sheet"] > header {
+    flex: none;
+    padding: 4px 12px;
+  }
+  .dialog[data-placement="sheet"] h2 { font-size: 1rem; font-weight: 650; }
+  .dialog[data-placement="sheet"] > header button {
+    display: grid;
+    place-items: center;
+    flex: none;
+    inline-size: 44px;
+    block-size: 44px;
+    border-radius: 9px;
+  }
+  .dialog[data-placement="sheet"] .dialogContent {
+    display: block;
+    min-block-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 6px;
+    padding: 6px 8px;
+  }
+}
+
+/* Respond to the actual safe-area-adjusted width and text size together. */
+@container mobile-nav (width < 22em) {
+  .fullLabel { display: none; }
+  .shortLabel { display: inline; }
+}
+@container mobile-nav (width < 16em) {
+  .mobile ul { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .mobile li { grid-column: span 2; }
+  .mobile li:nth-child(n + 4) { grid-column: span 3; }
+  .mobile :is(a, button) { min-block-size: 44px; padding-block: 3px; }
+}
+@container mobile-nav (width < 9.5em) {
+  .mobile ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mobile li:nth-child(n) { grid-column: auto; }
+  .mobile li:last-child { grid-column: 1 / -1; }
 }
 
 @media (max-width: 740px) {

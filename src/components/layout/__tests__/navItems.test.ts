@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   NAV_ITEMS,
+  currentNavItem,
   PRIMARY_MOBILE_ITEMS,
   PRIMARY_MOBILE_HREFS,
   SECONDARY_MOBILE_ITEMS,
@@ -31,7 +32,7 @@ describe("navItems", () => {
   it("NAV_ITEMS contains exactly the expected destinations (no dupes)", () => {
     const hrefs = NAV_ITEMS.map((i) => i.href);
     expect(new Set(hrefs).size).toBe(hrefs.length); // no duplicates
-    expect([...hrefs].sort()).toEqual([...EXPECTED_HREFS].sort());
+    expect(hrefs).toEqual(EXPECTED_HREFS);
   });
 
   it("every nav item has a non-empty label and an icon component", () => {
@@ -86,6 +87,27 @@ describe("navItems", () => {
       "Workouts",
       "Personal Insights",
     ]);
+  });
+
+  it.each([
+    ["/dashboard", "/dashboard"],
+    ["/runs/example", "/runs"],
+    ["/workouts/example", "/workouts"],
+    ["/workout/plan/0/1/0", "/plans"],
+    ["/health/trends", "/health"],
+    ["/annual-insights", "/annual-insights"],
+    ["/annual-insights-extra", undefined],
+    ["/workouts-extra", undefined],
+    ["/login", undefined],
+  ])("recognizes the active destination for %s", (pathname, href) => {
+    expect(currentNavItem(pathname)?.href).toBe(href);
+  });
+
+  it("preserves the approved phone labels and compact aliases", () => {
+    expect(PRIMARY_MOBILE_ITEMS.map((item) => item.mobileLabel ?? item.label))
+      .toEqual(["Dashboard", "Runs", "Workouts", "Personal Insights"]);
+    expect(PRIMARY_MOBILE_ITEMS.flatMap((item) => item.shortLabel ?? []))
+      .toEqual(["Home", "Insights"]);
   });
 
   it("items dropped from primary now appear in More; promoted items leave More", () => {

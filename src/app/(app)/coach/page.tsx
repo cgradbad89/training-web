@@ -130,122 +130,103 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent, prefilledQuestion }: C
   }
 
   return (
-    <div className="min-w-0">
-
-      {/* Header */}
-      <div className="flex items-center gap-3 mb-6">
-        <div className="w-10 h-10 rounded-2xl bg-primary/10 flex items-center
-                        justify-center">
-          <BotMessageSquare className="w-5 h-5 text-primary" />
-        </div>
-        <div className="flex-1">
-          <h1 className="text-2xl font-bold text-textPrimary">AI Coach</h1>
+    <div className="mx-auto flex min-w-0 max-w-5xl flex-col gap-4">
+      <header className="flex min-w-0 items-start gap-3">
+        <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-primary/10 text-primary" aria-hidden="true">
+          <BotMessageSquare className="h-5 w-5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">AI Coach</h1>
           <p className="mt-1 text-sm text-textSecondary">Ask about planning, pacing or general training.</p>
         </div>
-      </div>
+      </header>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:items-start">
-        <section aria-label="Ask Coach" className="min-w-0 space-y-4 rounded-2xl border border-border bg-card p-4">
-      {/* Suggested questions */}
-      {!hasAsked && (
-        <div>
-          <p className="text-xs font-semibold text-textSecondary uppercase
-                        tracking-wide mb-3">
-            Suggested Questions
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {SUGGESTED_QUESTIONS.map(q => (
-              <button
-                key={q}
-                type="button"
-                onClick={() => {
-                  setQuestion(q)
-                  questionRef.current?.focus()
-                }}
-                disabled={asking}
-                className="flex items-center gap-2 text-left p-3 rounded-xl
-                           bg-surface border border-border text-sm
-                           text-textSecondary hover:text-textPrimary
-                           hover:border-primary/30 hover:bg-primary/5
-                           transition-colors disabled:opacity-40 group"
-              >
-                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-primary
-                                         opacity-0 group-hover:opacity-100
-                                         transition-opacity" />
-                {q}
-              </button>
-            ))}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)] lg:items-start">
+        <section aria-label="Ask Coach" className="min-w-0 space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-5">
+          <h2 className="text-base font-semibold text-textPrimary">Training questions</h2>
+          {!hasAsked && (
+            <div>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-textSecondary">
+                Suggested Questions
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {SUGGESTED_QUESTIONS.map(q => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => {
+                      setQuestion(q)
+                      questionRef.current?.focus()
+                    }}
+                    disabled={asking}
+                    className="group inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-left text-sm text-textPrimary transition-colors hover:border-primary/40 hover:bg-primary/5 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {hasAsked && (
+            <div
+              ref={responseRef}
+              aria-live="polite"
+              aria-busy={asking}
+              className="min-h-32 max-h-[500px] overflow-y-auto rounded-xl border border-border bg-surface p-4"
+            >
+              {asking && !response && (
+                <div className="flex items-center gap-2 text-textSecondary">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span className="text-sm">Preparing your answer…</span>
+                </div>
+              )}
+              {response && (
+                <div className="prose prose-sm max-w-none whitespace-pre-wrap text-sm leading-relaxed text-textPrimary">
+                  {response}
+                </div>
+              )}
+              {cancelled && <p role="status" className="text-sm text-textSecondary">Response stopped.</p>}
+              {error && (
+                <p role="alert" className="text-sm text-danger">{error}</p>
+              )}
+            </div>
+          )}
+
+          <div className="rounded-xl border border-border bg-card p-3 focus-within:ring-2 focus-within:ring-primary/20">
+            <textarea
+              ref={questionRef}
+              aria-label="Question"
+              value={question}
+              onChange={e => setQuestion(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  void handleAsk(question)
+                }
+              }}
+              placeholder="Ask anything about your training…"
+              rows={3}
+              className="w-full resize-none bg-transparent text-sm text-textPrimary outline-none placeholder:text-textSecondary"
+            />
+            <p className="mt-1 text-xs text-textSecondary">
+              Press Enter to send · Shift+Enter for new line
+            </p>
           </div>
-        </div>
-      )}
-      {/* Response */}
-      {hasAsked && (
-        <div
-          ref={responseRef}
-          className="bg-card rounded-2xl border border-border p-5 mb-5
-                     min-h-32 max-h-[500px] overflow-y-auto"
-        >
-          {asking && !response && (
-            <div className="flex items-center gap-2 text-textSecondary">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span className="text-sm">Preparing your answer…</span>
-            </div>
-          )}
-          {response && (
-            <div className="prose prose-sm max-w-none text-textPrimary
-                            whitespace-pre-wrap text-sm leading-relaxed">
-              {response}
-            </div>
-          )}
-          {cancelled && <p role="status" className="text-sm text-textSecondary">Response stopped.</p>}
-          {error && (
-            <p role="alert" className="text-danger text-sm">{error}</p>
-          )}
-        </div>
-      )}
-
-      {/* Question input */}
-      <div className="bg-card rounded-2xl border border-border p-3 mb-5
-                      focus-within:ring-2 focus-within:ring-primary/20">
-        <textarea
-          ref={questionRef}
-          aria-label="Question"
-          value={question}
-          onChange={e => setQuestion(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              void handleAsk(question)
-            }
-          }}
-          placeholder="Ask anything about your training…"
-          rows={2}
-          className="w-full text-sm text-textPrimary bg-transparent resize-none
-                     outline-none placeholder:text-textSecondary"
-        />
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-textSecondary">
-            Press Enter to send · Shift+Enter for new line
-          </p>
           {asking ? <button type="button" onClick={cancelAsk}
-            className="min-h-11 rounded-xl border border-border px-3 text-sm font-semibold text-textPrimary focus-visible:outline-2">
+            className="flex min-h-11 w-full items-center justify-center rounded-xl border border-border px-3 text-sm font-semibold text-textPrimary hover:bg-surface focus-visible:outline-2">
             Stop response
           </button> : <button type="button"
             onClick={() => void handleAsk(question)}
             disabled={!question.trim() || asking}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl
-                       min-h-11 bg-primary text-white text-sm font-semibold
-                       hover:bg-primary/90 disabled:opacity-40
-                       transition-colors"
+            className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-semibold text-[color:var(--tw-card)] transition-colors hover:bg-primary/90 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
-            <Send className="w-3.5 h-3.5" />
+            <Send className="h-4 w-4" aria-hidden="true" />
             Ask
           </button>}
-        </div>
-      </div>
-
         </section>
-        <aside aria-label="Included context" className="rounded-2xl border border-border bg-card p-4">
+        <aside aria-label="Included context" className="min-w-0 rounded-2xl border border-border bg-card p-4 sm:p-5">
           <h2 className="mb-3 text-base font-semibold text-textPrimary">Included context</h2>
           <CoachContextNotice />
         </aside>

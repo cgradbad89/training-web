@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import { X } from "lucide-react";
 import type { MeasurementCoverage, WithheldMeasurement } from "@/utils/reporting/contracts";
 import styles from "./reporting.module.css";
@@ -177,31 +177,53 @@ export function ReportingChart({ title, description, chart, table }: {
   );
 }
 
-export function ReportingDialog({ title, open, onClose, children, placement = "detail" }: {
+export function ReportingDialog({ title, open, onClose, children, placement = "detail", restoreFocusTo }: {
   title: string;
   open: boolean;
   onClose: () => void;
   children: ReactNode;
   placement?: "detail" | "sheet";
+  restoreFocusTo?: RefObject<HTMLElement | null>;
 }) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const sheet = placement === "sheet";
 
   useEffect(() => {
     const element = dialog.current;
     if (!open || !element) return;
 
-    const trigger = document.activeElement;
+    const trigger = restoreFocusTo?.current ?? document.activeElement;
     element.showModal();
+    if (sheet) element.querySelector("button")?.focus({ preventScroll: true });
     return () => {
       element.close();
-      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+      if (trigger instanceof HTMLElement && trigger.isConnected) {
+        if (sheet) trigger.focus({ preventScroll: true });
+        else trigger.focus();
+      }
     };
-  }, [open]);
+  }, [open, restoreFocusTo, sheet]);
 
   return (
     <dialog ref={dialog} aria-labelledby={id} className={styles.dialog} data-placement={placement}
-      onCancel={(event) => { event.preventDefault(); onClose(); }}>
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onClick={sheet ? (event) => {
+        if (event.target !== event.currentTarget) return;
+        const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom) onClose();
+      } : undefined}
+      onKeyDown={sheet ? (event) => {
+        if (event.key !== "Tab") return;
+        const controls = event.currentTarget.querySelectorAll<HTMLElement>("button, a[href]");
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        const edge = event.shiftKey ? first : last;
+        if (document.activeElement === edge) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        }
+      } : undefined}>
       <header>
         <h2 id={id}>{title}</h2>
         <button type="button" aria-label="Close" onClick={onClose}><X size={20} aria-hidden="true" /></button>

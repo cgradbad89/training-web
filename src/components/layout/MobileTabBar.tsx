@@ -1,147 +1,115 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { MoreHorizontal, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { MoreHorizontal } from "lucide-react";
 import {
   PRIMARY_MOBILE_ITEMS,
   SECONDARY_MOBILE_ITEMS,
+  currentNavItem,
 } from "@/components/layout/navItems";
-import { startClientNavigationPerformance } from "@/utils/clientPerformanceStore";
+import { NavigationLinks, type NavigationProps } from "@/components/ui/redesign/NavigationLinks";
+import { ReportingDialog } from "@/components/ui/redesign/ReportingPrimitives";
+import styles from "@/components/ui/redesign/reporting.module.css";
 
-// ─── "More" bottom sheet ──────────────────────────────────────────────────────
-// Lists every nav item NOT in the primary tabs. Closes on item tap, backdrop
-// tap, and Escape. Plain fixed-overlay + state (no new dependency). The
-// open/close effect is declared BEFORE the early return so hooks run on every
-// render (avoids React error #310).
-function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const pathname = usePathname();
+const desktopBreakpoint = "(min-width: 64rem)";
 
-  useEffect(() => {
-    if (!open) return;
-    function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    document.addEventListener("keydown", handleKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", handleKey);
-      document.body.style.overflow = prev;
+// The measured border box includes the bottom safe area. Use the same value
+// for normal document clearance and native focus/scroll placement.
+function useMobileClearance(bar: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const element = bar.current;
+    if (!element) return;
+    const root = document.documentElement;
+    const measure = () => {
+      const height = element.getBoundingClientRect().height;
+      if (height > 0) root.style.setProperty("--tw-nav-height", `${height}px`);
+      else root.style.removeProperty("--tw-nav-height");
     };
-  }, [open, onClose]);
-
-  if (!open) return null;
-
-  return (
-    <div
-      className="lg:hidden fixed inset-0 z-[60] bg-black/50 flex flex-col justify-end"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      role="dialog"
-      aria-modal="true"
-      aria-label="More navigation"
-    >
-      <div
-        className="bg-card border-t border-border rounded-t-2xl shadow-xl max-h-[80vh] flex flex-col"
-        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
-      >
-        <div className="flex items-center justify-between px-4 pt-4 pb-2 border-b border-border">
-          <h2 className="text-sm font-semibold text-textPrimary">More</h2>
-          <button
-            onClick={onClose}
-            aria-label="Close"
-            className="w-11 h-11 -mr-2 flex items-center justify-center text-textSecondary hover:text-textPrimary rounded-lg"
-          >
-            <X size={20} />
-          </button>
-        </div>
-        <div className="overflow-y-auto p-2">
-          {SECONDARY_MOBILE_ITEMS.map(({ href, label, icon: Icon }) => {
-            const active =
-              pathname === href || pathname.startsWith(href + "/");
-            return (
-              <Link
-                key={href}
-                href={href}
-                onClick={() => {
-                  startClientNavigationPerformance(href);
-                  onClose();
-                }}
-                className={`flex items-center gap-3 px-3 rounded-xl text-sm font-medium transition-colors min-h-[48px] ${
-                  active
-                    ? "bg-primary/10 text-primary"
-                    : "text-textPrimary hover:bg-surface"
-                }`}
-              >
-                <Icon size={18} />
-                {label}
-              </Link>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--tw-nav-height");
+    };
+  }, [bar]);
 }
 
-// ─── Mobile bottom tab bar ────────────────────────────────────────────────────
-// Shown only below the lg breakpoint (lg:hidden). Renders the 4 primary tabs +
-// a "More" tab that opens the sheet above. Desktop (>= lg) never renders this.
-export function MobileTabBar() {
-  const pathname = usePathname();
-  const [moreOpen, setMoreOpen] = useState(false);
+export function MobileTabBar({ pathname, renderLink, main }: NavigationProps & {
+  main: RefObject<HTMLElement | null>;
+}) {
+  const bar = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const pendingDestination = useRef<string | null>(null);
+  const desktopDismissal = useRef(false);
+  const [openPathname, setOpenPathname] = useState<string | null>(null);
+  const open = openPathname === pathname;
+  if (openPathname !== null && !open) setOpenPathname(null);
 
-  // If a secondary item is active, light up "More" so the user has a visual
-  // anchor on which area of the app they're in.
-  const inSecondary = SECONDARY_MOBILE_ITEMS.some(
-    ({ href }) => pathname === href || pathname.startsWith(href + "/")
-  );
+  const active = currentNavItem(pathname);
+  const activeInMore = active && SECONDARY_MOBILE_ITEMS.includes(active) ? active : undefined;
+  useMobileClearance(bar);
+
+  useEffect(() => {
+    const clear = () => { pendingDestination.current = null; };
+    window.addEventListener("popstate", clear);
+    return () => window.removeEventListener("popstate", clear);
+  }, []);
+
+  useEffect(() => {
+    const destination = pendingDestination.current;
+    pendingDestination.current = null;
+    if (destination === pathname) main.current?.focus({ preventScroll: true });
+  }, [pathname, main]);
+
+  useEffect(() => {
+    if (!open) {
+      if (desktopDismissal.current) {
+        desktopDismissal.current = false;
+        main.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const desktop = window.matchMedia(desktopBreakpoint);
+    const closeOnDesktop = () => {
+      if (desktop.matches) {
+        desktopDismissal.current = true;
+        setOpenPathname(null);
+      }
+    };
+    desktop.addEventListener("change", closeOnDesktop);
+    closeOnDesktop();
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, [open, main]);
+
+  function selectDestination(href: string, following: boolean) {
+    if (following && href !== pathname) pendingDestination.current = href;
+    setOpenPathname(null);
+  }
 
   return (
     <>
-      <nav
-        className="lg:hidden fixed bottom-0 left-0 right-0 bg-card border-t border-border z-50 flex items-stretch"
-        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
-        aria-label="Primary"
-      >
-        {PRIMARY_MOBILE_ITEMS.map(({ href, label, icon: Icon }) => {
-          const active =
-            pathname === href || pathname.startsWith(href + "/");
-          return (
-            <Link
-              key={href}
-              href={href}
-              aria-label={label}
-              onClick={() => startClientNavigationPerformance(href)}
-              className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[56px] py-2 transition-colors ${
-                active ? "text-primary" : "text-textSecondary"
-              }`}
-            >
-              <Icon size={22} />
-              <span className="text-[10px] font-medium leading-none">
-                {label}
-              </span>
-            </Link>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() => setMoreOpen(true)}
-          aria-label="More"
-          aria-expanded={moreOpen}
-          className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[56px] py-2 transition-colors ${
-            moreOpen || inSecondary ? "text-primary" : "text-textSecondary"
-          }`}
-        >
-          <MoreHorizontal size={22} />
-          <span className="text-[10px] font-medium leading-none">More</span>
-        </button>
+      <nav ref={bar} className={styles.mobile} aria-label="Primary">
+        <ul>
+          <NavigationLinks pathname={pathname} renderLink={renderLink} items={PRIMARY_MOBILE_ITEMS} mobile />
+          <li>
+            <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={open}
+              aria-label={activeInMore ? `More, current section: ${activeInMore.label}` : undefined}
+              data-active={!!activeInMore} onClick={() => setOpenPathname(pathname)}>
+              <MoreHorizontal size={22} aria-hidden="true" /> More
+            </button>
+          </li>
+        </ul>
       </nav>
-
-      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} />
+      <ReportingDialog open={open} onClose={() => setOpenPathname(null)}
+        title="More navigation" placement="sheet" restoreFocusTo={trigger}>
+        <nav className={styles.more} aria-label="More">
+          <ul>
+            <NavigationLinks pathname={pathname} renderLink={renderLink}
+              items={SECONDARY_MOBILE_ITEMS} onSelect={selectDestination} />
+          </ul>
+        </nav>
+      </ReportingDialog>
     </>
   );
 }

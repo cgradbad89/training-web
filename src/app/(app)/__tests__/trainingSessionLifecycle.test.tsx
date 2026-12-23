@@ -40,7 +40,6 @@ vi.mock("next/dynamic", () => ({
   default: () => (props: { data?: { date: string }[] }) => <span data-testid="chart-dates">{props.data?.map(point => point.date).join(",")}</span>,
 }));
 vi.mock("@/components/layout/HubBanner", () => ({ HubBanner: () => null }));
-vi.mock("@/components/layout/MobileTabBar", () => ({ MobileTabBar: () => null }));
 vi.mock("@/lib/auth", () => ({
   onAuthChange: (callback: (user: User | null) => void) => { h.authObserver = callback; return h.authUnsubscribe; },
   signOut: vi.fn().mockResolvedValue(undefined),
@@ -243,6 +242,25 @@ describe("Phase 2A authenticated training session lifecycle", () => {
     await navigate("/plans"); await navigate("/routes");
     loaders(1); expectResident(refs); expect(h.delta).not.toHaveBeenCalled();
     expect(h.listenerStarts).toBe(1); expect(h.listenerStops).toBe(0); expect(h.idleStarts).toBe(1);
+  });
+
+  it("keeps canonical providers and subscriptions while opening and dismissing More", async () => {
+    await mount();
+    const refs = residentRefs();
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => (
+      Object.assign(new EventTarget(), { media: query, matches: false }) as MediaQueryList
+    ));
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+    const dialog = container.querySelector<HTMLDialogElement>("dialog")!;
+    await act(async () => trigger.click());
+    expect(dialog.open).toBe(true);
+    await act(async () => dialog.dispatchEvent(new Event("cancel", { cancelable: true })));
+    expect(dialog.open).toBe(false);
+    expectResident(refs);
+    loaders(1);
+    expect(h.delta).not.toHaveBeenCalled();
+    expect(h.listenerStarts).toBe(1);
+    expect(h.listenerStops).toBe(0);
   });
 
   it("Health retains canonical arrays, disposes runners and does no training visibility/return reads", async () => {

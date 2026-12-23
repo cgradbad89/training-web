@@ -14,6 +14,7 @@
  */
 
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { usePlanNavigation } from "@/contexts/PlanNavigationContext";
 import { usePlanDraftEdit } from "@/hooks/usePlanDraftEdit";
 import {
@@ -31,7 +32,7 @@ import {
   type PlanRunType,
 } from "@/types/plan";
 import { type HealthWorkout } from "@/types/healthWorkout";
-import { matchPlanToActual, statusForRunEntry } from "@/utils/planMatching";
+import { matchPlanToActual, planWeekIndexFor, statusForRunEntry } from "@/utils/planMatching";
 import { formatPace, parsePaceString } from "@/utils/pace";
 import { deepCopyRunEntry } from "@/utils/planCopy";
 import { mergeEditedEntry, type PlannedRunEntryEdits } from "@/utils/planEntryEdit";
@@ -50,6 +51,7 @@ import { PlanDateEditor } from "@/components/PlanDateEditor";
 import { PlanCompletionSummary } from "@/components/PlanCompletionSummary";
 import { PlanEditor, PlanWeekMetrics, type PlanEditorConfig } from "@/components/PlanEditor";
 import { RunStatusIcon } from "@/components/RunStatusIcon";
+import { PlanStatusBadge, planSpanLabel, runDisplayStatus } from "@/components/plans/PlanEntryStatus";
 import {
   makeNewRunEntry,
   runningWeekSummaryLabel,
@@ -388,6 +390,11 @@ export function RunningPlanDetail({
     () => matchPlanToActual(editablePlan, activities),
     [editablePlan, activities]
   );
+  // Runs inside a plan week that the canonical matcher did not attach to any
+  // entry. Presentation only: no second matching pass, just the complement.
+  const matchedRunIds = useMemo(() => new Set(
+    [...matchMap.values()].flatMap((match) => (match ? [match.activity.workoutId] : []))
+  ), [matchMap]);
 
   // ── Draft editing ─────────────────────────────────────────────────────────
 
@@ -439,9 +446,10 @@ export function RunningPlanDetail({
 
   const editorConfig: PlanEditorConfig<PlannedRunEntry> = {
     planType: "running",
-    renderEntryRow: ({ entry, isEditing, onEdit, onDelete: onDeleteEntry, onCopyDay }) => {
+    renderEntryRow: ({ entry, date, isEditing, onEdit, onDelete: onDeleteEntry, onCopyDay }) => {
       const status = statusForRunEntry(editablePlan, entry, matchMap);
       const match = matchMap.get(entry.id);
+      const displayStatus = runDisplayStatus(status, date, new Date(), recordingsReady);
 
       // Shared four-state icon (see RunStatusIcon) — this row used to draw its
       // own set, where "partial" rendered a bare checkmark that read as "met"
@@ -455,12 +463,13 @@ export function RunningPlanDetail({
       const idx = daySessions.findIndex((e) => e.id === entry.id);
 
       return (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="w-4 shrink-0">{statusIcon}</div>
-          <div className="flex-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+          <div className="flex-1 flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
             {entry.runType && entry.runType !== "rest" && (
               <RunTypeBadge type={entry.runType} />
             )}
+            {!isEditing && <PlanStatusBadge status={displayStatus} />}
             {entry.description && (
               <span className="text-sm text-textSecondary">{entry.description}</span>
             )}
@@ -480,19 +489,18 @@ export function RunningPlanDetail({
             )}
             {match && (
               <span
-                className={`text-xs ${
-                  match.quality === "full" ? "text-success" : "text-warning"
-                }`}
+                data-plan-actual
+                className="basis-full text-sm font-medium text-primary sm:basis-auto"
               >
-                {match.quality === "full" ? "✓" : "~"}{" "}
-                {match.activity.distanceMiles.toFixed(1)} mi ·{" "}
+                <span className="sr-only">{match.quality === "full" ? "Full match. " : "Partial match. "}</span>
+                Actual · {match.activity.distanceMiles.toFixed(1)} mi ·{" "}
                 {match.activity.avgPaceSecPerMile
                   ? `${Math.floor(match.activity.avgPaceSecPerMile / 60)}:${String(
                       Math.round(match.activity.avgPaceSecPerMile % 60)
                     ).padStart(2, "0")}/mi`
                   : "—"}
                 {match.activity.avgHeartRate != null && (
-                  <span className="text-xs text-textSecondary ml-1">
+                  <span className="ml-1">
                     · {Math.round(match.activity.avgHeartRate)} bpm
                   </span>
                 )}
@@ -500,30 +508,35 @@ export function RunningPlanDetail({
             )}
           </div>
           {isEditing && (
-            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+            <div className="flex flex-wrap items-center gap-1 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
               {idx === 0 && (
                 <button
+                  type="button"
                   onClick={onCopyDay}
-                  className="text-[10px] text-textSecondary hover:text-primary border border-border rounded px-1.5 py-0.5 flex items-center gap-0.5"
+                  className="flex min-h-11 items-center gap-1 rounded-lg border border-border px-2 text-xs text-textSecondary hover:text-primary"
                   title="Copy day to another week"
                 >
-                  <Copy className="w-2.5 h-2.5" />
+                  <Copy className="w-3 h-3" aria-hidden />
                   Copy
                 </button>
               )}
               <button
+                type="button"
                 onClick={onEdit}
-                className="p-1 rounded hover:bg-border text-textSecondary hover:text-textPrimary"
+                aria-label="Edit entry"
+                className="grid size-11 place-items-center rounded-lg hover:bg-border text-textSecondary hover:text-textPrimary"
                 title="Edit entry"
               >
-                <Pencil className="w-3.5 h-3.5" />
+                <Pencil className="w-4 h-4" aria-hidden />
               </button>
               <button
+                type="button"
                 onClick={onDeleteEntry}
-                className="p-1 rounded hover:bg-danger/10 text-textSecondary hover:text-danger"
+                aria-label="Delete entry"
+                className="grid size-11 place-items-center rounded-lg hover:bg-danger/10 text-textSecondary hover:text-danger"
                 title="Delete entry"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" aria-hidden />
               </button>
             </div>
           )}
@@ -554,8 +567,33 @@ export function RunningPlanDetail({
         matched={canMatch ? sessions.filter(entry => matchMap.get(entry.id)?.activity).length : null}
         planned={Number.isFinite(plannedMiles) && plannedMiles >= 0 ? plannedMiles : null} />;
     },
-    renderWeekAccessory: (entries) => {
-      if (!recordingsReady || entries.filter((e) => e.runType !== "rest").length === 0) return null;
+    renderWeekAccessory: (entries, weekIndex) => {
+      const additional = !isEditMode && recordingsReady && editablePlan.status !== "draft"
+        ? activities.filter((run) => run.isRunLike && !matchedRunIds.has(run.workoutId)
+          && planWeekIndexFor(editablePlan.startDate, run.startDate) === weekIndex)
+          .sort((a, b) => a.startDate.getTime() - b.startDate.getTime())
+        : [];
+      const additionalList = additional.length > 0 && (
+        <section aria-label="Additional activity" className="mt-4 rounded-xl border border-border bg-card p-3">
+          <h3 className="text-sm font-semibold text-textPrimary">Additional activity</h3>
+          <p className="text-xs text-textSecondary">Recorded runs this week that are not matched to a planned run. They count toward weekly mileage elsewhere, not toward entry completion.</p>
+          <ul className="mt-2 grid gap-1">
+            {additional.map((run) => (
+              <li key={run.workoutId}>
+                <Link href={`/runs/${encodeURIComponent(run.workoutId)}`}
+                  className="flex min-h-11 flex-wrap items-center gap-x-2 rounded-lg px-2 text-sm hover:bg-surface">
+                  <PlanStatusBadge status="additional" />
+                  <span className="font-medium text-textPrimary">
+                    {new Date(run.startDate).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}
+                  </span>
+                  <span className="text-textSecondary">{run.distanceMiles.toFixed(1)} mi{run.avgPaceSecPerMile ? ` · ${formatPace(run.avgPaceSecPerMile)}/mi` : ""}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      );
+      if (!recordingsReady || entries.filter((e) => e.runType !== "rest").length === 0) return additionalList || null;
       const { completedRuns, totalRuns, plannedMiles, actualMiles, pct } =
         computeWeekCompletion(
           entries,
@@ -574,6 +612,7 @@ export function RunningPlanDetail({
         { label: "Workouts in range", ...hr.workoutsInRange },
       ].filter((c) => c.total > 0);
       return (
+        <>
         <div className="mt-4 p-3 rounded-xl bg-surface border border-border">
           <div className="flex items-center justify-between text-sm mb-2">
             <span className="text-textSecondary">
@@ -615,7 +654,10 @@ export function RunningPlanDetail({
               ))}
             </div>
           )}
+          <p className="mt-2 text-xs text-textSecondary">Entry status and weekly mileage are tracked separately: a partial match completes its entry, while the bar compares recorded miles with planned miles.</p>
         </div>
+        {additionalList}
+        </>
       );
     },
   };
@@ -641,9 +683,13 @@ export function RunningPlanDetail({
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      {/* Stack actions below the title until both fit alongside the plan selector. */}
-      <div className="px-4 py-3 lg:px-6 lg:py-4 border-b border-border bg-card flex flex-col items-start gap-3 xl:flex-row xl:gap-4">
-        <div className="w-full min-w-0 xl:flex-1">
+      {/* Stack actions below the title until the detail panel itself is wide
+          enough for both (TW-03B-10: a container query, so 200 % text and the
+          narrow desktop detail column no longer squeeze the title to one word
+          per line). */}
+      <div className="@container border-b border-border bg-card">
+      <div className="px-4 py-3 lg:px-6 lg:py-4 flex flex-col items-start gap-3 @min-[46rem]:flex-row @min-[46rem]:gap-4">
+        <div className="w-full min-w-0 @min-[46rem]:flex-1">
           <div className="flex items-center gap-3 flex-wrap">
             {isEditMode ? (
               <input
@@ -661,11 +707,11 @@ export function RunningPlanDetail({
                 }}
                 placeholder="Plan name"
                 aria-label="Plan name"
-                className="w-full max-w-xs min-w-0 border-b border-primary bg-transparent text-lg font-bold text-textPrimary outline-none"
+                className="min-h-11 w-full max-w-xs min-w-0 border-b border-primary bg-transparent text-lg font-bold text-textPrimary outline-none focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 autoFocus
               />
             ) : (
-              <h2 className="text-lg font-bold text-textPrimary [overflow-wrap:anywhere]">
+              <h2 className="min-w-0 text-lg font-bold text-textPrimary [overflow-wrap:break-word]">
                 {editablePlan.name}
               </h2>
             )}
@@ -707,14 +753,7 @@ export function RunningPlanDetail({
               ))}
           </div>
           <p className="text-sm text-textSecondary mt-0.5">
-            Starts{" "}
-            {new Date(editablePlan.startDate + "T00:00:00").toLocaleDateString("en-US", {
-              month: "long",
-              day: "numeric",
-              year: "numeric",
-            })}
-            {" · "}
-            {editablePlan.weeks.length} {editablePlan.weeks.length === 1 ? "week" : "weeks"}
+            {planSpanLabel(editablePlan)}
             {editablePlan.status === "completed" && formatCompletedAt(editablePlan.completedAt) && (
               <>
                 {" · "}
@@ -752,7 +791,7 @@ export function RunningPlanDetail({
           </div>
         </div>
 
-        <div className="flex max-w-full flex-wrap items-center gap-2 xl:max-w-[55%] xl:justify-end max-lg:[&>button]:min-h-11">
+        <div className="flex max-w-full flex-wrap items-center gap-2 @min-[46rem]:max-w-[55%] @min-[46rem]:justify-end max-lg:[&>button]:min-h-11">
           {/* Plan-level actions that write or navigate stay out of the way until
               the edit transaction is either saved with Done or discarded. */}
           {!isEditMode && editablePlan.status !== "active" && (
@@ -824,6 +863,7 @@ export function RunningPlanDetail({
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
+      </div>
       </div>
 
       {/* When completed, the summary + editor share ONE scroll region so the

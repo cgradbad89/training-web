@@ -60,18 +60,13 @@ export function ReportingFixture() {
 
   return (
     <ReportingShell appearance={appearance} pathname={pathname}
-      renderLink={({ item, current, onSelect }) => {
-        const Icon = item.icon;
-        return (
-          <a href={`#${item.href}`} aria-current={current ? "page" : undefined} onClick={(event) => {
-            event.preventDefault();
-            setPathname(item.href);
-            onSelect?.();
-          }}>
-            <span aria-hidden="true"><Icon size={19} /></span><span>{item.label}</span>
-          </a>
-        );
-      }}
+      renderLink={({ item, current, onSelect, children }) => (
+        <a href={`#${item.href}`} aria-current={current} onClick={(event) => {
+          event.preventDefault();
+          setPathname(item.href);
+          onSelect?.(item.href !== pathname);
+        }}>{children}</a>
+      )}
       toolbar={<>
         <span>Synthetic component fixture</span>
         <div className={styles.controls}>

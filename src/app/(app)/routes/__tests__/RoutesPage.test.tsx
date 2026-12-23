@@ -262,4 +262,44 @@ describe("Routes canonical metadata and geographic parity", () => {
     expect(container.textContent).toContain("New loop");
     expect(h.gps).not.toHaveBeenCalled();
   });
+
+  it("filters by month within the selected year and labels the inclusive period (TW-03B-10)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 6, 15, 12));
+    try {
+      h.workouts.mockResolvedValue([
+        fixture("june-a", { startDate: new Date(2026, 5, 2, 9) }),
+        fixture("june-b", { startDate: new Date(2026, 5, 30, 9) }),
+        fixture("july", { startDate: new Date(2026, 6, 1, 9) }),
+        fixture("prior-june", { startDate: new Date(2025, 5, 10, 9) }),
+      ]);
+      await mount();
+      const [year, month] = Array.from(container.querySelectorAll<HTMLSelectElement>("select"));
+      const totals = () => container.querySelector('[aria-label="Filtered route totals"]')?.textContent;
+      const period = () => container.querySelector('[aria-label="Reporting period"]')?.textContent;
+      expect(month.disabled).toBe(true);
+      expect(period()).toBe("All recorded years");
+      expect(totals()).toContain("4 runs");
+      const choose = async (select: HTMLSelectElement, value: string) => act(async () => {
+        select.value = value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await choose(year, "2026");
+      expect(month.disabled).toBe(false);
+      expect(totals()).toContain("3 runs");
+      expect(period()).toBe("Jan 1, 2026 – Jul 15, 2026 · through today");
+      await choose(month, "6");
+      expect(totals()).toContain("2 runs");
+      expect(period()).toBe("Jun 1, 2026 – Jun 30, 2026");
+      await choose(month, "7");
+      expect(totals()).toContain("1 run");
+      expect(period()).toBe("Jul 1, 2026 – Jul 15, 2026 · through today");
+      await choose(year, "all");
+      expect(month.value).toBe("all");
+      expect(totals()).toContain("4 runs");
+      expect(vi.mocked(clusterRoutesGeographic)).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

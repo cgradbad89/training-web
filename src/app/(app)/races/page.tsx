@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { RaceConfirmationEditor, type RaceConfirmationEditorProps } from "@/components/races/RaceConfirmationEditor";
 import { isOwnerRaceConfirmationProductionEnabled, isRaceConfirmationEnabled } from "@/lib/racePerformanceGate";
 import { isAuthorizedTrainingUser } from "@/lib/trainingAuthorization";
 import { ownerRaceConfirmationPrefill } from "@/utils/ownerRaceConfirmationPrefill";
-import { buildRaceConfirmationInput } from "@/utils/raceConfirmation";
+import { buildRaceConfirmationInput, normalizeRaceConfirmationHistory } from "@/utils/raceConfirmation";
 import type { RaceConfirmationDraft } from "@/types/raceConfirmation";
 import type { WorkoutOverride } from "@/types/workoutOverride";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -22,7 +22,7 @@ import {
 } from "@/services/races";
 import { type RunningPlan, isRunningPlan } from "@/types/plan";
 import { useAppData } from "@/contexts/AppDataContext";
-import { PageHeader } from "@/components/layout/PageHeader";
+import { CardHeading, Chip, SurfaceHeader, Tile, TileGrid, cardClass, iconButtonClass, primaryButtonClass, secondaryButtonClass, segmentButtonClass, segmentGroupClass } from "@/components/secondary/SurfacePrimitives";
 import {
   type Race,
   type RaceDistance,
@@ -141,23 +141,6 @@ function withoutAssociatedRun(race: Race): Race {
   return next;
 }
 
-// ─── StatBlock ────────────────────────────────────────────────────────────────
-
-function StatBlock({
-  label,
-  value,
-}: {
-  label: string;
-  value: string;
-}) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      <span className="text-xs text-textSecondary">{label}</span>
-      <span className="text-sm font-semibold text-textPrimary">{value}</span>
-    </div>
-  );
-}
-
 // ─── Past-race result helpers ────────────────────────────────────────────────
 
 /** Compare actual vs target for "lower is better" metrics (pace, time).
@@ -175,19 +158,34 @@ function compareLowerIsBetter(
   return "success"; // within 5% over, or under target
 }
 
-function resultColorClass(c: ResultColor): string {
-  switch (c) {
-    case "success": return "text-success";
-    case "warning": return "text-warning";
-    case "danger":  return "text-danger";
-    default:        return "text-textPrimary";
-  }
+const PACE_TONE = { success: "text-success", warning: "text-warning", danger: "text-danger" } as const;
+
+function milesLabel(miles: number | null | undefined): string {
+  return miles ? `${miles.toFixed(miles < 10 ? 2 : 1)} mi` : "—";
 }
 
-/** Side-by-side Target / Actual comparison for past races. Replaces the old
- *  stats grid + "Result" line + "Actual Performance" section so the data
- *  isn't spread across three blocks that can contradict each other (the
- *  "No result recorded" bug). */
+type OfficialFinish =
+  | { state: "confirmed"; seconds: number; basis: string; status: string }
+  | { state: "invalid" }
+  | { state: "none" };
+
+/** The current confirmed official finish, read from the saved append-only
+ *  history. Invalid history is reported, never repaired or guessed. */
+function officialFinish(race: Race): OfficialFinish {
+  if (race.confirmationHistory === undefined) return { state: "none" };
+  const history = normalizeRaceConfirmationHistory(race.confirmationHistory);
+  const current = history?.revisions[history.currentRevisionId];
+  if (!current) return { state: "invalid" };
+  const { finishSeconds, timeBasis, status } = current.details;
+  return {
+    state: "confirmed", seconds: finishSeconds,
+    basis: timeBasis === "chip" ? "Chip time" : timeBasis === "gun" ? "Gun time" : "Other timing",
+    status: status === "verified" ? "Verified result" : "Owner confirmed",
+  };
+}
+
+/** Official finish, recorded run, owner-entered result and target stay
+ *  separate: none of them is substituted for another. */
 function PastRaceResults({
   race,
   miles,
@@ -200,95 +198,67 @@ function PastRaceResults({
   onDisassociate: (raceId: string) => void;
 }) {
   const targetPaceSec = race.targetPaceSecondsPerMile ?? null;
-  const targetTimeSec =
-    targetPaceSec && miles ? targetPaceSec * miles : null;
-
+  const targetTimeSec = targetPaceSec && miles ? targetPaceSec * miles : null;
   const actualPaceSec = race.actualRunAvgPace ?? null;
   const actualTimeSec = race.actualRunDurationSeconds ?? null;
   const actualMiles = race.actualRunDistanceMiles ?? null;
-
-  const paceColor = compareLowerIsBetter(actualPaceSec, targetPaceSec);
   const timeColor = compareLowerIsBetter(actualTimeSec, targetTimeSec);
-
-  const targetPaceStr = targetPaceSec ? `${formatPace(targetPaceSec)}/mi` : "—";
-  const targetTimeStr = targetTimeSec ? formatDuration(targetTimeSec) : "—";
-  const targetDistStr = miles ? `${miles.toFixed(miles < 10 ? 2 : 1)} mi` : "—";
-
-  const actualPaceStr = actualPaceSec ? `${formatPace(actualPaceSec)}/mi` : "—";
-  const actualTimeStr = actualTimeSec ? formatDuration(actualTimeSec) : "—";
-  const actualDistStr =
-    actualMiles != null
-      ? `${actualMiles.toFixed(actualMiles < 10 ? 2 : 1)} mi`
-      : "—";
+  const paceColor = compareLowerIsBetter(actualPaceSec, targetPaceSec);
+  const official = officialFinish(race);
+  const linked = !!race.actualRunId;
 
   return (
-    <div className="flex flex-col gap-3 pt-3 border-t border-border">
-      <div className="grid grid-cols-[auto_1fr_1fr] gap-x-4 gap-y-1.5 items-baseline">
-        {/* Header row */}
-        <span />
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-textSecondary text-right">
-          Target
-        </span>
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-textSecondary text-right">
-          Actual
-        </span>
+    <div className="flex flex-col gap-3">
+      <TileGrid columns={4}>
+        <Tile
+          label="Official finish"
+          value={official.state === "confirmed" ? formatDuration(official.seconds) : "—"}
+          sub={official.state === "confirmed" ? `${official.basis} · ${official.status}`
+            : official.state === "invalid" ? "Saved confirmation is invalid" : "Not confirmed"}
+          tone={official.state === "confirmed" ? "default" : "muted"}
+        />
+        <Tile
+          label="Recorded run"
+          value={actualTimeSec ? formatDuration(actualTimeSec) : "—"}
+          tone={actualTimeSec ? (timeColor ?? "default") : "muted"}
+          sub={linked ? <>
+            {milesLabel(actualMiles)}
+            {actualPaceSec ? <> · <span className={paceColor ? PACE_TONE[paceColor] : undefined}>{formatPace(actualPaceSec)}/mi</span></> : null}
+          </> : "No run linked yet"}
+        />
+        <Tile
+          label="Entered result"
+          value={race.result?.trim() || "—"}
+          sub={race.result?.trim() ? "Owner-entered · not verified" : "None entered"}
+          tone={race.result?.trim() ? "default" : "muted"}
+        />
+        <Tile
+          label="Target"
+          value={targetTimeSec ? formatDuration(targetTimeSec) : "—"}
+          sub={`${targetPaceSec ? `${formatPace(targetPaceSec)}/mi · ` : ""}${milesLabel(miles)}`}
+          tone={targetTimeSec ? "default" : "muted"}
+        />
+      </TileGrid>
 
-        {/* Pace row */}
-        <span className="text-xs text-textSecondary">Pace</span>
-        <span className="text-sm font-semibold text-textPrimary tabular-nums text-right">
-          {targetPaceStr}
-        </span>
-        <span
-          className={`text-sm font-semibold tabular-nums text-right ${resultColorClass(
-            paceColor
-          )}`}
-        >
-          {actualPaceStr}
-        </span>
-
-        {/* Time row */}
-        <span className="text-xs text-textSecondary">Time</span>
-        <span className="text-sm font-semibold text-textPrimary tabular-nums text-right">
-          {targetTimeStr}
-        </span>
-        <span
-          className={`text-sm font-semibold tabular-nums text-right ${resultColorClass(
-            timeColor
-          )}`}
-        >
-          {actualTimeStr}
-        </span>
-
-        {/* Distance row — no conditional formatting per spec */}
-        <span className="text-xs text-textSecondary">Distance</span>
-        <span className="text-sm font-semibold text-textPrimary tabular-nums text-right">
-          {targetDistStr}
-        </span>
-        <span className="text-sm font-semibold text-textPrimary tabular-nums text-right">
-          {actualDistStr}
-        </span>
-      </div>
-
-      {/* Footer — actual-run metadata + link/remove action */}
-      <div className="flex items-center justify-between gap-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
         <span className="text-textSecondary">
-          {race.actualRunId && race.actualRunDate
-            ? `Linked run: ${formatRaceDate(race.actualRunDate)}`
-            : !race.actualRunId
-            ? "No run linked yet"
-            : ""}
+          {linked && race.actualRunDate
+            ? <>Linked run: {formatRaceDate(race.actualRunDate)} · <Link href={`/runs/${encodeURIComponent(race.actualRunId!)}`} prefetch={false} className="font-semibold text-primary hover:underline">Open recorded run</Link></>
+            : !linked ? "No run linked yet" : ""}
         </span>
-        {race.actualRunId ? (
+        {linked ? (
           <button
+            type="button"
             onClick={() => onDisassociate(race.id)}
-            className="text-danger hover:text-danger/80 transition-colors shrink-0"
+            className="min-h-11 shrink-0 rounded-lg px-2 font-semibold text-danger hover:bg-danger/10"
           >
             Remove link
           </button>
         ) : (
           <button
+            type="button"
             onClick={() => onAssociate(race)}
-            className="text-primary hover:text-primary/80 transition-colors shrink-0"
+            className="min-h-11 shrink-0 rounded-lg px-2 font-semibold text-primary hover:bg-primary/10"
           >
             ＋ Link actual run
           </button>
@@ -298,12 +268,117 @@ function PastRaceResults({
   );
 }
 
+type ResultSource = "official" | "recorded" | "entered";
+type DistanceResult = { race: Race; seconds: number; source: ResultSource };
+
+/** Verification order. Lower ranks are never compared with higher ones. */
+const SOURCE_ORDER: ResultSource[] = ["official", "recorded", "entered"];
+const SOURCE_LABEL: Record<ResultSource, string> = {
+  official: "Official finish",
+  recorded: "Recorded run",
+  entered: "Entered · not verified",
+};
+const SOURCE_COUNT_LABEL: Record<ResultSource, string> = {
+  official: "official",
+  recorded: "recorded",
+  entered: "entered",
+};
+
+/** Summaries that never rank one evidence source against another (TW-03B-10):
+ *  the best time comes only from the most-verified source present, and the
+ *  count is broken down by source. */
+function summarizeDistanceResults(results: DistanceResult[]) {
+  const latest = results[0];
+  const tier = SOURCE_ORDER.find((source) => results.some((result) => result.source === source))!;
+  const ranked = results.filter((result) => result.source === tier);
+  const best = ranked.reduce((a, b) => (b.seconds < a.seconds ? b : a));
+  const counts = SOURCE_ORDER.map((source) => ({ source, count: results.filter((result) => result.source === source).length }))
+    .filter(({ count }) => count > 0);
+  return { latest, best, tier, rankedCount: ranked.length, counts, mixed: counts.length > 1 };
+}
+
+/** Comparable completed results per standard distance. Only explicit official
+ *  finishes, linked recorded runs or owner-entered results are used, each
+ *  labelled with its source; prediction accuracy is not tracked anywhere. */
+function resultsByDistance(races: Race[]) {
+  const rows: { distance: Exclude<RaceDistance, "custom">; results: DistanceResult[] }[] = [];
+  for (const distance of ["5K", "10K", "halfMarathon", "marathon"] as const) {
+    const results: DistanceResult[] = [];
+    for (const race of races) {
+      if (race.raceDistance !== distance) continue;
+      const official = officialFinish(race);
+      const entered = race.result?.trim() ? parseResultSeconds(race.result) : null;
+      if (official.state === "confirmed") results.push({ race, seconds: official.seconds, source: "official" });
+      else if (race.actualRunDurationSeconds && race.actualRunDurationSeconds > 0) results.push({ race, seconds: race.actualRunDurationSeconds, source: "recorded" });
+      else if (entered) results.push({ race, seconds: entered, source: "entered" });
+    }
+    if (results.length) rows.push({ distance, results: results.sort((a, b) => b.race.raceDate.localeCompare(a.race.raceDate)) });
+  }
+  return rows;
+}
+
+function parseResultSeconds(result: string): number | null {
+  if (!/^\d{1,3}:\d{2}(?::\d{2})?$/.test(result.trim())) return null;
+  const parts = result.trim().split(":").map(Number);
+  if (parts.at(-1)! >= 60 || (parts.length === 3 && parts[1] >= 60)) return null;
+  const seconds = parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1];
+  return seconds > 0 ? seconds : null;
+}
+
+function ResultsByDistance({ races }: { races: Race[] }) {
+  const rows = resultsByDistance(races);
+  if (!rows.length) return null;
+  return (
+    <section aria-label="Results by distance" className={cardClass}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-base font-semibold text-textPrimary">Results by distance</h2>
+        <p className="text-xs text-textSecondary">One result per race: official finish, else recorded run, else entered result. Best compares only the most-verified source.</p>
+      </div>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full min-w-[30rem] text-sm">
+          <thead>
+            <tr className="text-left text-xs text-textSecondary">
+              <th scope="col" className="py-1.5 pr-3 font-medium">Distance</th>
+              <th scope="col" className="py-1.5 pr-3 font-medium">Latest</th>
+              <th scope="col" className="py-1.5 pr-3 font-medium">Best</th>
+              <th scope="col" className="py-1.5 font-medium">Results</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ distance, results }) => {
+              const { latest, best, tier, rankedCount, counts, mixed } = summarizeDistanceResults(results);
+              return (
+                <tr key={distance} className="border-t border-border align-top">
+                  <th scope="row" className="py-2 pr-3 text-left font-semibold text-textPrimary">{RACE_DISTANCE_LABELS[distance]}</th>
+                  <td className="py-2 pr-3 tabular-nums text-textPrimary">
+                    {formatDuration(latest.seconds)}
+                    <span className="block text-xs text-textSecondary">{SOURCE_LABEL[latest.source]} · {latest.race.name}</span>
+                  </td>
+                  <td className="py-2 pr-3 tabular-nums text-textPrimary">
+                    {formatDuration(best.seconds)}
+                    <span className="block text-xs text-textSecondary">
+                      {SOURCE_LABEL[tier]}{rankedCount > 1 ? ` · best of ${rankedCount}` : ""}{mixed ? " · other sources not compared" : ""}
+                    </span>
+                  </td>
+                  <td className="py-2 tabular-nums text-textSecondary">
+                    {counts.map(({ source, count }) => `${count} ${SOURCE_COUNT_LABEL[source]}`).join(" · ")}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 // ─── Empty State ──────────────────────────────────────────────────────────────
 
 function EmptyState({ message }: { message: string }) {
   return (
-    <div className="text-center py-10 px-4">
-      <Trophy className="w-8 h-8 text-border mx-auto mb-2" />
+    <div className={`${cardClass} py-10 text-center`}>
+      <Trophy className="mx-auto mb-2 h-8 w-8 text-textSecondary/50" aria-hidden="true" />
       <p className="text-sm text-textSecondary">{message}</p>
     </div>
   );
@@ -314,6 +389,7 @@ function EmptyState({ message }: { message: string }) {
 interface RaceCardProps {
   race: Race;
   isPast: boolean;
+  planName?: string;
   onEdit: (race: Race) => void;
   onDelete: (race: Race) => void;
   onSetActive: (race: Race) => void;
@@ -325,6 +401,7 @@ interface RaceCardProps {
 function RaceCard({
   race,
   isPast,
+  planName,
   onEdit,
   onDelete,
   onSetActive,
@@ -335,55 +412,51 @@ function RaceCard({
   const days = daysFromToday(race.raceDate);
   const miles = raceMiles(race);
   const distLabel = RACE_DISTANCE_LABELS[race.raceDistance];
+  const countdown = isPast
+    ? `${Math.abs(days)} day${Math.abs(days) !== 1 ? "s" : ""} ago`
+    : days === 0 ? "Race day" : `in ${days} day${days !== 1 ? "s" : ""}`;
 
   return (
-    <div id={`race-${race.id}`} tabIndex={-1}
-      className="scroll-mt-4 rounded-2xl border border-border bg-card p-5 shadow-[0_4px_8px_rgba(0,0,0,0.06)] flex flex-col gap-4">
-      {/* Top row */}
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="text-lg font-semibold text-textPrimary leading-snug">
-          {race.name}
-        </h3>
-        {race.isActive && (
-          <span className="shrink-0 flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-success/10 text-success">
-            <Star className="w-3 h-3" />
-            Goal Race
+    <article id={`race-${race.id}`} tabIndex={-1} aria-label={race.name}
+      className={`${cardClass} flex scroll-mt-4 flex-col gap-4 focus-visible:outline-2 focus-visible:outline-primary`}>
+      <CardHeading
+        icon={
+          <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${race.isActive ? "bg-success/10 text-success" : "bg-primary/10 text-primary"}`} aria-hidden="true">
+            <Trophy className="h-5 w-5" />
           </span>
-        )}
-      </div>
+        }
+        actions={<>
+          <button type="button" onClick={() => onEdit(race)} className={iconButtonClass} title="Edit" aria-label={`Edit ${race.name}`}>
+            <Pencil className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button type="button" onClick={() => onDelete(race)} className={`${iconButtonClass} hover:bg-danger/10 hover:text-danger`} title="Delete" aria-label={`Delete ${race.name}`}>
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </>}
+      >
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h3 className="min-w-0 text-lg font-semibold leading-snug text-textPrimary [overflow-wrap:break-word]">{race.name}</h3>
+            {race.isActive && <Chip tone="success"><Star className="h-3 w-3" aria-hidden="true" />Goal Race</Chip>}
+            <Chip>
+              {distLabel}
+              {race.raceDistance === "custom" && race.customDistanceMiles ? ` (${race.customDistanceMiles} mi)` : ""}
+            </Chip>
+          </div>
+          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-textSecondary">
+            <span className="inline-flex min-w-0 items-start gap-1.5">
+              <Calendar className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span><span className="text-textPrimary">{formatRaceDate(race.raceDate)}</span> ({countdown})</span>
+            </span>
+            {race.location && (
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 [overflow-wrap:break-word]">{race.location}</span>
+              </span>
+            )}
+            {planName && <span className="min-w-0 [overflow-wrap:break-word]">Plan: {planName}</span>}
+          </p>
+      </CardHeading>
 
-      {/* Distance badge */}
-      <div>
-        <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-primary/10 text-primary">
-          {distLabel}
-          {race.raceDistance === "custom" && race.customDistanceMiles
-            ? ` (${race.customDistanceMiles} mi)`
-            : ""}
-        </span>
-      </div>
-
-      {/* Date row */}
-      <div className="flex items-center gap-2 text-sm">
-        <Calendar className="w-4 h-4 text-textSecondary shrink-0" />
-        <span className="text-textPrimary">{formatRaceDate(race.raceDate)}</span>
-        <span className="text-textSecondary">
-          {isPast
-            ? `(${Math.abs(days)} day${Math.abs(days) !== 1 ? "s" : ""} ago)`
-            : `(${days} day${days !== 1 ? "s" : ""})`}
-        </span>
-      </div>
-
-      {/* Location */}
-      {race.location && (
-        <div className="flex items-center gap-2 text-sm text-textSecondary">
-          <MapPin className="w-4 h-4 shrink-0" />
-          <span>{race.location}</span>
-        </div>
-      )}
-
-      {/* Stats — different layouts for upcoming vs past. Upcoming shows
-          targets only; past shows side-by-side Target/Actual with
-          conditional coloring (see PastRaceResults). */}
       {isPast ? (
         <PastRaceResults
           race={race}
@@ -393,65 +466,55 @@ function RaceCard({
         />
       ) : (
         <>
-          <div className="grid grid-cols-3 gap-4 py-3 border-t border-border">
-            <StatBlock
+          <TileGrid columns={3}>
+            <Tile
               label="Target Pace"
-              value={
-                race.targetPaceSecondsPerMile
-                  ? `${formatPace(race.targetPaceSecondsPerMile)}/mi`
-                  : "—"
-              }
+              value={race.targetPaceSecondsPerMile ? `${formatPace(race.targetPaceSecondsPerMile)}/mi` : "—"}
+              tone={race.targetPaceSecondsPerMile ? "default" : "muted"}
             />
-            <StatBlock
+            <Tile
               label="Goal Time"
-              value={
-                race.targetPaceSecondsPerMile && miles
-                  ? goalTime(race.targetPaceSecondsPerMile, miles)
-                  : "—"
-              }
+              value={race.targetPaceSecondsPerMile && miles ? goalTime(race.targetPaceSecondsPerMile, miles) : "—"}
+              tone={race.targetPaceSecondsPerMile && miles ? "default" : "muted"}
             />
-            <StatBlock
-              label="Distance"
-              value={miles ? `${miles.toFixed(miles < 10 ? 2 : 1)} mi` : "—"}
-            />
-          </div>
+            <Tile label="Distance" value={milesLabel(miles)} />
+          </TileGrid>
 
-          {race.isActive && <Link href="/plan-insights" className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline">View Plan Insights</Link>}
+          {race.isActive && (
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-border px-3 py-2 text-sm text-textSecondary">
+              <span className="min-w-0 flex-1 basis-60">Race predictions are shown in Plan Insights only when the evidence qualifies. None is shown here.</span>
+              <Link href="/plan-insights" className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline">View Plan Insights</Link>
+            </p>
+          )}
 
           {/* Race-day link-or-remove for upcoming races where today is the
               race date (so the runner can pick the actual run as soon as
               it's synced). Past races handle this inside PastRaceResults. */}
           {(!!race.actualRunId || days <= 0) && (
-            <div className="flex flex-col gap-2 pt-1 border-t border-border">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2">
               {race.actualRunId ? (
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-xs text-textSecondary">
-                      Actual Performance
-                    </p>
-                    <p className="text-sm font-medium text-textPrimary">
+                <>
+                  <div className="min-w-0">
+                    <p className="text-xs text-textSecondary">Actual Performance</p>
+                    <p className="text-sm font-semibold text-textPrimary">
                       {race.actualRunDistanceMiles?.toFixed(2)} mi
-                      {race.actualRunAvgPace
-                        ? ` · ${formatPace(race.actualRunAvgPace)}/mi`
-                        : ""}
+                      {race.actualRunAvgPace ? ` · ${formatPace(race.actualRunAvgPace)}/mi` : ""}
                     </p>
-                    {race.actualRunDate && (
-                      <p className="text-xs text-textSecondary">
-                        {formatRaceDate(race.actualRunDate)}
-                      </p>
-                    )}
+                    {race.actualRunDate && <p className="text-xs text-textSecondary">{formatRaceDate(race.actualRunDate)}</p>}
                   </div>
                   <button
+                    type="button"
                     onClick={() => onDisassociate(race.id)}
-                    className="text-xs text-danger hover:text-danger/80 transition-colors shrink-0"
+                    className="min-h-11 shrink-0 rounded-lg px-2 text-sm font-semibold text-danger hover:bg-danger/10"
                   >
                     Remove
                   </button>
-                </div>
+                </>
               ) : (
                 <button
+                  type="button"
                   onClick={() => onAssociate(race)}
-                  className="text-xs text-primary hover:text-primary/80 transition-colors self-start"
+                  className="min-h-11 rounded-lg px-2 text-sm font-semibold text-primary hover:bg-primary/10"
                 >
                   ＋ Link actual run
                 </button>
@@ -461,42 +524,26 @@ function RaceCard({
         </>
       )}
 
-      {/* Footer actions */}
-      {onConfirmResult && (isPast || days === 0) ? (
-        <button onClick={() => onConfirmResult(race)} className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm font-medium text-primary">
-          {race.confirmationHistory ? "Review result confirmation" : "Confirm race result"}
-        </button>
-      ) : null}
-      <div className="flex items-center gap-2 pt-1 border-t border-border">
+      {(!isPast || (onConfirmResult && (isPast || days === 0))) && <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+        {onConfirmResult && (isPast || days === 0) ? (
+          <button type="button" onClick={() => onConfirmResult(race)} className={secondaryButtonClass}>
+            {race.confirmationHistory ? "Review result confirmation" : "Confirm race result"}
+          </button>
+        ) : null}
         {!isPast && (
           <button
+            type="button"
             onClick={() => onSetActive(race)}
             disabled={race.isActive}
-            className={`flex-1 text-sm py-1.5 rounded-lg font-medium transition-colors ${
-              race.isActive
-                ? "bg-success/10 text-success cursor-default"
-                : "bg-surface border border-border text-textSecondary hover:bg-primary/10 hover:text-primary hover:border-primary/30"
-            }`}
+            className={race.isActive
+              ? "inline-flex min-h-11 items-center rounded-xl bg-success/10 px-3 text-sm font-semibold text-textPrimary"
+              : secondaryButtonClass}
           >
             {race.isActive ? "Goal Race ✓" : "Set as Goal Race"}
           </button>
         )}
-        <button
-          onClick={() => onEdit(race)}
-          className="p-2 rounded-lg hover:bg-surface text-textSecondary hover:text-textPrimary"
-          title="Edit"
-        >
-          <Pencil className="w-4 h-4" />
-        </button>
-        <button
-          onClick={() => onDelete(race)}
-          className="p-2 rounded-lg hover:bg-danger/10 text-textSecondary hover:text-danger"
-          title="Delete"
-        >
-          <Trash2 className="w-4 h-4" />
-        </button>
-      </div>
-    </div>
+      </div>}
+    </article>
   );
 }
 
@@ -576,6 +623,8 @@ function RaceModal({ editing, activities, runningPlans, onSave, onClose, saving 
   );
   const isDirty = JSON.stringify(form) !== JSON.stringify(initialForm);
   useUnsavedChanges(isDirty);
+  const { ref: dialogRef, onKeyDown: onDialogKeyDown } = useRaceDialog(onClose);
+  const ids = useId();
 
   const parsedPace = parsePaceString(form.paceInput);
   const distMiles =
@@ -630,46 +679,55 @@ function RaceModal({ editing, activities, runningPlans, onSave, onClose, saving 
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 overflow-hidden"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="relative z-10 bg-card rounded-2xl shadow-xl w-full max-w-[520px] flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-border sticky top-0 bg-card z-10 shrink-0">
-          <button onClick={onClose} className="text-sm text-textSecondary">
+      <div ref={dialogRef} onKeyDown={onDialogKeyDown} role="dialog" aria-modal="true" aria-labelledby={`${ids}-title`}
+        className="relative z-10 bg-card rounded-2xl shadow-xl w-full max-w-[520px] flex flex-col max-h-[90dvh]">
+        {/* Header: Cancel, title and Save keep their existing order and behaviour. */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-border sticky top-0 bg-card z-10 shrink-0">
+          <button type="button" onClick={onClose} className={dialogTextButtonClass}>
             Cancel
           </button>
-          <h2 className="text-sm font-semibold text-textPrimary">
+          <h2 id={`${ids}-title`} className="text-base font-semibold text-textPrimary">
             {editing ? "Edit Race" : "Add Race"}
           </h2>
           <button
+            type="button"
             onClick={handleSubmit}
             disabled={!valid() || saving}
-            className="text-sm font-semibold text-primary disabled:opacity-50"
+            className={`${dialogTextButtonClass} font-semibold text-primary disabled:opacity-50`}
           >
             Save
           </button>
         </div>
 
         {/* Body */}
-        <div className="overflow-y-auto px-6 py-4 flex flex-col gap-4">
+        <div className="overflow-y-auto px-4 py-4 sm:px-6 flex flex-col gap-4">
           {/* Race Name */}
-          <Field label="Race Name" required>
+          <Field id={`${ids}-name`} label="Race Name" required>
             <input
+              id={`${ids}-name`}
               type="text"
               value={form.name}
               onChange={(e) => set("name", e.target.value)}
               placeholder="e.g. NYC Half Marathon"
-              className="input"
+              className="input min-h-11"
+              aria-required="true"
               autoFocus
             />
           </Field>
 
           {/* Distance */}
-          <Field label="Race Distance" required>
+          <fieldset className="flex min-w-0 flex-col gap-1">
+            <legend className="mb-1 text-sm font-medium text-textPrimary">
+              Race Distance<span className="text-danger ml-0.5" aria-hidden="true">*</span>
+            </legend>
             <div className="flex gap-1.5 flex-wrap">
               {DISTANCE_OPTIONS.map((d) => (
                 <button
                   key={d}
+                  type="button"
+                  aria-pressed={form.raceDistance === d}
                   onClick={() => set("raceDistance", d)}
-                  className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ${
+                  className={`min-h-11 px-3 rounded-lg text-sm font-medium border transition-colors ${
                     form.raceDistance === d
                       ? "bg-primary text-white border-primary"
                       : "bg-surface border-border text-textSecondary hover:border-primary/40 hover:text-primary"
@@ -682,48 +740,54 @@ function RaceModal({ editing, activities, runningPlans, onSave, onClose, saving 
             {form.raceDistance === "custom" && (
               <input
                 type="number"
+                aria-label="Custom distance in miles"
                 value={form.customDistanceMiles}
                 onChange={(e) => set("customDistanceMiles", e.target.value)}
                 placeholder="Distance in miles"
                 min="0"
                 step="0.1"
-                className="input mt-2"
+                className="input mt-2 min-h-11"
               />
             )}
-          </Field>
+          </fieldset>
 
           {/* Date */}
-          <Field label="Race Date" required>
+          <Field id={`${ids}-date`} label="Race Date" required>
             <input
+              id={`${ids}-date`}
               type="date"
               value={form.raceDate}
               onChange={(e) => set("raceDate", e.target.value)}
-              className="input"
+              className="input min-h-11"
+              aria-required="true"
             />
           </Field>
 
           {/* Location */}
-          <Field label="Location">
+          <Field id={`${ids}-location`} label="Location">
             <input
+              id={`${ids}-location`}
               type="text"
               value={form.location}
               onChange={(e) => set("location", e.target.value)}
               placeholder="e.g. New York, NY"
-              className="input"
+              className="input min-h-11"
             />
           </Field>
 
           {/* Target Pace */}
           <Field
+            id={`${ids}-pace`}
             label="Target Pace"
             hint="Goal finish time will be calculated"
           >
             <input
+              id={`${ids}-pace`}
               type="text"
               value={form.paceInput}
               onChange={(e) => set("paceInput", e.target.value)}
               placeholder="M:SS (e.g. 9:45)"
-              className="input"
+              className="input min-h-11"
             />
             {previewGoalTime && (
               <p className="mt-1 text-sm text-primary font-medium">
@@ -733,8 +797,9 @@ function RaceModal({ editing, activities, runningPlans, onSave, onClose, saving 
           </Field>
 
           {/* Link Workout */}
-          <Field label="Link Workout">
+          <Field id={`${ids}-workout`} label="Link Workout">
             <select
+              id={`${ids}-workout`}
               value={form.linkedStravaActivityId}
               onChange={(e) => set("linkedStravaActivityId", e.target.value)}
               className="input"
@@ -756,10 +821,12 @@ function RaceModal({ editing, activities, runningPlans, onSave, onClose, saving 
 
           {/* Training Plan */}
           <Field
+            id={`${ids}-plan`}
             label="Training Plan"
             hint="Plan Insights will use this plan when this race is selected"
           >
             <select
+              id={`${ids}-plan`}
               value={form.linkedPlanId}
               onChange={(e) => set("linkedPlanId", e.target.value)}
               className="input"
@@ -773,20 +840,22 @@ function RaceModal({ editing, activities, runningPlans, onSave, onClose, saving 
             </select>
           </Field>
 
-          {/* Result */}
-          <Field label="Result" hint="Your official finish time">
+          {/* Result: shown on the card as an owner-entered, unverified result. */}
+          <Field id={`${ids}-result`} label="Result" hint="Your finish time. Shown as owner-entered and not verified.">
             <input
+              id={`${ids}-result`}
               type="text"
               value={form.result}
               onChange={(e) => set("result", e.target.value)}
               placeholder="e.g. 2:10:45"
-              className="input"
+              className="input min-h-11"
             />
           </Field>
 
           {/* Notes */}
-          <Field label="Notes">
+          <Field id={`${ids}-notes`} label="Notes">
             <textarea
+              id={`${ids}-notes`}
               value={form.notes}
               onChange={(e) => set("notes", e.target.value)}
               placeholder="Any notes about this race…"
@@ -796,32 +865,34 @@ function RaceModal({ editing, activities, runningPlans, onSave, onClose, saving 
           </Field>
 
           {/* Set as Goal Race */}
-          <div className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface border border-border">
-            <div>
-              <p className="text-sm font-medium text-textPrimary">
+          <div className="flex items-center justify-between gap-3 py-2 px-3 rounded-xl bg-surface border border-border">
+            <div className="min-w-0">
+              <p id={`${ids}-goal`} className="text-sm font-medium text-textPrimary">
                 Set as Goal Race
               </p>
-              <p className="text-xs text-textSecondary mt-0.5">
+              <p id={`${ids}-goal-hint`} className="text-xs text-textSecondary mt-0.5">
                 This becomes your active target race
               </p>
             </div>
             <button
+              type="button"
+              role="switch"
+              aria-checked={form.setAsGoalRace}
+              aria-labelledby={`${ids}-goal`}
+              aria-describedby={`${ids}-goal-hint`}
               onClick={() => set("setAsGoalRace", !form.setAsGoalRace)}
-              className={`relative w-10 h-6 rounded-full transition-colors ${
-                form.setAsGoalRace ? "bg-success" : "bg-border"
-              }`}
+              className="grid min-h-11 min-w-11 shrink-0 place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-primary"
             >
-              <span
-                className={`absolute top-1 w-4 h-4 rounded-full bg-card shadow transition-transform ${
-                  form.setAsGoalRace ? "translate-x-5" : "translate-x-1"
-                }`}
-              />
+              <span className={`relative block w-10 h-6 rounded-full transition-colors ${form.setAsGoalRace ? "bg-success" : "bg-border"}`}>
+                <span
+                  className={`absolute top-1 w-4 h-4 rounded-full bg-card shadow transition-transform ${
+                    form.setAsGoalRace ? "translate-x-5" : "translate-x-1"
+                  }`}
+                />
+              </span>
             </button>
           </div>
         </div>
-
-        {/* Footer — hidden; actions moved to sticky header */}
-        <div className="hidden" />
       </div>
     </div>
   );
@@ -829,14 +900,57 @@ function RaceModal({ editing, activities, runningPlans, onSave, onClose, saving 
 
 // ConfirmDelete replaced by shared ConfirmDialog
 
+// ─── Dialog helpers ───────────────────────────────────────────────────────────
+
+const dialogTextButtonClass = "inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg px-3 text-sm text-textSecondary hover:bg-surface focus-visible:outline-2 focus-visible:outline-primary";
+const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+/** Modal keyboard contract for the race and run-picker dialogs (TW-03B-10):
+ *  initial focus inside, Tab contained, Escape behaves as Cancel, and focus
+ *  returns to the opening control. */
+function useRaceDialog(onClose: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  // Read during the first render: `autoFocus` moves focus into the dialog
+  // before effects run, so an effect would record the dialog's own field.
+  const [opener] = useState(() =>
+    typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  useEffect(() => {
+    const node = ref.current;
+    if (node && !node.contains(document.activeElement)) node.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    return () => { if (opener?.isConnected) opener.focus(); };
+  }, [opener]);
+  function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((item) => item.getClientRects().length > 0);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+  return { ref, onKeyDown };
+}
+
 // ─── Field helper ─────────────────────────────────────────────────────────────
 
 function Field({
+  id,
   label,
   hint,
   required,
   children,
 }: {
+  id: string;
   label: string;
   hint?: string;
   required?: boolean;
@@ -844,9 +958,9 @@ function Field({
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <label className="text-sm font-medium text-textPrimary">
+      <label htmlFor={id} className="text-sm font-medium text-textPrimary">
         {label}
-        {required && <span className="text-danger ml-0.5">*</span>}
+        {required && <span className="text-danger ml-0.5" aria-hidden="true">*</span>}
       </label>
       {children}
       {hint && <p className="text-xs text-textSecondary">{hint}</p>}
@@ -872,32 +986,35 @@ function RunPickerModal({
   const nearby = nearbyRuns(activities, race.raceDate).sort(
     (a, b) => b.startDate.getTime() - a.startDate.getTime()
   );
+  const { ref: dialogRef, onKeyDown: onDialogKeyDown } = useRaceDialog(onClose);
+  const ids = useId();
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 overflow-hidden"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="bg-card rounded-2xl shadow-xl w-full max-w-md flex flex-col max-h-[80vh]">
-        <div className="flex items-center justify-between p-4 border-b border-border sticky top-0 bg-card z-10 shrink-0">
-          <button onClick={onClose} className="text-sm text-textSecondary">
+      <div ref={dialogRef} onKeyDown={onDialogKeyDown} role="dialog" aria-modal="true" aria-labelledby={`${ids}-title`} aria-describedby={`${ids}-race`}
+        className="bg-card rounded-2xl shadow-xl w-full max-w-md flex flex-col max-h-[85dvh]">
+        <div className="flex items-center gap-2 px-3 py-2 border-b border-border sticky top-0 bg-card z-10 shrink-0">
+          <button type="button" onClick={onClose} className={dialogTextButtonClass}>
             Cancel
           </button>
-          <h2 className="text-sm font-semibold text-textPrimary">
+          <h2 id={`${ids}-title`} className="min-w-0 flex-1 text-base font-semibold text-textPrimary">
             Select Race Run
           </h2>
-          <div className="w-12" />
         </div>
-        <p className="px-4 pt-3 pb-1 text-xs text-textSecondary truncate">
-          {race.name}
+        <p id={`${ids}-race`} className="px-4 pt-3 pb-1 text-sm text-textSecondary [overflow-wrap:break-word]">
+          {race.name} · {formatRaceDate(race.raceDate)} · runs within 30 days
         </p>
-        <div className="overflow-y-auto flex-1 py-1">
+        <div className="overflow-y-auto flex-1 px-2 py-1">
           {nearby.length === 0 ? (
             <p className="text-sm text-textSecondary text-center py-10 px-4">
               No runs found within 30 days of this race
             </p>
           ) : (
-            nearby.map((run) => {
+            <ul className="flex flex-col gap-1">
+            {nearby.map((run) => {
               const dateStr = run.startDate.toLocaleDateString("en-US", {
                 weekday: "short",
                 month: "short",
@@ -908,28 +1025,31 @@ function RunPickerModal({
                 : "—";
               const duration = formatDuration(run.durationSeconds);
               return (
+                <li key={run.workoutId}>
                 <button
-                  key={run.workoutId}
+                  type="button"
                   onClick={() => onSelect(run)}
-                  className="w-full flex items-center justify-between px-4 py-3 hover:bg-surface transition-colors text-left"
+                  className="flex min-h-11 w-full flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-primary"
                 >
-                  <div>
-                    <p className="text-sm font-medium text-textPrimary">
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium text-textPrimary">
                       {run.distanceMiles.toFixed(2)} mi
-                    </p>
-                    <p className="text-xs text-textSecondary">{dateStr}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm text-textPrimary tabular-nums">
+                    </span>
+                    <span className="block text-xs text-textSecondary">{dateStr}</span>
+                  </span>
+                  <span className="text-right">
+                    <span className="block text-sm text-textPrimary tabular-nums">
                       {pace}
-                    </p>
-                    <p className="text-xs text-textSecondary tabular-nums">
+                    </span>
+                    <span className="block text-xs text-textSecondary tabular-nums">
                       {duration}
-                    </p>
-                  </div>
+                    </span>
+                  </span>
                 </button>
+                </li>
               );
-            })
+            })}
+            </ul>
           )}
         </div>
       </div>
@@ -1209,25 +1329,39 @@ export default function RacesPage() {
     );
   }
 
+  const planNames = new Map(runningPlans.map((plan) => [plan.id, plan.name]));
+  const card = (race: Race, isPast: boolean) => (
+    <RaceCard
+      key={race.id}
+      race={race}
+      isPast={isPast}
+      planName={race.linkedPlanId ? planNames.get(race.linkedPlanId) : undefined}
+      onEdit={openEdit}
+      onDelete={setDeletingRace}
+      onSetActive={handleSetActive}
+      onAssociate={(r) => setPickerRaceId(r.id)}
+      onDisassociate={handleDisassociate}
+      onConfirmResult={confirmationEnabled ? openConfirmation : undefined}
+    />
+  );
+
   return (
-    <div className="min-w-0 space-y-4">
-      <PageHeader
+    <div className="mx-auto flex min-w-0 max-w-5xl flex-col gap-4">
+      <SurfaceHeader
         title="Races"
+        subtitle="Goal races, results and recorded race-day runs."
         action={
-          <button
-            onClick={openCreate}
-            className="flex items-center gap-2 px-4 py-2 bg-primary text-white text-sm font-medium rounded-xl hover:bg-primary/90"
-          >
-            <Plus className="w-4 h-4" />
+          <button type="button" onClick={openCreate} className={primaryButtonClass}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
             Add Race
           </button>
         }
       />
-      {error ? <p className="mt-3 text-sm font-medium text-danger">{error}</p> : null}
+      {error ? <p role="alert" className="text-sm font-medium text-danger">{error}</p> : null}
 
-      <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-card p-1" role="group" aria-label="Race dates">
+      <div className={`${segmentGroupClass} sm:self-start`} role="group" aria-label="Race dates">
         {["Upcoming", "Past"].map((label, i) => (
-          <button key={label} type="button" className="min-h-11 rounded-lg text-sm font-semibold text-textSecondary aria-pressed:bg-primary/10 aria-pressed:text-primary"
+          <button key={label} type="button" className={`${segmentButtonClass} sm:min-w-36`}
             aria-pressed={showPast === Boolean(i)} onClick={() => { setPendingAnchor(""); setShowPast(Boolean(i)); }}>
             {label} · {i ? pastRaces.length : upcomingRaces.length}
           </button>
@@ -1235,54 +1369,25 @@ export default function RacesPage() {
       </div>
       <div>
         {/* Upcoming */}
-        <section hidden={showPast}>
-          <h2 className="text-sm font-semibold uppercase tracking-widest text-textSecondary mb-4">
-            Upcoming
-          </h2>
+        <section hidden={showPast} aria-label="Upcoming races">
           {upcomingRaces.length === 0 ? (
             <EmptyState message="No upcoming races. Add one to start tracking your goal." />
           ) : (
-            <div className="flex flex-col gap-4">
-              {upcomingRaces.map((race) => (
-                <RaceCard
-                  key={race.id}
-                  race={race}
-                  isPast={false}
-                  onEdit={openEdit}
-                  onDelete={setDeletingRace}
-                  onSetActive={handleSetActive}
-                  onAssociate={(r) => setPickerRaceId(r.id)}
-                  onDisassociate={handleDisassociate}
-                  onConfirmResult={confirmationEnabled ? openConfirmation : undefined}
-                />
-              ))}
+            <div className="flex flex-col gap-3">
+              {upcomingRaces.map((race) => card(race, false))}
             </div>
           )}
         </section>
 
         {/* Past */}
-        <section hidden={!showPast}>
-          <h2 className="text-sm font-semibold uppercase tracking-widest text-textSecondary mb-4">
-            Past Races
-          </h2>
+        <section hidden={!showPast} aria-label="Past races" className="flex flex-col gap-3">
           {pastRaces.length === 0 ? (
             <EmptyState message="Past races will appear here." />
           ) : (
-            <div className="flex flex-col gap-4">
-              {pastRaces.map((race) => (
-                <RaceCard
-                  key={race.id}
-                  race={race}
-                  isPast={true}
-                  onEdit={openEdit}
-                  onDelete={setDeletingRace}
-                  onSetActive={handleSetActive}
-                  onAssociate={(r) => setPickerRaceId(r.id)}
-                  onDisassociate={handleDisassociate}
-                  onConfirmResult={confirmationEnabled ? openConfirmation : undefined}
-                />
-              ))}
-            </div>
+            <>
+              <ResultsByDistance races={pastRaces} />
+              {pastRaces.map((race) => card(race, true))}
+            </>
           )}
         </section>
       </div>

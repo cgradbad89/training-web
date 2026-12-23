@@ -18,10 +18,11 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("next/link", () => ({
-  default: ({ children, href, onNavigate }: {
+  default: ({ children, href, onNavigate, "aria-current": current }: {
     children: React.ReactNode; href: string; onNavigate: (event: { preventDefault: () => void }) => void;
+    "aria-current"?: "page" | "location";
   }) => (
-    <a href={href} onClick={event => {
+    <a href={href} aria-current={current} onClick={event => {
       event.preventDefault();
       const preventDefault = vi.fn();
       onNavigate({ preventDefault });
@@ -52,9 +53,6 @@ vi.mock("@/components/layout/HubBanner", () => ({
 // (it would otherwise keep a dormant saved-analysis owner and freshness computation alive on every route).
 vi.mock("@/contexts/PerformanceEvidenceContext", () => ({
   PerformanceEvidenceProvider: () => { throw new Error("The retired PerformanceEvidenceProvider must not be mounted by the app shell"); },
-}));
-vi.mock("@/components/layout/MobileTabBar", () => ({
-  MobileTabBar: () => <div data-testid="mobile-tabs" />,
 }));
 vi.mock("@/contexts/AppDataContext", () => ({
   AppDataProvider: ({ children, uid, trainingActive }: { children: React.ReactNode; uid: string; trainingActive: boolean }) => (
@@ -126,6 +124,29 @@ describe("authenticated app layout training-data scope", () => {
     click("#leave");
     expect(h.push).toHaveBeenCalledExactlyOnceWith("/settings?tab=athlete-profile");
     expect(window.history.pushState).toBe(historyPush);
+  });
+
+  it("makes the plan leave confirmation reachable after selecting a More destination", () => {
+    h.pathname = "/plans";
+    h.push.mockClear();
+    const media = vi.spyOn(window, "matchMedia").mockImplementation((query) => (
+      Object.assign(new EventTarget(), { media: query, matches: false }) as MediaQueryList
+    ));
+    function Draft() {
+      const guard = usePlanNavigation(true, false);
+      return guard.showNavWarning && <button id="discard" onClick={guard.confirmNav}>Discard</button>;
+    }
+    act(() => root.render(<AppLayout><Draft /></AppLayout>));
+    const click = (selector: string) => act(() => container.querySelector<HTMLElement>(selector)!.click());
+    click('button[aria-haspopup="dialog"]');
+    const dialog = container.querySelector("dialog")!;
+    expect(dialog.open).toBe(true);
+    click('dialog a[href="/health"]');
+    expect(dialog.open).toBe(false);
+    expect(h.push).not.toHaveBeenCalled();
+    click("#discard");
+    expect(h.push).toHaveBeenCalledExactlyOnceWith("/health");
+    media.mockRestore();
   });
 
   it("keeps a dormant data owner and no runners on /health", () => {

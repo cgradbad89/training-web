@@ -11,6 +11,7 @@ import {
   type GoalStatus,
 } from "@/utils/goalProgress";
 import { formatMiles, formatDuration } from "@/utils/pace";
+import { ActionDialog } from "@/components/ui/redesign/ActionDialog";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
 
@@ -93,6 +94,18 @@ function progressColor(
   return "var(--color-chart-success)"; // count
 }
 
+/** One status chip per goal, derived only from computeGoalProgress output. */
+function goalStatusChip(progress: GoalProgress, valid: boolean): { label: string; tone: string } | null {
+  if (progress.status === "upcoming") return { label: "Upcoming", tone: "border-border bg-surface text-textSecondary" };
+  if (!valid) return null;
+  if (progress.status === "completed") return progress.percent >= 100
+    ? { label: "Met", tone: "border-success/30 bg-success/10 text-success" }
+    : { label: "Missed", tone: "border-danger/30 bg-danger/10 text-danger" };
+  if (progress.paceStatus === "ahead") return { label: "Ahead", tone: "border-success/30 bg-success/10 text-success" };
+  if (progress.paceStatus === "behind") return { label: "Behind", tone: "border-warning/30 bg-warning/10 text-warning" };
+  return { label: "On track", tone: "border-primary/30 bg-primary/10 text-primary" };
+}
+
 // ─── Goal card ────────────────────────────────────────────────────────────
 
 function GoalCard({
@@ -114,21 +127,24 @@ function GoalCard({
   const met = progress.percent >= 100;
   const greyed = progress.status === "completed";
   const color = progressColor(goal.metric, progress.status, met);
+  const chip = goalStatusChip(progress, valid);
 
   return (
-    <div
-      className={`bg-card rounded-2xl border border-border p-4 ${
-        greyed ? "opacity-70" : ""
+    <article
+      aria-label={goal.label}
+      data-goal-status={chip?.label.toLowerCase().replace(" ", "-") ?? "unavailable"}
+      className={`min-w-0 bg-card rounded-2xl border p-4 ${
+        progress.status === "active" ? "border-border shadow-sm" : "border-border"
       }`}
     >
       <div className="flex items-start gap-3">
         <div className="flex-1 min-w-0">
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h4
-                  className={`text-sm font-semibold break-words ${
-                    greyed ? "text-textSecondary" : "text-textPrimary"
+                  className={`font-semibold break-words ${
+                    greyed ? "text-base text-textSecondary" : "text-base text-textPrimary"
                   }`}
                 >
                   {goal.label}
@@ -144,8 +160,12 @@ function GoalCard({
               </p>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex flex-wrap items-center gap-1">
+              {chip && (
+                <span className={`mr-1 rounded-full border px-2 py-0.5 text-xs font-semibold ${chip.tone}`}>{chip.label}</span>
+              )}
               <button
+                type="button"
                 onClick={onEdit}
                 title="Edit goal" aria-label={`Edit goal ${goal.label}`}
                 className="grid h-11 w-11 place-items-center rounded-lg text-textSecondary hover:text-textPrimary hover:bg-surface"
@@ -153,6 +173,7 @@ function GoalCard({
                 <Pencil className="w-3.5 h-3.5" />
               </button>
               <button
+                type="button"
                 onClick={onDelete}
                 title="Delete goal" aria-label={`Delete goal ${goal.label}`}
                 className="grid h-11 w-11 place-items-center rounded-lg text-textSecondary hover:text-danger hover:bg-surface"
@@ -164,7 +185,7 @@ function GoalCard({
 
           {/* Actual / target */}
           <p
-            className={`text-sm mt-2 tabular-nums ${
+            className={`mt-3 text-lg font-semibold tabular-nums break-words ${
               greyed ? "text-textSecondary" : "text-textPrimary"
             }`}
           >
@@ -176,44 +197,18 @@ function GoalCard({
                 aria-valuetext={formatActualTarget(goal.metric, progress)} className="h-2 flex-1 overflow-hidden rounded-full bg-border">
                 <div className="h-full rounded-full" style={{ width: percent + "%", backgroundColor: color }} />
               </div>
-              <span className="text-sm font-semibold tabular-nums">{Math.round(progress.percent)}%</span>
+              {/* Bar is capped at 100%; the number is the real, uncapped value. */}
+              <span className="min-w-12 text-right text-sm font-semibold tabular-nums">{Math.round(progress.percent)}%</span>
             </div>
           )}
 
-          {/* Pace status (active) or met/missed (completed) */}
-          {valid && progress.status === "active" && (
-            <p
-              className="text-xs mt-1 font-medium"
-              style={{
-                color:
-                  progress.paceStatus === "ahead"
-                    ? "var(--color-chart-success)"
-                    : progress.paceStatus === "behind"
-                      ? "var(--color-chart-hr)"
-                      : "var(--color-textSecondary)",
-              }}
-            >
-              {progress.paceStatus === "ahead"
-                ? "ahead of pace"
-                : progress.paceStatus === "behind"
-                  ? "behind pace"
-                  : "on track"}
-            </p>
-          )}
-          {valid && progress.status === "completed" && (
-            <span
-              className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-full mt-1.5 ${
-                met
-                  ? "bg-success/10 text-success"
-                  : "bg-danger/10 text-danger"
-              }`}
-            >
-              {met ? "Met" : "Missed"}
-            </span>
+          {/* Pace (Ahead / On track / Behind) and Met / Missed are carried by the status chip. */}
+          {progress.status === "upcoming" && (
+            <p className="text-xs mt-1 text-textSecondary">Progress starts {parseLocal(goal.startDate).toLocaleDateString("en-US", { month: "short", day: "numeric" })}.</p>
           )}
         </div>
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -253,33 +248,39 @@ function GoalFormModal({
   onSave: (f: FormState) => void;
 }) {
   const [form, setForm] = useState<FormState>(initial);
+  const ids = { label: "goal-label", target: "goal-target", start: "goal-start", end: "goal-end" };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="bg-card rounded-2xl shadow-xl w-full max-w-sm max-h-[90vh] flex flex-col">
-        <div className="flex items-center justify-between p-4 border-b border-border">
-          <button onClick={onClose} className="text-sm text-textSecondary">
+    <ActionDialog title={form.id ? "Edit Goal" : "New Goal"} busy={saving} onClose={onClose}>
+      {/* TW-03B-10: at 320 px with 200 % text the form is about 9 rem wide; the
+          title takes its own row and the body padding shrinks so the date
+          fields show the full year. */}
+      <form className="@container flex max-h-[85dvh] flex-col" onSubmit={(event) => { event.preventDefault(); onSave(form); }}>
+        <div className="flex flex-wrap items-center justify-between gap-x-2 border-b border-border p-2 @min-[20rem]:p-3">
+          <button type="button" onClick={onClose} disabled={saving} className="min-h-11 rounded-lg px-3 text-sm text-textSecondary hover:bg-surface disabled:opacity-50">
             Cancel
           </button>
-          <h3 className="text-sm font-semibold text-textPrimary">
+          <h3 className="order-first basis-full px-1 pt-1 text-base font-semibold text-textPrimary @min-[20rem]:order-none @min-[20rem]:basis-auto @min-[20rem]:p-0">
             {form.id ? "Edit Goal" : "New Goal"}
           </h3>
           <button
-            onClick={() => onSave(form)}
+            type="submit"
             disabled={saving}
-            className="text-sm font-semibold text-primary disabled:opacity-50"
+            className="min-h-11 rounded-lg px-3 text-sm font-semibold text-primary hover:bg-primary/10 disabled:opacity-50"
           >
             {saving ? "Saving…" : "Save"}
           </button>
         </div>
 
-        <div className="overflow-y-auto flex-1 p-5 space-y-3">
+        <div className="overflow-y-auto flex-1 p-3 space-y-3 @min-[20rem]:p-5">
           {/* Label */}
           <div>
-            <label className="text-sm font-medium text-textPrimary block mb-1">
-              Label <span className="text-danger">*</span>
+            <label htmlFor={ids.label} className="text-sm font-medium text-textPrimary block mb-1">
+              Label <span className="text-danger" aria-hidden>*</span>
             </label>
             <input
+              id={ids.label}
+              required
               type="text"
               value={form.label}
               onChange={(e) => setForm({ ...form, label: e.target.value })}
@@ -290,16 +291,18 @@ function GoalFormModal({
           </div>
 
           {/* Metric segmented toggle */}
-          <div>
-            <label className="text-sm font-medium text-textPrimary block mb-1">
+          <fieldset>
+            <legend className="text-sm font-medium text-textPrimary block mb-1">
               Metric
-            </label>
-            <div className="flex gap-2">
+            </legend>
+            <div className="flex flex-wrap gap-2">
               {(["distance", "time", "count"] as const).map((m) => (
                 <button
                   key={m}
+                  type="button"
+                  aria-pressed={form.metric === m}
                   onClick={() => setForm({ ...form, metric: m })}
-                  className={`flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  className={`min-h-11 flex-1 px-3 rounded-lg text-sm font-semibold transition-colors ${
                     form.metric === m
                       ? "bg-primary text-white"
                       : "border border-border text-textSecondary hover:text-textPrimary"
@@ -309,21 +312,24 @@ function GoalFormModal({
                 </button>
               ))}
             </div>
-          </div>
+          </fieldset>
 
           {/* Target */}
           <div>
-            <label className="text-sm font-medium text-textPrimary block mb-1">
-              Target <span className="text-danger">*</span>
+            <label htmlFor={ids.target} className="text-sm font-medium text-textPrimary block mb-1">
+              Target <span className="text-danger" aria-hidden>*</span>
             </label>
             <div className="flex items-center gap-2">
               <input
+                id={ids.target}
+                required
+                inputMode="decimal"
                 type="number"
                 min="0"
                 step="any"
                 value={form.target}
                 onChange={(e) => setForm({ ...form, target: e.target.value })}
-                className="flex-1 border border-border rounded-xl px-3 py-2 text-sm bg-card text-textPrimary focus:outline-none focus:ring-2 focus:ring-primary"
+                className="min-w-0 flex-1 border border-border rounded-xl px-3 py-2 text-sm bg-card text-textPrimary focus:outline-none focus:ring-2 focus:ring-primary"
               />
               <span className="text-sm text-textSecondary w-12">
                 {METRIC_UNIT[form.metric]}
@@ -333,10 +339,12 @@ function GoalFormModal({
 
           {/* Dates */}
           <div>
-            <label className="text-sm font-medium text-textPrimary block mb-1">
-              Start Date <span className="text-danger">*</span>
+            <label htmlFor={ids.start} className="text-sm font-medium text-textPrimary block mb-1">
+              Start Date <span className="text-danger" aria-hidden>*</span>
             </label>
             <input
+              id={ids.start}
+              required
               type="date"
               value={form.startDate}
               onChange={(e) => setForm({ ...form, startDate: e.target.value })}
@@ -344,10 +352,12 @@ function GoalFormModal({
             />
           </div>
           <div>
-            <label className="text-sm font-medium text-textPrimary block mb-1">
-              End Date <span className="text-danger">*</span>
+            <label htmlFor={ids.end} className="text-sm font-medium text-textPrimary block mb-1">
+              End Date <span className="text-danger" aria-hidden>*</span>
             </label>
             <input
+              id={ids.end}
+              required
               type="date"
               value={form.endDate}
               onChange={(e) => setForm({ ...form, endDate: e.target.value })}
@@ -355,10 +365,10 @@ function GoalFormModal({
             />
           </div>
 
-          {error && <p className="text-sm text-danger">{error}</p>}
+          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         </div>
-      </div>
-    </div>
+      </form>
+    </ActionDialog>
   );
 }
 
@@ -373,7 +383,7 @@ function Section({
 }) {
   return (
     <div>
-      <h3 className="text-[10px] font-bold uppercase tracking-widest text-textSecondary mb-2">
+      <h3 className="text-sm font-semibold text-textSecondary mb-2">
         {title}
       </h3>
       <div className="grid gap-3 md:grid-cols-2">{children}</div>
@@ -389,13 +399,18 @@ interface GoalsTabProps {
   loading: boolean;
   runs: HealthWorkout[];
   ready?: boolean;
+  /** Load failure from useGoals; shown instead of an empty list. */
+  loadError?: Error | null;
   onChanged: () => void;
 }
 
-export function GoalsTab({ uid, goals, loading, runs, ready = true, onChanged }: GoalsTabProps) {
+export function GoalsTab({ uid, goals, loading, runs, ready = true, loadError = null, onChanged }: GoalsTabProps) {
   const [formInitial, setFormInitial] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<RunningGoal | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const today = new Date();
 
@@ -480,17 +495,28 @@ export function GoalsTab({ uid, goals, loading, runs, ready = true, onChanged }:
     }
   }
 
-  async function handleDelete(goalId: string) {
-    if (!uid) return;
+  function handleDelete(goal: RunningGoal) {
+    setDeleteError(null);
+    setPendingDelete(goal);
+  }
+
+  async function confirmDelete() {
+    if (!uid || !pendingDelete) return;
+    setDeleting(true);
+    setDeleteError(null);
     try {
-      await softDeleteGoal(uid, goalId);
+      await softDeleteGoal(uid, pendingDelete.id);
+      setPendingDelete(null);
       onChanged();
     } catch (e) {
       console.error("[GoalsTab] soft delete failed", e);
+      setDeleteError("Could not delete this goal. Nothing was changed; try again.");
+    } finally {
+      setDeleting(false);
     }
   }
 
-  const isEmpty = !loading && live.length === 0;
+  const isEmpty = !loading && !loadError && live.length === 0;
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -498,22 +524,35 @@ export function GoalsTab({ uid, goals, loading, runs, ready = true, onChanged }:
         <div className="flex items-center justify-between">
           <h2 className="font-semibold text-textPrimary">Goals</h2>
           <button
+            type="button"
             onClick={openCreate}
             disabled={!uid}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-white text-sm font-medium hover:bg-primary/90 disabled:opacity-50"
+            className="flex min-h-11 items-center gap-1.5 px-4 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary/90 disabled:opacity-50"
           >
             <Plus className="w-4 h-4" />
             New goal
           </button>
         </div>
 
+        {!ready && !loading && !loadError && live.length > 0 && (
+          <p role="status" className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-textSecondary">
+            Recordings are not available yet, so goal progress is not shown.
+          </p>
+        )}
         {loading ? (
-          <div className="flex items-center justify-center h-32">
+          <div role="status" aria-label="Loading goals" className="flex items-center justify-center h-32">
             <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+          </div>
+        ) : loadError ? (
+          <div role="alert" className="rounded-2xl border border-danger/30 bg-danger/5 p-4 text-sm">
+            <p className="font-semibold text-textPrimary">Goals could not be loaded.</p>
+            <p className="mt-1 text-textSecondary">No goals were changed. Check your connection and try again.</p>
+            <button type="button" onClick={onChanged}
+              className="mt-3 min-h-11 rounded-xl border border-border bg-card px-4 font-semibold hover:bg-surface">Try again</button>
           </div>
         ) : isEmpty ? (
           <p className="text-sm text-textSecondary text-center py-10">
-            No goals yet — create your first goal below.
+            No goals yet. Use New goal to create your first one.
           </p>
         ) : (
           <div className="space-y-6">
@@ -525,7 +564,7 @@ export function GoalsTab({ uid, goals, loading, runs, ready = true, onChanged }:
                     goal={goal}
                     progress={progress} ready={ready}
                     onEdit={() => openEdit(goal)}
-                    onDelete={() => handleDelete(goal.id)}
+                    onDelete={() => handleDelete(goal)}
                   />
                 ))}
               </Section>
@@ -538,7 +577,7 @@ export function GoalsTab({ uid, goals, loading, runs, ready = true, onChanged }:
                     goal={goal}
                     progress={progress} ready={ready}
                     onEdit={() => openEdit(goal)}
-                    onDelete={() => handleDelete(goal.id)}
+                    onDelete={() => handleDelete(goal)}
                   />
                 ))}
               </Section>
@@ -551,7 +590,7 @@ export function GoalsTab({ uid, goals, loading, runs, ready = true, onChanged }:
                     goal={goal}
                     progress={progress} ready={ready}
                     onEdit={() => openEdit(goal)}
-                    onDelete={() => handleDelete(goal.id)}
+                    onDelete={() => handleDelete(goal)}
                   />
                 ))}
               </Section>
@@ -569,6 +608,24 @@ export function GoalsTab({ uid, goals, loading, runs, ready = true, onChanged }:
           onClose={() => setFormInitial(null)}
           onSave={handleSave}
         />
+      )}
+
+      {pendingDelete && (
+        <ActionDialog title="Delete goal?" busy={deleting} onClose={() => setPendingDelete(null)}>
+          <div className="p-5">
+            <h3 className="text-lg font-semibold">Delete “{pendingDelete.label}”?</h3>
+            <p className="mt-1 text-sm text-textSecondary">The goal is removed from this list. Your runs are not affected.</p>
+            {deleteError && <p role="alert" className="mt-3 text-sm text-danger">{deleteError}</p>}
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setPendingDelete(null)} disabled={deleting}
+                className="min-h-11 rounded-xl border border-border px-4 text-sm hover:bg-surface disabled:opacity-50">Keep goal</button>
+              <button type="button" onClick={confirmDelete} disabled={deleting}
+                className="min-h-11 rounded-xl bg-danger px-4 text-sm font-semibold text-white hover:bg-danger/90 disabled:opacity-50">
+                {deleting ? "Deleting…" : "Delete goal"}
+              </button>
+            </div>
+          </div>
+        </ActionDialog>
       )}
     </div>
   );

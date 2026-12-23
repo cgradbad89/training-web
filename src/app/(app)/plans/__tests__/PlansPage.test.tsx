@@ -816,3 +816,30 @@ describe("Calendar and goal entry points", () => {
     expect(h.updatePlan).not.toHaveBeenCalled();
   });
 });
+
+describe("Plans mobile drill-down (TW-03B-08)", () => {
+  it("swaps the plan cards for one plan on phones, returns with focus, and never writes", async () => {
+    const running = buildSeptPlan({ id: "run", name: "Base", status: "active" });
+    h.useAppDataReturn.plans = [running, { ...running, id: "later", name: "Later", status: "draft" }];
+    await mount();
+    const selector = () => container.querySelector('section[aria-labelledby="plans-active"]')!.parentElement!;
+    const detail = () => container.querySelector<HTMLElement>("#selected-plan")!;
+    // Phones start on the cards: the detail panel is hidden below md only.
+    expect(detail().className).toContain("max-md:hidden");
+    expect(selector().className).not.toContain("hidden md:flex");
+
+    await act(async () => container.querySelector<HTMLButtonElement>('section[aria-labelledby="plans-draft"] button')!.click());
+    expect(container.querySelector('[data-testid="plan-name"]')?.textContent).toBe("Later");
+    expect(selector().className).toContain("hidden md:flex");
+    expect(detail().className).not.toContain("max-md:hidden");
+    expect(document.activeElement).toBe(detail());
+
+    await act(async () => buttonWithText("All plans")?.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(selector().className).not.toContain("hidden md:flex");
+    expect(document.activeElement?.textContent).toContain("Later");
+    expect(document.activeElement?.getAttribute("aria-pressed")).toBe("true");
+    expect(h.updatePlan).not.toHaveBeenCalled();
+    expect(h.setActivePlan).not.toHaveBeenCalled();
+  });
+});
