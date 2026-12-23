@@ -9,6 +9,7 @@ import { encodeCompactWorkout } from "./compactWorkoutEnvelope.mts";
 import { acquisitionStepCaps } from "./acquisitionEvidence.mts";
 import { decodeOwnerOriginal } from "./ordinaryFitDecode.mts";
 import { screenOrdinaryActivity } from "./ownerAssessment.mts";
+import { trace } from "./d27Trace.mts";
 
 type ProviderContext = Parameters<typeof importPort>[0];
 function providerFailure(error: unknown, exchangingKey: boolean) {
@@ -21,14 +22,60 @@ function providerFailure(error: unknown, exchangingKey: boolean) {
   return new SyncFailure("provider_unavailable");
 }
 
+function requestStep({ method, url }: { method: string; url: string }) {
+  if (method === "POST") return "garmin_token";
+  const { pathname } = new URL(url);
+  if (pathname.startsWith("/activitylist-service/")) return "garmin_activities";
+  if (pathname.startsWith("/download-service/")) return "garmin_original";
+  return pathname.endsWith("/workouts") ? "garmin_associated" : "garmin_detail";
+}
+
+// Given a retry, the token request gets one more attempt when Garmin sends no
+// reply in time or a server error. A rejected key, a rate limit and every other
+// request are never resent.
+function traced(provider: ProviderPort, retry?: () => Promise<void>): ProviderPort {
+  return { ...provider, async sendOnce(request) {
+    for (let attempt = 1; ; attempt++) {
+      trace.enter(requestStep(request), attempt);
+      trace.reached("dns");
+      const again = retry && request.method === "POST" && attempt === 1 ? retry : undefined;
+      const late = new AbortController();
+      const timer = retry && request.method === "POST"
+        ? setTimeout(() => late.abort(), syncLimits.tokenAttemptElapsed) : undefined;
+      let failure: unknown = new GarminFailure("unavailable");
+      try {
+        const response = await provider.sendOnce({
+          ...request, signal: AbortSignal.any([request.signal, late.signal]), reached: trace.reached,
+        });
+        trace.reached("body", response.status);
+        if (!again || (response.status !== 408 && response.status < 500)) return response;
+        response.close();
+      } catch (error) {
+        if (!again || request.signal.aborted) throw error;
+        failure = error;
+      } finally { clearTimeout(timer); }
+      trace.failed(failure, true);
+      await again();
+    }
+  } };
+}
+
 export async function discoverScheduled(context: ProviderContext, provider: ProviderPort, from: string,
   through: string, signal: AbortSignal, check: () => Promise<void>) {
   let exchangingKey = true;
+  let retries = 0;
   const candidates = new Map<string, Candidate>();
   try {
-    const port = discoveryPort(context, provider);
+    const port = discoveryPort(context, traced(provider, async () => {
+      retries++;
+      await new Promise(resolve => setTimeout(resolve, syncLimits.tokenRetryDelay));
+      signal.throwIfAborted();
+      await check();
+    }));
     await searchPages(port, from, port.principal === "production-discovery", through, signal, async (i, _cursor, bytes) => {
       if (bytes === undefined) {
+        // A retried token request uses one of the same five sends.
+        if (i + retries >= syncLimits.sendsPerDiscovery) throw new SyncFailure("incomplete_discovery");
         exchangingKey = i === 0;
         await check();
       }
@@ -58,7 +105,7 @@ export async function acquireScheduled(context: ProviderContext, provider: Provi
   const signal = AbortSignal.any([parent, AbortSignal.timeout(syncLimits.acquisitionElapsed)]);
   const deadline = context.now() + syncLimits.acquisitionElapsed;
   const id = activityId(candidate.id);
-  const port = importPort(context, provider);
+  const port = importPort(context, traced(provider));
   const responses: Buffer[] = [];
   let used = 0;
   let sends = 0;

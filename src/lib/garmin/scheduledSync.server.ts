@@ -12,6 +12,8 @@ export const syncLimits = Object.freeze({
   elapsed: 120_000,
   acquisitionElapsed: 30_000,
   sendsPerDiscovery: 5,
+  tokenAttemptElapsed: 10_000,
+  tokenRetryDelay: 2_000,
   sendsPerAcquisition: 4,
   bytesPerAcquisition: 8 * 1024 * 1024,
   dailyAcquisitions: 6,

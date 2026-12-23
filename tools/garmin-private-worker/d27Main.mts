@@ -13,6 +13,7 @@ import { createGarminSync, firstActivity, rollCalendar, SyncFailure, syncLimits,
 import { account, coverageURL, environment, reply, requestJson, serviceIdentity, verifyCaller } from "./d27Identity.mts";
 import { qualifyOwnerSdk } from "./ownerSdk.mts";
 import { acquireScheduled, discoverScheduled } from "./d27Provider.mts";
+import { trace } from "./d27Trace.mts";
 import type { ProviderPort } from "../../src/lib/garmin/routineProvider.server";
 
 const { google, audience, uid } = await serviceIdentity("worker", "training-web-garmin-private", AbortSignal.timeout(5000));
@@ -82,7 +83,7 @@ async function publish(row: Candidate, claim: string, object: StoredDetail, sign
 
 async function settle(row: Candidate, reserve: (() => Promise<DelayReason | undefined>) | undefined,
   signal: AbortSignal, check: () => Promise<void>): Promise<SyncOutcome> {
-  const { key, ids } = await catalog(signal);
+  const { key, ids } = await trace.run("read_catalog", () => catalog(signal));
   const claim = garminClaimAlias(scope, activityId(row.id), claimVersion, key);
   key.fill(0);
   if (ids.has(row.id)) return { state: "skipped", reason: "excluded" };
@@ -96,13 +97,15 @@ async function settle(row: Candidate, reserve: (() => Promise<DelayReason | unde
       if (reason) return { state: "deferred", reason };
       await store.changeClaim(claim, row, prior?.state, { state: "acquiring" });
       let observed;
-      const value = await credential("import", signal).catch(async error => {
+      const value = await trace.run("read_key", () => credential("import", signal)).catch(async error => {
         await store.changeClaim(claim, row, "acquiring", { state: "retryable" });
         throw error;
       });
       try {
-        observed = await acquireScheduled({ enabled: () => !signal.aborted, now: Date.now, policy: parts },
-          { credential: () => value, sendOnce: garminHttpsTransport }, row, signal, check);
+        observed = await trace.run("garmin_token", () => acquireScheduled(
+          { enabled: () => !signal.aborted, now: Date.now, policy: parts },
+          { credential: () => value, sendOnce: garminHttpsTransport }, row, signal,
+          () => trace.run("sync_state", check)));
       } catch (error) {
         await store.changeClaim(claim, row, "acquiring", { state: "retryable" });
         throw error;
@@ -113,7 +116,8 @@ async function settle(row: Candidate, reserve: (() => Promise<DelayReason | unde
       }
       try {
         await store.changeClaim(claim, row, "acquiring", { state: "awaiting_object", sha256: observed.sha256 });
-        const object = await objects.create(claim, observed.bytes, observed.sha256, signal);
+        const { bytes, sha256 } = observed;
+        const object = await trace.run("store_detail", () => objects.create(claim, bytes, sha256, signal));
         await store.changeClaim(claim, row, "awaiting_object", { state: "prepared", object });
       } finally { observed.bytes.fill(0); }
       prior = await store.claim(claim, row);
@@ -126,7 +130,8 @@ async function settle(row: Candidate, reserve: (() => Promise<DelayReason | unde
     }
     if (prior?.state !== "prepared" || !prior.object) return { state: "deferred", reason: "pending_settlement" };
     await check();
-    const outcome = await publish(row, claim, prior.object, signal);
+    const { object } = prior;
+    const outcome = await trace.run("publish", () => publish(row, claim, object, signal));
     if (outcome === "overlap") {
       await store.changeClaim(claim, row, "prepared", { state: "skipped", reason: "overlaps_workout" });
       return { state: "skipped", reason: "overlaps_workout" };
@@ -134,6 +139,7 @@ async function settle(row: Candidate, reserve: (() => Promise<DelayReason | unde
     await store.changeClaim(claim, row, "prepared", { state: "imported" });
     return { state: "imported" };
   } catch (error) {
+    trace.failed(error);
     return { state: "deferred", reason: error instanceof SyncFailure ? error.reason : "pending_settlement" };
   }
 }
@@ -141,10 +147,12 @@ async function settle(row: Candidate, reserve: (() => Promise<DelayReason | unde
 const run = createGarminSync({
   store, settle,
   async discover(from, through, signal, check) {
-    const value = await credential("discovery", signal);
+    const value = await trace.run("read_key", () => credential("discovery", signal));
     try {
-      return await discoverScheduled({ enabled: () => !signal.aborted, now: Date.now, policy: parts },
-        { credential: () => value, sendOnce: garminHttpsTransport }, from, through, signal, check);
+      return await trace.run("garmin_token", () => discoverScheduled(
+        { enabled: () => !signal.aborted, now: Date.now, policy: parts },
+        { credential: () => value, sendOnce: garminHttpsTransport }, from, through, signal,
+        () => trace.run("sync_state", check)));
     } finally { value.continuityKey.fill(0); }
   },
 });
@@ -162,9 +170,11 @@ async function status() {
 
 createServer(async (request, response) => {
   const signal = AbortSignal.timeout(syncLimits.elapsed);
+  trace.begin();
   try {
     if (request.url === "/d27/scheduled") {
       await scheduler(request, signal);
+      trace.enter("sync_state");
       const body = await requestJson(request, signal, 32);
       requireR1(body && Object.getPrototypeOf(body) === Object.prototype && Object.keys(body).length === 0);
       await run("scheduled", signal);
@@ -172,6 +182,7 @@ createServer(async (request, response) => {
     }
     if (request.url !== "/d27/owner") return reply(response, 404, {});
     await web(request, signal);
+    trace.enter("sync_state");
     const raw = await requestJson(request, signal, 256);
     exact(raw, "action");
     const input = raw as { action: unknown };
@@ -203,5 +214,5 @@ createServer(async (request, response) => {
         });
     } else requireR1(input.action === "status");
     return reply(response, 200, await status());
-  } catch { reply(response, 409, { error: "Garmin Sync unavailable" }); }
+  } catch (error) { trace.failed(error); reply(response, 409, { error: "Garmin Sync unavailable" }); }
 }).listen(8080, "0.0.0.0");
