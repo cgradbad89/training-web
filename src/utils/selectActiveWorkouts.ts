@@ -10,7 +10,7 @@
  * A workout is "active" unless its override doc exists AND has isExcluded===true.
  * A missing override, or an override with isExcluded false/undefined, keeps it.
  */
-import { type HealthWorkout, type WorkoutSourceFields } from "@/types/healthWorkout";
+import type { HealthWorkout, WorkoutSourceFields } from "@/types/healthWorkout";
 import {
   applyOverride,
   type OverridableWorkout,

@@ -1,0 +1,207 @@
+import { createServer } from "node:http";
+import { binary, secret } from "../../src/lib/garmin/ownerCloud.server";
+import { database } from "../../src/lib/garmin/ownerDatabase.server";
+import { ownerDatabase } from "../../src/lib/garmin/routineOwnerAuthority.server";
+import { garminClaimAlias } from "../../src/lib/garmin/canonicalClaims";
+import { garminHttpsTransport } from "../../src/lib/garmin/client";
+import { activityId } from "../../src/lib/garmin/providerResponses";
+import { exact, requireR1 } from "../../src/lib/garmin/routineContracts.server";
+import { scheduledSyncStore } from "../../src/lib/garmin/scheduledSyncStore.server";
+import { detailObjects, parseStoredDetail, type StoredDetail } from "../../src/lib/garmin/d27Detail.server";
+import { createGarminSync, firstActivity, rollCalendar, SyncFailure, syncLimits,
+  type Candidate, type DelayReason, type SyncOutcome } from "../../src/lib/garmin/scheduledSync.server";
+import { account, coverageURL, environment, reply, requestJson, serviceIdentity, verifyCaller } from "./d27Identity.mts";
+import { qualifyOwnerSdk } from "./ownerSdk.mts";
+import { acquireScheduled, discoverScheduled } from "./d27Provider.mts";
+import type { ProviderPort } from "../../src/lib/garmin/routineProvider.server";
+
+const { google, audience, uid } = await serviceIdentity("worker", "training-web-garmin-private", AbortSignal.timeout(5000));
+await qualifyOwnerSdk();
+const coverage = coverageURL();
+const web = verifyCaller(account("web-invoker"), environment("GARMIN_D27_WEB_SUBJECT", /^\d{10,30}$/), audience);
+const scheduler = verifyCaller(account("scheduler"), environment("GARMIN_D27_SCHEDULER_SUBJECT", /^\d{10,30}$/), audience);
+const parts = {
+  accountLineage: environment("GARMIN_D27_ACCOUNT_LINEAGE", /^[\w-]{1,128}$/),
+  bindingRevision: environment("GARMIN_D27_BINDING_REVISION", /^[\w-]{1,128}$/),
+  accountDigest: environment("GARMIN_D27_ACCOUNT_DIGEST", /^[a-f0-9]{64}$/),
+};
+const claimVersion = environment("GARMIN_D27_CLAIM_VERSION", /^[\w-]{1,128}$/);
+const scope = {
+  uid, accountKey: parts.accountLineage,
+  namespace: environment("GARMIN_D27_NAMESPACE", /^[\w-]{1,128}$/),
+  category: "workouts" as const,
+};
+const store = scheduledSyncStore(database(ownerDatabase, account("worker"), () => google), uid);
+const objects = detailObjects(google);
+
+async function credential(role: "discovery" | "import", signal: AbortSignal) {
+  const value = await secret<Omit<ReturnType<ProviderPort["credential"]>, "continuityKey"> & { continuityKey: string }>(
+    google, "r1-owner-" + role, signal);
+  exact(value, "role accountLineage version apiKey continuityKey");
+  requireR1(value.role === role && value.accountLineage === parts.accountLineage && value.version === parts.bindingRevision &&
+    /^[!-~]{1,4096}$/.test(value.apiKey));
+  const continuityKey = binary(value.continuityKey);
+  requireR1(continuityKey.length >= 32 && continuityKey.length <= 128);
+  return { ...value, continuityKey };
+}
+
+async function catalog(signal: AbortSignal) {
+  const record = await secret<{ keys: Record<string, string>; suppressed: string[]; historical: string[] }>(
+    google, "r1-owner-catalog", signal);
+  exact(record, "keys suppressed historical");
+  requireR1(Object.hasOwn(record.keys, claimVersion) && Array.isArray(record.suppressed) && Array.isArray(record.historical));
+  const key = binary(record.keys[claimVersion]);
+  requireR1(key.length >= 32 && key.length <= 128);
+  return { key, ids: new Set([...record.suppressed, ...record.historical]) };
+}
+
+function workoutId(claim: string) {
+  return claim.slice(0, 8) + "-" + claim.slice(8, 12) + "-4" + claim.slice(13, 16) +
+    "-8" + claim.slice(17, 20) + "-" + claim.slice(20, 32);
+}
+
+async function publish(row: Candidate, claim: string, object: StoredDetail, signal: AbortSignal) {
+  // Confirm immutable bytes independently of the create response. The
+  // publisher checks the same generation again before its atomic commit.
+  parseStoredDetail(await objects.read(claim, object, signal), row);
+  const token = await google.id(coverage, signal);
+  const response = await fetch(coverage + "/d27/publish", {
+    method: "POST", signal, redirect: "error", cache: "no-store", credentials: "omit",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ id: row.id, startMs: row.startMs, claim, object,
+      workoutId: workoutId(claim), importedMs: Date.now(), until: Date.now() + 20_000 }),
+  });
+  if (!response.ok) throw new SyncFailure("pending_settlement");
+  const data: unknown = await response.json();
+  exact(data, "outcome");
+  const { outcome } = data as { outcome: unknown };
+  if (outcome === "overlap") return "overlap";
+  requireR1(outcome === "published");
+  return "published";
+}
+
+async function settle(row: Candidate, reserve: (() => Promise<DelayReason | undefined>) | undefined,
+  signal: AbortSignal, check: () => Promise<void>): Promise<SyncOutcome> {
+  const { key, ids } = await catalog(signal);
+  const claim = garminClaimAlias(scope, activityId(row.id), claimVersion, key);
+  key.fill(0);
+  if (ids.has(row.id)) return { state: "skipped", reason: "excluded" };
+  let prior = await store.claim(claim, row);
+  if (prior?.state === "imported") return { state: "skipped", reason: "already_imported" };
+  if (prior?.state === "skipped" && prior.reason) return { state: "skipped", reason: prior.reason };
+  try {
+    if (!prior || prior.state === "retryable") {
+      if (!reserve) return { state: "deferred", reason: "pending_settlement" };
+      const reason = await reserve();
+      if (reason) return { state: "deferred", reason };
+      await store.changeClaim(claim, row, prior?.state, { state: "acquiring" });
+      let observed;
+      const value = await credential("import", signal).catch(async error => {
+        await store.changeClaim(claim, row, "acquiring", { state: "retryable" });
+        throw error;
+      });
+      try {
+        observed = await acquireScheduled({ enabled: () => !signal.aborted, now: Date.now, policy: parts },
+          { credential: () => value, sendOnce: garminHttpsTransport }, row, signal, check);
+      } catch (error) {
+        await store.changeClaim(claim, row, "acquiring", { state: "retryable" });
+        throw error;
+      } finally { value.continuityKey.fill(0); }
+      if (observed.state === "skipped") {
+        await store.changeClaim(claim, row, "acquiring", observed);
+        return observed;
+      }
+      try {
+        await store.changeClaim(claim, row, "acquiring", { state: "awaiting_object", sha256: observed.sha256 });
+        const object = await objects.create(claim, observed.bytes, observed.sha256, signal);
+        await store.changeClaim(claim, row, "awaiting_object", { state: "prepared", object });
+      } finally { observed.bytes.fill(0); }
+      prior = await store.claim(claim, row);
+    }
+    if (prior?.state === "awaiting_object" && prior.sha256) {
+      const object = await objects.find(claim, prior.sha256, signal);
+      if (!object) return { state: "deferred", reason: "pending_settlement" };
+      await store.changeClaim(claim, row, "awaiting_object", { state: "prepared", object });
+      prior = await store.claim(claim, row);
+    }
+    if (prior?.state !== "prepared" || !prior.object) return { state: "deferred", reason: "pending_settlement" };
+    await check();
+    const outcome = await publish(row, claim, prior.object, signal);
+    if (outcome === "overlap") {
+      await store.changeClaim(claim, row, "prepared", { state: "skipped", reason: "overlaps_workout" });
+      return { state: "skipped", reason: "overlaps_workout" };
+    }
+    await store.changeClaim(claim, row, "prepared", { state: "imported" });
+    return { state: "imported" };
+  } catch (error) {
+    return { state: "deferred", reason: error instanceof SyncFailure ? error.reason : "pending_settlement" };
+  }
+}
+
+const run = createGarminSync({
+  store, settle,
+  async discover(from, through, signal, check) {
+    const value = await credential("discovery", signal);
+    try {
+      return await discoverScheduled({ enabled: () => !signal.aborted, now: Date.now, policy: parts },
+        { credential: () => value, sendOnce: garminHttpsTransport }, from, through, signal, check);
+    } finally { value.continuityKey.fill(0); }
+  },
+});
+
+async function status() {
+  const state = await store.read();
+  rollCalendar(state, Date.now());
+  return {
+    paused: state.paused, hourly: state.hourly, firstArmed: state.firstArmed, firstSettled: state.firstSettled, firstStarted: state.firstStarted,
+    running: !!state.active && state.active.until > Date.now(), last: state.last, issues: state.issues,
+    estimatedCost: state.estimatedMicros / 1_000_000, budgetMonth: state.month,
+    budgetWarning: state.estimatedMicros >= syncLimits.warning, budgetStopped: state.estimatedMicros >= syncLimits.stop,
+  };
+}
+
+createServer(async (request, response) => {
+  const signal = AbortSignal.timeout(syncLimits.elapsed);
+  try {
+    if (request.url === "/d27/scheduled") {
+      await scheduler(request, signal);
+      const body = await requestJson(request, signal, 32);
+      requireR1(body && Object.getPrototypeOf(body) === Object.prototype && Object.keys(body).length === 0);
+      await run("scheduled", signal);
+      return reply(response, 200, await status());
+    }
+    if (request.url !== "/d27/owner") return reply(response, 404, {});
+    await web(request, signal);
+    const raw = await requestJson(request, signal, 256);
+    exact(raw, "action");
+    const input = raw as { action: unknown };
+    if (input.action === "manual" || input.action === "one_time") {
+      const result = await run(input.action, signal);
+      return reply(response, 200, { ...await status(), result });
+    }
+    if (input.action === "pause") await store.update(s => { s.paused = true; });
+    else if (input.action === "resume") await store.update(s => {
+      requireR1(s.firstSettled && s.hourly);
+      s.paused = false;
+    });
+    else if (input.action === "reconcile_first") {
+      const state = await store.read();
+      requireR1(state.firstStarted && !state.firstSettled && !state.hourly && state.paused &&
+        (!state.active || state.active.until <= Date.now()));
+      const row = { ...firstActivity, type: "running" };
+      const outcome = await settle(row, undefined, signal, async () => {
+        const current = await store.read();
+        requireR1(current.paused && !current.hourly && !current.firstSettled);
+      });
+      if (outcome.state === "imported" || (outcome.state === "skipped" && outcome.reason === "already_imported"))
+        await store.update(s => {
+          requireR1(s.paused && !s.hourly);
+          s.firstSettled = true;
+          s.routineFromMs = Date.now();
+          s.last = { status: "imported", importedActivityIds: [firstActivity.id],
+            issues: [], ranAt: new Date().toISOString() };
+        });
+    } else requireR1(input.action === "status");
+    return reply(response, 200, await status());
+  } catch { reply(response, 409, { error: "Garmin Sync unavailable" }); }
+}).listen(8080, "0.0.0.0");

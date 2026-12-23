@@ -1,8 +1,11 @@
+import { standingInventoryMatches, type OwnerInventory } from "@/services/ownerWorkoutInventory.server";
+import { ownerOrigin } from "@/lib/garmin/routineOwnerAuthority.server";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
 import { whileGuardedClientOpen } from "@/services/guardedClientDeadline";
 import type { derivedService } from "@/services/workoutDerived.server";
 export function derivedRoute(config?: {
   context?: import("@/lib/garmin/routineContracts.server").Context;
+  standing?: OwnerInventory;
   origin: string;
   uid: string;
   enabled: () => boolean;
@@ -25,7 +28,10 @@ export function derivedRoute(config?: {
             Object.isFrozen(config.context.trust) &&
             new URL(config.origin).origin === config.origin &&
             config.origin.startsWith("https://")
-          : /^https:\/\/[a-z0-9.-]+\.invalid$/.test(config.origin)) ||
+          : config.standing
+            ? standingInventoryMatches(config.standing) && config.origin === ownerOrigin &&
+              config.uid === config.standing.session.ownerID
+            : /^https:\/\/[a-z0-9.-]+\.invalid$/.test(config.origin)) ||
         request.url !== config.origin + "/api/workouts/derived" ||
         request.method !== "POST" ||
         h.get("origin") !== config.origin ||
@@ -84,5 +90,22 @@ export async function guardedDerivedRoute(
       }
       return derive(uid,command,signal);
     },
+  });
+}
+
+
+export async function standingDerivedRoute(
+  authority: NonNullable<ReturnType<typeof import("@/services/workoutAuthority.server").workoutAuthority>>,
+) {
+  const { derivedStorage } = await import("@/services/workoutDerivedFirestore.server");
+  const { derivedService } = await import("@/services/workoutDerived.server");
+  const { standingOverride } = await import("@/services/ownerWorkoutOverride.server");
+  const { inventory, current, auth, origin, uid } = authority;
+  const derive = derivedService(derivedStorage(inventory.db, current, undefined, inventory));
+  return derivedRoute({
+    standing: inventory, auth, origin, uid, enabled: current,
+    run: (owner, command, signal) => String(command.action) === "override"
+      ? standingOverride(inventory, owner, command, () => !signal.aborted && current())
+      : derive(owner, command, signal),
   });
 }

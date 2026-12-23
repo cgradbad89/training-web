@@ -1,3 +1,4 @@
+import { standingWorkoutWrites } from "./workoutAuthorityMode";
 import { observeRevisions } from "./routineFreshness";
 import type { User } from "firebase/auth";
 
@@ -8,7 +9,7 @@ import type { HealthWorkout } from "@/types/healthWorkout";
 export const routineEnabled = () =>
   (process.env.NEXT_PUBLIC_GARMIN_R1_FIXTURE === "true" &&
     process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === "demo-training") ||
-  (process.env.NEXT_PUBLIC_GARMIN_R1_WEB === "true" &&
+  (!standingWorkoutWrites() && process.env.NEXT_PUBLIC_GARMIN_R1_WEB === "true" &&
     process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === "malignant-metro");
 let generation = 0,
   version = -1,

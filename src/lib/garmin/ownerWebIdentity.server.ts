@@ -12,7 +12,9 @@ const team = "folstromjohn-1883s-projects";
 const iam = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/";
 const cloud = "https://www.googleapis.com/auth/";
 
-export function webIdentity(trust: Trust) {
+type WebIdentity = Pick<Trust, "provider" | "web"> & { callers?: Pick<Trust["callers"], "web"> };
+
+export function webIdentity(trust: WebIdentity) {
   const assertion = getVercelOidcTokenSync();
   requireR1(assertion && assertion.length <= 16384 && assertion.split(".").length === 3);
   const claims = JSON.parse(Buffer.from(assertion.split(".")[1], "base64url").toString("utf8"));
@@ -96,6 +98,7 @@ export function webIdentity(trust: Trust) {
     async id(audience, parent) {
       const signal = deadline(parent);
       requireR1(/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.run\.app$/.test(audience));
+      requireR1(trust.callers);
       const { email, subject } = trust.callers.web;
       const value = await issue(email, "generateIdToken", { audience, includeEmail: true }, signal);
       exact(value, "token");
@@ -119,7 +122,7 @@ export function webIdentity(trust: Trust) {
 }
 
 // Use a dedicated Firebase verifier with token revocation checks. No default app.
-export async function firebaseOwner(trust: Trust) {
+export async function firebaseOwner(trust: WebIdentity) {
   requireR1(!process.env.FIREBASE_AUTH_EMULATOR_HOST);
   const name = "r1-" + digest(trust);
   const app =

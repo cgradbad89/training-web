@@ -1,4 +1,5 @@
-import { productionInventoryMatches } from "./ownerWorkoutInventory.server";
+import { productionInventoryMatches, standingInventoryMatches } from "./ownerWorkoutInventory.server";
+import { ownerOrigin } from "@/lib/garmin/routineOwnerAuthority.server";
 import type { Firestore } from "firebase-admin/firestore";
 import { supervisedTarget, type Context } from "@/lib/garmin/routineContracts.server";
 
@@ -18,6 +19,10 @@ export function isAllowedWorkoutTargetDatabase(database: string): boolean {
 // Emulator fixtures never grant access to a production project.
 export function workoutTarget(db: Firestore, c?: Context, origin?: string, inventory?: import("./ownerWorkoutInventory.server").OwnerInventory) {
   if (db.databaseId !== "(default)" || !("projectId" in db)) return false;
+  if (inventory && standingInventoryMatches(inventory)) return !c && inventory.db === db &&
+    (db.projectId === "malignant-metro" ? !origin || origin === ownerOrigin :
+      process.env.D19_EMULATOR === "isolated" && db.projectId === process.env.D18_PROJECT &&
+      (!origin || origin === "https://app.invalid"));
   if (inventory && c?.trust) return db.projectId === "malignant-metro" && inventory.db === db &&
     c.enabled() && Object.isFrozen(c.trust) && c.policy.database === "training-garmin-private" &&
     c.trust.releaseHash === c.policy.deploymentHash && productionInventoryMatches(inventory,c.trust.releaseHash) &&

@@ -1,3 +1,4 @@
+import { standingWorkoutWrites } from "@/services/workoutAuthorityMode";
 import { productionOwnerWeb, type ProductionOwnerWeb } from "./routineProductionWeb.server";
 import type { OwnerPins } from "./routineOwnerAuthority.server";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -21,6 +22,7 @@ export const ownerRegistration = () => registrations.getStore() ?? installed;
 // Resolve independently in every Node route bundle. Native submission deliberately
 // does not select this factory. A malformed configured host has no legacy fallback.
 export function routeOwnerRegistration():Resolver|undefined {
+  if (standingWorkoutWrites()) return disabled;
   if (!process.env.GARMIN_OWNER_TRUST) return ownerRegistration();
   if (ownerRegistration() || process.env.GARMIN_R1_WEB!=="true" || process.env.GARMIN_R1_READ!=="true")
     return disabled;

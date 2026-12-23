@@ -1,3 +1,4 @@
+import { standingInventoryMatches, type OwnerInventory } from "./ownerWorkoutInventory.server";
 import { isDeepStrictEqual } from "node:util";
 import { workoutTarget } from "./workoutTarget.server";
 import type { Context } from "@/lib/garmin/routineContracts.server";
@@ -32,12 +33,13 @@ export function derivedStorage(
   db: Firestore,
   enabled: () => boolean,
   routine?: { membership?: import("@/lib/garmin/routineMembership.server").RoutineMembership; context: Context; read: ReturnType<typeof createRoutineRead> },
+  standing?: OwnerInventory,
 ): DerivedStorage {
   function guard() {
     requireR1(
       enabled() &&
-        workoutTarget(db, routine?.context, undefined, routine?.membership?.inventory) &&
-        (routine?.membership || routine?.context.trust || process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:18743"),
+        workoutTarget(db, routine?.context, undefined, standing ?? routine?.membership?.inventory) &&
+        ((standing && standingInventoryMatches(standing)) || routine?.membership || routine?.context.trust || process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:18743"),
     );
   }
   guard();
@@ -74,14 +76,15 @@ export function derivedStorage(
       user.collection("workoutOverrides").doc(id),
     );
     const row = workout.data();
-    if (!row) return;
+    if (!row || row.publicationStatus === "withdrawn") return;
     requireR1(!row.workoutId || row.workoutId === id);
     const points: Basis["points"] = [],
       samples: Basis["samples"] = [];
     const versions: string[][] = [["override", stamp(override)]];
-    if (routine?.membership) {
-      const basis = await routine.membership.inventory.edit(tx,id,enabled);
-      requireR1(uid === routine.context.policy.ownerUid && basis.previous?.kind === "native" &&
+    const inventory = standing ?? routine?.membership?.inventory;
+    if (inventory) {
+      const basis = await inventory.edit(tx, id, enabled);
+      requireR1(uid === inventory.session.ownerID && basis.previous?.kind === "native" &&
         basis.previous.workoutID === id);
       versions.push(["owner", String(basis.revision), String(basis.previous.generation)]);
     }
@@ -99,12 +102,13 @@ export function derivedStorage(
           for (const doc of data.docs) {
             versions.push([name, doc.id, stamp(doc)]);
             if (name === "workoutOverrides") {
-              overrides[doc.id] = doc.data() as WorkoutOverride;
+              if (doc.get("publicationStatus") !== "withdrawn") overrides[doc.id] = doc.data() as WorkoutOverride;
               continue;
             }
             const raw = doc.data();
             if (raw.publicationStatus === "withdrawn") continue;
-            requireR1(!raw.sourceProvider && (!raw.workoutId || raw.workoutId === doc.id));
+            requireR1((!raw.sourceProvider || (standing && raw.sourceProvider === "garmin")) &&
+              (!raw.workoutId || raw.workoutId === doc.id));
             rows.push({
               ...workoutModelSummary(doc.id, raw),
               avgSpeedMPS: null,

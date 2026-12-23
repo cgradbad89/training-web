@@ -1,3 +1,4 @@
+import { standingInventoryMatches } from "./ownerWorkoutInventory.server";
 import {workoutTarget} from "./workoutTarget.server";
 import type {Context} from "@/lib/garmin/routineContracts.server";
 /** Detached, default-disabled replacement for just the legacy manual create.
@@ -56,10 +57,19 @@ export function composeManualStandaloneFirestoreCreate(db: import("firebase-admi
   if (!workoutTarget(db,context,undefined,inventory)) {
     throw Error("Manual create unavailable");
   }
+  const standing = inventory !== undefined && standingInventoryMatches(inventory);
+  const allowed = (uid: string) => !inventory || uid === inventory.session.ownerID &&
+    (standing ? inventory.guard() > 0 : !!context?.enabled());
   return createManualStandaloneCreate({ timeZone,owner,now:inventory ? context?.now : undefined,transact: (uid, id, run) => db.runTransaction(async tx => {
+    if (!allowed(uid)) throw Error("Workout authority unavailable");
+    const receipt = receiptKey && db.doc("users/" + uid + "/workoutWriteReceipts/" + receiptKey);
+    if (standing && receipt) {
+      const prior = await tx.get(receipt);
+      if (prior.exists && prior.get("key") === receiptKey) return prior.get("result");
+    }
     const row = db.doc("users/" + uid + "/healthWorkouts/" + id);
     const guard = db.doc("garminEnrollmentWriteGuards/" + uid);
-    const mutation = await inventory?.edit(tx,id,() => uid === inventory.session.ownerID && !!context?.enabled());
+    const mutation = await inventory?.edit(tx,id,() => allowed(uid));
     let held = false;
     const result=await run({
       async read() {
@@ -72,8 +82,8 @@ export function composeManualStandaloneFirestoreCreate(db: import("firebase-admi
       },
     });
     const outcome = held ? "held" : result;
-    if (inventory && !context?.enabled()) throw Error("Authorization expired");
-    if(receiptKey && outcome!=="unavailable")tx.create(db.doc("users/"+uid+"/workoutWriteReceipts/"+receiptKey),{key:receiptKey,result:outcome});
+    if (!allowed(uid)) throw Error("Workout authority unavailable");
+    if (receipt && outcome !== "unavailable") tx.create(receipt, {key: receiptKey, result: outcome});
     return outcome;
   }, { maxAttempts: 1 }) });
 }
