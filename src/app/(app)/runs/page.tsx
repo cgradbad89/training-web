@@ -339,7 +339,7 @@ function RunRow({
               data-shoe-dropdown="true"
               className="absolute right-0 top-full mt-1 bg-card border border-border rounded-xl shadow-lg z-50 min-w-[160px] py-1"
             >
-              {failedChoice && <p role="alert" className="px-4 py-2 text-sm text-danger">{failedChoice.error}</p>}
+              {failedChoice && <p role="alert" className="px-4 py-2 text-left text-sm text-danger">{failedChoice.error}</p>}
               {!assignableShoes.length && <Link className="block px-3 py-2" href="/shoes">Manage shoes</Link>}
               {assignableShoes.map((shoe) => {
                 const name = shoe.name || `${shoe.brand} ${shoe.model}`.trim();

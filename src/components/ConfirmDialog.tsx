@@ -79,7 +79,7 @@ export function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/40 p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onCancel();
       }}
@@ -89,7 +89,7 @@ export function ConfirmDialog({
     >
       <div
         ref={dialogRef}
-        className="bg-card rounded-2xl shadow-xl border border-border w-full max-w-sm p-6"
+        className="my-auto bg-card rounded-2xl shadow-xl border border-border w-full max-w-sm p-6"
       >
         <h3
           id="confirm-dialog-title"
