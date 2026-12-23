@@ -15,6 +15,7 @@ import { ManualActivityModal } from "@/components/manualActivity/ManualActivityM
 import { ManualSourceBadge } from "@/components/manualActivity/ManualSourceBadge";
 import { GuardedManualDelete } from "@/components/manualActivity/GuardedManualDelete";
 import { guardedManualActivity, useManualActivityActions } from "@/hooks/useManualActivityActions";
+import { SAVE_UNCONFIRMED, useSaveWithFeedback } from "@/hooks/useSaveWithFeedback";
 import { workoutTitle } from "@/components/activities/activityPresentation";
 import { type WorkoutOverride } from "@/types/workoutOverride";
 import { formatDuration, formatMiles, formatPace } from "@/utils/pace";
@@ -78,8 +79,22 @@ export function WorkoutDetailModal({
 }: WorkoutDetailModalProps) {
   const dialog = useRef<HTMLDivElement>(null);
   useActivityDialogFocus(true, dialog);
-  const [saving, setSaving] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const saved = {
+    message: SAVE_UNCONFIRMED,
+    onSaved: (persisted: WorkoutOverride | null, workoutId: string) => {
+      onExcludeChange(workoutId, persisted);
+      setShowConfirm(false);
+      onClose();
+    },
+  };
+  const exclude = useSaveWithFeedback<string, WorkoutOverride | null>((id) => excludeWorkout(userId, id), saved);
+  const restore = useSaveWithFeedback<string, WorkoutOverride | null>((id) => restoreWorkout(userId, id), saved);
+  const saving = exclude.saving || restore.saving;
+  // Closing during a save would hide its failure.
+  function close() {
+    if (!saving) onClose();
+  }
   // The caller may still hold the selected row and its previous override.
   // Bridge until a new prop arrives; never pin this readback over later
   // authoritative override changes or carry it between owner/workout scopes.
@@ -161,33 +176,6 @@ export function WorkoutDetailModal({
     () => computeWorkoutWeeklyContribution(workout, effectiveWorkouts, maxHr, restingHr),
     [workout, effectiveWorkouts, maxHr, restingHr]
   );
-
-  async function handleExclude() {
-    setSaving(true);
-    try {
-      const persisted = await excludeWorkout(userId, workout.workoutId);
-      onExcludeChange(workout.workoutId, persisted);
-      onClose();
-    } catch (e) {
-      console.error("Failed to exclude workout", e);
-    } finally {
-      setSaving(false);
-      setShowConfirm(false);
-    }
-  }
-
-  async function handleRestore() {
-    setSaving(true);
-    try {
-      const persisted = await restoreWorkout(userId, workout.workoutId);
-      onExcludeChange(workout.workoutId, persisted);
-      onClose();
-    } catch (e) {
-      console.error("Failed to restore workout", e);
-    } finally {
-      setSaving(false);
-    }
-  }
 
   async function handleDeleteManual() {
     setDeleting(true);
@@ -331,7 +319,7 @@ export function WorkoutDetailModal({
   ) : null;
 
   return (
-    <div className={s.modalBackdrop} onClick={onClose}>
+    <div className={s.modalBackdrop} onClick={close}>
       <div
         ref={dialog}
         role="dialog"
@@ -339,7 +327,7 @@ export function WorkoutDetailModal({
         aria-labelledby="workout-detail-title"
         className={s.modalPanel}
         onKeyDown={(event) => {
-          if (event.key === "Escape") onClose();
+          if (event.key === "Escape") close();
           else keepActivityDialogFocus(event);
         }}
         onClick={(event) => event.stopPropagation()}
@@ -349,7 +337,8 @@ export function WorkoutDetailModal({
           <p className={s.modalTopLabel}>Workout detail</p>
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
+            disabled={saving}
             aria-label="Close workout details"
             className={s.modalCloseBtn}
           >
@@ -400,7 +389,7 @@ export function WorkoutDetailModal({
                 !showConfirm && (
                   <button
                     type="button"
-                    onClick={() => setShowConfirm(true)}
+                    onClick={() => { exclude.clearError(); setShowConfirm(true); }}
                     className={`${s.btn} ${s.btnDanger}`}
                   >
                     Exclude Workout
@@ -409,7 +398,7 @@ export function WorkoutDetailModal({
               ) : (
                 <button
                   type="button"
-                  onClick={handleRestore}
+                  onClick={() => void restore.run(workout.workoutId)}
                   disabled={saving}
                   className={`${s.btn} ${s.btnPrimary}`}
                 >
@@ -424,6 +413,7 @@ export function WorkoutDetailModal({
               {deleteError}
             </p>
           )}
+          {restore.error && <p role="alert" className={s.alertBanner}>{restore.error}</p>}
 
           {/* Inline guarded/legacy delete confirmation */}
           {isManual && showDeleteConfirm && (
@@ -473,17 +463,19 @@ export function WorkoutDetailModal({
                   Exclude this workout? It will be hidden from your history and totals. You can restore it anytime.
                 </p>
               </div>
+              {exclude.error && <p role="alert" className={s.alertBanner}>{exclude.error}</p>}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => setShowConfirm(false)}
+                  disabled={saving}
                   className={s.btn}
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
-                  onClick={handleExclude}
+                  onClick={() => void exclude.run(workout.workoutId)}
                   disabled={saving}
                   className={`${s.btn} ${s.btnDangerSolid}`}
                 >
