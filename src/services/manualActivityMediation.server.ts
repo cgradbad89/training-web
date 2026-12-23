@@ -167,18 +167,24 @@ export async function createManualActivityFirestoreMediation(db: import("firebas
     (standing ? inventory.guard() > 0 : !!context?.enabled());
   const { FieldValue, FieldPath } = await import("firebase-admin/firestore");
   return createManualActivityMediation({ timeZone,verifyOwner, now:inventory ? context?.now : undefined,
-    transact: (uid, run) => db.runTransaction(async native => {
+    transact: (uid, run) => {
+      const started = Date.now();
+      let stage = "transaction";
+      return db.runTransaction(async native => {
       const user = "users/" + uid;
       if (!allowed(uid)) throw denied();
       const receipt = receiptKey && db.doc(user+"/workoutWriteReceipts/"+receiptKey);
       if (standing && receipt) {
+        stage = "receipt";
         const prior = await native.get(receipt);
         if (prior.exists && prior.get("key") === receiptKey) return prior.get("result");
       }
       let mutation: Awaited<ReturnType<NonNullable<typeof inventory>["edit"]>> | undefined;
       const result=await run({
         async read(id) {
+          stage = "inventory";
           mutation = await inventory?.edit(native,id,() => allowed(uid));
+          stage = "workout and associations";
           const refs = ["garminEnrollmentWriteGuards/" + uid, user + "/healthWorkouts/" + id,
             user + "/workoutOverrides/" + id, user + "/performanceFeatures/" + id,
             user + "/shoeAssignments/manual", user + "/shoeAssignments/automatic"];
@@ -221,6 +227,7 @@ export async function createManualActivityFirestoreMediation(db: import("firebas
           };
         },
         stage(id, changes) {
+          stage = "workout changes";
           if (mutation && !mutation.manual(changes.workout?.merge ?? null)) return false;
           const ref = db.doc(user + "/healthWorkouts/" + id);
           if (!changes.workout) {
@@ -259,7 +266,15 @@ export async function createManualActivityFirestoreMediation(db: import("firebas
       });
       if (!allowed(uid)) throw denied();
       if (receipt && result !== "unavailable") native.create(receipt, { key: receiptKey, result });
+      stage = "commit";
       return result;
-    }, { maxAttempts: 1 }),
+      }, { maxAttempts: 1 }).catch((error: unknown) => {
+        if (standing) {
+          const code = error instanceof Error && "code" in error && Number.isInteger(error.code) ? error.code : undefined;
+          console.warn(JSON.stringify({ event: "workout_edit_failed", stage, elapsedMs: Date.now() - started, code }));
+        }
+        throw error;
+      });
+    },
   });
 }
