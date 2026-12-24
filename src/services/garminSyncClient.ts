@@ -1,5 +1,5 @@
 import type { User } from "firebase/auth";
-import type { SyncIssue, SyncResult } from "@/lib/garmin/scheduledSync.server";
+import type { DailySyncState, SyncIssue, SyncResult } from "@/lib/garmin/scheduledSync.server";
 import type { QualifiedRun } from "@/utils/effectiveRunHistory";
 
 export type SyncStatus = {
@@ -12,6 +12,8 @@ export type SyncStatus = {
   last: SyncResult | null;
   result?: SyncResult;
   issues: SyncIssue[];
+  /** Absent from workers that do not pull daily health. */
+  health?: Pick<DailySyncState, "last" | "newestStored" | "monthPulls">;
   estimatedCost: number;
   budgetMonth: string;
   budgetWarning: boolean;

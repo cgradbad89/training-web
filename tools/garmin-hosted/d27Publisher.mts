@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { database } from "../../src/lib/garmin/ownerDatabase.server";
 import { detailObjects, parseStoredDetail, workoutSummary, type StoredDetail } from "../../src/lib/garmin/d27Detail.server";
+import { storeDailyHealth } from "../../src/lib/garmin/dailyHealthPublication.server";
 import { exact, requireR1 } from "../../src/lib/garmin/routineContracts.server";
 import { ineligible } from "../../src/lib/garmin/scheduledSync.server";
 import { standingOwnerInventory } from "../../src/services/ownerWorkoutInventory.server";
@@ -15,8 +16,17 @@ const objects = detailObjects(google);
 createServer(async (request, response) => {
   const signal = AbortSignal.timeout(20_000);
   try {
-    if (request.url !== "/d27/publish") return reply(response, 404, {});
+    if (request.url !== "/d27/publish" && request.url !== "/d27/daily-health") return reply(response, 404, {});
     const caller = await verify(request, signal);
+    if (request.url === "/d27/daily-health") {
+      const batch = await requestJson(request, signal, 32_768);
+      exact(batch, "days until");
+      const { days, until } = batch as { days: unknown; until: number };
+      requireR1(Number.isSafeInteger(until) && until <= Date.now() + 120_000);
+      const stored = await storeDailyHealth(db, uid, days,
+        () => !signal.aborted && Date.now() < Math.min(until, caller.expires));
+      return reply(response, 200, { stored });
+    }
     const raw = await requestJson(request, signal, 2048);
     exact(raw, "claim id startMs workoutId object until importedMs");
     const body = raw as { claim: string; id: string; startMs: number; workoutId: string;

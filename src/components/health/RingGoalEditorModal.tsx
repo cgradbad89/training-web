@@ -111,7 +111,7 @@ function parseGoalInput(raw: string, metric: RingMetric): number {
   return n;
 }
 
-function buildGoalDoc(form: FormState): HealthGoalDoc {
+function buildGoalDoc(form: FormState, goals: HealthGoalDoc[]): HealthGoalDoc {
   const metrics = {} as HealthGoalDoc["metrics"];
   for (const metric of RING_METRICS) {
     const f = form[metric];
@@ -127,6 +127,8 @@ function buildGoalDoc(form: FormState): HealthGoalDoc {
     effectiveFrom: toIsoDate(new Date()),
     createdAt: Date.now(),
     metrics,
+    // Not editable here yet. A new version must not drop it.
+    intensity_minutes_weekly: activeDocForToday(goals)?.intensity_minutes_weekly,
   };
 }
 
@@ -190,7 +192,7 @@ export function RingGoalEditorModal({
     setSaving(true);
     setError(null);
     try {
-      const docToSave = buildGoalDoc(form);
+      const docToSave = buildGoalDoc(form, goals);
       await saveHealthGoals(uid, docToSave);
       onSaved(docToSave);
       onClose();

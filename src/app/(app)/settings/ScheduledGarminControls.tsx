@@ -105,6 +105,7 @@ export function ScheduledGarminControls({ user, refresh }: { user: User; refresh
 
   const last = status?.result ?? status?.last;
   const error = last?.errorCode;
+  const health = status?.health?.last;
   const StateIcon = status?.running ? RefreshCw : status?.paused ? CirclePause : CircleCheck;
   return (
     <div className="flex min-w-0 flex-col gap-3 text-sm text-textPrimary">
@@ -113,17 +114,20 @@ export function ScheduledGarminControls({ user, refresh }: { user: User; refresh
         <p role="status">
           <Chip tone={status.running ? "primary" : status.paused ? "warning" : "success"}>
             <StateIcon size={14} aria-hidden="true" />
-            {status.running ? "Sync in progress" : status.paused ? "Sync paused" : "Hourly sync on"}
+            {status.running ? "Sync in progress" : status.paused ? "Sync paused" : "Daily sync on"}
           </Chip>
         </p>
         <TileGrid columns={2}>
           {last && <Tile label="Last check" value={date(last.ranAt)} sub={last.status.replaceAll("_", " ")} />}
+          {health && <Tile label="Daily health check" value={date(health.ranAt)}
+            sub={health.status === "stored" ? `${health.days} ${health.days === 1 ? "day" : "days"} updated` : health.status.replaceAll("_", " ")} />}
           <Tile label={`Estimated cost for ${status.budgetMonth}`} value={`$${status.estimatedCost.toFixed(2)} of $10`}
             tone={status.budgetStopped ? "danger" : status.budgetWarning ? "warning" : "default"} />
         </TileGrid>
         {status.budgetStopped ? <Notice role="alert" tone="danger">{reasons.budget_limit}</Notice> :
           status.budgetWarning ? <Notice role="alert" tone="warning">Estimated Garmin Sync cost has passed $5 this month.</Notice> : null}
         {error && <Notice role="status" tone="warning">{reasons[error]}</Notice>}
+        {health?.errorCode && <Notice role="status" tone="warning">Daily health was not updated. {reasons[health.errorCode]}</Notice>}
         {status.issues.length > 0 && (
           <ul className="divide-y divide-border border-y border-border" aria-label="Skipped and deferred Garmin activities">
             {status.issues.map(issue => <IssueRow key={issue.id} issue={issue} />)}

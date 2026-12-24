@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { dailyHealthRange, shiftCalendarDate, splitDateRange } from "./dailyHealthSync";
 import { routineEasternDay } from "./routineManualAdmission.server";
 
 export const firstActivity = Object.freeze({
@@ -18,12 +19,27 @@ export const syncLimits = Object.freeze({
   bytesPerAcquisition: 8 * 1024 * 1024,
   dailyAcquisitions: 6,
   monthlyAcquisitions: 100,
-  acquisitionsPerSync: 2,
+  acquisitionsPerSync: 6,
+  // Six slow imports do not fit in one run. Start one only with time to finish
+  // and publish it, and leave the rest to the same-day retry.
+  acquisitionStartMargin: 45_000,
+  // Days of activities per check. One check a day must cover more than one day
+  // or it could never catch up.
+  scanDays: 7,
+  // The daily run and at most three retries of its unfinished part.
+  scheduledAttempts: 4,
+  // Daily health has its own counter and never uses the acquisition caps.
+  dailyHealthPulls: 6,
+  healthElapsed: 30_000,
+  healthMinimumElapsed: 10_000,
+  healthWindows: 4,
+  healthBytes: 4 * 1024 * 1024,
   dailyManualChecks: 2,
   manualCooldown: 10 * 60_000,
   storageCeiling: 10 * 1024 * 1024 * 1024,
   // Track full-rate conservative estimates in integer microdollars.
   discoveryReserve: 4_500,
+  healthReserve: 4_500,
   acquisitionReserve: 12_000,
   minimumMonthlyReserve: 500_000,
   warning: 5_000_000,
@@ -77,9 +93,35 @@ export type SyncState = {
   last: SyncResult | null;
   issues: SyncIssue[];
 };
-export type SyncStore = {
-  update<T>(mutate: (state: SyncState) => T): Promise<T>;
+// Kept outside SyncState: the previous worker rejects unknown control fields,
+// so a rollback has to find that document unchanged.
+export type DailySyncState = {
+  schema: "garmin-d27-daily/v1";
+  day: string;
+  month: string;
+  scheduledAttempts: number;
+  workoutsDone: boolean;
+  healthDone: boolean;
+  dayPulls: number;
+  monthPulls: number;
+  // The newest calendarDate with stored values. The next pull resumes here.
+  newestStored: string | null;
+  last: { status: "stored" | "nothing_new" | "failed"; days: number; errorCode?: DelayReason; ranAt: string } | null;
 };
+export type HealthWindow = { startDate: string; endDate: string };
+export type SyncStore = {
+  update<T>(mutate: (state: SyncState, daily: DailySyncState) => T): Promise<T>;
+};
+export function initialDailyState(now: number): DailySyncState {
+  const day = routineEasternDay(now);
+  return { schema: "garmin-d27-daily/v1", day, month: day.slice(0, 7), scheduledAttempts: 0, workoutsDone: false,
+    healthDone: false, dayPulls: 0, monthPulls: 0, newestStored: null, last: null };
+}
+export function rollDaily(daily: DailySyncState, now: number) {
+  const day = routineEasternDay(now);
+  if (day !== daily.day) Object.assign(daily, { day, scheduledAttempts: 0, workoutsDone: false, healthDone: false, dayPulls: 0 });
+  if (day.slice(0, 7) !== daily.month) Object.assign(daily, { month: day.slice(0, 7), monthPulls: 0 });
+}
 export function initialSyncState(now: number): SyncState {
   const day = routineEasternDay(now);
   return {
@@ -117,10 +159,12 @@ type Ports = {
   now?: () => number;
   discover(date: string, endDate: string, signal: AbortSignal, check: () => Promise<void>): Promise<Candidate[]>;
   settle(row: Candidate, reserve: () => Promise<DelayReason | undefined>, signal: AbortSignal, check: () => Promise<void>): Promise<SyncOutcome>;
+  /** Stores every window and returns the dates it stored. */
+  pullHealth(windows: HealthWindow[], signal: AbortSignal, check: () => Promise<void>): Promise<string[]>;
 };
 
-const nextDate = (date: string) => new Date(Date.parse(date + "T00:00:00Z") + 86400000).toISOString().slice(0, 10);
-const previousDate = (date: string) => new Date(Date.parse(date + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
+// Another attempt today cannot change these.
+const settledForToday = new Set<string>(["credential_expired", "budget_limit", "storage_limit"]);
 function addBudgetReserve(state: SyncState, reserve: number) {
   const previous = state.estimatedMicros;
   state.estimatedMicros += reserve;
@@ -130,7 +174,14 @@ function addBudgetReserve(state: SyncState, reserve: number) {
 }
 const syncError = (error: unknown): DelayReason => error instanceof SyncFailure ? error.reason : "provider_unavailable";
 
-export function createGarminSync({ store, discover, settle, now = Date.now }: Ports) {
+/** Whether Cloud Scheduler should call again today. It stops on its own limit too. */
+export function scheduledRetryDue(state: SyncState, daily: DailySyncState, result: SyncResult, now: number) {
+  if (state.paused || !state.hourly || !state.firstSettled || result.errorCode === "budget_limit") return false;
+  if (routineEasternDay(now) !== daily.day) return result.errorCode === "already_running";
+  return !(daily.workoutsDone && daily.healthDone) && daily.scheduledAttempts < syncLimits.scheduledAttempts;
+}
+
+export function createGarminSync({ store, discover, settle, pullHealth, now = Date.now }: Ports) {
   return async function runGarminSync(trigger: Trigger, parent: AbortSignal): Promise<SyncResult> {
     const start = now();
     const id = randomUUID();
@@ -138,28 +189,45 @@ export function createGarminSync({ store, discover, settle, now = Date.now }: Po
       status: "nothing_new", importedActivityIds: [], issues: [], ranAt: new Date(start).toISOString(),
     };
     parent.throwIfAborted();
-    const admission = await store.update(s => {
+    const admission = await store.update((s, daily) => {
       rollCalendar(s, start);
+      rollDaily(daily, start);
       if (s.active && s.active.until > start) return { error: "already_running" } as const;
       if (trigger !== "one_time" && !s.firstSettled) return { error: "first_import_required" } as const;
       if (trigger === "one_time" ? !s.firstArmed || s.firstStarted || s.hourly || !s.paused : s.paused ||
         (trigger === "scheduled" && !s.hourly)) return { paused: true } as const;
-      const hour = Math.floor(start / 3_600_000);
-      if (trigger === "scheduled" && hour <= s.lastScheduledHour) return { paused: true } as const;
+      if (trigger === "scheduled" && ((daily.workoutsDone && daily.healthDone) ||
+        daily.scheduledAttempts >= syncLimits.scheduledAttempts)) return { paused: true } as const;
       if (trigger === "manual" && (s.manualChecks >= syncLimits.dailyManualChecks ||
         start - s.lastManual < syncLimits.manualCooldown)) return { error: "manual_limit" } as const;
-      const reserve = trigger === "one_time" ? 0 : syncLimits.discoveryReserve;
+      // A retry repeats only the part that has not finished today.
+      const workouts = trigger !== "scheduled" || !daily.workoutsDone;
+      const wantsHealth = trigger !== "one_time" && daily.dayPulls < syncLimits.dailyHealthPulls &&
+        (trigger === "manual" || !daily.healthDone);
+      if (!workouts && !wantsHealth) return { paused: true } as const;
+      const reserve = trigger === "one_time" ? 0 : workouts ? syncLimits.discoveryReserve : syncLimits.healthReserve;
       if (s.estimatedMicros >= syncLimits.stop || s.estimatedMicros + reserve > syncLimits.stop)
         return { error: "budget_limit" } as const;
       s.active = { id, until: start + syncLimits.elapsed };
       addBudgetReserve(s, reserve);
+      // Workouts keep their place when only one of the two still fits.
+      const health = wantsHealth && (!workouts || s.estimatedMicros + syncLimits.healthReserve <= syncLimits.stop);
+      if (health) {
+        if (workouts) addBudgetReserve(s, syncLimits.healthReserve);
+        daily.dayPulls++;
+        daily.monthPulls++;
+      }
       if (trigger === "manual") {
         s.manualChecks++;
         s.lastManual = start;
       }
-      if (trigger === "scheduled") s.lastScheduledHour = hour;
+      if (trigger === "scheduled") {
+        daily.scheduledAttempts++;
+        s.lastScheduledHour = Math.floor(start / 3_600_000);
+      }
       if (trigger === "one_time") s.firstStarted = true;
-      return { from: s.scanDate, through: s.day, routineFromMs: s.routineFromMs } as const;
+      return { from: s.scanDate, through: s.day, routineFromMs: s.routineFromMs,
+        workouts, health, newestStored: daily.newestStored } as const;
     });
     if ("paused" in admission) return { ...result, status: "paused" };
     if ("error" in admission) return { ...result, status: "deferred", errorCode: admission.error };
@@ -173,12 +241,13 @@ export function createGarminSync({ store, discover, settle, now = Date.now }: Po
     const check = () => store.update(current);
     let acquisitions = 0;
     const { from, through, routineFromMs } = admission;
-    // Once caught up, recheck yesterday for delayed device uploads. While
-    // catching up, work through the backlog one day per completed check.
-    const dayBehind = previousDate(through);
-    const endDate = from < dayBehind ? from : through;
+    // Every check rereads from the checkpoint through today, so a delayed upload
+    // is found for two more days. A longer backlog takes several checks.
+    const dayBehind = shiftCalendarDate(through, -1);
+    const scanEnd = shiftCalendarDate(from, syncLimits.scanDays - 1);
+    const endDate = scanEnd < through ? scanEnd : through;
     let advance = false;
-    try {
+    if (admission.workouts) try {
       const candidates = trigger === "one_time"
         ? [{ ...firstActivity, type: "running" }]
         : await discover(from, endDate, signal, check);
@@ -191,6 +260,7 @@ export function createGarminSync({ store, discover, settle, now = Date.now }: Po
           await settle(candidate, () => store.update(s => {
             current(s);
             rollCalendar(s, now());
+            if (now() + syncLimits.acquisitionStartMargin > start + syncLimits.elapsed) return "acquisition_limit";
             if (acquisitions >= syncLimits.acquisitionsPerSync || s.dayAcquisitions >= syncLimits.dailyAcquisitions ||
               s.monthAcquisitions >= syncLimits.monthlyAcquisitions) return "acquisition_limit";
             if (s.estimatedMicros >= syncLimits.stop ||
@@ -214,18 +284,63 @@ export function createGarminSync({ store, discover, settle, now = Date.now }: Po
       result.status = result.importedActivityIds.length ? "imported" : "failed";
       result.errorCode = syncError(error);
     }
-    return store.update(s => {
+    // Save the workout outcome before daily health starts, so nothing below can
+    // change it. The lock stays held until both are finished.
+    if (admission.workouts) await store.update((s, daily) => {
       if (s.active?.id !== id) throw new SyncFailure("pending_settlement");
-      s.active = null;
+      if (!admission.health) s.active = null;
       if (trigger === "one_time" && result.importedActivityIds.includes(firstActivity.id)) {
         s.firstSettled = true;
         s.routineFromMs = start;
       }
-      if (advance && trigger !== "one_time") s.scanDate = endDate < dayBehind ? nextDate(endDate) : dayBehind;
+      if (advance && trigger !== "one_time") s.scanDate = endDate < dayBehind ? shiftCalendarDate(endDate, 1) : dayBehind;
+      // A manual run finishes the scheduled work only after that was tried.
+      if (trigger === "scheduled" || (trigger === "manual" && daily.scheduledAttempts > 0))
+        daily.workoutsDone ||= workoutsSettled(s, result, advance);
       s.last = result;
       const resolved = new Set([...result.importedActivityIds, ...result.issues.map(issue => issue.id)]);
       s.issues = [...result.issues, ...s.issues.filter(issue => !resolved.has(issue.id))].slice(0, 80);
-      return result;
     });
+    if (admission.health) await runHealth(admission.newestStored);
+    return result;
+
+    async function runHealth(newestStored: string | null) {
+      const ranAt = new Date(now()).toISOString();
+      const range = dailyHealthRange(newestStored, through);
+      const all = splitDateRange(range.startDate, range.endDate);
+      const windows = all.slice(0, syncLimits.healthWindows);
+      let last: NonNullable<DailySyncState["last"]>;
+      let newest = newestStored;
+      try {
+        const remaining = Math.min(syncLimits.healthElapsed, start + syncLimits.elapsed - now());
+        if (remaining < syncLimits.healthMinimumElapsed) throw new SyncFailure("provider_unavailable");
+        const stored = await pullHealth(windows, AbortSignal.any([signal, AbortSignal.timeout(remaining)]), check);
+        last = { status: stored.length ? "stored" : "nothing_new", days: stored.length, ranAt };
+        // A cut-short range without data must still move forward.
+        const reached = [...stored, ...(windows.length < all.length ? [windows[windows.length - 1].endDate] : [])];
+        newest = reached.reduce<string | null>((a, b) => a && a > b ? a : b, newestStored);
+      } catch (error) {
+        last = { status: "failed", days: 0, errorCode: syncError(error), ranAt };
+      }
+      try {
+        await store.update((s, daily) => {
+          if (s.active?.id !== id) return;
+          s.active = null;
+          daily.last = last;
+          daily.newestStored = newest;
+          if (trigger === "scheduled" || daily.scheduledAttempts > 0)
+            daily.healthDone ||= last.status !== "failed" || settledForToday.has(last.errorCode ?? "");
+        });
+      } catch { /* The lock expires and the day stays open, so the retry pulls again. */ }
+    }
   };
+}
+
+function workoutsSettled(state: SyncState, { errorCode, issues }: SyncResult, complete: boolean) {
+  if (complete) return true;
+  if (errorCode) return settledForToday.has(errorCode);
+  // An import limit settles the day only when the day or month cap caused it.
+  const capped = state.dayAcquisitions >= syncLimits.dailyAcquisitions || state.monthAcquisitions >= syncLimits.monthlyAcquisitions;
+  return issues.every(({ state: outcome, reason }) => outcome === "skipped" || settledForToday.has(reason) ||
+    (reason === "acquisition_limit" && capped));
 }

@@ -175,6 +175,15 @@ describe("Garmin private client authentication", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
+  it.each(["/usersummary-service/v2/dailysummaries", "/sleep-service/sleep/dailySleepSummariesByDate"])(
+    "dispatches a bounded daily range to %s", async path => {
+      httpsRequest.mockReset().mockReturnValue({ on: vi.fn(), end: vi.fn() });
+      const url = origin + path + "?startDate=2026-11-30&endDate=2026-12-30";
+      void garminHttpsTransport({ url, method: "GET", authorization: "Bearer invented", accept: "application/json",
+        redirect: "error", signal: new AbortController().signal });
+      expect(httpsRequest).toHaveBeenCalledExactlyOnceWith(new URL(url), expect.anything(), expect.any(Function));
+    });
+
   it.each([
     "http://personal.connectapi.garmin.com/activity-service/activity/1",
     "https://attacker.invalid/activity-service/activity/1",
@@ -184,6 +193,11 @@ describe("Garmin private client authentication", () => {
     origin + "/activity-service/activity/1?private=anything",
     origin + "/activitylist-service/activities/search/activities?start=0&unknown=true",
     origin + "/wellness-service/wellness/dailyHeartRate",
+    origin + "/usersummary-service/v2/dailysummaries",
+    origin + "/usersummary-service/v2/dailysummaries?startDate=2026-11-30&endDate=2026-12-31",
+    origin + "/sleep-service/sleep/dailySleepSummariesByDate?startDate=2026-12-02&endDate=2026-12-01",
+    origin + "/sleep-service/sleep/dailySleepSummariesByDate?startDate=2026-12-01&endDate=2026-12-02&other=1",
+    origin + "/hrv-service/hrv/daily/2026-12-01/2026-12-02",
   ])("rejects transport target %s before dispatch", async url => {
     await expect(garminHttpsTransport({
       url, method: "GET", authorization: "Bearer invented", accept: "application/json", redirect: "error",

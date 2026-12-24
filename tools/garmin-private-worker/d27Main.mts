@@ -8,11 +8,12 @@ import { activityId } from "../../src/lib/garmin/providerResponses";
 import { exact, requireR1 } from "../../src/lib/garmin/routineContracts.server";
 import { scheduledSyncStore } from "../../src/lib/garmin/scheduledSyncStore.server";
 import { detailObjects, parseStoredDetail, type StoredDetail } from "../../src/lib/garmin/d27Detail.server";
-import { createGarminSync, firstActivity, rollCalendar, SyncFailure, syncLimits,
-  type Candidate, type DelayReason, type SyncOutcome } from "../../src/lib/garmin/scheduledSync.server";
+import { createGarminSync, firstActivity, rollCalendar, rollDaily, scheduledRetryDue, SyncFailure, syncLimits,
+  type Candidate, type HealthWindow, type DelayReason, type SyncOutcome } from "../../src/lib/garmin/scheduledSync.server";
 import { account, coverageURL, environment, reply, requestJson, serviceIdentity, verifyCaller } from "./d27Identity.mts";
 import { qualifyOwnerSdk } from "./ownerSdk.mts";
-import { acquireScheduled, discoverScheduled } from "./d27Provider.mts";
+import { acquireScheduled, discoverScheduled, pullDailyHealth } from "./d27Provider.mts";
+import type { GarminDailyHealth } from "../../src/types/garminDailyHealth";
 import { trace } from "./d27Trace.mts";
 import type { ProviderPort } from "../../src/lib/garmin/routineProvider.server";
 
@@ -144,8 +145,35 @@ async function settle(row: Candidate, reserve: (() => Promise<DelayReason | unde
   }
 }
 
+async function publishHealth(days: GarminDailyHealth[], signal: AbortSignal) {
+  const token = await google.id(coverage, signal);
+  const response = await fetch(coverage + "/d27/daily-health", {
+    method: "POST", signal, redirect: "error", cache: "no-store", credentials: "omit",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ days, until: Date.now() + 20_000 }),
+  });
+  if (!response.ok) throw new SyncFailure("pending_settlement");
+  const data: unknown = await response.json();
+  exact(data, "stored");
+  requireR1((data as { stored: unknown }).stored === days.length);
+}
+
 const run = createGarminSync({
   store, settle,
+  async pullHealth(windows: HealthWindow[], signal, check) {
+    const value = await trace.run("read_key", () => credential("discovery", signal));
+    try {
+      const batches = await trace.run("garmin_token", () => pullDailyHealth(
+        { enabled: () => !signal.aborted, now: Date.now, policy: parts },
+        { credential: () => value, sendOnce: garminHttpsTransport }, windows, signal,
+        () => trace.run("sync_state", check)));
+      for (const days of batches) {
+        await check();
+        await trace.run("publish_daily_health", () => publishHealth(days, signal));
+      }
+      return batches.flat().map(day => day.date);
+    } finally { value.continuityKey.fill(0); }
+  },
   async discover(from, through, signal, check) {
     const value = await trace.run("read_key", () => credential("discovery", signal));
     try {
@@ -158,9 +186,11 @@ const run = createGarminSync({
 });
 
 async function status() {
-  const state = await store.read();
+  const [state, daily] = await Promise.all([store.read(), store.readDaily()]);
   rollCalendar(state, Date.now());
+  rollDaily(daily, Date.now());
   return {
+    health: { last: daily.last, newestStored: daily.newestStored, monthPulls: daily.monthPulls },
     paused: state.paused, hourly: state.hourly, firstArmed: state.firstArmed, firstSettled: state.firstSettled, firstStarted: state.firstStarted,
     running: !!state.active && state.active.until > Date.now(), last: state.last, issues: state.issues,
     estimatedCost: state.estimatedMicros / 1_000_000, budgetMonth: state.month,
@@ -177,8 +207,10 @@ createServer(async (request, response) => {
       trace.enter("sync_state");
       const body = await requestJson(request, signal, 32);
       requireR1(body && Object.getPrototypeOf(body) === Object.prototype && Object.keys(body).length === 0);
-      await run("scheduled", signal);
-      return reply(response, 200, await status());
+      const result = await run("scheduled", signal);
+      const retry = scheduledRetryDue(await store.read(), await store.readDaily(), result, Date.now());
+      // Cloud Scheduler calls again only after an error status.
+      return reply(response, retry ? 503 : 200, await status());
     }
     if (request.url !== "/d27/owner") return reply(response, 404, {});
     await web(request, signal);

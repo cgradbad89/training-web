@@ -24,10 +24,10 @@ export type ProviderPort = {
   sendOnce: GarminTransport;
 };
 const origin = "https://personal.connectapi.garmin.com";
-type ProviderContext = Pick<Context, "enabled" | "now" | "trust"> & {
+export type ProviderContext = Pick<Context, "enabled" | "now" | "trust"> & {
   policy: Pick<Context["policy"], "accountLineage" | "bindingRevision" | "accountDigest">;
 };
-function session(c: ProviderContext, port: ProviderPort, role: "import" | "discovery") {
+export function session(c: ProviderContext, port: ProviderPort, role: "import" | "discovery") {
   let token: ReturnType<typeof readToken> | undefined;
   let opened = false;
   let key: Buffer;

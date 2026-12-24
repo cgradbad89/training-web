@@ -9,7 +9,7 @@ import {
   type GarminActivityId,
 } from "./providerResponses";
 
-import { garminDailyPath, readGarminDailyResponse, type GarminDailyQuery } from "./dailyHealthEndpoints";
+import { dailyHealthWindowDays, garminDailyEndpointPath, garminDailyPath, readGarminDailyResponse, type GarminDailyQuery } from "./dailyHealthEndpoints";
 
 const origin = "https://personal.connectapi.garmin.com";
 const paths = {
@@ -155,6 +155,13 @@ function allowedTarget(url: URL, method: string): boolean {
       startDate: p.get("startDate") ?? "", endDate: p.get("endDate") ?? "",
       start: Number(p.get("start")), limit: Number(p.get("limit")),
     });
+  }
+  const daily = (["wellnessV2", "sleepRange"] as const).find(endpoint => url.pathname === garminDailyEndpointPath(endpoint));
+  if (daily) {
+    const p = url.searchParams;
+    return url.pathname + url.search === garminDailyPath({
+      endpoint: daily, startDate: p.get("startDate") ?? "", endDate: p.get("endDate") ?? "",
+    }, dailyHealthWindowDays);
   }
   if (url.search) return false;
   if (url.pathname === paths.types) return true;
