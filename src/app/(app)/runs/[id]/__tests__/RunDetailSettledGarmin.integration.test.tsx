@@ -3,6 +3,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { qualifyRun, type QualifiedRun } from "@/utils/effectiveRunHistory";
 import type { RoutePoint } from "@/services/routes";
+import { qualifyGarminWorkout } from "@/utils/garminWorkout";
+import { addedWires } from "@/lib/garmin/__tests__/addedKindFixtures";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const workoutId = "230b44e4-1fbc-4785-9603-85ae0df3b500";
@@ -145,5 +147,33 @@ describe("Run Detail settled Garmin detail under standing writes", () => {
     expect(container.textContent).not.toContain("Show route map");
     await press("Splits & Laps");
     expect(container.querySelector('[aria-label="Device laps"]')?.textContent).not.toContain("Lap 1");
+  });
+});
+
+describe("Run Detail for an imported treadmill run", () => {
+  const treadmill = qualifyGarminWorkout({ ...addedWires.treadmill_run, workoutId }) as QualifiedRun;
+  const unavailable = { status: "unavailable" } as const;
+  beforeEach(() => { h.workout = treadmill; appData.value.workouts = [treadmill]; });
+
+  it.each([
+    ["its stored detail", async () => ({ ...treadmill, laps: [], projection: {
+      geometry: unavailable, altitudeRoute: unavailable, mileHR: unavailable, distanceBreaks: [],
+      hrStream: { status: "available" as const, values: [{ timestamp: new Date(start).toISOString(), hr: 138 }] },
+    } })],
+    ["no stored detail", async () => { throw Error("synthetic outage"); }],
+  ])("shows the summary with no map, route or splits given %s", async (_name, settled) => {
+    h.settled.mockImplementation(settled);
+    await render();
+    const text = container.textContent!;
+    expect(text).toContain("Treadmill Run");
+    expect(text).toContain("3.00");
+    expect(text).toContain("138");
+    expect(container.querySelector('[aria-label="Route"]')?.textContent).toContain("No GPS route available for this run");
+    expect(text).not.toContain("Show route map");
+    expect(text).not.toContain("not yet synced");
+    expect(container.querySelector("[data-points]")).toBeNull();
+    await press("Splits & Laps");
+    expect(container.textContent).toContain("Mile split data unavailable");
+    expect(h.native).not.toHaveBeenCalled();
   });
 });

@@ -5,6 +5,7 @@ import {
 import { db } from "@/lib/firebase";
 import { getPerformanceUpdateGate, assertPerformanceUpdateEnabled } from "@/lib/performanceGate";
 import { docToHealthWorkout } from "@/services/healthWorkouts";
+import { garminParentWorkout } from "@/utils/garminWorkout";
 import {
   assertPerformanceSession, capturePerformanceSession, getPerformanceFeatures,
   getSavedPerformance, PerformanceConflictError, publishPerformance, savePerformanceFeature,
@@ -71,13 +72,14 @@ async function loadParents(session: PerformanceSession) {
   const snap = await getDocsFromServer(query(collection(db, "users", session.uid, "healthWorkouts"),
     orderBy("startDate", "desc"), limit(MANUAL_PERFORMANCE_PARENT_LIMIT)));
   assertPerformanceSession(session);
-  const parents: ParentRecord[] = snap.docs.map(d => {
+  const parents: ParentRecord[] = snap.docs.flatMap(d => {
     const data = d.data();
-    const raw = docToHealthWorkout(d.id, data);
+    if (data.sourceProvider === "garmin" && data.publicationStatus === "withdrawn") return [];
+    const raw: HealthWorkout = data.sourceProvider === "garmin" ? garminParentWorkout(d.id, data) : docToHealthWorkout(d.id, data);
     // Canonical document identity must agree with the HealthKit identity.
     if (raw.workoutId !== d.id) throw new Error("Workout document identity mismatch; correct the source before analysis.");
-    return { raw, routePointCount: typeof data.routePointCount === "number" && Number.isFinite(data.routePointCount) ? data.routePointCount : null,
-      hasRouteHR: typeof data.hasRouteHR === "boolean" ? data.hasRouteHR : null };
+    return [{ raw, routePointCount: typeof data.routePointCount === "number" && Number.isFinite(data.routePointCount) ? data.routePointCount : null,
+      hasRouteHR: typeof data.hasRouteHR === "boolean" ? data.hasRouteHR : null }];
   });
   return { parents, documentsRead: snap.size };
 }
@@ -166,8 +168,10 @@ export async function prepareManualPerformanceReview(session: PerformanceSession
     candidates.push({ workoutId: id, startedAt: Number.isFinite(parent.raw.startDate.getTime()) ? parent.raw.startDate.toISOString() : "",
       label: parent.raw.displayType, status, concerns: [...new Set(concerns)], preselected: false });
   }
-  const manualRunIds = new Set(runs.filter(parent => parent.raw.entrySource === "manual").map(parent => parent.raw.workoutId));
-  candidates.filter(c => c.status === "new" && !manualRunIds.has(c.workoutId)).slice(0, 3).forEach(c => { c.preselected = true; });
+  // Neither manual entries nor Garmin imports have native telemetry to extract.
+  const withoutTelemetry = new Set(runs.filter(({ raw }) => raw.entrySource === "manual" || raw.sourceProvider === "garmin")
+    .map(({ raw }) => raw.workoutId));
+  candidates.filter(c => c.status === "new" && !withoutTelemetry.has(c.workoutId)).slice(0, 3).forEach(c => { c.preselected = true; });
   const review: ManualPerformanceReview = { candidates, expectedCurrentRevision: current.current?.revision ?? null,
     documentsRead: parentReads + overrideReads + saved.documentsRead + current.documentsRead,
     limitations: [

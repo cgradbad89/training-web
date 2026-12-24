@@ -22,6 +22,7 @@ import { workoutPublicationBasis } from "@/utils/workoutAnalysisRevision";
  */
 
 import { withProviderWorkoutSummary } from "@/utils/providerWorkoutSummary";
+import { garminParentWorkout } from "@/utils/garminWorkout";
 import type { Plan } from "@/types/plan";
 import type { WorkoutOverride, OverridableWorkout } from "@/types/workoutOverride";
 import type { HealthWorkout, WorkoutSourceFields } from "@/types/healthWorkout";
@@ -51,6 +52,13 @@ export const toHubWorkout = withProviderWorkoutSummary<HubWorkout>((id, data) =>
     customTitle: manualWorkoutFields(data).customTitle,
   };
 });
+
+/** Any stored parent → HubWorkout. A Garmin parent needs `d27Summary` in the
+ * query's field list. Without it the legacy mapper refuses the row. */
+export function readHubWorkout(id: string, data: Record<string, unknown>): HubWorkout {
+  return data.sourceProvider === "garmin" && data.d27Summary !== undefined
+    ? garminParentWorkout(id, data) : toHubWorkout(id, data);
+}
 
 export interface TrainingWeekInput {
   plans: Plan[];

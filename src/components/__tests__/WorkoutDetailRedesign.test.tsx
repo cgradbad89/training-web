@@ -34,6 +34,8 @@ vi.mock("next/dynamic", () => ({
 }));
 
 import { WorkoutDetailModal } from "../WorkoutDetailModal";
+import { qualifyGarminWorkout } from "@/utils/garminWorkout";
+import { addedWires } from "@/lib/garmin/__tests__/addedKindFixtures";
 
 function makeWorkout(overrides: Partial<HealthWorkout> = {}): HealthWorkout {
   return {
@@ -336,4 +338,21 @@ describe("WorkoutDetailModal redesign — TW-03B-07 category & boundary scenario
       trigger.remove();
     }
   });
+
+  it.each([["strength", "Strength", "112"], ["pilates", "Pilates", "98"]] as const)(
+    "shows an imported Garmin %s session without a route, splits or native reads", async (kind, label, hr) => {
+      const workout = qualifyGarminWorkout(addedWires[kind]) as HealthWorkout;
+      await act(async () => {
+        root.render(<WorkoutDetailModal workout={workout} override={null} userId="owner" maxHr={190} restingHr={50}
+          effectiveWorkouts={[workout]} onClose={vi.fn()} onExcludeChange={vi.fn()} />);
+      });
+      const text = container.textContent!;
+      expect(text).toContain(label);
+      expect(text).toContain(hr);
+      expect(text).toContain("Garmin");
+      const summary = container.querySelector('[aria-label="Workout summary"]')!.textContent!;
+      expect(summary).toMatch(/\d+pts/);
+      expect(text).not.toMatch(/route map|mile split|NaN|Invalid/i);
+      expect(h.fetchHRStream).not.toHaveBeenCalled();
+    });
 });

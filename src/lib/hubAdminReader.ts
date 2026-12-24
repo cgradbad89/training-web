@@ -23,7 +23,7 @@ import type { Plan } from "@/types/plan";
 import type { Race } from "@/types/race";
 import type { WorkoutOverride } from "@/types/workoutOverride";
 import type { ZonedWeek } from "@/lib/hubWeek";
-import { toHubWorkout, type HubWorkout } from "@/lib/hubTrainingWeek";
+import { readHubWorkout, type HubWorkout } from "@/lib/hubTrainingWeek";
 import { normalizePlanDocument } from "@/utils/planDocument";
 import { normalizeRaceDocument } from "@/utils/raceDocument";
 
@@ -44,7 +44,7 @@ const WORKOUT_FIELDS = [
   "sourceName", "isRunLike", "hasRoute", "hasHRStream", "syncedAt", "avgHeartRate",
   "distanceMiles", "distanceMeters", "avgPaceSecPerMile", "elevationGainM", "weather",
   "routeClusterId", "entrySource", "customTitle", "createdAt", "updatedAt",
-  "sourceProvider", "activeGeneration", "publicationRevision", "publicationStatus",
+  "sourceProvider", "activeGeneration", "publicationRevision", "publicationStatus", "d27Summary",
 ] as const;
 
 const PLAN_FIELDS = [
@@ -101,7 +101,7 @@ export async function readHubWeek(
       if (snap.docs.length > HUB_WORKOUT_LIMIT) throw new HubReadError("upstream");
       return snap.docs.flatMap((d) => {
         const data = d.data();
-        return data.publicationStatus === "withdrawn" ? [] : [toHubWorkout(d.id, data)];
+        return data.publicationStatus === "withdrawn" ? [] : [readHubWorkout(d.id, data)];
       });
     });
     const plansStage = timed(async () => {

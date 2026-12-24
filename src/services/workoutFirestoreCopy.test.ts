@@ -2,14 +2,11 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { DocumentReference, Firestore, Query } from "@google-cloud/firestore";
 import nextConfig from "../../next.config";
-import { digest } from "@/lib/garmin/routineContracts.server";
 import type { ManualActivityInput } from "@/utils/manualActivity";
 import { createManualActivityFirestoreMediation } from "./manualActivityMediation.server";
-import { standingOwnerInventory } from "./ownerWorkoutInventory.server";
 import { standingOverride } from "./ownerWorkoutOverride.server";
-import { historicalRow } from "./ownerWorkoutParent.server";
+import { memoryStore } from "./__tests__/memoryStore";
 import { standingWorkoutWrite } from "./workoutWriteBarrier.server";
 
 // Next loads external server packages from node_modules and compiles every other
@@ -51,64 +48,7 @@ const stored = {
   startDate: new Date("2026-11-01T14:00:00Z"), endDate: new Date("2026-11-01T15:00:00Z"),
 };
 
-// Holds documents in memory, but validates and serializes every write with the
-// deployed client's own WriteBatch, as its transactions do.
-function store() {
-  const { Firestore: Client } = deployedFirestore();
-  const db = new Client({ projectId: "malignant-metro" }) as Firestore;
-  const docs = new Map<string, Record<string, unknown>>();
-  const snapshot = (path: string) => {
-    const data = docs.get(path);
-    return { id: path.split("/").at(-1)!, exists: !!data, data: () => data, get: (key: string) => data?.[key],
-      updateTime: data && { seconds: 1798000000, nanoseconds: 123456789 } };
-  };
-  const query = (path: string) => {
-    const found = [...docs.keys()].filter(k => k.startsWith(path + "/") && !k.slice(path.length + 1).includes("/"))
-      .sort().map(snapshot);
-    return { docs: found, size: found.length, empty: !found.length };
-  };
-  const paths = new WeakMap<object, string>();
-  const collection = db.collection.bind(db);
-  vi.spyOn(db, "collection").mockImplementation(path => track(collection(path), path));
-  const doc = db.doc.bind(db);
-  vi.spyOn(db, "doc").mockImplementation(path => {
-    const ref = doc(path), inner = ref.collection.bind(ref);
-    ref.collection = name => track(inner(name), path + "/" + name);
-    return ref;
-  });
-  function track<T extends { limit(n: number): Query }>(source: T, path: string) {
-    const limit = source.limit.bind(source);
-    source.limit = n => { const q = limit(n); paths.set(q, path); return q; };
-    return source;
-  }
-  vi.spyOn(db, "runTransaction").mockImplementation(async run => {
-    const batch = db.batch();
-    const apply: (() => void)[] = [];
-    const write = (method: "set" | "update" | "create") => (ref: DocumentReference, ...args: unknown[]) => {
-      (batch[method] as (...all: unknown[]) => unknown)(ref, ...args);
-      apply.push(() => {
-        const fields = Object.entries(args[0] as object).filter(([, v]) => !/Transform$/.test(v?.constructor?.name ?? ""));
-        docs.set(ref.path, { ...(method === "create" || !args[1] && method === "set" ? {} : docs.get(ref.path)),
-          ...Object.fromEntries(fields) });
-      });
-    };
-    const result = await run({
-      get: async (target: DocumentReference | Query) =>
-        paths.has(target) ? query(paths.get(target)!) : snapshot((target as DocumentReference).path),
-      getAll: async (...refs: DocumentReference[]) => refs.map(ref => snapshot(ref.path)),
-      set: write("set"), update: write("update"), create: write("create"),
-    } as never);
-    apply.forEach(commit => commit());
-    return result;
-  });
-  docs.set(user + "/healthWorkouts/" + workoutId, stored);
-  const page = JSON.stringify([historicalRow(uid, workoutId, stored, 1)]);
-  const body = JSON.stringify({ ownerID: uid, epoch: "garmin-d27", policyRevision: 3, version: 2, history: 1,
-    lease: 0, draining: 0, decisions: [], count: 1, chunks: [digest(page)] });
-  docs.set(user + "/ownerWorkoutInventoryD27/00", { body: page });
-  docs.set(user + "/ownerWorkoutControl/d27", { body, checksum: digest(body) });
-  return { docs, inventory: standingOwnerInventory(db, uid, () => true) };
-}
+const store = () => memoryStore(deployedFirestore(), uid, [{ id: workoutId, data: stored }]);
 
 const garminWorker = vi.fn(async () => { throw Error("Garmin worker unavailable"); });
 beforeEach(() => { vi.stubGlobal("fetch", garminWorker); });
