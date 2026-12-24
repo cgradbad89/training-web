@@ -6,6 +6,7 @@ import { resolveActivityTitle } from "@/utils/resolveActivityTitle";
 import type { HealthWorkout } from "@/types/healthWorkout";
 import type { RunningShoe } from "@/types/shoe";
 import type { shoeRotation } from "@/utils/reporting/shoeRotation";
+import { selectClass } from "@/components/secondary/SurfacePrimitives";
 
 export function ShoeRotation({ shoes, rotation }: {
   shoes: RunningShoe[];
@@ -15,9 +16,9 @@ export function ShoeRotation({ shoes, rotation }: {
   const rows = [...rotation.assigned].sort((a, b) => b[1] - a[1]);
   const assignedMiles = rows.reduce((sum, [, miles]) => sum + miles, 0);
   return (
-    <section aria-label="Shoe rotation" className="mb-5 rounded-2xl border border-border bg-card p-5">
+    <section aria-label="Shoe rotation" className="min-w-0 rounded-2xl border border-border bg-card p-4 sm:p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="font-semibold text-textPrimary">28-day shoe rotation</h2>
+        <h2 className="text-base font-semibold text-textPrimary">28-day shoe rotation</h2>
         <p className="text-xs text-textSecondary">{rotation.from} through {rotation.through}</p>
       </div>
       {rows.length > 0 && (
@@ -27,10 +28,10 @@ export function ShoeRotation({ shoes, rotation }: {
             {rows.map(([id, miles]) => {
               const share = miles / assignedMiles * 100;
               return (
-                <li key={id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 text-sm text-textPrimary">
-                  <span>{names.get(id) ?? "Shoe record unavailable"}</span>
-                  <span className="tabular-nums">{miles.toFixed(1)} mi · {share.toFixed(0)}%</span>
-                  <span className="col-span-2 h-1.5 overflow-hidden rounded-full bg-surface" aria-hidden="true">
+                <li key={id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-sm text-textPrimary">
+                  <span className="min-w-0 [overflow-wrap:break-word]">{names.get(id) ?? "Shoe record unavailable"}</span>
+                  <span className="ml-auto tabular-nums">{miles.toFixed(1)} mi · {share.toFixed(0)}%</span>
+                  <span className="mt-1 h-1.5 basis-full overflow-hidden rounded-full bg-surface" aria-hidden="true">
                     <span className="block h-full rounded-full bg-primary" style={{ width: `${share}%` }} />
                   </span>
                 </li>
@@ -61,7 +62,7 @@ export function ShoeUsage({ runs, source, assignments, onSource, onNavigate }: {
       <label className="inline-grid gap-1 text-xs text-textSecondary">
         Activity source
         <select value={source ?? ""} onChange={(event) => onSource(event.currentTarget.value || null)}
-          className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-textPrimary">
+          className={`${selectClass} text-sm`}>
           <option value="">All sources</option>
           {sources.map((name) => <option key={name} value={name}>{name}</option>)}
         </select>
@@ -79,7 +80,7 @@ export function ShoeUsage({ runs, source, assignments, onSource, onNavigate }: {
             <li key={run.workoutId}>
               <Link href={`/runs/${encodeURIComponent(run.workoutId)}`} prefetch={false}
                 data-activity-return={`shoe-usage-run:${run.workoutId}`} onNavigate={() => onNavigate(run.workoutId, panel.current)}
-                className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 rounded px-2 py-2 text-sm hover:bg-surface focus-visible:outline-2">
+                className="flex min-h-11 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg px-2 py-2 text-sm hover:bg-surface focus-visible:outline-2">
                 <span className="min-w-0 text-primary">{resolveActivityTitle({
                   customTitle: run.customTitle, activityType: run.displayType, distanceMiles: run.distanceMiles,
                 })}</span>

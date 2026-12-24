@@ -40,7 +40,6 @@ vi.mock("next/dynamic", () => ({
   default: () => (props: { data?: { date: string }[] }) => <span data-testid="chart-dates">{props.data?.map(point => point.date).join(",")}</span>,
 }));
 vi.mock("@/components/layout/HubBanner", () => ({ HubBanner: () => null }));
-vi.mock("@/components/layout/MobileTabBar", () => ({ MobileTabBar: () => null }));
 vi.mock("@/lib/auth", () => ({
   onAuthChange: (callback: (user: User | null) => void) => { h.authObserver = callback; return h.authUnsubscribe; },
   signOut: vi.fn().mockResolvedValue(undefined),
@@ -214,7 +213,7 @@ describe("Phase 2A authenticated training session lifecycle", () => {
     await mount("/health");
     const recovery = container.querySelector('section[aria-label="Recovery"]');
     expect(recovery?.querySelector<HTMLInputElement>("input")?.value).toBe("2026-10-04");
-    expect(recovery?.textContent).toContain("Sleep duration7.5 h");
+    expect(recovery?.textContent).toContain("Sleep duration7h 30m");
     loaders(0);
     expect(h.delta).not.toHaveBeenCalled();
     expect(h.listen).not.toHaveBeenCalled();
@@ -243,6 +242,25 @@ describe("Phase 2A authenticated training session lifecycle", () => {
     await navigate("/plans"); await navigate("/routes");
     loaders(1); expectResident(refs); expect(h.delta).not.toHaveBeenCalled();
     expect(h.listenerStarts).toBe(1); expect(h.listenerStops).toBe(0); expect(h.idleStarts).toBe(1);
+  });
+
+  it("keeps canonical providers and subscriptions while opening and dismissing More", async () => {
+    await mount();
+    const refs = residentRefs();
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => (
+      Object.assign(new EventTarget(), { media: query, matches: false }) as MediaQueryList
+    ));
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+    const dialog = container.querySelector<HTMLDialogElement>("dialog")!;
+    await act(async () => trigger.click());
+    expect(dialog.open).toBe(true);
+    await act(async () => dialog.dispatchEvent(new Event("cancel", { cancelable: true })));
+    expect(dialog.open).toBe(false);
+    expectResident(refs);
+    loaders(1);
+    expect(h.delta).not.toHaveBeenCalled();
+    expect(h.listenerStarts).toBe(1);
+    expect(h.listenerStops).toBe(0);
   });
 
   it("Health retains canonical arrays, disposes runners and does no training visibility/return reads", async () => {
@@ -643,7 +661,9 @@ describe("Phase 2B Health correctness and authenticated retention", () => {
 
   it("initial failure preserves the cold error contract and re-entry can retry", async () => {
     h.healthRange.mockRejectedValueOnce(new Error("offline")); await mount("/health");
-    expect(container.textContent).toContain("Error loading health data: offline");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Error loading health data");
+    expect(container.textContent).not.toContain("offline");
+    expect(latestHealth.error).toBe("offline");
     expect(latestHealth.cache?.coveredRanges).toEqual([]); expect(latestHealth.hasLoadedRolling).toBe(false);
     seedHealth(); await navigate("/dashboard"); await navigate("/health");
     expect(stepsValue()).toBe("200"); expect(h.healthRange).toHaveBeenCalledTimes(2);
@@ -657,7 +677,7 @@ describe("Phase 2B Health correctness and authenticated retention", () => {
     expect(latestHealth.cache?.coverage.get("2026-10-06")).toEqual({ lastSuccessAt: null, error: "new day offline" });
     expect(container.querySelector("[aria-label='Loading health']")).toBeNull();
     seedHealth([{ date: "2026-10-06", steps: 300 }]); await visible();
-    expect(stepsValue()).toBe("300"); expect(h.healthRange.mock.calls.at(-1)).toEqual(["A", "2026-10-06", "2026-10-06"]);
+    expect(stepsValue()).toBe("500"); await healthClick("End day"); expect(stepsValue()).toBe("300"); expect(h.healthRange.mock.calls.at(-1)).toEqual(["A", "2026-10-06", "2026-10-06"]);
   });
 
   it.each(["visible", "re-entry"])("local-day rollover on %s fetches only the new day and follows today's anchor", async trigger => {
@@ -666,7 +686,7 @@ describe("Phase 2B Health correctness and authenticated retention", () => {
     vi.setSystemTime(new Date(2026, 9, 6, 0, 0, 1)); seedHealth([{ date: "2026-10-06", steps: 300 }]);
     if (trigger === "re-entry") await navigate("/health"); else await visible();
     expect(h.healthRange.mock.calls.at(-1)).toEqual(["A", "2026-10-06", "2026-10-06"]);
-    expect(h.healthRange).toHaveBeenCalledTimes(2); expect(stepsValue()).toBe("300");
+    expect(h.healthRange).toHaveBeenCalledTimes(2); expect(stepsValue()).toBe("500"); await healthClick("End day"); expect(stepsValue()).toBe("300");
     expect(latestHealth.cache?.entries.has("2026-10-05")).toBe(true);
     expect(latestHealth.cache?.coverage.has("2026-10-05")).toBe(true);
   });
@@ -676,7 +696,7 @@ describe("Phase 2B Health correctness and authenticated retention", () => {
     seedHealth([{ date: "2026-10-06", steps: 300 }]);
     await act(async () => vi.advanceTimersByTimeAsync(1001));
     expect(h.healthRange.mock.calls.at(-1)).toEqual(["A", "2026-10-06", "2026-10-06"]);
-    expect(stepsValue()).toBe("300"); const calls = h.healthRange.mock.calls.length;
+    expect(stepsValue()).toBe("500"); await healthClick("End day"); expect(stepsValue()).toBe("300"); const calls = h.healthRange.mock.calls.length;
     await navigate("/dashboard"); await act(async () => vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000));
     expect(h.healthRange).toHaveBeenCalledTimes(calls);
   });

@@ -9,6 +9,8 @@ import {
 } from "@/utils/routePerformance";
 import { formatPace } from "@/utils/pace";
 import { parseLocalDate } from "@/utils/dates";
+import { DetailBadge, DetailMetric } from "@/components/detail/DetailPrimitives";
+import s from "@/components/detail/detail.module.css";
 
 interface RoutePerformanceSectionProps {
   performance: RoutePerformance;
@@ -17,6 +19,8 @@ interface RoutePerformanceSectionProps {
   currentRunId: string;
   /** The route's nominal distance (cluster representative). */
   routeDistanceMiles: number;
+  /** Passed to the matched-runs flyout; see MatchedRunsList. */
+  beforeNavigate?: (go: () => void) => void;
 }
 
 function ordinal(n: number): string {
@@ -44,25 +48,12 @@ function formatShortDate(iso: string): string {
 
 function RankBadge({ rank, total }: { rank: number; total: number }) {
   if (rank === 1) {
-    return (
-      <span className="text-xs font-semibold bg-success/10 text-success border border-success/20 px-2.5 py-1 rounded-full shrink-0">
-        Fastest in this group
-      </span>
-    );
+    return <DetailBadge tone="success">Fastest in this group</DetailBadge>;
   }
   if (rank === 2 || rank === 3) {
-    // Muted metallic (silver/bronze) — token-only styling.
-    return (
-      <span className="text-xs font-semibold bg-surface text-textPrimary border border-border px-2.5 py-1 rounded-full shrink-0">
-        {ordinal(rank)} fastest
-      </span>
-    );
+    return <DetailBadge tone="primary">{ordinal(rank)} fastest</DetailBadge>;
   }
-  return (
-    <span className="text-xs font-medium text-textSecondary border border-border px-2.5 py-1 rounded-full shrink-0">
-      {ordinal(rank)} fastest of {total}
-    </span>
-  );
+  return <DetailBadge tone="neutral">{ordinal(rank)} fastest of {total}</DetailBadge>;
 }
 
 /**
@@ -75,6 +66,7 @@ export function RoutePerformanceSection({
   matchedRuns,
   currentRunId,
   routeDistanceMiles,
+  beforeNavigate,
 }: RoutePerformanceSectionProps) {
   const [showAllRuns, setShowAllRuns] = useState(false);
 
@@ -92,99 +84,105 @@ export function RoutePerformanceSection({
   );
 
   return (
-    <section aria-label="Route rankings" className="bg-card rounded-2xl border border-border p-5 flex flex-col gap-4">
-      <h2 className="text-sm font-semibold text-textPrimary">Route rankings</h2>
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <span className="text-sm font-semibold bg-primary/10 text-primary px-2.5 py-0.5 rounded-full">
-          Approx. {routeDistanceMiles.toFixed(1)} mi group &middot;{" "}
-          {performance.matchedCount} matched runs
-        </span>
-        <RankBadge rank={performance.rank} total={performance.matchedCount} />
-      </div>
-
-      <p className="text-xs text-textSecondary">Runs are grouped by approximate route similarity. Individual recorded distances can differ.</p>
-
-      {/* Pace vs route average */}
-      <div className="flex flex-col gap-1">
-        <div className="flex items-baseline gap-1.5">
-          <span className="text-3xl font-bold text-textPrimary tabular-nums">
-            {formatPace(current.paceSeconds)}
-          </span>
-          <span className="text-sm text-textSecondary">/mi</span>
+    <section aria-label="Route rankings" className={s.card}>
+      <div className={s.cardHead}>
+        <h2 className={s.cardTitle}>Route rankings</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <DetailBadge tone="primary">
+            Approx. {routeDistanceMiles.toFixed(1)} mi group · {performance.matchedCount} matched runs
+          </DetailBadge>
+          <RankBadge rank={performance.rank} total={performance.matchedCount} />
         </div>
-        {deltaMode === "faster" && (
-          <p className="text-sm font-medium text-success">
-            ▲ {deltaAbs}s/mi faster than the group average
-          </p>
-        )}
-        {deltaMode === "slower" && (
-          <p className="text-sm font-medium text-danger">
-            ▼ {deltaAbs}s/mi slower than the group average
-          </p>
-        )}
-        {deltaMode === "even" && (
-          <p className="text-sm font-medium text-textSecondary">
-            Right at the group average
-          </p>
-        )}
-        <p className="text-xs text-textSecondary">
-          Group average: {formatPace(performance.routeAvgPaceSeconds)} /mi
-          across {performance.matchedCount} matched runs
-        </p>
       </div>
 
-      {/* Best efforts */}
-      <div>
-        <h3 className="text-xs font-semibold text-textSecondary uppercase tracking-widest mb-2">
+      <p className={s.caption}>
+        Runs are grouped by approximate route similarity. Individual recorded distances can differ.
+      </p>
+
+      <div className={s.metrics}>
+        <DetailMetric
+          label="This run"
+          value={formatPace(current.paceSeconds)}
+          unit="/mi"
+          sublabel={
+            deltaMode === "faster" ? (
+              <span className="font-medium text-success">
+                ▲ {deltaAbs}s/mi faster than group average
+              </span>
+            ) : deltaMode === "slower" ? (
+              <span className="font-medium text-danger">
+                ▼ {deltaAbs}s/mi slower than group average
+              </span>
+            ) : (
+              "Right at the group average"
+            )
+          }
+        />
+        <DetailMetric
+          label="Group average"
+          value={formatPace(performance.routeAvgPaceSeconds)}
+          unit="/mi"
+          sublabel={`Across ${performance.matchedCount} matched runs`}
+        />
+      </div>
+
+      <div className={s.divider}>
+        <h3 className="text-xs font-semibold text-textSecondary uppercase tracking-wider mb-2">
           Best efforts in this group
         </h3>
-        <div className="flex flex-col">
-          {performance.bestEfforts.map((effort, i) => {
-            const isCurrent = effort.runId === currentRunId;
-            return (
-              <div
-                key={effort.runId}
-                className={`flex items-center gap-3 py-2 px-2 rounded-lg ${
-                  isCurrent ? "bg-primary/5" : ""
-                }`}
-              >
-                <span className="text-xs font-semibold text-textSecondary w-4 tabular-nums">
-                  {i + 1}.
-                </span>
-                <span
-                  className={`text-sm font-semibold tabular-nums ${
-                    isCurrent ? "text-primary" : "text-textPrimary"
-                  }`}
-                >
-                  {formatPace(effort.paceSeconds)} /mi
-                </span>
-                {isCurrent && (
-                  <span className="text-[9px] font-bold bg-primary/10 text-primary px-1.5 py-0.5 rounded-full uppercase tracking-wide">
-                    This run
-                  </span>
-                )}
-                <span className="text-xs text-textSecondary ml-auto">
-                  {formatShortDate(effort.date)}
-                </span>
-              </div>
-            );
-          })}
+        <div className={s.tableWrap}>
+          <table className={s.table}>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Date</th>
+                <th className={s.numCell}>Pace</th>
+              </tr>
+            </thead>
+            <tbody>
+              {performance.bestEfforts.map((effort, i) => {
+                const isCurrent = effort.runId === currentRunId;
+                return (
+                  <tr
+                    key={effort.runId}
+                    className={isCurrent ? "bg-primary/5" : undefined}
+                  >
+                    <td className="text-textSecondary font-medium">{i + 1}</td>
+                    <td>
+                      <span className="font-medium">{formatShortDate(effort.date)}</span>
+                      {isCurrent && (
+                        <span className="ml-2">
+                          <DetailBadge tone="primary">This run</DetailBadge>
+                        </span>
+                      )}
+                    </td>
+                    <td className={`${s.numCell} font-semibold ${isCurrent ? "text-primary" : ""}`}>
+                      {formatPace(effort.paceSeconds)} /mi
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       </div>
 
-      {/* View all matched runs */}
-      <button
-        onClick={() => setShowAllRuns(true)}
-        className="text-xs text-primary font-medium text-left hover:underline"
-      >
-        View all {performance.matchedCount} matched runs &rarr;
-      </button>
+      <div>
+        <button
+          type="button"
+          onClick={() => setShowAllRuns(true)}
+          className={s.linkBtn}
+        >
+          View all {performance.matchedCount} matched runs &rarr;
+        </button>
+      </div>
 
       {showAllRuns && (
         <MatchedRunsList
           runs={flyoutRuns}
           currentRunId={currentRunId}
           onClose={() => setShowAllRuns(false)}
+          beforeNavigate={beforeNavigate}
           title={"Matched runs · approx. " + routeDistanceMiles.toFixed(1) + " mi group"}
         />
       )}

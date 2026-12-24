@@ -1,221 +1,229 @@
 import { useState, type RefObject } from "react";
-import { eachDate, resolveGoalForDate, shiftDate, type HealthGoalDoc } from "@/lib/ringMath";
-import type { HealthMetric } from "@/services/healthMetrics";
-import { averageRecordedSleep, recordedHealthValue, recordedSleepTime } from "@/utils/reporting/healthEvidence";
+import { eachDate, resolveGoalForDate, shiftDate, weekdayKey, type HealthGoalDoc } from "@/lib/ringMath";
+import { recordedHealthValue } from "@/utils/reporting/healthEvidence";
+import { attainment, previousDates, sleepDifference, change, duration, fields, meanClock, measurements, reading, series, sleepClock, stats, type Field, type Ledger, type WeightUnit } from "./analysis";
+import { HealthPlot } from "./HealthPlot";
+import styles from "./health.module.css";
 
-function displayDate(date: string) {
-  return new Date(`${date}T12:00:00`).toLocaleDateString("en-US", {
-    weekday: "short", month: "short", day: "numeric", year: "numeric",
+function quantity(value: number | undefined, units: string, digits = 0) {
+  return value === undefined ? "Unavailable" : value.toFixed(digits) + " " + units;
+}
+
+type Evidence = { records: Ledger; goals: HealthGoalDoc[] | null; today: string };
+type Period = Evidence & { retained: boolean; start: string; end: string };
+
+export function HealthOverviewEvidence({ records, start, end, today, goals, retained, onRecovery }: Period & {
+  onRecovery: (date: string) => void;
+}) {
+  const dates = eachDate(start, end);
+  const single = start === end;
+  const sleep = series(records, dates, "sleep_total_hours", goals);
+  const heart = series(records, dates, "resting_hr", null);
+  const weight = stats(series(records, dates, "weight_lbs", null)).latest;
+  const bmi = weight && reading(records.get(weight.date), "bmi");
+  const vo2 = stats(series(records, dates, "vo2_max", null)).latest;
+  const steps = series(records, dates, "steps", null);
+  const nights = stats(sleep);
+  const night = nights.latest;
+  const resting = stats(heart).latest;
+  const rate = attainment(sleep);
+  const prior = series(records, previousDates(start, dates.length), "sleep_total_hours", goals);
+  const priorRate = attainment(prior);
+  const cards = [
+    { label: single ? "Sleep" : "Average recorded sleep", points: sleep, field: "sleep_total_hours" },
+    { label: single ? "Resting heart rate" : "Average resting HR", points: heart, field: "resting_hr" },
+    { label: "Sleep goal met", points: sleep, field: "sleep_total_hours", goal: true },
+    { label: single ? "Steps" : "Average daily steps", points: steps, field: "steps" },
+  ] as const;
+  return <section aria-label="Health overview" className={styles.stack}>
+    <div className={styles.panel}>
+      <div className={styles.row}><h2>Health summary</h2><span>Apple Health · {start}{!single && " – " + end}</span></div>
+      <dl className={styles.stats} aria-label="Health measurements" data-summary="">
+        {cards.map(card => {
+          const {label, points, field} = card;
+          const {count, average} = stats(points);
+          const goal = "goal" in card;
+          const isSleep = field === "sleep_total_hours";
+          const value = goal ? rate === undefined ? undefined : Math.round(100 * rate) + "%"
+            : average === undefined ? undefined : isSleep ? duration(average)
+            : Math.round(average).toLocaleString("en-US") + (field === "steps" ? " steps" : " bpm");
+          const delta = goal && rate !== undefined && priorRate !== undefined &&
+            nights.goalCount === dates.length && stats(prior).goalCount === dates.length
+            ? Math.round((rate - priorRate) * 100) : undefined;
+          const comparison = retained ? "Comparison paused" : !count ? "No observations"
+            : field === "steps" && end === today ? "Today is partial"
+            : count < dates.length ? "Gaps in this period"
+            : goal ? delta === undefined ? "No paired comparison" : (delta > 0 ? "+" : "") + delta + " pp vs prior"
+            : change(records, points, field, today) ?? "Prior period has gaps";
+          return <div key={label}>
+            <dt>{label}</dt><dd>{value ?? "Unavailable"}</dd>
+            <dd>{goal && rate !== undefined && nights.met + "/" + nights.goalCount + " nights · "}
+              {single && isSleep && !goal ? "Wake date · " + end : count + "/" + dates.length + (goal ? " recorded" : isSleep ? " nights" : " days")}</dd>
+            {!single && <dd>{comparison}</dd>}
+          </div>;
+        })}
+      </dl>
+      <p>Averages include measured zeros. Goal met uses each night’s target. Changes compare complete adjacent periods (pp = percentage points).</p>
+      <p>Nightly HRV, Fitness Age and activity load are unavailable in this history.</p>
+    </div>
+    {!single && (night || resting) && <div className={styles.panel}>
+      <h2>Health trends</h2>
+      <HealthPlot {...{ records, goals, dates, today }} fields={["sleep_total_hours", "resting_hr"]} onInspect={onRecovery} />
+    </div>}
+    {(night || resting || weight || vo2) && <div className={styles.panel}>
+      <div className={styles.row}><h2>Latest measurements</h2>
+        <button type="button" onClick={() => onRecovery(night?.date ?? end)}>{single || (!night && !resting) ? "Inspect wake date" : "Open recovery →"}</button>
+      </div>
+      <div className={styles.row}>
+        <span>Main sleep · {night?.value !== undefined ? duration(night.value) + " · " + night.date : "Unavailable"}</span>
+        <span>Resting HR · {resting ? quantity(resting.value, "bpm") + " · " + resting.date : "Unavailable"}</span>
+      </div>
+      {(weight || vo2) && <div className={styles.row}>
+        {weight && <span>Weight · {quantity(weight.value, "lb", 1)}{bmi !== undefined && " · BMI " + bmi.toFixed(1)} · {weight.date}</span>}
+        {vo2 && <span>Apple VO₂ max · {quantity(vo2.value, "mL/kg/min", 1)} · {vo2.date} · Sport unavailable</span>}
+      </div>}
+    </div>}
+  </section>;
+}
+
+function Consistency({ dates, records }: { dates: string[]; records: Ledger }) {
+  const rows = dates.map(date => {
+    const record = records.get(date);
+    const clock = sleepClock(record);
+    return { day: weekdayKey(date), hours: reading(record, "sleep_total_hours"),
+      start: clock.start ?? (clock.bed ? new Date(record!.sleep_start!) : null),
+      end: clock.wake ? new Date(record!.sleep_end!) : null, inferred: clock.inferred };
   });
+  const beds = rows.flatMap(row => row.start ?? []);
+  const wakes = rows.flatMap(row => row.end ?? []);
+  return <div id="consistency" tabIndex={-1} className={styles.panel}>
+    <h2>Sleep consistency</h2>
+    <div className={styles.row}>
+      <strong>Typical bedtime · {meanClock(beds)}{rows.some(row => row.inferred) && "*"} ({beds.length}/{dates.length})</strong>
+      <strong>Typical wake · {meanClock(wakes)} ({wakes.length}/{dates.length})</strong>
+    </div>
+    <p>Wake weekdays · local clock averages{rows.some(row => row.inferred) && " · * includes inferred bedtimes"}</p>
+    <div className={styles.scroll} role="region" aria-label="Weekday sleep patterns" tabIndex={0}>
+      <table><thead><tr><th>Day</th><th>Nights</th><th>Sleep</th><th>Bedtime</th><th>Wake</th></tr></thead>
+        <tbody>{["All", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(day => {
+          const group = rows.filter(row => day === "All" || row.day === day.toLowerCase());
+          const values = group.flatMap(row => row.hours ?? []);
+          return <tr key={day}><th scope="row">{day}</th><td>{values.length}/{group.length}</td>
+            <td>{values.length ? duration(values.reduce((a,b) => a+b) / values.length) : "—"}</td>
+            <td>{meanClock(group.flatMap(row => row.start ?? []))}{group.some(row => row.inferred) && "*"}</td>
+            <td>{meanClock(group.flatMap(row => row.end ?? []))}</td></tr>;
+        })}</tbody></table>
+    </div>
+  </div>;
 }
 
-function quantity(value: number | undefined, units: string, digits: number) {
-  const recorded = recordedHealthValue(value);
-  return recorded === undefined ? "Unavailable" : `${recorded.toFixed(digits)} ${units}`;
-}
-
-const panel = "rounded-2xl border border-border bg-card p-5";
-
-export function HealthRecovery({ date, earliest, latest, records, readStatus, dateInputRef, goals, onDate, onTrends }: {
-  date: string;
-  earliest: string;
-  latest: string;
-  records: ReadonlyMap<string, HealthMetric>;
+export function HealthRecovery({ date, interval, controls, earliest, latest, records, readStatus, dateInputRef, goals, onDate, onTrends }: Omit<Evidence, "today"> & {
+  interval: { start: string; end: string } | null;
+  controls: React.ReactNode;
+  date: string; earliest: string; latest: string;
   readStatus: "loaded" | "pending" | "error" | "unloaded";
   dateInputRef: RefObject<HTMLInputElement | null>;
-  goals: HealthGoalDoc[] | null;
-  onDate: (date: string) => void;
-  onTrends: () => void;
+  onDate: (date: string) => void; onTrends: () => void;
 }) {
   const record = records.get(date);
   const goal = goals ? resolveGoalForDate(goals, "sleep_total_hours", date) : undefined;
-  const [period, setPeriod] = useState(7);
-  const historyStart = [earliest, shiftDate(date, 1 - period)].sort().at(-1) ?? date;
-  const history = eachDate(historyStart, date);
-  const nights = history.flatMap(day => {
-    const row = records.get(day);
-    return row && recordedHealthValue(row.sleep_total_hours) !== undefined ? [row] : [];
-  });
-  const average = averageRecordedSleep(nights);
-  const scale = Math.max(1, ...nights.map(row => row.sleep_total_hours ?? 0));
-  const sleep = [
-    ["Sleep duration", quantity(record?.sleep_total_hours, "h", 1)],
-    ["Awake time", quantity(record?.sleep_awake_mins, "min", 0)],
-    ["Bedtime", recordedSleepTime(record?.sleep_start) ?? "Unavailable"],
-    ["Wake time", recordedSleepTime(record?.sleep_end) ?? "Unavailable"],
-    ["Sleep stages", "Unavailable"],
-  ];
-  return (
-    <section aria-label="Recovery" className="grid min-w-0 grid-cols-1 gap-3">
-      <div className={panel}>
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold text-textPrimary">Sleep and recovery</h2>
-            <p className="mt-1 text-sm text-textSecondary">Apple Health history · {displayDate(date)}</p>
-          </div>
-          <div className="flex flex-wrap items-end gap-2">
-            <button type="button" disabled={date <= earliest} onClick={() => onDate(shiftDate(date, -1))}
-              aria-label="Previous wake date" className="rounded-lg border border-border px-3 py-2 text-textPrimary disabled:opacity-40">
-              <span aria-hidden="true">←</span>
-            </button>
-            <label className="grid gap-1 text-sm text-textSecondary">
-              Wake date
-              <input
-                ref={dateInputRef} type="date" value={date} min={earliest} max={latest}
-                onChange={(event) => onDate(event.currentTarget.value)}
-                className="rounded-lg border border-border bg-surface px-3 py-2 text-textPrimary"
-              />
-            </label>
-            <button type="button" disabled={date >= latest} onClick={() => onDate(shiftDate(date, 1))}
-              aria-label="Next wake date" className="rounded-lg border border-border px-3 py-2 text-textPrimary disabled:opacity-40">
-              <span aria-hidden="true">→</span>
-            </button>
-          </div>
+  const dates = interval ? eachDate(interval.start, interval.end) : [];
+  const result = stats(series(records, dates, "sleep_total_hours", goals));
+  const awake = stats(series(records, dates, "sleep_awake_mins", null));
+  const hours = reading(record, "sleep_total_hours");
+  const clock = sleepClock(record);
+  const plot = { dates, records, goals, today: latest };
+  return <section aria-label="Recovery" className={styles.stack}>
+    <div className={styles.panel}>
+      <div className={styles.row}>
+        <h2>Sleep and recovery</h2>
+        <div className={styles.controls + " " + styles.wake}>
+          <button type="button" disabled={date <= earliest} onClick={() => onDate(shiftDate(date,-1))} aria-label="Previous wake date">←</button>
+          <label>Wake date <input ref={dateInputRef} type="date" value={date} min={earliest} max={latest} onChange={e => onDate(e.currentTarget.value)} /></label>
+          <button type="button" disabled={date >= latest} onClick={() => onDate(shiftDate(date,1))} aria-label="Next wake date">→</button>
         </div>
-        {(readStatus !== "loaded" || !record) && (
-          <p role="status" className="mt-3 text-sm text-textSecondary">
-            {readStatus === "pending" ? "Loading health records for this date."
-              : readStatus === "error" ? "The health records for this date could not be refreshed."
-                : readStatus === "unloaded" ? "This date is outside the health history currently loaded."
-                  : "No health record for this wake date."}
-          </p>
-        )}
       </div>
-
-      <section aria-labelledby="sleep-period" className={panel}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="sleep-period" className="font-semibold">Recorded sleep</h2>
-          <div role="group" aria-label="Sleep period" className="flex gap-1 rounded-lg bg-surface p-1">
-            {[7, 30].map(days => <button key={days} type="button" aria-pressed={period === days} onClick={() => setPeriod(days)}
-              className="min-h-11 rounded-lg px-3 text-sm font-semibold text-textSecondary aria-pressed:bg-card aria-pressed:text-primary">{days} days</button>)}
-          </div>
-        </div>
-        <p className="mt-2 text-sm text-textSecondary">{historyStart} – {date} · {nights.length} of {history.length} wake dates · {average === null ? "Average unavailable" : average.toFixed(1) + " h average"}</p>
-        <div aria-hidden="true" className="mt-3 flex h-20 items-end gap-1">
-          {history.map(day => {
-            const value = recordedHealthValue(records.get(day)?.sleep_total_hours);
-            return <span key={day} className="min-w-0 flex-1 rounded-t bg-primary" style={{ height: value === undefined ? 0 : Math.max(2, 100 * value / scale) + "%" }} />;
-          })}
-        </div>
-        <p className="mt-2 text-xs text-textSecondary">Loaded records only. Gaps mean no measured duration. See wake dates below for exact values.</p>
-      </section>
-
-      <section aria-labelledby="recovery-status" className={panel}>
-        <h2 id="recovery-status" className="text-base font-semibold text-textPrimary">Recovery status</h2>
-        <dl className="mt-3 grid grid-cols-2 gap-3">
-          <div className="rounded-xl bg-surface p-3">
-            <dt className="text-xs text-textSecondary">Resting heart rate</dt>
-            <dd className="mt-1 font-semibold">{quantity(record?.resting_hr || undefined, "bpm", 0)}</dd>
-          </div>
-          <div className="rounded-xl bg-surface p-3">
-            <dt className="text-xs text-textSecondary">Nightly HRV</dt>
-            <dd className="mt-1 font-semibold">Unavailable</dd>
-          </div>
-        </dl>
-      </section>
-
-      <section aria-labelledby="sleep-analysis" className={panel}>
-        <h2 id="sleep-analysis" className="text-base font-semibold text-textPrimary">Sleep analysis</h2>
-        <dl className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
-          {sleep.map(([label, value]) => (
-            <div key={label} className="rounded-xl bg-surface p-3">
-              <dt className="text-xs text-textSecondary">{label}</dt>
-              <dd className="mt-1 break-words font-semibold text-textPrimary">{value}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="mt-3 text-sm text-textSecondary">
-          {goal === undefined ? "Sleep goal unavailable" : `Sleep goal for this wake date · ${goal} h`}
-        </p>
-      </section>
-
-      <div className={panel}>
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-base font-semibold text-textPrimary">Recent wake dates</h2>
-          <button type="button" onClick={onTrends} className="text-sm font-semibold text-primary hover:underline">
-            View sleep trends
-          </button>
-        </div>
-        <ul className="mt-2 divide-y divide-border">
-          {[...history].reverse().map((day) => (
-            <li key={day} className="flex items-center justify-between gap-3 py-2 text-sm">
-              <button type="button" onClick={() => onDate(day)} aria-pressed={day === date}
-                className="min-h-11 rounded text-left text-primary hover:underline">
-                {displayDate(day)}
-              </button>
-              <span className="tabular-nums text-textSecondary">{quantity(records.get(day)?.sleep_total_hours, "h", 1)}</span>
-            </li>
-          ))}
-        </ul>
+      <p>Apple Health · {date}{date === latest && " · Partial day, sleep shown by wake date"}</p>
+      {(readStatus !== "loaded" || !record) && <p role="status">{readStatus === "pending" ? "Loading health records for this date."
+        : readStatus === "error" ? "The health records for this date could not be refreshed."
+        : readStatus === "unloaded" ? "This date is outside the health history currently loaded." : "No health record for this wake date."}</p>}
+      <dl className={styles.stats} data-summary="">
+        <div><dt>Sleep duration</dt><dd>{hours === undefined ? "Unavailable" : duration(hours)}</dd><dd>{hours !== undefined && goal !== undefined && sleepDifference(hours - goal)}</dd></div>
+        <div><dt>Awake time</dt><dd>{quantity(recordedHealthValue(record?.sleep_awake_mins), "min")}</dd></div>
+        <div><dt>Bedtime</dt><dd>{clock.bed ?? "Unavailable"}</dd>{clock.inferred && <dd>Inferred · {clock.start?.toLocaleDateString("en-US")}</dd>}</div>
+        <div><dt>Wake time</dt><dd>{clock.wake ?? "Unavailable"}</dd></div>
+      </dl>
+      <div className={styles.row}>
+        <span>{goal === undefined ? "Sleep goal unavailable" : "Sleep goal for this wake date · " + duration(goal)}</span>
+        <span>Resting HR · {quantity(reading(record, "resting_hr"), "bpm")}</span>
       </div>
-    </section>
-  );
+      <nav aria-label="Jump to recovery section" className={styles.controls}>
+        <a href="#sleep-analysis">Sleep</a><a href="#consistency">Consistency</a><a href="#heart">Heart</a><a href="#nights">Wake dates</a>
+      </nav>
+    </div>
+    <div id="sleep-analysis" tabIndex={-1} className={styles.panel}>
+      <div className={styles.row}><h2>Sleep analysis</h2>
+        {controls}
+      </div>
+      {interval && <>
+      <p>Analysis · {interval.start} – {interval.end} · {result.count}/{dates.length} measured nights</p>
+      <dl className={styles.stats}>
+        <div><dt>Average sleep</dt><dd>{result.average === undefined ? "—" : duration(result.average)}</dd></div>
+        <div><dt>Goal met</dt><dd>{result.goalCount ? Math.round(100 * result.met / result.goalCount) + "%" : "—"}</dd>
+          <dd>{result.goalCount ? result.met + "/" + result.goalCount + " nights" : "No paired goals"}</dd></div>
+        <div><dt>Average difference</dt><dd>{sleepDifference(result.difference)}</dd><dd>Paired nights only</dd></div>
+        <div><dt>Average awake</dt><dd>{quantity(awake.average, "min")}</dd><dd>{awake.count}/{dates.length} nights</dd></div>
+      </dl>
+      <HealthPlot {...plot} fields={["sleep_total_hours","sleep_awake_mins"]} onInspect={onDate} /></>}
+    </div>
+    {interval && <>
+    <Consistency {...{dates,records}} />
+    <div className={styles.panel} id="heart" tabIndex={-1}>
+      <h2>Resting heart rate</h2>
+      <HealthPlot {...plot} fields={["resting_hr"]} onInspect={onDate} />
+      <p>Unavailable in this history · Nightly HRV, sleep stages and Body Battery.</p>
+    </div>
+    <div className={styles.panel} id="nights" tabIndex={-1}>
+      <div className={styles.row}><h2>Wake dates</h2><button type="button" onClick={onTrends}>View sleep trends</button></div>
+      <details><summary>Inspect individual nights</summary>
+        {[...dates].reverse().map(day => {
+          const row = records.get(day);
+          const time = sleepClock(row);
+          const sleep = reading(row,"sleep_total_hours");
+          return <div key={day} className={styles.row}>
+            <button type="button" aria-pressed={date === day} onClick={() => onDate(day)}>{day}</button>
+            <span>{sleep === undefined ? "Unavailable" : duration(sleep)}</span>
+            <span>{time.bed ?? "—"}{time.inferred && " inferred"} – {time.wake ?? "—"}</span>
+          </div>;
+        })}
+      </details>
+    </div></>}
+  </section>;
 }
 
-export function HealthOverviewEvidence({ records, start, end, avgSleep, avgRestingHr, validWeight, onRecovery }: {
-  records: HealthMetric[];
-  start: string;
-  end: string;
-  avgSleep: number | undefined;
-  avgRestingHr: number | undefined;
-  validWeight: (value: number | undefined) => boolean;
-  onRecovery: () => void;
+export function Explorer({ retained, field, choose, start, end, records, goals, today, onInspect }: Period & {
+  field: Field; choose: (key: Field) => void; onInspect: (date: string) => void;
 }) {
-  const vo2 = records.reduce<HealthMetric | undefined>((latest, record) =>
-    (record.vo2_max ?? 0) > 0 && Number.isFinite(record.vo2_max) && (!latest || record.date > latest.date)
-      ? record : latest, undefined);
-  const latestWeight = records.reduce<HealthMetric | undefined>((latest, record) =>
-    validWeight(record.weight_lbs) && Number.isFinite(record.weight_lbs) && (!latest || record.date > latest.date)
-      ? record : latest, undefined);
-  const sameDayBmi = latestWeight?.bmi ? recordedHealthValue(latestWeight.bmi) : undefined;
-  const lastSleep = records.reduce<HealthMetric | undefined>((latest, record) =>
-    recordedHealthValue(record.sleep_total_hours) !== undefined && (!latest || record.date > latest.date)
-      ? record : latest, undefined);
-  const lastResting = records.reduce<HealthMetric | undefined>((latest, record) =>
-    (record.resting_hr ?? 0) > 0 && Number.isFinite(record.resting_hr) && (!latest || record.date > latest.date)
-      ? record : latest, undefined);
-  return (
-    <section aria-label="Health overview" className={`${panel} mb-5`}>
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-semibold text-textPrimary">Health summary</h2>
-          <p className="mt-1 text-sm text-textSecondary">{start === end ? start : `${start} through ${end}`}</p>
-        </div>
-        <button type="button" onClick={onRecovery} className="text-sm font-semibold text-primary hover:underline">
-          Inspect wake date
-        </button>
+  const [unit, setUnit] = useState<WeightUnit>("lb");
+  const dates = eachDate(start, end);
+  const vo2 = field === "vo2_max";
+  return <section aria-label="Metric explorer" className={styles.panel} tabIndex={-1} id="metric-explorer">
+    <div className={styles.row}>
+      <h2>Metric explorer</h2>
+      <div className={styles.controls}>
+        <select aria-label="Health measurement" value={field} onChange={event => choose(event.target.value as Field)}>
+          {Array.from(new Set(fields.map(key => measurements[key][2]))).map(group =>
+            <optgroup label={group} key={group}>{fields.filter(key => measurements[key][2] === group).map(key =>
+              <option key={key} value={key}>{measurements[key][0]}</option>)}</optgroup>)}
+        </select>
+        {field === "weight_lbs" && <select aria-label="Weight unit" value={unit} onChange={e => setUnit(e.target.value as WeightUnit)}>
+          <option>lb</option><option>kg</option>
+        </select>}
       </div>
-      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm" aria-label="Sleep and resting heart rate">
-        <div className="rounded-xl bg-surface p-3">
-          <dt className="text-textSecondary">{start === end ? "Sleep" : "Average recorded sleep"}</dt>
-          <dd className="mt-1 text-lg font-semibold tabular-nums sm:text-2xl">{quantity(avgSleep, "h", 1)}</dd>
-          {start === end && lastSleep && <dd className="text-xs text-textSecondary">Wake date · {lastSleep.date}</dd>}
-          {start !== end && lastSleep && <dd className="text-xs text-textSecondary">
-            Latest {quantity(lastSleep.sleep_total_hours, "h", 1)} · {lastSleep.date}
-          </dd>}
-        </div>
-        <div className="rounded-xl bg-surface p-3">
-          <dt className="text-textSecondary">{start === end ? "Resting heart rate" : "Average resting heart rate"}</dt>
-          <dd className="mt-1 text-lg font-semibold tabular-nums sm:text-2xl">{quantity(avgRestingHr || undefined, "bpm", 0)}</dd>
-          {start === end && lastResting && <dd className="text-xs text-textSecondary">Recorded · {lastResting.date}</dd>}
-          {start !== end && lastResting && <dd className="text-xs text-textSecondary">
-            Latest {quantity(lastResting.resting_hr, "bpm", 0)} · {lastResting.date}
-          </dd>}
-        </div>
-      </dl>
-      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-        <div>
-          <dt className="text-textSecondary">Apple Health VO₂ max</dt>
-          <dd className="font-semibold">{quantity(vo2?.vo2_max, "mL/kg/min", 1)}</dd>
-          {vo2 && <dd className="text-xs text-textSecondary">{vo2.date} · Sport unavailable</dd>}
-        </div>
-        <div>
-          <dt className="text-textSecondary">Recorded weight</dt>
-          <dd className="font-semibold">{quantity(latestWeight?.weight_lbs, "lb", 1)}</dd>
-          {latestWeight && <dd className="text-xs text-textSecondary">{latestWeight.date}{sameDayBmi === undefined ? "" : ` · BMI ${sameDayBmi.toFixed(1)}`}</dd>}
-        </div>
-        <div><dt className="text-textSecondary">Fitness Age</dt><dd className="font-semibold">Unavailable</dd></div>
-      </dl>
-    </section>
-  );
+    </div>
+    <p>Apple Health · {start} – {end}{end === today && " · Today is partial"}</p>
+    {vo2 && <p>Sport and precision method unavailable. Running VO₂ max and Fitness Age require qualified estimates.</p>}
+    {(field === "weight_lbs" || field === "bmi") && <p>Recorded observations only. BMI requires a weight on the same date. No verified height for recalculation.</p>}
+    <HealthPlot {...{ records, dates, goals, today, unit, retained }} fields={[field]} detailed onInspect={measurements[field][2] === "Sleep" ? onInspect : undefined} />
+  </section>;
 }

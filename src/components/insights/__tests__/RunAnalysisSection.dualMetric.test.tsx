@@ -277,8 +277,8 @@ describe("RunAnalysisSection — dual-metric data merge", () => {
 
 describe("RunAnalysisSection — dual axis rendering", () => {
   // These exercise Recharts' real scales, ticks and plotted SVG coordinates.
-  // SVG y increases downwards: a faster (smaller) pace must have a larger cy.
-  it.each([true, false])("plots faster pace lower on either axis (desktop=%s)", (desktop) => {
+  // SVG y increases downwards: a faster (smaller) pace must have a smaller cy.
+  it.each([true, false])("plots faster pace higher on either axis (desktop=%s)", (desktop) => {
     isDesktop.mockReturnValue(desktop);
     const runs = weeklyRuns(6).map((run, i) => ({
       ...run,
@@ -288,32 +288,32 @@ describe("RunAnalysisSection — dual axis rendering", () => {
     }));
     render(runs);
 
-    function expectFasterLower(color: string) {
+    function expectFasterHigher(color: string) {
       const points = dots().filter(d => d.getAttribute("fill") === color);
       expect(points).toHaveLength(6);
       const byTime = [...points].sort((a, b) => Number(a.getAttribute("cx")) - Number(b.getAttribute("cx")));
       // Oldest run is slowest, latest run fastest. Data values stay positive
       // seconds per mile; both the plotted line and its ticks must agree.
       for (let i = 1; i < byTime.length; i++) {
-        expect(Number(byTime[i].getAttribute("cy"))).toBeGreaterThan(Number(byTime[i - 1].getAttribute("cy")));
+        expect(Number(byTime[i].getAttribute("cy"))).toBeLessThan(Number(byTime[i - 1].getAttribute("cy")));
       }
-      expect(container.textContent).toContain("Avg pace 8:50/mi · 1:40 faster vs start of range");
-      expect(container.textContent).toContain("Pace: lower on chart = faster (less time per mile); higher = slower");
+      expect(container.textContent).toContain("Avg pace 8:51/mi · 1:40 faster vs start of range");
+      expect(container.textContent).toContain("Faster pace appears higher");
       const ticks = paceTicks().sort((a, b) => a.y - b.y);
       if (ticks.length) {
         expect(ticks.length).toBeGreaterThan(1);
         const seconds = (text: string) => { const [m, s] = text.split(":").map(Number); return m * 60 + s; };
-        for (let i = 1; i < ticks.length; i++) expect(seconds(ticks[i].text)).toBeLessThan(seconds(ticks[i - 1].text));
+        for (let i = 1; i < ticks.length; i++) expect(seconds(ticks[i].text)).toBeGreaterThan(seconds(ticks[i - 1].text));
       }
     }
 
-    expectFasterLower(PRIMARY_COLOR);  // pace only
+    expectFasterHigher(PRIMARY_COLOR);  // pace only
     clickButton("Cadence");
-    expectFasterLower(PRIMARY_COLOR);  // pace left, cadence right
+    expectFasterHigher(PRIMARY_COLOR);  // pace left, cadence right
     clickButton("Pace");
     clickButton("Pace");
-    expectFasterLower(SECONDARY_COLOR); // cadence left, pace right (ticks hidden on mobile)
-    if (!desktop) expect(paceTicks()).toHaveLength(0);
+    expectFasterHigher(SECONDARY_COLOR); // cadence left, pace right
+    expect(paceTicks().length).toBeGreaterThan(1);
   });
 
   it.each(["Cadence", "Efficiency score", "Load", "Heart rate"])("keeps larger %s values higher", (metric) => {
@@ -323,7 +323,7 @@ describe("RunAnalysisSection — dual axis rendering", () => {
     const ticks = plainTicks().sort((a, b) => a.y - b.y);
     expect(ticks.length).toBeGreaterThan(1);
     for (let i = 1; i < ticks.length; i++) expect(Number(ticks[i].text)).toBeLessThan(Number(ticks[i - 1].text));
-    expect(container.textContent).not.toContain("lower on chart = faster");
+    expect(container.textContent).not.toContain("Faster pace appears higher");
   });
 
   it("renders a single y-axis and a single line with one metric selected", () => {
@@ -400,18 +400,19 @@ describe("RunAnalysisSection — responsive secondary axis", () => {
     expect(plainTicks().length).toBeGreaterThan(0); // cadence labels present
   });
 
-  it("hides secondary axis tick labels below the breakpoint", () => {
+  it("shows the right scale with a dashed cadence series below the breakpoint", () => {
     isDesktop.mockReturnValue(false);
     render(weeklyRuns(12));
     clickButton("Cadence");
-    expect(plainTicks()).toHaveLength(0);
+    expect(plainTicks().length).toBeGreaterThan(1);
+    expect(container.textContent).toContain("Right · dashed · Cadence · spm");
+    expect(lines()[1].querySelector(".recharts-line-curve")?.getAttribute("stroke-dasharray")).toBe("6 4");
   });
 
   it("keeps the PRIMARY axis ticks below the breakpoint", () => {
     isDesktop.mockReturnValue(false);
     render(weeklyRuns(12));
     clickButton("Cadence");
-    // Only the second axis's labels are sacrificed for width.
     expect(paceTicks().length).toBeGreaterThan(0);
   });
 
@@ -419,8 +420,6 @@ describe("RunAnalysisSection — responsive secondary axis", () => {
     isDesktop.mockReturnValue(false);
     render(weeklyRuns(12));
     clickButton("Cadence");
-    // Collapsing the axis to width 0 stops Recharts painting the axis group,
-    // but the scale still resolves — the series itself must be unaffected.
     expect(lines()).toHaveLength(2);
     expect(dots()).toHaveLength(24);
     const strokes = lines().map((l) =>

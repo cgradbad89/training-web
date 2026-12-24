@@ -45,6 +45,7 @@ import {
 } from "@/types/plan";
 import {
   ChevronRight,
+  ChevronLeft,
   Plus,
   Trash2,
   Check,
@@ -105,15 +106,17 @@ function SidebarPlanItem({
       onClick={onSelect}
       aria-pressed={isSelected}
       aria-controls="selected-plan"
-      className={`flex w-full items-center gap-3 rounded-xl p-3 text-left transition-colors ${isSelected
+      className={`@container flex w-full items-center gap-3 rounded-xl p-3 text-left transition-colors ${isSelected
         ? "bg-primary/10 text-primary" : "text-textPrimary hover:bg-surface"}`}
     >
-      <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${isRunningPlan(plan)
+      {/* The type icon repeats the type label, so very narrow rows (200 % text
+          on a phone) drop it rather than splitting the plan name. */}
+      <span aria-hidden="true" className={`hidden size-9 shrink-0 place-items-center rounded-xl @min-[11rem]:grid ${isRunningPlan(plan)
         ? "bg-primary/10 text-primary" : "bg-violet-500/10 text-violet-700 dark:text-violet-300"}`}>
         <Icon size={18} />
       </span>
       <div className="flex-1 min-w-0">
-        <div className="text-sm font-semibold [overflow-wrap:anywhere]">{plan.name}</div>
+        <div className="text-sm font-semibold [overflow-wrap:break-word]">{plan.name}</div>
         <div className="text-xs text-textSecondary mt-0.5">
           {plan.weeks.length} {plan.weeks.length === 1 ? "week" : "weeks"} · {typeLabel}
           {Number.isFinite(start.getTime()) && (
@@ -251,6 +254,8 @@ function PlansContent() {
   const [calendarAnchor] = useState(() => parseActivityWeek(calendarParam) ?? undefined);
   const [pageView, setPageView] = useState<"plans" | "calendar" | "goals">(!unsaved && (calendarReturn || calendarAnchor) ? "calendar" : "plans");
   const [fromCalendar, setFromCalendar] = useState(false);
+  // Phones drill down from the plan cards into one plan (no compressed sidebar).
+  const [mobileDetail, setMobileDetail] = useState(false);
   const recordings = workoutsLoading || workoutsResolution === "loading" || overridesResolution === "loading"
     ? "loading" : workoutsResolution === "error" || overridesResolution === "error" ? "error" : "ready";
   const [editSession, setEditSession] = useState({
@@ -268,6 +273,7 @@ function PlansContent() {
   const {
     goals,
     loading: goalsLoading,
+    error: goalsError,
     refresh: refreshGoals,
   } = useGoals(user?.uid ?? null);
 
@@ -329,22 +335,39 @@ function PlansContent() {
       !plans.some(plan => plan.id === selectedPlanId)) return;
     pendingFocus.current = null;
     revealPlan();
-  }, [plans, selectedPlanId]);
+  }, [plans, selectedPlanId, mobileDetail]);
 
   function selectPlan(plan: Plan) {
     // The initially selected plan is still a working shortcut to its editor.
     if (plan.id === selectedPlanId) {
-      revealPlan();
+      if (mobileDetail) revealPlan();
+      else {
+        pendingFocus.current = plan.id;
+        setMobileDetail(true);
+      }
       return;
     }
     runWithEditGuard(() => {
       pendingFocus.current = plan.id;
+      setMobileDetail(true);
       setSelectedPlanId(plan.id);
       setSelectedWeekIndex(currentWeekIndex(plan));
     });
   }
 
   function returnToPlans() {
+    if (mobileDetail) {
+      setMobileDetail(false);
+      const origin = selectionOrigin.current;
+      selectionOrigin.current = null;
+      requestAnimationFrame(() => {
+        const selected = selector.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+        selected?.focus({ preventScroll: true });
+        if (origin !== null) window.scrollTo(0, origin);
+        selected?.scrollIntoView?.({ block: "nearest" });
+      });
+      if (!fromCalendar) return;
+    }
     if (fromCalendar) {
       setFromCalendar(false);
       requestAnimationFrame(() => selector.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus());
@@ -656,7 +679,7 @@ function PlansContent() {
           </button>
         )}
       </header>
-      <div role="group" aria-label="Plan views" className="grid shrink-0 grid-cols-3 gap-1 rounded-xl border border-border bg-card p-1">
+      <div role="group" aria-label="Plan views" className="flex shrink-0 flex-wrap gap-1 rounded-xl border border-border bg-card p-1 md:self-start">
         {(["plans", "calendar", "goals"] as const).map((v) => (
           <button
             key={v}
@@ -671,7 +694,7 @@ function PlansContent() {
                 setPageView(v);
               });
             }}
-            className={`min-h-11 rounded-lg text-sm font-semibold transition-colors capitalize ${
+            className={`min-h-11 flex-auto rounded-lg px-4 text-sm font-semibold transition-colors capitalize md:min-w-26 ${
               pageView === v
                 ? "bg-primary/10 text-primary"
                 : "text-textSecondary hover:text-textPrimary"
@@ -736,20 +759,21 @@ function PlansContent() {
           loading={goalsLoading}
           runs={goalRuns}
           ready={recordings === "ready"}
+          loadError={goalsError}
           onChanged={refreshGoals}
         />
       ) : (
       <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
-        <div ref={selector} className={`${fromCalendar ? "hidden md:flex" : "flex"} min-w-0 flex-col gap-4 md:w-56 md:shrink-0 md:overflow-y-auto xl:w-80`}>
+        <div ref={selector} className={`${fromCalendar || (mobileDetail && selectedPlan) ? "hidden md:flex" : "flex"} min-w-0 flex-col gap-4 md:w-[min(14rem,40%)] md:shrink-0 md:overflow-y-auto xl:w-[min(20rem,30%)]`}>
           <PlanSelector plans={plans} selectedPlanId={selectedPlanId} onSelect={selectPlan} />
         </div>
         <div ref={detail} tabIndex={-1} id="selected-plan" role="region"
           aria-label={selectedPlan?.name ?? "Plan details"}
-          className="flex min-w-0 scroll-mt-16 flex-col rounded-2xl border border-border bg-card max-md:min-h-44 md:flex-1 md:overflow-y-auto">
+          className={`${selectedPlan && !mobileDetail && !fromCalendar ? "max-md:hidden" : "flex"} min-w-0 scroll-mt-16 flex-col rounded-2xl border border-border bg-card max-md:min-h-44 md:flex md:flex-1 md:overflow-y-auto`}>
           {selectedPlan && (
             <button type="button" onClick={() => runWithEditGuard(returnToPlans)}
-              className="min-h-11 self-start px-4 text-sm font-semibold text-primary md:hidden">
-              ↑ Back to Plans
+              className="m-2 mb-0 flex min-h-11 items-center gap-1 self-start rounded-lg px-2 text-sm font-semibold text-primary md:hidden">
+              <ChevronLeft aria-hidden size={16} /> All plans
             </button>
           )}
 
@@ -1113,7 +1137,7 @@ function PlansContent() {
 
       {/* Copy plan success flash (running plans — shown in header area) */}
       {copyPlanFlash && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-success text-white text-sm font-medium px-4 py-2 rounded-xl shadow-lg">
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-[color:var(--color-success-ink-raw)] text-[color:var(--tw-card)] text-sm font-medium px-4 py-2 rounded-xl shadow-lg">
           {copyPlanFlash}
         </div>
       )}

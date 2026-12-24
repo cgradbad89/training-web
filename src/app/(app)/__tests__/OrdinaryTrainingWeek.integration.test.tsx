@@ -79,7 +79,7 @@ vi.mock("@/contexts/ShoeDataContext", () => ({
   useShoeData: () => ({ shoes: [], assignments: { "apple-corrected": null }, loading: false }),
 }));
 vi.mock("@/hooks/useEnrichTrainingLoads", () => ({ useEnrichTrainingLoads: vi.fn() }));
-vi.mock("@/hooks/useUnsavedChanges", () => ({ useUnsavedChanges: vi.fn() }));
+vi.mock("@/hooks/useUnsavedChanges", () => ({ useUnsavedChanges: () => ({ showNavWarning: false, confirmNav: vi.fn(), cancelNav: vi.fn(), guardNavigation: (go: () => void) => go() }) }));
 vi.mock("@/components/manualActivity/AddActivityButton", () => ({ AddActivityButton: () => null }));
 vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRange: async () => [] }));
 vi.mock("@/services/healthGoals", () => ({ fetchHealthGoals: async () => [] }));

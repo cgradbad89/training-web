@@ -25,24 +25,26 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   // Next can commit the destination before history.pushState. Stop the Link
   // itself and defer both navigation and its instrumentation until confirmed.
-  function shellNavigation(href: string, onSelect?: () => void, metricPath = href) {
+  function shellNavigation(href: string, onSelect?: (following: boolean) => void, metricPath = href) {
     return (event: { preventDefault: () => void }) => {
       const guard = planGuard.current;
       if (guard) {
         event.preventDefault();
         if (href === pathname) {
-          onSelect?.();
+          onSelect?.(false);
           return;
         }
+        // The plan confirmation must be usable outside the native More dialog.
+        onSelect?.(false);
         guard(() => {
           startClientNavigationPerformance(metricPath);
-          onSelect?.();
+          onSelect?.(href !== pathname);
           router.push(href);
         });
         return;
       }
       startClientNavigationPerformance(metricPath);
-      onSelect?.();
+      onSelect?.(href !== pathname);
     };
   }
 
@@ -88,16 +90,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                     <UserRound size={17} aria-hidden="true" /> Athlete profile
                   </Link>
                 }
-                renderLink={({ item, current, onSelect }) => {
-                  const Icon = item.icon;
-                  return (
-                    <Link href={item.href} aria-current={current ? "page" : undefined}
-                      onNavigate={shellNavigation(item.href, onSelect)}>
-                      <span aria-hidden="true"><Icon size={19} /></span>
-                      <span>{item.label}</span>
-                    </Link>
-                  );
-                }}
+                renderLink={({ item, current, onSelect, children }) => (
+                  <Link href={item.href} aria-current={current}
+                    onNavigate={shellNavigation(item.href, onSelect)}>
+                    {children}
+                  </Link>
+                )}
               >
                 <PlanNavigationContext.Provider value={planGuard}>
                   {children}

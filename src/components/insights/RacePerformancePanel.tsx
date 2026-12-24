@@ -218,7 +218,20 @@ function StandaloneEstimateDetails({ children }: { children: React.ReactNode }) 
   </>;
 }
 
+/** Plan Insights arranges the existing outputs around its execution report.
+ * Sharing this render boundary keeps a single clock, evidence set and model evaluation. */
+export interface PlanEstimates {
+  current: CurrentHalfEstimate | null;
+  hybrid: ReturnType<typeof estimateHybridHalfMarathonV11> | ReturnType<typeof estimateHybridHalfMarathon> | null;
+  forecast: ReturnType<typeof estimateRaceDayForecast> | null;
+  calculated: string;
+  actions: React.ReactNode;
+  evidence: React.ReactNode;
+  goal: number | null;
+}
+
 export interface RacePerformancePanelProps {
+  renderPlan?: (values: PlanEstimates) => React.ReactNode;
   races: Race[];
   workouts: HealthWorkout[];
   overrides: Record<string, WorkoutOverride>;
@@ -318,46 +331,7 @@ export function RacePerformancePanel(props: RacePerformancePanelProps) {
     <StandaloneEstimateDetails>{details}</StandaloneEstimateDetails>
   ));
 
-  return <div className="min-w-0 space-y-6" data-testid="race-performance-experience">
-    <FreshnessNotice sources={sources} />
-    <Section title="Current Half-Marathon Performance" compact>
-      {performance ? <div className="min-w-0 space-y-3" data-testid={currentEnabled ? "experimental-current-estimate" : undefined}>
-        {currentEnabled ? <>
-          <div className="min-w-0 space-y-3 rounded-lg border border-border p-3" data-testid="official-v2-estimate">
-            <div className="flex items-start justify-between gap-3">
-              <h3 className="text-sm font-semibold text-textSecondary">Official v2</h3>
-              <span className="shrink-0 rounded-md bg-surface px-2 py-1 text-xs font-medium text-textSecondary">Experimental</span>
-            </div>
-            <p className="text-xs text-textSecondary">Current baseline estimate</p>
-            {current?.finishMinutes != null ? <>
-              <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 tabular-nums" data-testid="estimate-values">
-                <p className="text-4xl sm:text-5xl font-bold tracking-tight text-textPrimary">~{Math.floor(current.finishMinutes / 60)}:{String(current.finishMinutes % 60).padStart(2, "0")}</p>
-                <p className="text-lg font-semibold text-textSecondary">~{Math.floor(current.paceSecondsPerMile! / 60)}:{String(current.paceSecondsPerMile! % 60).padStart(2, "0")}<span className="text-sm font-normal">/mi</span></p>
-              </div>
-              <p className="text-sm text-textSecondary" data-testid="estimate-basis">Based on your {dateLabel(current.anchor!.raceDate)} race ({current.anchor!.finishSeconds != null ? `${formatRaceTime(current.anchor!.finishSeconds)}, ` : ""}{STATUS_LABEL[current.anchor!.status].toLowerCase()}) and completed training{current.adjustmentSeconds !== 0 ? ` · ${adjustmentLabel(current.adjustmentSeconds)} training adjustment` : ""}.</p>
-            </> : <>
-              <p className="font-semibold">Insufficient evidence</p>
-              {current && <p className="text-sm text-textSecondary" data-testid="estimate-unavailable-reason">{current.reason}</p>}
-              {displayedAnchor && <p className="text-sm text-textSecondary" data-testid="estimate-basis">Historical race: {displayedAnchor.finishSeconds != null ? formatRaceTime(displayedAnchor.finishSeconds) : "time unavailable"} · {dateLabel(displayedAnchor.raceDate)} · {STATUS_LABEL[displayedAnchor.status]}</p>}
-            </>}
-            {lifecycle && <p className="text-sm text-textSecondary" data-testid="anchor-lifecycle">{lifecycle}</p>}
-            <dl className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-textSecondary">
-              <div className="flex flex-wrap gap-x-1"><dt>Calculated as of:</dt><dd>{current ? dateLabel(performanceLocalDate(current.asOf, timeZone)) : "Unavailable"}</dd></div>
-              <div className="flex flex-wrap gap-x-1"><dt>Latest included run:</dt><dd>{current?.dataThrough ? dateLabel(current.dataThrough) : "Unavailable"}</dd></div>
-            </dl>
-          </div>
-          {v11Enabled && hybridV11 && <HybridV11EstimateRow estimate={hybridV11} />}
-          {v11Enabled && physiologyLoading && <p role="status" className="text-xs text-textSecondary" data-testid="physiology-loading">Loading VO₂ max and heart-rate evidence; the estimate above uses whole-workout heart rate until it arrives.</p>}
-        </> : <>
-          <h3 className="text-sm font-semibold text-textSecondary">Current capability estimate</h3>
-          <p className="text-xl font-bold">Unavailable</p>
-          <p className="text-sm text-textSecondary">An experimental current estimate is not enabled in this build.</p>
-          {displayedAnchor && <p className="text-sm text-textSecondary">Historical race: {displayedAnchor.finishSeconds != null ? formatRaceTime(displayedAnchor.finishSeconds) : "time unavailable"} · {displayedAnchor.name} · {dateLabel(displayedAnchor.raceDate)} · {STATUS_LABEL[displayedAnchor.status]}</p>}
-        </>}
-        {!displayedAnchor && <p className="text-sm text-textSecondary">No usable race benchmark is available. Review the evidence timeline below for missing or inconsistent records.</p>}
-      </div> : <SourceUnavailable sources={sources} required={PERFORMANCE_SOURCES} />}
-      {props.evidenceNotice}
-      {renderActions(performance ? <>
+  const actions = renderActions(performance ? <>
         <section aria-labelledby={`${detailsId}-methodology`} className="min-w-0 space-y-4 text-sm text-textSecondary" data-testid="estimate-methodology">
           <h3 id={`${detailsId}-methodology`} className="text-base font-bold text-textPrimary">Estimate methodology</h3>
           <dl className="border-y border-border py-3 space-y-2 text-sm" data-testid="estimate-breakdown">
@@ -439,7 +413,46 @@ export function RacePerformancePanel(props: RacePerformancePanelProps) {
           <h3 id={`${detailsId}-evidence`} className="text-base font-bold text-textPrimary">Saved Performance Evidence</h3>
           {props.evidenceDetails}
         </section>}
-      </> : null)}
+      </> : null);
+  const evidence = <>
+    <Section title="Current Half-Marathon Performance" compact>
+      {performance ? <div className="min-w-0 space-y-3" data-testid={currentEnabled ? "experimental-current-estimate" : undefined}>
+        {currentEnabled ? <>
+          <div className="min-w-0 space-y-3 rounded-lg border border-border p-3" data-testid="official-v2-estimate">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-sm font-semibold text-textSecondary">Official v2</h3>
+              <span className="shrink-0 rounded-md bg-surface px-2 py-1 text-xs font-medium text-textSecondary">Experimental</span>
+            </div>
+            <p className="text-xs text-textSecondary">Current baseline estimate</p>
+            {current?.finishMinutes != null ? <>
+              <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 tabular-nums" data-testid="estimate-values">
+                <p className="text-4xl sm:text-5xl font-bold tracking-tight text-textPrimary">~{Math.floor(current.finishMinutes / 60)}:{String(current.finishMinutes % 60).padStart(2, "0")}</p>
+                <p className="text-lg font-semibold text-textSecondary">~{Math.floor(current.paceSecondsPerMile! / 60)}:{String(current.paceSecondsPerMile! % 60).padStart(2, "0")}<span className="text-sm font-normal">/mi</span></p>
+              </div>
+              <p className="text-sm text-textSecondary" data-testid="estimate-basis">Based on your {dateLabel(current.anchor!.raceDate)} race ({current.anchor!.finishSeconds != null ? `${formatRaceTime(current.anchor!.finishSeconds)}, ` : ""}{STATUS_LABEL[current.anchor!.status].toLowerCase()}) and completed training{current.adjustmentSeconds !== 0 ? ` · ${adjustmentLabel(current.adjustmentSeconds)} training adjustment` : ""}.</p>
+            </> : <>
+              <p className="font-semibold">Insufficient evidence</p>
+              {current && <p className="text-sm text-textSecondary" data-testid="estimate-unavailable-reason">{current.reason}</p>}
+              {displayedAnchor && <p className="text-sm text-textSecondary" data-testid="estimate-basis">Historical race: {displayedAnchor.finishSeconds != null ? formatRaceTime(displayedAnchor.finishSeconds) : "time unavailable"} · {dateLabel(displayedAnchor.raceDate)} · {STATUS_LABEL[displayedAnchor.status]}</p>}
+            </>}
+            {lifecycle && <p className="text-sm text-textSecondary" data-testid="anchor-lifecycle">{lifecycle}</p>}
+            <dl className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-textSecondary">
+              <div className="flex flex-wrap gap-x-1"><dt>Calculated as of:</dt><dd>{current ? dateLabel(performanceLocalDate(current.asOf, timeZone)) : "Unavailable"}</dd></div>
+              <div className="flex flex-wrap gap-x-1"><dt>Latest included run:</dt><dd>{current?.dataThrough ? dateLabel(current.dataThrough) : "Unavailable"}</dd></div>
+            </dl>
+          </div>
+          {v11Enabled && hybridV11 && <HybridV11EstimateRow estimate={hybridV11} />}
+          {v11Enabled && physiologyLoading && <p role="status" className="text-xs text-textSecondary" data-testid="physiology-loading">Loading VO₂ max and heart-rate evidence; the estimate above uses whole-workout heart rate until it arrives.</p>}
+        </> : <>
+          <h3 className="text-sm font-semibold text-textSecondary">Current capability estimate</h3>
+          <p className="text-xl font-bold">Unavailable</p>
+          <p className="text-sm text-textSecondary">An experimental current estimate is not enabled in this build.</p>
+          {displayedAnchor && <p className="text-sm text-textSecondary">Historical race: {displayedAnchor.finishSeconds != null ? formatRaceTime(displayedAnchor.finishSeconds) : "time unavailable"} · {displayedAnchor.name} · {dateLabel(displayedAnchor.raceDate)} · {STATUS_LABEL[displayedAnchor.status]}</p>}
+        </>}
+        {!displayedAnchor && <p className="text-sm text-textSecondary">No usable race benchmark is available. Review the evidence timeline below for missing or inconsistent records.</p>}
+      </div> : <SourceUnavailable sources={sources} required={PERFORMANCE_SOURCES} />}
+      {props.evidenceNotice}
+      {!props.renderPlan && actions}
     </Section>
 
     <Section title="Training Progress">
@@ -488,7 +501,7 @@ export function RacePerformancePanel(props: RacePerformancePanelProps) {
       {sources.races.hasLoaded ? <>
       <p className="font-semibold">{targetRace?.name ?? "Rock and Roll Half Marathon"}</p>
       <p className="text-sm text-textSecondary">{dateLabel(targetDate)} · {!Number.isFinite(daysToTargetRace) ? "Date unavailable" : daysToTargetRace >= 0 ? `${daysToTargetRace} days away` : `${Math.abs(daysToTargetRace)} days ago`}{!targetRace ? " · Planned goal; no matching race record selected" : ""}</p>
-      <p className="text-sm text-textSecondary">A future race-date prediction, separate from current half-marathon performance.</p>
+      <p className="text-sm text-textSecondary">{daysToTargetRace > 0 ? "A future race-date prediction, separate from current half-marathon performance." : "No saved race-day forecast is supplied for this date."}</p>
       <dl className="grid gap-4 md:grid-cols-3">
         <div><dt className="text-xs text-textSecondary">Owner’s target finish time</dt><dd className="font-semibold">{targetSeconds ? formatRaceTime(targetSeconds) : "Not set"}</dd></div>
         <div><dt className="text-xs text-textSecondary">Historical benchmark</dt><dd className="font-semibold">{benchmark ? `${formatRaceTime(benchmark.finishSeconds)} · ${dateLabel(benchmark.raceDate)} · ${STATUS_LABEL[benchmark.status]}` : "Unavailable"}</dd>{!performanceReady && <SourceUnavailable sources={sources} required={PERFORMANCE_SOURCES} />}</div>
@@ -511,5 +524,14 @@ export function RacePerformancePanel(props: RacePerformancePanelProps) {
       </li>)}</ol>}
       </> : <SourceUnavailable sources={sources} required={PERFORMANCE_SOURCES} />}
     </Section>
+  </>;
+
+  return <div className={props.renderPlan ? "min-w-0" : "min-w-0 space-y-6"} data-testid="race-performance-experience">
+    <FreshnessNotice sources={sources} />
+    {props.renderPlan ? props.renderPlan({
+      current, hybrid: v11Enabled ? hybridV11 : hybrid, forecast,
+      calculated: dateLabel(performanceLocalDate(asOfIso, timeZone)),
+      actions, evidence, goal: targetSeconds,
+    }) : evidence}
   </div>;
 }

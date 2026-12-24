@@ -14,6 +14,7 @@ import {
 } from "recharts";
 import { type MileSplit } from "@/utils/mileSplits";
 import { formatPace } from "@/utils/pace";
+import s from "@/components/detail/detail.module.css";
 
 // ─── Pace Bar Chart ─────────────────────────────────────────────────────────
 
@@ -60,32 +61,32 @@ function PaceBarChart({ splits }: { splits: MileSplit[] }) {
   const domainMax = Math.ceil((maxPace + 30) / 10) * 10;
 
   return (
-    <div className="bg-card rounded-2xl border border-border p-5">
-      <h2 className="text-sm font-semibold text-textPrimary mb-3">
-        Pace by Mile
-      </h2>
+    <section aria-label="Pace by mile" className={s.card}>
+      <div className={s.cardHead}>
+        <h2 className={s.cardTitle}>Pace by mile</h2>
+      </div>
       <ResponsiveContainer width="100%" height={220}>
         <BarChart data={data} margin={{ left: 8, right: 8, top: 8, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
           <XAxis
             dataKey="label"
-            tick={{ fontSize: 11 }}
+            tick={{ fontSize: 11, fill: "var(--tw-muted, var(--color-textSecondary))" }}
             tickLine={false}
             axisLine={false}
           />
           <YAxis
             domain={[domainMin, domainMax]}
             tickFormatter={(v: number) => formatPace(v)}
-            tick={{ fontSize: 11 }}
+            tick={{ fontSize: 11, fill: "var(--tw-muted, var(--color-textSecondary))" }}
             tickLine={false}
             axisLine={false}
             width={52}
           />
           <Tooltip content={<PaceTooltip />} cursor={{ fill: "rgba(0,0,0,0.04)" }} />
-          <Bar dataKey="pace" radius={[6, 6, 0, 0]} fill="var(--color-chart-pace)" />
+          <Bar dataKey="pace" radius={[6, 6, 0, 0]} fill="var(--color-chart-pace)" isAnimationActive={false} />
         </BarChart>
       </ResponsiveContainer>
-    </div>
+    </section>
   );
 }
 
@@ -127,14 +128,14 @@ function HRLineChart({ splits }: { splits: MileSplit[] }) {
 
   if (data.length < 2) {
     return (
-      <div className="bg-card rounded-2xl border border-border p-5">
-        <h2 className="text-sm font-semibold text-textPrimary mb-2">
-          Heart Rate by Mile
-        </h2>
-        <p className="text-sm text-textSecondary">
+      <section aria-label="Heart rate by mile" className={s.card}>
+        <div className={s.cardHead}>
+          <h2 className={s.cardTitle}>Heart rate by mile</h2>
+        </div>
+        <div className={s.insetNotice}>
           Heart rate data not yet available for this run
-        </p>
-      </div>
+        </div>
+      </section>
     );
   }
 
@@ -143,23 +144,23 @@ function HRLineChart({ splits }: { splits: MileSplit[] }) {
   const domainMax = Math.ceil(Math.max(...bpms) + 5);
 
   return (
-    <div className="bg-card rounded-2xl border border-border p-5">
-      <h2 className="text-sm font-semibold text-textPrimary mb-3">
-        Heart Rate by Mile
-      </h2>
+    <section aria-label="Heart rate by mile" className={s.card}>
+      <div className={s.cardHead}>
+        <h2 className={s.cardTitle}>Heart rate by mile</h2>
+      </div>
       <ResponsiveContainer width="100%" height={220}>
         <LineChart data={data} margin={{ left: 8, right: 8, top: 8, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
           <XAxis
             dataKey="label"
-            tick={{ fontSize: 11 }}
+            tick={{ fontSize: 11, fill: "var(--tw-muted, var(--color-textSecondary))" }}
             tickLine={false}
             axisLine={false}
           />
           <YAxis
             domain={[domainMin, domainMax]}
             tickFormatter={(v: number) => `${Math.round(v)}`}
-            tick={{ fontSize: 11 }}
+            tick={{ fontSize: 11, fill: "var(--tw-muted, var(--color-textSecondary))" }}
             tickLine={false}
             axisLine={false}
             width={45}
@@ -170,12 +171,13 @@ function HRLineChart({ splits }: { splits: MileSplit[] }) {
             dataKey="bpm"
             stroke="var(--color-chart-hr)"
             strokeWidth={2}
-            dot={{ r: 4, fill: 'var(--color-chart-hr)' }}
+            dot={{ r: 4, fill: "var(--color-chart-hr)" }}
             activeDot={{ r: 6 }}
+            isAnimationActive={false}
           />
         </LineChart>
       </ResponsiveContainer>
-    </div>
+    </section>
   );
 }
 
@@ -189,10 +191,10 @@ interface MileSplitChartsProps {
 export function MileSplitCharts({ splits, hasRoute }: MileSplitChartsProps) {
   if (!hasRoute || splits.length === 0) return null;
 
-  const hasHRData = splits.some((s) => s.avgBpm != null && s.avgBpm >= 40 && s.avgBpm <= 220);
+  const hasHRData = splits.some((sp) => sp.avgBpm != null && sp.avgBpm >= 40 && sp.avgBpm <= 220);
 
   return (
-    <div className="space-y-4">
+    <div className={hasHRData ? s.twoCol : undefined}>
       <PaceBarChart splits={splits} />
       {hasHRData && <HRLineChart splits={splits} />}
     </div>

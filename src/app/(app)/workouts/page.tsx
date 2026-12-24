@@ -12,15 +12,19 @@ import {
   Copy,
   Download,
   RefreshCw,
-  type LucideProps,
 } from "lucide-react";
 
+import { Columns, ReviewSummary, workoutColumns, Filters, Measurement, PeriodControls, RowMetric, Summary, revealActivity } from "@/components/activities/ActivityControls";
+import s from "@/components/activities/activities.module.css";
+import { ActivityTrends } from "@/components/activities/ActivityTrends";
+import { annual, workoutTitle, category, distribution, inRange, recent, reportingRange } from "@/components/activities/activityPresentation";
 import { useSearchParams } from "next/navigation";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { WorkoutsSkeleton } from "./WorkoutsSkeleton";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { useEnrichTrainingLoads } from "@/hooks/useEnrichTrainingLoads";
+import { DIRECT_WRITE_LIMIT_MS, SAVE_UNCONFIRMED, useSaveWithFeedback } from "@/hooks/useSaveWithFeedback";
 import { withPersistedOverride } from "@/types/workoutOverride";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { applyOverride } from "@/types/workoutOverride";
@@ -32,7 +36,6 @@ import {
   dismissedPairKey,
 } from "@/services/dismissedDuplicates";
 import { formatDuration } from "@/utils/pace";
-import { resolveActivityTitle } from "@/utils/resolveActivityTitle";
 import { weekStart, weekEnd } from "@/utils/dates";
 import { selectWeekNonRuns } from "@/utils/weekActivitySummary";
 import { parseActivityWeek } from "@/utils/reporting/activityWeek";
@@ -56,6 +59,7 @@ import {
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 type TabKey =
+  | `type:${string}`
   | "all"
   | "workout"
   | "strength"
@@ -80,6 +84,7 @@ const TABS: { key: TabKey; label: string }[] = [
 function matchesCategoryTab(tab: TabKey, w: HealthWorkout): boolean {
   const at = w.activityType ?? "";
   const atLower = at.toLowerCase();
+  if (tab.startsWith("type:")) return category(w) === tab.slice(5);
   switch (tab) {
     case "all":
       return true;
@@ -100,58 +105,30 @@ function matchesCategoryTab(tab: TabKey, w: HealthWorkout): boolean {
       // Source list swap happens at the page level; once we're here every
       // excluded workout is in scope.
       return true;
+    default: return false;
   }
 }
 
-type IconComponent = React.ComponentType<LucideProps>;
-
-function getIcon(w: HealthWorkout): IconComponent {
+function WorkoutIcon({ row: w }: { row: HealthWorkout }) {
   const dt = w.displayType.toLowerCase();
+  if (category(w) === "Strength Training") return <Dumbbell size={15} aria-hidden />;
   switch (w.activityType) {
     case "traditional_strength_training":
     case "functional_strength_training":
-      return Dumbbell;
+      return <Dumbbell size={15} aria-hidden />;
     case "high_intensity_interval_training":
     case "cross_training":
-      return Zap;
+      return <Zap size={15} aria-hidden />;
     case "yoga":
-      return Wind;
+      return <Wind size={15} aria-hidden />;
     case "pilates":
-      return Flower2;
+      return <Flower2 size={15} aria-hidden />;
     case "cycling":
-      return Bike;
+      return <Bike size={15} aria-hidden />;
     default:
-      if (dt.includes("yoga"))    return Wind;
-      if (dt.includes("pilates")) return Flower2;
-      return Activity;
-  }
-}
-
-// TODO: review for dark mode — category pills use per-activity brand hues
-// (Strength=blue, HIIT=orange, Yoga=purple, etc.) rather than theme tokens,
-// so they stay identifiable but lack proper dark-mode contrast.
-function getTypeBadge(w: HealthWorkout): { label: string; cls: string } {
-  const dt = w.displayType.toLowerCase();
-  switch (w.activityType) {
-    case "traditional_strength_training":
-    case "functional_strength_training":
-      return { label: "Strength",    cls: "bg-blue-100 text-blue-700" };
-    case "high_intensity_interval_training":
-      return { label: "HIIT",        cls: "bg-orange-100 text-orange-700" };
-    case "cross_training":
-      return { label: "Cross Train", cls: "bg-indigo-100 text-indigo-700" };
-    case "yoga":
-      return { label: "Yoga",        cls: "bg-purple-100 text-purple-700" };
-    case "pilates":
-      return { label: "Pilates",     cls: "bg-pink-100 text-pink-700" };
-    case "cycling":
-      return { label: "Ride",        cls: "bg-green-100 text-green-700" };
-    case "mixed_cardio":
-      return { label: "Cardio",      cls: "bg-teal-100 text-teal-700" };
-    default:
-      if (dt.includes("yoga"))    return { label: "Yoga",    cls: "bg-purple-100 text-purple-700" };
-      if (dt.includes("pilates")) return { label: "Pilates", cls: "bg-pink-100 text-pink-700" };
-      return { label: w.displayType || "Workout", cls: "bg-gray-100 text-gray-700" };
+      if (dt.includes("yoga"))    return <Wind size={15} aria-hidden />;
+      if (dt.includes("pilates")) return <Flower2 size={15} aria-hidden />;
+      return <Activity size={15} aria-hidden />;
   }
 }
 
@@ -172,57 +149,43 @@ function weekKey(date: Date): string {
 }
 
 function WorkoutTimeByActivity({ workouts }: { workouts: HealthWorkout[] }) {
-  const totals = new Map<string, number>();
-  for (const workout of workouts) {
-    if (!Number.isFinite(workout.durationSeconds) || workout.durationSeconds <= 0) continue;
-    const type = getTypeBadge(workout).label;
-    totals.set(type, (totals.get(type) ?? 0) + workout.durationSeconds);
-  }
-  const ordered = [...totals].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]));
-  const max = ordered[0]?.[1] ?? 1;
+  const ordered = distribution(workouts);
+  const total = ordered.reduce((sum, group) => sum + group.seconds, 0);
   return (
-    <section className="mb-5 rounded-2xl border border-border bg-card p-4">
-      <h2 className="font-semibold text-textPrimary">Time by activity</h2>
-      {ordered.length === 0 ? <p className="mt-2 text-sm text-textSecondary">Recorded durations unavailable.</p> : (
-        <ul className="mt-2 grid gap-2">
-          {ordered.map(([type, duration]) => <li key={type} className="text-sm">
-            <div className="flex min-w-0 justify-between gap-2"><span>{type}</span><span>{formatDuration(duration)}</span></div>
-            <div aria-hidden className="mt-1 h-1.5 rounded-full bg-surface">
-              <div style={{ width: (duration / max * 100) + "%" }} className="h-full rounded-full bg-violet-600" />
-            </div>
-          </li>)}
-        </ul>
-      )}
+    <section data-part="distribution" className={s.panel}>
+      <h2 className="font-semibold">Time by activity</h2>
+      {ordered.slice(0, 2).map(renderGroup)}
+      {ordered.length > 2 && <>
+        <div className={s.wideTypes}>
+          {ordered.slice(2, 7).map(renderGroup)}
+          {more(7)}
+        </div>
+        <div className={s.compactTypes}>{more(2)}</div>
+      </>}
     </section>
   );
-}
 
-// ─── Year Summary Stats ───────────────────────────────────────────────────────
+  function more(limit: number) {
+    if (ordered.length <= limit) return null;
+    return (
+      <details data-save={`types-${limit}`}>
+        <summary>{ordered.length - limit} more activity {ordered.length - limit === 1 ? "type" : "types"}</summary>
+        {ordered.slice(limit).map(renderGroup)}
+      </details>
+    );
+  }
 
-/** Tile shape matches the runs page summary tile exactly — label / value /
- *  optional subtext, same fonts and spacing. */
-function SummaryTile({
-  label,
-  value,
-  subtext,
-}: {
-  label: string;
-  value: string;
-  subtext?: string;
-}) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      <span className="text-xs text-textSecondary">{label}</span>
-      <span className="text-base font-bold text-textPrimary tabular-nums leading-tight">
-        {value}
-      </span>
-      {subtext && (
-        <span className="text-[10px] text-textSecondary leading-tight">
-          {subtext}
-        </span>
-      )}
-    </div>
-  );
+  function renderGroup({ label, count, seconds }: typeof ordered[number]) {
+    return (
+        <div key={label}>
+          <div className={s.space}>
+            <span>{label} · {count}</span>
+            <strong>{seconds > 0 ? formatDuration(seconds) + " · " + Math.round(100 * seconds / total) + "%" : "—"}</strong>
+          </div>
+          <div className={s.split}><i style={{ width: (total ? 100 * seconds / total : 0) + "%" }} /></div>
+        </div>
+    );
+  }
 }
 
 function YearSummary({ workouts, summaryTitle }: { workouts: HealthWorkout[]; summaryTitle: string }) {
@@ -261,23 +224,16 @@ function YearSummary({ workouts, summaryTitle }: { workouts: HealthWorkout[]; su
   ];
 
   return (
-    <div className="bg-card rounded-2xl border border-border p-4 flex flex-col gap-4">
+    <div data-part="summary" className={s.panel}>
       <p className="text-xs font-semibold uppercase tracking-widest text-textSecondary">
         {summaryTitle}
       </p>
       {workouts.length === 0 ? (
         <p className="text-xs text-textSecondary">No workouts in this view.</p>
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {tiles.map(({ label, value, subtext }) => (
-            <SummaryTile
-              key={label}
-              label={label}
-              value={value}
-              subtext={subtext}
-            />
-          ))}
-        </div>
+        <Summary items={tiles}>
+          <p className="text-xs text-textSecondary">Calories recorded for {calorieWorkouts.length} of {count} {count === 1 ? "workout" : "workouts"} · Positive values only</p>
+        </Summary>
       )}
     </div>
   );
@@ -286,87 +242,63 @@ function YearSummary({ workouts, summaryTitle }: { workouts: HealthWorkout[]; su
 // ─── Workout Row ──────────────────────────────────────────────────────────────
 
 function WorkoutRow({
+  metric, columns, duplicateIds,
   workout,
   onClick,
 }: {
   workout: HealthWorkout;
+  metric: string;
+  columns: string[];
+  duplicateIds: Set<string>;
   onClick: () => void;
 }) {
   const localDate = getLocalDate(workout);
   const dayAbbrev = DAY_ABBREVS[(localDate.getDay() + 6) % 7];
   const dayNum = localDate.getDate();
 
-  const Icon = getIcon(workout);
-  const badge = getTypeBadge(workout);
-
+  const title = workoutTitle(workout);
+  const label = category(workout);
   return (
-    <div onClick={(event) => {
+    <div data-row="" className={s.row} onClick={event => {
       event.currentTarget.querySelector("button")?.focus({ preventScroll: true });
       onClick();
-    }} className="grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-2 rounded-lg px-3 py-3 text-left transition-colors hover:bg-surface @min-[38rem]:flex @min-[38rem]:gap-3 @min-[38rem]:px-4">
-      {/* Col 1: Date */}
-      <div className="col-start-1 row-start-1 row-span-2 flex w-8 shrink-0 select-none flex-col items-center @min-[38rem]:w-11">
-        <span className="text-xs text-textSecondary leading-none">{dayAbbrev}</span>
-        <span className="text-sm font-semibold leading-tight">{dayNum}</span>
-      </div>
-
-      {/* Col 2: Icon + Name */}
-      <div className="col-start-2 row-start-1 flex min-w-0 flex-1 items-center gap-2">
-        <Icon size={16} className="text-textSecondary shrink-0" />
+    }}>
+      <div className={s.date}><span>{dayAbbrev}</span><span>{dayNum}</span></div>
+      <div className={s.name}>
         <button type="button" data-activity-return={`workout:${workout.workoutId}`}
-          onClick={(event) => {
+          onClick={event => {
             event.stopPropagation();
             event.currentTarget.focus({ preventScroll: true });
             onClick();
-          }}
-          className="min-w-0 truncate rounded text-left text-sm font-medium hover:underline focus-visible:outline-2">
-          {resolveActivityTitle({
-            customTitle: workout.customTitle,
-            activityType: workout.displayType,
-            rawActivityType: workout.activityType,
-            distanceMiles: workout.distanceMiles,
-          })}
+          }}>
+          <WorkoutIcon row={workout} />{title}
         </button>
+        <div className={s.meta}>
+          {localDate.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} · {activitySourceLabel(workout)}
+          {label !== title && " · " + label}
+          {duplicateIds.has(workout.workoutId) && " · Possible duplicate"}
+        </div>
       </div>
-
-      {/* Col 3: Type Badge */}
-      <div className="col-start-2 row-start-2 flex min-w-0 shrink-0 flex-wrap items-center gap-1 @min-[38rem]:flex-col @min-[38rem]:items-end @min-[38rem]:gap-0.5">
-        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${badge.cls}`}>
-          {badge.label}
-        </span>
-        <span className="text-xs text-textSecondary">{activitySourceLabel(workout)}</span>
+      <div className={s.primary}>
+        <strong>{workout.durationSeconds > 0 ? formatDuration(workout.durationSeconds) : "Time —"}</strong>
+        <span className={s.support}><Measurement row={workout} metric={metric} /></span>
       </div>
-
-      {/* Col 4: Duration */}
-      <div className="col-start-3 row-start-1 shrink-0 text-right text-sm font-semibold tabular-nums @min-[38rem]:w-16">
-        {formatDuration(workout.durationSeconds)}
-      </div>
-
-      {/* Col 5: Calories — hidden on mobile */}
-      <div className="hidden @min-[38rem]:block w-20 shrink-0 text-sm text-textSecondary tabular-nums text-right">
-        {workout.calories != null && workout.calories > 0
-          ? `${Math.round(workout.calories).toLocaleString()} kcal`
-          : "—"}
-      </div>
-
-      {/* Col 6: Heart Rate — hidden on mobile */}
-      <div className="hidden @min-[38rem]:block w-20 shrink-0 text-sm text-textSecondary tabular-nums text-right">
-        {workout.avgHeartRate ? `${Math.round(workout.avgHeartRate)} bpm` : "—"}
-      </div>
-
+      <Columns columns={columns} render={(name) => <Measurement row={workout} metric={name} />} />
     </div>
   );
 }
 
-// ─── Week Group ───────────────────────────────────────────────────────────────
-
 function WorkoutWeekGroup({
+  metric, columns, duplicateIds,
   wKey,
   workouts,
   onSelect,
   innerRef,
 }: {
   wKey: string;
+  metric: string;
+  columns: string[];
+  duplicateIds: Set<string>;
   workouts: HealthWorkout[];
   onSelect: (w: HealthWorkout) => void;
   /** Ref the parent uses to scrollIntoView when a calendar day is clicked. */
@@ -399,7 +331,7 @@ function WorkoutWeekGroup({
         </span>
       </div>
       {workouts.map((w) => (
-        <WorkoutRow
+        <WorkoutRow columns={columns} metric={metric} duplicateIds={duplicateIds}
           key={w.workoutId}
           workout={w}
           onClick={() => onSelect(w)}
@@ -415,12 +347,17 @@ function DuplicateSuggestionBanner({
   pair,
   onExclude,
   onDismiss,
+  dismissing,
+  dismissError,
 }: {
   pair: DuplicatePair;
   onExclude: () => Promise<void>;
   onDismiss: () => void;
+  dismissing: boolean;
+  dismissError: string | null;
 }) {
-  const [excluding, setExcluding] = useState(false);
+  const exclude = useSaveWithFeedback<void>(onExclude, { message: SAVE_UNCONFIRMED, onSaved: () => {} });
+  const error = exclude.error ?? dismissError;
 
   return (
     <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3 dark:bg-amber-950/20 dark:border-amber-800">
@@ -436,20 +373,18 @@ function DuplicateSuggestionBanner({
           <span className="font-medium">{pair.manualDisplayType}</span> overlap.
           Exclude the {pair.otfDisplayType}?
         </p>
+        {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
         <div className="flex items-center gap-2 mt-3">
           <button
-            onClick={async () => {
-              setExcluding(true);
-              await onExclude();
-              setExcluding(false);
-            }}
-            disabled={excluding}
-            className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 transition-colors"
+            onClick={() => void exclude.run()}
+            disabled={exclude.saving}
+            className="px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 disabled:opacity-50 transition-colors"
           >
-            {excluding ? "Excluding..." : `Exclude ${pair.otfDisplayType}`}
+            {exclude.saving ? "Excluding..." : `Exclude ${pair.otfDisplayType}`}
           </button>
           <button
             onClick={onDismiss}
+            disabled={dismissing}
             className="px-3 py-1.5 rounded-lg text-amber-700 dark:text-amber-400 text-xs font-medium hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-colors"
           >
             Dismiss
@@ -477,6 +412,9 @@ function Workouts() {
   // dedicated onSnapshot query); it's now a client-side derivation.
   const {
     workouts: contextWorkouts,
+    plans: contextPlans = [],
+    workoutsResolution,
+    sourceHasLoaded,
     workoutsLoading,
     overrides,
     overridesLoading,
@@ -492,6 +430,11 @@ function Workouts() {
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [selectedWorkout, setSelectedWorkout] = useState<HealthWorkout | null>(null);
+  const [scope, setScope] = useState(annual);
+  const [chart, setChart] = useState(recent);
+  const [columns, setColumns] = useState(workoutColumns);
+  const [metric, setMetric] = useState("Calories");
+  const [calendar, setCalendar] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>("all");
   const [month, setMonth] = useState("");
   const [source, setSource] = useState("");
@@ -503,6 +446,23 @@ function Workouts() {
   );
   // Ref so the dismiss handler always reads the latest dismissed set.
   const dismissedRef = useRef<Set<string>>(new Set());
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [dismissedPair, setDismissedPair] = useState<DuplicatePair | null>(null);
+  const dismiss = useSaveWithFeedback<{ uid: string; pair: DuplicatePair }>(
+    (value) => dismissDuplicate(value.uid, value.pair.otfWorkoutId, value.pair.manualWorkoutId),
+    {
+      message: SAVE_UNCONFIRMED,
+      timeLimitMs: DIRECT_WRITE_LIMIT_MS,
+      onSaved: (_, { pair }) => {
+        const key = dismissedPairKey(pair.otfWorkoutId, pair.manualWorkoutId);
+        dismissedRef.current = new Set([...dismissedRef.current, key]);
+        setDismissedPairKeys((prev) => new Set([...prev, key]));
+      },
+    }
+  );
+  const dismissedKey = dismissedPair && dismissedPairKey(dismissedPair.otfWorkoutId, dismissedPair.manualWorkoutId);
+  // Hidden from the click. Only a confirmed dismissal joins the set, so a failed one comes back.
+  const pendingDismissKey = dismiss.saving ? dismissedKey : null;
 
   const nonRunWorkouts = useMemo(
     () => contextWorkouts.filter((w) => !w.isRunLike),
@@ -531,9 +491,10 @@ function Workouts() {
           !overrides[pair.otfWorkoutId]?.isExcluded &&
           !dismissedPairKeys.has(
             dismissedPairKey(pair.otfWorkoutId, pair.manualWorkoutId)
-          )
+          ) &&
+          dismissedPairKey(pair.otfWorkoutId, pair.manualWorkoutId) !== pendingDismissKey
       ),
-    [duplicatePairs, overrides, dismissedPairKeys]
+    [duplicatePairs, overrides, dismissedPairKeys, pendingDismissKey]
   );
 
   useEffect(() => {
@@ -610,16 +571,18 @@ function Workouts() {
   const sourceWorkouts =
     activeTab === "excluded" ? excludedWorkouts : allWorkouts;
 
+  const range = useMemo(() => reportingRange(scope, selectedYear, month ? Number(month) - 1 : null, requestedWeek, nonRunWorkouts),
+    [scope, selectedYear, month, requestedWeek, nonRunWorkouts]);
   const yearWorkouts = useMemo(
     () => requestedWeek
       ? selectWeekNonRuns(sourceWorkouts, requestedWeek, weekEnd(requestedWeek))
-      : sourceWorkouts.filter((w) => getLocalDate(w).getFullYear() === selectedYear),
-    [sourceWorkouts, selectedYear, requestedWeek]
+      : scope.mode !== "year" ? sourceWorkouts.filter(w => inRange(w, range)) : sourceWorkouts.filter((w) => getLocalDate(w).getFullYear() === selectedYear),
+    [sourceWorkouts, selectedYear, requestedWeek, range, scope]
   );
 
-  const monthWorkouts = useMemo(() => requestedWeek || !month ? yearWorkouts :
+  const monthWorkouts = useMemo(() => requestedWeek || scope.mode !== "year" || !month ? yearWorkouts :
     yearWorkouts.filter((workout) => String(getLocalDate(workout).getMonth() + 1) === month),
-  [requestedWeek, month, yearWorkouts]);
+  [requestedWeek, month, yearWorkouts, scope]);
   const filteredWorkouts = useMemo(
     () => monthWorkouts.filter((workout) => matchesCategoryTab(activeTab, workout) &&
       (!source || activitySourceLabel(workout) === source)),
@@ -661,7 +624,7 @@ function Workouts() {
     const target = weekRefs.current[wk];
     target?.querySelector<HTMLElement>("a[href], button[data-activity-return]")?.focus({ preventScroll: true });
     target?.scrollIntoView({
-      behavior: "smooth",
+      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
       block: "start",
     });
   }, []);
@@ -670,24 +633,34 @@ function Workouts() {
     return <WorkoutsSkeleton />;
   }
 
+  if (workoutsResolution === "error" && !sourceHasLoaded?.workouts) {
+    return (
+      <div className="p-6" role="alert">
+        <p>Activity history could not be loaded.</p>
+        <button type="button" className="mt-2 min-h-11 underline" disabled={isRefreshing} onClick={handleManualRefresh}>
+          Retry loading workouts
+        </button>
+      </div>
+    );
+  }
+
   const excludedPeriod = requestedWeek
     ? selectWeekNonRuns(excludedWorkouts, requestedWeek, weekEnd(requestedWeek))
-    : excludedWorkouts.filter((workout) => getLocalDate(workout).getFullYear() === selectedYear &&
-      (!month || getLocalDate(workout).getMonth() + 1 === Number(month)));
+    : excludedWorkouts.filter(workout => inRange(workout, range));
+  const duplicateIds = new Set(suggestionPairs.flatMap(pair => [pair.otfWorkoutId, pair.manualWorkoutId]));
   const reviewExcluded = excludedPeriod.filter((workout) => !source || activitySourceLabel(workout) === source);
   const reviewPairs = suggestionPairs.filter((pair) => !requestedWeek ||
     yearWorkouts.some((activity) => activity.workoutId === pair.otfWorkoutId));
-  const period = requestedWeek ? "this week" : month
+  const period = requestedWeek ? "this week" : scope.mode !== "year" ? "this period" : month
     ? new Date(selectedYear, Number(month) - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" })
     : String(selectedYear);
   const emptyTitle = `No ${activeTab === "excluded" ? "excluded " : ""}workouts ${source || (activeTab !== "all" && activeTab !== "excluded") ? "match your filters " : ""}${requestedWeek ? "" : "in "}${period}`;
 
   return (
-    <div className="flex min-h-full flex-col gap-4">
+    <div data-kind="workouts" className={`${s.page} flex min-h-full flex-col gap-3`}>
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Workouts</h1>
-          <p className="mt-1 text-sm text-textSecondary">Activity history</p>
         </div>
         <div className="flex flex-wrap items-center gap-1 [&>button]:min-h-11 [&>button.bg-primary]:text-[color:var(--tw-card)]">
           <button type="button" aria-haspopup="dialog" onClick={() => setReviewOpen(true)}
@@ -707,6 +680,7 @@ function Workouts() {
             onCreated={(workout) => {
               // Reveal a backdated entry. A run saved from here lives on Runs.
               if (!workout.isRunLike) {
+                setScope(annual);
                 setSelectedYear(getLocalDate(workout).getFullYear());
                 setActiveTab("all");
                 setMonth("");
@@ -738,12 +712,14 @@ function Workouts() {
           </button>
           {reviewExcluded.map((workout) => (
             <p key={workout.workoutId} className="border-t border-border pt-2 text-sm">
-              {getLocalDate(workout).toLocaleDateString("en-US")} · {workout.displayType} · {activitySourceLabel(workout)}
+              {getLocalDate(workout).toLocaleDateString("en-US")} · {workoutTitle(workout)} · {activitySourceLabel(workout)}
             </p>
           ))}
           {reviewPairs.length > 0 ? (
             <button type="button" className="min-h-11 text-left font-semibold text-primary" onClick={() => {
               setReviewOpen(false);
+              const disclosure = duplicateReview.current?.closest("details");
+              if (disclosure) disclosure.open = true;
               requestAnimationFrame(() => duplicateReview.current?.focus());
             }}>
               Review possible duplicates · {reviewPairs.length} {requestedWeek ? "this week" : "across loaded history"}
@@ -752,23 +728,26 @@ function Workouts() {
         </>}
       </ReportingDialog>
 
-      <section aria-label="Workout filters" className="rounded-2xl border border-border bg-card p-4">
+      <section aria-label="Workout filters" data-part="filters" className={s.panel}>
+        <PeriodControls kind="/workouts" week={requestedWeek} period={scope} range={range}
+          onChange={next => { setScope(next); setChart(recent); }}>
         {requestedWeek ? <ActivityWeekScope week={requestedWeek} list="workouts" /> : (
-          <div className="flex flex-wrap items-center gap-2">
-            <select aria-label="Year" value={selectedYear} onChange={(event) => setSelectedYear(Number(event.target.value))}
+          <>
+            <select aria-label="Year" value={selectedYear} onChange={(event) => { setSelectedYear(Number(event.target.value)); setChart(recent); }}
               className="min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-semibold text-primary">
               {availableYears.map((year) => <option key={year}>{year}</option>)}
             </select>
-            <select aria-label="Month" value={month} onChange={(event) => setMonth(event.target.value)}
+            <select aria-label="Month" value={month} onChange={(event) => { setMonth(event.target.value); setChart(recent); }}
               className="min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-medium text-textPrimary">
               <option value="">All months</option>
               {Array.from({ length: 12 }, (_, index) => <option key={index} value={index + 1}>
                 {new Date(selectedYear, index, 1).toLocaleDateString("en-US", { month: "long" })}
               </option>)}
             </select>
-          </div>
+          </>
         )}
-        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3 text-sm font-medium text-textPrimary">
+        </PeriodControls>
+        <Filters active={[source, activeTab === "all" ? "" : activeTab.replace("type:", "")]}>
           <button type="button" aria-pressed={activeTab === "excluded"}
             onClick={() => setActiveTab(activeTab === "excluded" ? "all" : "excluded")}
             className="min-h-11 rounded-lg border border-border px-3 aria-pressed:bg-primary/10 aria-pressed:text-primary">
@@ -780,25 +759,36 @@ function Workouts() {
               onChange={(event) => setActiveTab(event.target.value as TabKey)}
               className="min-h-11 rounded-lg border border-border bg-card px-3">
               {TABS.filter(({ key }) => key !== "excluded").map(({ key, label }) =>
-                <option key={key} value={key}>{key === "all" ? "All categories" : label}</option>)}
+                <option key={key} value={key}>{key === "all" ? "All categories" : label + " group"}</option>)}
+              <optgroup label="Exact category">
+                {[...new Set(allWorkouts.map(category).concat(activeTab.startsWith("type:") ? activeTab.slice(5) : []))]
+                  .sort().map(type => <option key={type} value={"type:" + type}>{type}</option>)}
+              </optgroup>
             </select>
           )}
           <button type="button" className="min-h-11 px-2 text-textSecondary hover:text-primary"
-            onClick={() => { setMonth(""); setSource(""); setActiveTab("all"); if (!requestedWeek) setSelectedYear(currentYear); }}>
+            onClick={() => { setScope(annual); setChart(recent); setMonth(""); setSource(""); setActiveTab("all"); if (!requestedWeek) setSelectedYear(currentYear); }}>
             Clear filters
           </button>
-        </div>
+        </Filters>
       </section>
 
         <YearSummary
           workouts={filteredWorkouts}
-          summaryTitle={requestedWeek ? "Weekly summary" : period}
+          summaryTitle={activeTab === "excluded" ? "Excluded · " + period : requestedWeek ? "Weekly summary" : period}
         />
 
+      {filteredWorkouts.length > 0 && <div className={s.analytics}>
+        <ActivityTrends rows={filteredWorkouts} range={range} state={chart} onChange={setChart}
+          onReveal={row => revealActivity(row, setCalendar)} />
+        <WorkoutTimeByActivity workouts={filteredWorkouts} />
+      </div>}
       <section className="flex-1 min-w-0">
-        {/* Duplicate suggestion banners — moved into the main column so
-            they sit directly above the list they affect. */}
         {reviewPairs.length > 0 && (
+          <details data-part="review" className={s.review} open={suggestionsOpen}
+            onToggle={(event) => { if (event.target === event.currentTarget) setSuggestionsOpen(event.currentTarget.open); }}>
+          <ReviewSummary pairs={reviewPairs} loaded={allWorkouts} shown={filteredWorkouts} />
+          <p className="pb-2">Suggestions cover {requestedWeek ? "this week" : "loaded history"}.</p>
           <div ref={duplicateReview} tabIndex={-1} role="group" aria-label="Possible duplicates" className="flex flex-col gap-3 mb-4">
             {reviewPairs.map((pair) => (
               <DuplicateSuggestionBanner
@@ -810,30 +800,18 @@ function Workouts() {
                   patchOverrides((previous) => withPersistedOverride(previous, pair.otfWorkoutId, persisted));
                 }}
                 onDismiss={() => {
-                  const key = dismissedPairKey(
-                    pair.otfWorkoutId,
-                    pair.manualWorkoutId
-                  );
-                  // Optimistic UI — remove immediately, update both state and ref
-                  dismissedRef.current = new Set([...dismissedRef.current, key]);
-                  setDismissedPairKeys((prev) => new Set([...prev, key]));
-                  // Persist to Firestore (fire-and-forget)
-                  if (uid) {
-                    dismissDuplicate(
-                      uid,
-                      pair.otfWorkoutId,
-                      pair.manualWorkoutId
-                    ).catch((err) =>
-                      console.error("[Workouts] dismiss write failed:", err)
-                    );
-                  }
+                  if (!uid || dismiss.saving) return;
+                  setDismissedPair(pair);
+                  void dismiss.run({ uid, pair });
                 }}
+                dismissing={dismiss.saving}
+                dismissError={dismissedKey === dismissedPairKey(pair.otfWorkoutId, pair.manualWorkoutId) ? dismiss.error : null}
               />
             ))}
           </div>
+          </details>
         )}
-
-        {filteredWorkouts.length > 0 && <WorkoutTimeByActivity workouts={filteredWorkouts} />}
+        <RowMetric columns={columns} setColumns={setColumns} value={metric} onChange={setMetric} />
         {/* Workout list grouped by week */}
         {filteredWorkouts.length === 0 ? (
           <div className="mt-4">
@@ -844,11 +822,12 @@ function Workouts() {
             )}
           </div>
         ) : (
-          <ActivityHistoryView key={weekParam ?? "annual"} kind="workouts" year={selectedYear}
-            week={Boolean(requestedWeek)} values={workoutsByDate} month={month ? Number(month) - 1 : null} onWeek={scrollToWeek}>
+          <ActivityHistoryView calendar={calendar} setCalendar={setCalendar} kind="workouts" year={selectedYear}
+            years={scope.mode === "year" ? undefined : [...new Set(filteredWorkouts.map(w => w.startDate.getFullYear()))].sort((a,b) => b-a)}
+            week={Boolean(requestedWeek)} values={workoutsByDate} month={scope.mode === "year" && month ? Number(month) - 1 : null} onWeek={scrollToWeek}>
           <div className="@container">
             {groupedWeeks.map(([wk, workouts]) => (
-              <WorkoutWeekGroup
+              <WorkoutWeekGroup columns={columns} metric={metric} duplicateIds={duplicateIds}
                 key={wk}
                 wKey={wk}
                 workouts={workouts}
@@ -870,6 +849,8 @@ function Workouts() {
           userId={uid}
           maxHr={maxHr}
           restingHr={restingHr}
+          effectiveWorkouts={allWorkouts}
+          plans={contextPlans}
           onClose={() => setSelectedWorkout(null)}
           onExcludeChange={(workoutId, persisted) => {
             patchOverrides((previous) => withPersistedOverride(previous, workoutId, persisted));

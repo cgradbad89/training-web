@@ -15,6 +15,8 @@ export interface MatchedRunsListProps {
   currentRunId?: string;
   onClose: () => void;
   onRunNavigate?: (runId: string) => void;
+  /** Lets the caller ask first. Nothing navigates or closes until it calls go. */
+  beforeNavigate?: (go: () => void) => void;
   returnKeyPrefix?: string;
   showRanks?: boolean;
   /** e.g. "Matched runs · 9.0 mi route" */
@@ -113,6 +115,7 @@ export function MatchedRunsList({
   currentRunId,
   onClose,
   onRunNavigate,
+  beforeNavigate,
   returnKeyPrefix,
   showRanks,
   title,
@@ -142,9 +145,13 @@ export function MatchedRunsList({
   }, [isOverlay]);
 
   function handleNavigate(runId: string) {
-    onRunNavigate?.(runId);
-    if (isOverlay) onClose();
-    router.push(`/runs/${encodeURIComponent(runId)}`);
+    const go = () => {
+      onRunNavigate?.(runId);
+      if (isOverlay) onClose();
+      router.push(`/runs/${encodeURIComponent(runId)}`);
+    };
+    if (beforeNavigate) beforeNavigate(go);
+    else go();
   }
 
   if (!isOverlay) {

@@ -3,6 +3,9 @@
 import React, { useMemo } from "react";
 import { useRouter } from "next/navigation";
 
+import { recordedRunMiles } from "@/utils/reporting/recordedRunMiles";
+import { recordedMiles } from "./personalReport";
+import s from "./personal.module.css";
 import { formatPaceLabel } from "@/utils/pace";
 import {
   toEfficiencyWorkout,
@@ -23,7 +26,7 @@ function formatRunDate(iso: string): string {
 
 interface RunBucketTableProps {
   /** The clicked bucket's runs — the rows actually rendered. */
-  runs: RunAnalysisWorkout[];
+  runs: (RunAnalysisWorkout & { distanceMeters?: number | null; distanceMilesRecorded?: boolean })[];
   /**
    * The FULL workout population the chart was built from. Required (not merely
    * preferable) for efficiency scoring: scoreWorkoutsEfficiency builds each run's
@@ -53,6 +56,8 @@ export function RunBucketTable({
   onRunNavigate,
 }: RunBucketTableProps): React.JSX.Element {
   const router = useRouter();
+  const labels = ["Date", "Distance", "Pace", "HR", "Cadence", "Efficiency"];
+  if (showLegacyLoad) labels.push("Load");
 
   // Efficiency is baseline-relative: score the FULL population ONCE (the
   // self-excluding, date-anchored contract in scoreWorkoutsEfficiency), then look
@@ -74,106 +79,73 @@ export function RunBucketTable({
         {bucketLabel} · {runCount} {runCount === 1 ? "run" : "runs"}
       </p>
 
-      {/* Every one of the 7 columns is the reason this table exists, so none are
-          dropped responsively — the table scrolls sideways on narrow viewports
-          instead. */}
-      <div className="overflow-x-auto">
-        <div className="min-w-[560px]">
-          {/* Header */}
-          <div className="flex items-center gap-3 px-4 pb-1.5 mb-1 border-b border-border">
-            <div className="w-14 shrink-0 text-[10px] font-semibold text-textSecondary uppercase tracking-wide">
-              Date
-            </div>
-            <div className="w-20 shrink-0 text-[10px] font-semibold text-textSecondary uppercase tracking-wide text-right">
-              Distance
-            </div>
-            <div className="w-20 shrink-0 text-[10px] font-semibold text-textSecondary uppercase tracking-wide text-right">
-              Pace
-            </div>
-            <div className="w-16 shrink-0 text-[10px] font-semibold text-textSecondary uppercase tracking-wide text-right">
-              HR
-            </div>
-            <div className="w-20 shrink-0 text-[10px] font-semibold text-textSecondary uppercase tracking-wide text-right">
-              Cadence
-            </div>
-            <div className="w-20 shrink-0 text-[10px] font-semibold text-textSecondary uppercase tracking-wide text-right">
-              Efficiency
-            </div>
-            {showLegacyLoad && <div className="w-14 shrink-0 text-[10px] font-semibold text-textSecondary uppercase tracking-wide text-right">
-              Load
-            </div>}
-          </div>
-
-          {runs.map((run) => {
-            // Raw per-run pace — the chart's [MIN_VALID_PACE, MAX_VALID_PACE]
-            // outlier guard bounds the bucket AVERAGE only. A GPS-glitch pace
-            // still shows its real value here; only a null renders EMPTY.
-            const pace =
-              run.avgPaceSecPerMile != null &&
-              Number.isFinite(run.avgPaceSecPerMile) &&
-              run.avgPaceSecPerMile > 0
-                ? `${formatPaceLabel(run.avgPaceSecPerMile)}/mi`
-                : EMPTY;
-
-            const hr =
-              run.avgHeartRate != null && Number.isFinite(run.avgHeartRate)
-                ? `${Math.round(run.avgHeartRate)} bpm`
-                : EMPTY;
-
-            const cadence =
-              run.cadenceSPM != null && Number.isFinite(run.cadenceSPM)
-                ? `${Math.round(run.cadenceSPM)} spm`
-                : EMPTY;
-
-            // 'building_baseline' (or a run missing from the map) has no score —
-            // shown as EMPTY, never as 0.
-            const effResult = effScores.get(run.workoutId);
-            const efficiency =
-              effResult && effResult.status === "scored" && effResult.score != null
-                ? `${Math.round(effResult.score)}`
-                : EMPTY;
-
-            const loadValue = showLegacyLoad ? resolveDisplayLoad(run, maxHr, restingHr) : null;
-            const load =
-              loadValue != null && Number.isFinite(loadValue)
-                ? `${Math.round(loadValue)}`
-                : EMPTY;
-
-            return (
-              <button
-                key={run.workoutId} type="button"
-                data-activity-return={`insight-analysis-run:${run.workoutId}`}
-                onClick={() => {
-                  onRunNavigate?.(`insight-analysis-run:${run.workoutId}`);
-                  router.push(`/runs/${encodeURIComponent(run.workoutId)}`);
-                }}
-                className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left transition-colors group hover:bg-surface"
-              >
-                <span className="w-14 shrink-0 text-sm text-textPrimary">
-                  {formatRunDate(run.date)}
-                </span>
-                <span className="w-20 shrink-0 text-sm font-semibold text-textPrimary tabular-nums text-right">
-                  {run.distanceMiles.toFixed(2)} mi
-                </span>
-                <span className="w-20 shrink-0 text-sm text-textPrimary tabular-nums text-right">
-                  {pace}
-                </span>
-                <span className="w-16 shrink-0 text-sm text-textPrimary tabular-nums text-right">
-                  {hr}
-                </span>
-                <span className="w-20 shrink-0 text-sm text-textPrimary tabular-nums text-right">
-                  {cadence}
-                </span>
-                <span className="w-20 shrink-0 text-sm text-textPrimary tabular-nums text-right">
-                  {efficiency}
-                </span>
-                {showLegacyLoad && <span className="w-14 shrink-0 text-sm text-textPrimary tabular-nums text-right">
-                  {load}
-                </span>}
-              </button>
-            );
-          })}
+      <div className={s.runRows}>
+        <div className={s.runHead} aria-hidden="true">
+          {labels.map((label) => <span key={label}>{label}</span>)}
         </div>
+
+        {runs.map((run) => {
+          // Raw per-run pace — the chart's [MIN_VALID_PACE, MAX_VALID_PACE]
+          // outlier guard bounds the bucket AVERAGE only. A GPS-glitch pace
+          // still shows its real value here; only a null renders EMPTY.
+          const pace =
+            run.avgPaceSecPerMile != null &&
+            Number.isFinite(run.avgPaceSecPerMile) &&
+            run.avgPaceSecPerMile > 0
+              ? `${formatPaceLabel(run.avgPaceSecPerMile)}/mi`
+              : EMPTY;
+
+          const hr =
+            run.avgHeartRate != null && Number.isFinite(run.avgHeartRate)
+              ? `${Math.round(run.avgHeartRate)} bpm`
+              : EMPTY;
+
+          const cadence =
+            run.cadenceSPM != null && Number.isFinite(run.cadenceSPM)
+              ? `${Math.round(run.cadenceSPM)} spm`
+              : EMPTY;
+
+          // 'building_baseline' (or a run missing from the map) has no score —
+          // shown as EMPTY, never as 0.
+          const effResult = effScores.get(run.workoutId);
+          const efficiency =
+            effResult && effResult.status === "scored" && effResult.score != null
+              ? `${Math.round(effResult.score)}`
+              : EMPTY;
+
+          const loadValue = showLegacyLoad ? resolveDisplayLoad(run, maxHr, restingHr) : null;
+          const load =
+            loadValue != null && Number.isFinite(loadValue)
+              ? `${Math.round(loadValue)}`
+              : EMPTY;
+
+          const distance = recordedMiles(recordedRunMiles({
+            distanceMiles: run.distanceMiles,
+            distanceMeters: run.distanceMeters ?? null,
+            distanceMilesRecorded: run.distanceMilesRecorded,
+          }));
+          const cells = [formatRunDate(run.date), distance, pace, hr, cadence, efficiency];
+          if (showLegacyLoad) cells.push(load);
+
+          return (
+            <button
+              key={run.workoutId} type="button"
+              data-activity-return={`insight-analysis-run:${run.workoutId}`}
+              onClick={() => {
+                onRunNavigate?.(`insight-analysis-run:${run.workoutId}`);
+                router.push(`/runs/${encodeURIComponent(run.workoutId)}`);
+              }}
+              className={s.runRow}
+              aria-label={cells.map((value, index) =>
+                labels[index] + " " + (value === EMPTY ? "unavailable" : value)
+              ).join(", ")}
+            >
+              {cells.map((value, index) => (
+                <span key={labels[index]} data-label={labels[index]}>{value}</span>
+              ))}
+            </button>
+          );
+        })}
       </div>
     </div>
   );

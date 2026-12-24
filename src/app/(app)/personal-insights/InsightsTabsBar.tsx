@@ -19,7 +19,7 @@ interface InsightsTabsBarProps {
  *  HealthTabsBar treatment (same surface pill container + tokens). */
 export function InsightsTabsBar({ value, onChange }: InsightsTabsBarProps) {
   return (
-    <div role="group" aria-label="Personal Insights views" className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-card p-1">
+    <div role="group" aria-label="Personal Insights views" className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.25rem),1fr))] gap-1 rounded-xl border border-border bg-card p-1">
       {INSIGHTS_TABS.map((t) => {
         const active = t.value === value;
         return (

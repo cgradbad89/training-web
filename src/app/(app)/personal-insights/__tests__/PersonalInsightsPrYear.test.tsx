@@ -160,3 +160,68 @@ describe("Personal Records by Year — 2027 rollover", () => {
     expect(text()).toContain("No runs logged in 2027 yet.");
   });
 });
+
+describe("recorded effort evidence", () => {
+  it("presents the raw 5K and 10K matches without changing the selected recording", () => {
+    vi.setSystemTime(new Date(2027, 0, 2));
+    h.appData.workouts = [
+      run("short", new Date(2026, 8, 14, 8), 3, 1470),
+      run("long", new Date(2026, 11, 1, 8), 5.94, 2891),
+      run("same day", new Date(2026, 8, 14, 10), 3, 1650),
+    ];
+    mount();
+    click("Previous year");
+    const rows = container.querySelectorAll('[aria-label="Race-distance records"] li');
+    for (const [i, label, distance, time, id] of [
+      [0, "5K", "3.00", "24:30", "short"],
+      [2, "10K", "5.94", "48:11", "long"],
+    ] as const) {
+      expect(rows[i].textContent).toContain(label + " · Approximate match");
+      expect(rows[i].textContent).toContain(distance + " mi recorded");
+      expect(rows[i].textContent).toContain(time);
+      expect(rows[i].querySelector("a")?.getAttribute("href")).toBe("/runs/" + id);
+    }
+    expect(text()).toContain("3.107 ± 0.3 mi");
+    expect(text()).toContain("6.214 ± 0.5 mi");
+    expect(text()).toContain("official result");
+    const month = container.querySelector<HTMLSelectElement>('[aria-label="Reporting month"]')!;
+    act(() => { month.value = "8"; month.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(text()).toContain("Selected-month records");
+    expect(text()).not.toContain("48:11");
+    expect(text()).toContain("24:30");
+  });
+
+  it("does not guess between identical measurements with distinct recording IDs", () => {
+    vi.setSystemTime(new Date(2027, 0, 2));
+    h.appData.workouts = ["one", "two"].map(id => run(id, new Date(2026, 8, 14, 8), 5, 2161));
+    mount();
+    click("Previous year");
+    const row = container.querySelectorAll('[aria-label="Race-distance records"] li')[1];
+    expect(row.textContent).toContain("5.00 mi recorded");
+    expect(row.textContent).not.toContain("Approximate match");
+    expect(row.textContent).toContain("Recording unresolved");
+    expect(row.querySelector("a")).toBeNull();
+  });
+});
+
+describe("history recovery", () => {
+  it.each([false, true])("requests only the failed source, retained=%s", retained => {
+    const refreshWorkouts = vi.fn(), refreshOverrides = vi.fn();
+    const prior = h.appData;
+    h.appData = Object.assign({}, prior, {
+      sourceHasLoaded: { ...prior.sourceHasLoaded, workouts: retained },
+      workoutsResolution: "error", overridesResolution: "success", refreshWorkouts, refreshOverrides,
+    });
+    try {
+      mount();
+      expect(text()).toContain(retained ? "Retained recordings may be stale" : "could not be loaded");
+      expect(text().includes("No runs logged")).toBe(retained);
+      const retry = Array.from(container.querySelectorAll("button")).find(b => b.textContent === "Retry");
+      act(() => retry!.click());
+      expect(refreshWorkouts).toHaveBeenCalledTimes(1);
+      expect(refreshOverrides).not.toHaveBeenCalled();
+    } finally {
+      h.appData = prior;
+    }
+  });
+});

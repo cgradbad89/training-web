@@ -1,5 +1,8 @@
 "use client";
 
+import { horizontalTicks } from "@/components/insights/horizontalTicks";
+import { usePlotText } from "@/components/insights/usePlotText";
+
 import {
   LineChart,
   Line,
@@ -8,7 +11,6 @@ import {
   Tooltip,
   CartesianGrid,
   ResponsiveContainer,
-  Legend,
 } from "recharts";
 
 /**
@@ -45,31 +47,32 @@ export interface FitnessCurveDatum {
 }
 
 export function FitnessCurveChart({ data }: { data: FitnessCurveDatum[] }) {
+  const fontSize = usePlotText();
   return (
-    <ResponsiveContainer width="100%" height={220}>
+    <>
+    <ResponsiveContainer width="100%" height={198 + (fontSize - 12) * 6}>
       <LineChart
         data={data}
-        margin={{ top: 4, right: 8, bottom: 0, left: 8 }}
+        margin={{ top: fontSize, right: 12, bottom: 4, left: 4 }}
       >
         <CartesianGrid
           strokeDasharray="3 3"
           vertical={false}
           stroke="var(--color-border)"
         />
-        <XAxis
+        <XAxis height={fontSize * 2.9 + 12} tickMargin={8}
           dataKey="date"
-          tick={{ fontSize: 10 }}
+          tick={horizontalTicks(fontSize)} interval={0}
           axisLine={false}
           tickLine={false}
-          interval={6}
           tickFormatter={(v: string) => shortDateLabel(v)}
         />
         <YAxis
           domain={[0, "dataMax + 10"]}
-          tick={{ fontSize: 10 }}
+          tick={{ fontSize, fill: "var(--color-textSecondary)" }}
           axisLine={false}
           tickLine={false}
-          width={40}
+          width={fontSize * 2.6 + 8}
         />
         <Tooltip
           labelFormatter={(l) => shortDateLabel(String(l))}
@@ -86,7 +89,7 @@ export function FitnessCurveChart({ data }: { data: FitnessCurveDatum[] }) {
             return [display, label];
           }}
           contentStyle={{
-            fontSize: 12,
+            fontSize,
             backgroundColor: "var(--color-chart-tooltip-bg)",
             border: "1px solid var(--color-border)",
             borderRadius: "0.375rem",
@@ -95,18 +98,9 @@ export function FitnessCurveChart({ data }: { data: FitnessCurveDatum[] }) {
           labelStyle={{ color: "var(--color-textSecondary)" }}
           itemStyle={{ color: "var(--color-textPrimary)" }}
         />
-        <Legend
-          wrapperStyle={{ fontSize: 11 }}
-          formatter={(value) =>
-            value === "ctl"
-              ? "Fitness (CTL)"
-              : value === "atl"
-                ? "Fatigue (ATL)"
-                : value
-          }
-        />
         <Line
-          type="monotone"
+          isAnimationActive={false}
+          type="linear"
           dataKey="ctl"
           stroke="var(--color-chart-primary)"
           strokeWidth={2}
@@ -114,7 +108,8 @@ export function FitnessCurveChart({ data }: { data: FitnessCurveDatum[] }) {
           name="ctl"
         />
         <Line
-          type="monotone"
+          isAnimationActive={false}
+          type="linear"
           dataKey="atl"
           stroke="var(--color-chart-orange)"
           strokeWidth={2}
@@ -124,7 +119,8 @@ export function FitnessCurveChart({ data }: { data: FitnessCurveDatum[] }) {
         {/* TSB is computed but rendered only in tooltip — wired via an
             invisible line so Recharts includes it in payload. */}
         <Line
-          type="monotone"
+          isAnimationActive={false}
+          type="linear"
           dataKey="tsb"
           stroke="transparent"
           strokeWidth={0}
@@ -134,5 +130,10 @@ export function FitnessCurveChart({ data }: { data: FitnessCurveDatum[] }) {
         />
       </LineChart>
     </ResponsiveContainer>
+    <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs">
+      <span data-legend="" className="inline-flex items-center gap-1"><i className="w-3 shrink-0 border-t-2" style={{ borderColor: "var(--color-chart-primary)" }} />Fitness (CTL)</span>
+      <span data-legend="" className="inline-flex items-center gap-1"><i className="w-3 shrink-0 border-t-2" style={{ borderColor: "var(--color-chart-orange)" }} />Fatigue (ATL)</span>
+    </div>
+    </>
   );
 }

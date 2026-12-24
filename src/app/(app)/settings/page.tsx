@@ -52,7 +52,7 @@ function Card({
   className?: string;
 }) {
   return (
-    <section className={`bg-card rounded-2xl shadow-sm border border-border p-5 ${className}`}>
+    <section className={`min-w-0 rounded-2xl border border-border bg-card p-4 sm:p-5 ${className}`}>
       {children}
     </section>
   );
@@ -68,13 +68,16 @@ function SectionTitle({
   subtitle: string;
 }) {
   return (
-    <div className="flex items-start gap-3 mb-5">
-      <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-        <Icon size={18} />
-      </div>
-      <div>
-        <h2 className="text-base font-bold text-textPrimary">{title}</h2>
-        <p className="text-sm text-textSecondary mt-0.5">{subtitle}</p>
+    // The icon is decorative; under 14 rem (320 px at 200 % text) it gives way so words stay whole (TW-03B-10).
+    <div className="@container mb-4 min-w-0">
+      <div className="flex min-w-0 items-start gap-3">
+        <div className="hidden size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary @min-[14rem]:grid" aria-hidden="true">
+          <Icon size={18} />
+        </div>
+        <div className="min-w-0 [overflow-wrap:break-word]">
+          <h2 className="text-base font-bold text-textPrimary">{title}</h2>
+          <p className="text-sm text-textSecondary mt-0.5">{subtitle}</p>
+        </div>
       </div>
     </div>
   );
@@ -409,18 +412,21 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-bold text-textPrimary">Settings</h1>
-      <nav aria-label="Settings sections" className="grid grid-cols-2 sm:grid-cols-4 gap-2 border-b border-border pb-3">
+    <div className="mx-auto flex min-w-0 max-w-4xl flex-col gap-4">
+      <header>
+        <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Settings</h1>
+        <p className="mt-1 text-sm text-textSecondary">Integrations, athlete profile, preferences and data.</p>
+      </header>
+      <nav aria-label="Settings sections" className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-card p-1 sm:grid-cols-4">
         {SETTINGS_SECTIONS.map(({ id, label }) => {
           const params = new URLSearchParams(searchParams.toString());
           params.set("tab", id);
           return (
             <Link key={id} href={`/settings?${params}`} scroll={false} prefetch={false}
               aria-current={section === id ? "page" : undefined}
-              className={`inline-flex min-h-11 items-center justify-center rounded-lg px-2 text-sm font-medium focus-visible:outline-2 ${section === id
+              className={`inline-flex min-h-11 items-center justify-center rounded-lg px-2 text-center text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-primary ${section === id
                 ? "bg-primary/10 text-primary"
-                : "text-textSecondary hover:bg-card hover:text-textPrimary"}`}>
+                : "text-textSecondary hover:bg-surface hover:text-textPrimary"}`}>
               {label}
             </Link>
           );
@@ -446,7 +452,7 @@ export default function SettingsPage() {
           <Card>
             <SectionTitle icon={HeartPulse} title="Apple Health history"
               subtitle="View saved health measurements and source labels." />
-            <Link href="/health" prefetch={false} className="text-sm font-medium text-primary underline">Open Health</Link>
+            <Link href="/health" prefetch={false} className="inline-flex min-h-11 items-center text-sm font-semibold text-primary underline">Open Health</Link>
           </Card>
         </div>
       </div>
@@ -481,7 +487,7 @@ export default function SettingsPage() {
                 type="button"
                 onClick={handleSuggestMaxHr}
                 disabled={suggestingHr}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary/10 text-primary px-4 py-2 text-sm font-semibold hover:bg-primary/20 disabled:opacity-50 transition-colors"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary/10 px-4 text-sm font-semibold text-primary transition-colors hover:bg-primary/20 disabled:opacity-50"
               >
                 {suggestingHr ? <LoadingSpinner size="sm" /> : <Sparkles size={16} />}
                 Suggest from my runs
@@ -500,7 +506,7 @@ export default function SettingsPage() {
                 <button
                   type="button"
                   onClick={() => setMaxHeartRate(String(suggestedMaxHeartRate))}
-                  className="text-primary text-sm font-semibold hover:underline"
+                  className="min-h-11 rounded-lg px-1 text-sm font-semibold text-primary hover:underline"
                 >
                   Review in field
                 </button>
@@ -566,7 +572,7 @@ export default function SettingsPage() {
                   onClick={() =>
                     setThresholdPace(formatPace(thresholdSuggestion.paceSecPerMile))
                   }
-                  className="text-primary text-sm font-semibold hover:underline"
+                  className="min-h-11 rounded-lg px-1 text-sm font-semibold text-primary hover:underline"
                 >
                   Review in field
                 </button>
@@ -633,11 +639,11 @@ export default function SettingsPage() {
         <Card>
           <SectionTitle icon={ShieldCheck} title="Data & Privacy"
             subtitle="Export your saved activities or review what is sent to Coach." />
-          <div className="mb-5 flex flex-wrap gap-4 text-sm font-medium text-primary">
-            <Link href="/runs" prefetch={false} className="underline">Run exports</Link>
-            <Link href="/workouts" prefetch={false} className="underline">Workout exports</Link>
+          <div className="mb-4 flex flex-wrap gap-x-4 text-sm font-semibold text-primary">
+            <Link href="/runs" prefetch={false} className="inline-flex min-h-11 items-center underline">Run exports</Link>
+            <Link href="/workouts" prefetch={false} className="inline-flex min-h-11 items-center underline">Workout exports</Link>
           </div>
-          <h3 className="mb-2 text-sm font-semibold text-textPrimary">AI Coach context</h3>
+          <h3 className="mb-3 border-t border-border pt-4 text-sm font-semibold text-textPrimary">AI Coach context</h3>
           <CoachContextNotice />
         </Card>
       </div>
@@ -658,15 +664,15 @@ export default function SettingsPage() {
         <p className="text-sm font-medium text-success">{recomputeMessage}</p>
       ) : null}
 
-      {editing && <div className="space-y-2">
-        <p className="text-sm text-textSecondary">
+      {editing && <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
+        <p className="min-w-0 text-sm text-textSecondary">
           Review suggestions in the fields before saving. Saving changed heart-rate anchors updates existing workout training loads.
         </p>
         <button
           type="button"
           onClick={handleSave}
           disabled={saving || recomputing}
-          className="inline-flex items-center gap-2 rounded-xl bg-primary text-white px-5 py-2.5 text-sm font-semibold hover:bg-primary/90 disabled:opacity-50 transition-colors"
+          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-[color:var(--tw-card)] transition-colors hover:bg-primary/90 disabled:opacity-50"
         >
           {saving || recomputing ? (
             <LoadingSpinner size="sm" />

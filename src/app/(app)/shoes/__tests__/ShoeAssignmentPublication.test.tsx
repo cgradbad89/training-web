@@ -378,3 +378,63 @@ describe("persisted shoe assignment publication", () => {
     await rederive("runs"); expect(runShoe()).toBe("Shoe B");
   });
 });
+
+describe("shoe assignment save feedback", () => {
+  const UNCONFIRMED = "This change wasn't confirmed. Check your connection and try again.";
+  const alerts = () => [...container.querySelectorAll('[role="alert"]')].map((item) => item.textContent);
+  const dropdown = () => container.querySelector("[data-shoe-dropdown] > div");
+  const chosen = () => dropdown()?.querySelector('[aria-current="true"]')?.textContent;
+  const panelRemove = () => container.querySelector<HTMLButtonElement>('[aria-label="Remove assignment"]');
+  beforeEach(() => { vi.spyOn(console, "error").mockImplementation(() => {}); });
+
+  it("Runs keeps the dropdown open with the error and the chosen shoe, and saves on retry", async () => {
+    h.save.mockRejectedValueOnce(new Error("offline"));
+    await render("runs"); await click("Shoe A"); await click("Shoe B");
+    expect(alerts()).toEqual([UNCONFIRMED]);
+    expect(chosen()).toBe("Shoe B");
+    expect(runShoe()).toBe("Shoe A");
+
+    await click("Shoe B", dropdown()!);
+    expect(h.save.mock.calls).toEqual(Array(2).fill(["A", { run: "B" }]));
+    expect(dropdown()).toBeNull();
+    expect(runShoe()).toBe("Shoe B");
+  });
+
+  it("Runs reports a write that never settles after its time limit", async () => {
+    h.save.mockReturnValue(new Promise(() => {}));
+    await render("runs"); await click("Shoe A");
+    vi.useFakeTimers({ now: Date.now() });
+    await click("Shoe B");
+    expect([...dropdown()!.querySelectorAll("button")].every((item) => item.disabled)).toBe(true);
+    await act(async () => { document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+    expect(dropdown()).not.toBeNull();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(alerts()).toEqual([UNCONFIRMED]);
+    expect([...dropdown()!.querySelectorAll("button")].some((item) => item.disabled)).toBe(false);
+    await act(async () => { document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+    expect(dropdown()).toBeNull();
+    await click("Shoe A");
+    expect(alerts()).toEqual([]);
+  });
+
+  it("Shoes names the run whose assignment failed", async () => {
+    h.save.mockRejectedValueOnce(new Error("offline"));
+    await render("shoes"); await click("Manage Runs →", shoeCard("Shoe A"));
+    await act(async () => panelRemove()!.click());
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toContain("Oct 5");
+    expect(alerts()[0]).toContain(UNCONFIRMED);
+    expect(panelRemove()!.disabled).toBe(false);
+  });
+
+  it("Shoes tries the same choice again", async () => {
+    h.save.mockRejectedValueOnce(new Error("offline"));
+    await render("shoes"); await click("Manage Runs →", shoeCard("Shoe A"));
+    await act(async () => panelRemove()!.click());
+    await click("Try again");
+    expect(h.save.mock.calls).toEqual(Array(2).fill(["A", { run: null }]));
+    expect(alerts()).toEqual([]);
+    expect(panelRemove()).toBeNull();
+  });
+});

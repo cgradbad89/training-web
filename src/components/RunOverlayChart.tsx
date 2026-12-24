@@ -14,9 +14,10 @@ import {
 import { type RoutePoint } from "@/services/routes";
 import { type GapPoint } from "@/utils/gradeAdjustedPace";
 import { type OverlayChartCache } from "@/utils/overlayChartCache";
-import { formatPace, mpsToSecPerMile } from "@/utils/pace";
+import { formatDuration, formatPace, mpsToSecPerMile } from "@/utils/pace";
 import { computePaceAxisDomain, nullifyOutliers } from "@/utils/paceAxisDomain";
 import { rollingAverage, SMOOTH_WINDOW_SEC } from "@/utils/smoothSeries";
+import s from "@/components/detail/detail.module.css";
 
 const EARTH_RADIUS_MI = 3958.8;
 const METERS_TO_FEET = 3.28084;
@@ -87,16 +88,20 @@ interface RunOverlayChartProps {
 function OverlayTooltip({
   active,
   payload,
+  axisMode,
 }: {
   active?: boolean;
   payload?: { payload: OverlayDatum }[];
+  axisMode: "distance" | "time";
 }) {
   if (!active || !payload?.length) return null;
   const d = payload[0].payload;
   return (
-    <div className="bg-card border border-border rounded-lg px-3 py-2 shadow-md text-sm">
+    <div className="bg-card border border-border rounded-lg px-3 py-2 shadow-md text-sm tabular-nums">
       <p className="font-medium text-textPrimary">
-        {d.distanceMiles.toFixed(2)} mi
+        {axisMode === "time" && Number.isFinite(d.timeSec)
+          ? `${formatDuration(Math.round(d.timeSec))} · ${d.distanceMiles.toFixed(2)} mi`
+          : `${d.distanceMiles.toFixed(2)} mi`}
       </p>
       <p className="text-textSecondary">
         Elevation: {Math.round(d.elevationFt)} ft
@@ -126,6 +131,7 @@ export function RunOverlayChart({
   // order is stable (React Rules of Hooks / error #310).
   const [showGap, setShowGap] = useState(false);
   const [showHr, setShowHr] = useState(false);
+  const [axisMode, setAxisMode] = useState<"distance" | "time">("distance");
 
   // Build the chart series. ORDER MATTERS: the pace-axis domain, outlier-
   // nulling, and rollingAverage all run on the FULL-resolution (~1Hz) point
@@ -266,21 +272,71 @@ export function RunOverlayChart({
   }, [points, perPointGap, cache]);
 
   const hasGap = displayData.some((d) => d.gap != null);
+  // Time axis is enabled only when actual measured sample timestamps are loaded
+  // (never fabricated from cached distance-only arrays).
+  const hasMeasuredTime =
+    points.length >= 2 &&
+    displayData.length >= 2 &&
+    displayData.every((d) => Number.isFinite(d.timeSec)) &&
+    displayData[displayData.length - 1].timeSec > 0;
+  const effectiveAxis: "distance" | "time" =
+    axisMode === "time" && hasMeasuredTime ? "time" : "distance";
 
   if (displayData.length < 2) return null;
 
   const [paceDomainMin, paceDomainMax] = paceDomain;
+  const activeSeriesLabel = [
+    "Pace",
+    hasGap && showGap ? "GAP" : null,
+    hasHR && showHr ? "Heart rate" : null,
+    "Elevation",
+  ].filter(Boolean).join(", ");
 
   return (
-    <div className="bg-card rounded-2xl border border-border p-5">
-      <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
-        <h2 className="text-sm font-semibold text-textPrimary">
-          Elevation, Pace &amp; HR
-        </h2>
-        <div className="flex items-center gap-2">
+    <section aria-label="Recorded samples" className={s.card}>
+      <div className={s.cardHead}>
+        <div>
+          <h2 className={s.cardTitle}>Recorded samples</h2>
+          <p className={s.caption}>
+            Elevation, Pace &amp; HR · {effectiveAxis === "time" ? "elapsed sample timestamps" : "recorded GPS distance"}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {hasMeasuredTime && (
+            <div
+              role="group"
+              aria-label="Chart x-axis"
+              className="inline-flex items-center rounded-lg border border-border bg-surface p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={effectiveAxis === "distance"}
+                onClick={() => setAxisMode("distance")}
+                className={`min-h-8 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
+                  effectiveAxis === "distance"
+                    ? "bg-card text-primary shadow-xs"
+                    : "text-textSecondary hover:text-textPrimary"
+                }`}
+              >
+                Distance
+              </button>
+              <button
+                type="button"
+                aria-pressed={effectiveAxis === "time"}
+                onClick={() => setAxisMode("time")}
+                className={`min-h-8 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
+                  effectiveAxis === "time"
+                    ? "bg-card text-primary shadow-xs"
+                    : "text-textSecondary hover:text-textPrimary"
+                }`}
+              >
+                Time
+              </button>
+            </div>
+          )}
           {!hasHR && (
-            <span className="text-xs text-textSecondary">
-              Per-point HR not available for this run
+            <span className={s.caption}>
+              Per-point HR unavailable
             </span>
           )}
           <SeriesToggle
@@ -299,118 +355,124 @@ export function RunOverlayChart({
           />
         </div>
       </div>
-      <ResponsiveContainer width="100%" height={260}>
-        <ComposedChart
-          data={displayData}
-          margin={{ left: 2, right: 8, top: 8, bottom: 0 }}
-        >
-          <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
-          <XAxis
-            dataKey="distanceMiles"
-            type="number"
-            domain={[0, "dataMax"]}
-            tickFormatter={(v: number) => v.toFixed(1)}
-            tick={{ fontSize: 11 }}
-            tickLine={false}
-            axisLine={false}
-          />
-          {/* Pace + GAP: left axis, reversed so faster = higher.
-              Outliers are nulled (line break), so no allowDataOverflow needed. */}
-          <YAxis
-            yAxisId="pace"
-            type="number"
-            domain={[paceDomainMin, paceDomainMax]}
-            reversed
-            tickFormatter={(v: number) => (Number.isFinite(v) ? formatPace(v) : "")}
-            tick={{ fontSize: 11, fill: "var(--color-chart-axis)" }}
-            tickMargin={6}
-            tickLine={false}
-            axisLine={false}
-            // Axis is HIDDEN (width=0): the tooltip surfaces pace on tap/hover,
-            // so the left-side tick labels add no at-a-glance value and were
-            // eating ~21% of the ~268px mobile container. hide + width=0 reclaim
-            // that band so the plot fills nearly to the card padding. The axis
-            // still EXISTS (yAxisId="pace") for the pace/GAP <Line> data mapping
-            // and `reversed` (faster = higher); only its rendering is suppressed.
-            hide
-            width={0}
-          />
-          {/* Elevation: right axis, feet */}
-          <YAxis
-            yAxisId="elev"
-            orientation="right"
-            tickFormatter={(v: number) => `${Math.round(v)}`}
-            tick={{ fontSize: 11 }}
-            tickLine={false}
-            axisLine={false}
-            width={44}
-            unit=" ft"
-          />
-          {/* HR: hidden secondary axis */}
-          <YAxis
-            yAxisId="hr"
-            domain={[MIN_HR, MAX_HR]}
-            hide
-          />
-          <Tooltip content={<OverlayTooltip />} />
-          <Area
-            yAxisId="elev"
-            type="monotone"
-            dataKey="elevationFt"
-            stroke="var(--color-chart-teal)"
-            strokeWidth={1}
-            fill="var(--color-chart-teal)"
-            fillOpacity={0.12}
-            isAnimationActive={false}
-          />
-          <Line
-            yAxisId="pace"
-            type="monotone"
-            dataKey="pace"
-            stroke="var(--color-chart-pace)"
-            strokeWidth={2}
-            dot={false}
-            connectNulls={false}
-            isAnimationActive={false}
-          />
-          {hasGap && showGap && (
+      <figure
+        aria-label={`Recorded run telemetry showing ${activeSeriesLabel} by ${effectiveAxis}`}
+        className="m-0"
+      >
+        <ResponsiveContainer width="100%" height={260}>
+          <ComposedChart
+            data={displayData}
+            margin={{ left: 2, right: 8, top: 8, bottom: 0 }}
+          >
+            <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
+            <XAxis
+              dataKey={effectiveAxis === "time" ? "timeSec" : "distanceMiles"}
+              type="number"
+              domain={[0, "dataMax"]}
+              tickFormatter={(v: number) =>
+                effectiveAxis === "time" ? formatDuration(Math.round(v)) : `${v.toFixed(1)} mi`
+              }
+              tick={{ fontSize: 11, fill: "var(--tw-muted, var(--color-textSecondary))" }}
+              tickLine={false}
+              axisLine={false}
+            />
+            {/* Pace + GAP: left axis, reversed so faster = higher.
+                Outliers are nulled (line break), so no allowDataOverflow needed. */}
+            <YAxis
+              yAxisId="pace"
+              type="number"
+              domain={[paceDomainMin, paceDomainMax]}
+              reversed
+              tickFormatter={(v: number) => (Number.isFinite(v) ? formatPace(v) : "")}
+              tick={{ fontSize: 11, fill: "var(--color-chart-axis)" }}
+              tickMargin={6}
+              tickLine={false}
+              axisLine={false}
+              hide
+              width={0}
+            />
+            {/* Elevation: right axis, feet */}
+            <YAxis
+              yAxisId="elev"
+              orientation="right"
+              tickFormatter={(v: number) => `${Math.round(v)}`}
+              tick={{ fontSize: 11, fill: "var(--tw-muted, var(--color-textSecondary))" }}
+              tickLine={false}
+              axisLine={false}
+              width={44}
+              unit=" ft"
+            />
+            {/* HR: hidden secondary axis */}
+            <YAxis
+              yAxisId="hr"
+              domain={[MIN_HR, MAX_HR]}
+              hide
+            />
+            <Tooltip content={<OverlayTooltip axisMode={effectiveAxis} />} />
+            <Area
+              yAxisId="elev"
+              type="monotone"
+              dataKey="elevationFt"
+              stroke="var(--color-chart-teal)"
+              strokeWidth={1.25}
+              fill="var(--color-chart-teal)"
+              fillOpacity={0.12}
+              isAnimationActive={false}
+            />
             <Line
               yAxisId="pace"
               type="monotone"
-              dataKey="gap"
-              stroke="var(--color-chart-warning)"
-              strokeWidth={2}
-              strokeDasharray="5 4"
-              dot={false}
-              connectNulls={false}
-              isAnimationActive={false}
-            />
-          )}
-          {hasHR && showHr && (
-            <Line
-              yAxisId="hr"
-              type="monotone"
-              dataKey="hr"
-              stroke="var(--color-chart-hr)"
+              dataKey="pace"
+              stroke="var(--color-chart-pace)"
               strokeWidth={2}
               dot={false}
               connectNulls={false}
               isAnimationActive={false}
             />
-          )}
-        </ComposedChart>
-      </ResponsiveContainer>
-      <div className="flex flex-wrap gap-4 mt-3 text-xs text-textSecondary">
-        <LegendDot color="var(--color-chart-pace)" label="Pace" />
-        {hasGap && showGap && (
-          <LegendDot color="var(--color-chart-warning)" label="GAP" dashed />
-        )}
-        {hasHR && showHr && (
-          <LegendDot color="var(--color-chart-hr)" label="HR" />
-        )}
-        <LegendDot color="var(--color-chart-teal)" label="Elevation (ft)" />
-      </div>
-    </div>
+            {hasGap && showGap && (
+              <Line
+                yAxisId="pace"
+                type="monotone"
+                dataKey="gap"
+                stroke="var(--color-chart-warning)"
+                strokeWidth={2}
+                strokeDasharray="5 4"
+                dot={false}
+                connectNulls={false}
+                isAnimationActive={false}
+              />
+            )}
+            {hasHR && showHr && (
+              <Line
+                yAxisId="hr"
+                type="monotone"
+                dataKey="hr"
+                stroke="var(--color-chart-hr)"
+                strokeWidth={2}
+                dot={false}
+                connectNulls={false}
+                isAnimationActive={false}
+              />
+            )}
+          </ComposedChart>
+        </ResponsiveContainer>
+        <figcaption className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-textSecondary">
+          <div className="flex flex-wrap gap-4">
+            <LegendDot color="var(--color-chart-pace)" label="Pace" />
+            {hasGap && showGap && (
+              <LegendDot color="var(--color-chart-warning)" label="GAP" dashed />
+            )}
+            {hasHR && showHr && (
+              <LegendDot color="var(--color-chart-hr)" label="HR" />
+            )}
+            <LegendDot color="var(--color-chart-teal)" label="Elevation (ft)" />
+          </div>
+          <span>
+            {displayData.length} plotted points · missing intervals stay gapped
+          </span>
+        </figcaption>
+      </figure>
+    </section>
   );
 }
 
@@ -462,7 +524,7 @@ function SeriesToggle({
       onClick={onClick}
       disabled={disabled}
       aria-pressed={active}
-      className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+      className={`min-h-8 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
         disabled
           ? "border-border text-textSecondary opacity-50 cursor-not-allowed"
           : active

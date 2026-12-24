@@ -133,7 +133,7 @@ export function InfoTooltip({
             open(true);
           }
         }}
-        className="ml-1 inline-flex items-center justify-center text-textSecondary hover:text-textPrimary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-full cursor-help"
+        className="-my-1.5 -mr-1.5 ml-px inline-flex items-center justify-center p-1.5 text-textSecondary hover:text-textPrimary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-full cursor-help"
       >
         <Info size={size} aria-hidden="true" />
       </button>
@@ -144,7 +144,7 @@ export function InfoTooltip({
           id={tooltipId}
           role="tooltip"
           style={clampedStyle}
-          className="bg-card border border-border rounded-lg p-3 shadow-lg text-[11px] leading-snug text-textSecondary text-left"
+          className="bg-card border border-border rounded-lg p-3 shadow-lg text-[0.6875rem] leading-snug text-textSecondary text-left"
           onMouseEnter={() => !pinned && open(false)}
           onMouseLeave={() => !pinned && close()}
         >

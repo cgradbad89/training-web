@@ -18,6 +18,8 @@ import {
 export type NavItem = {
   href: string;
   label: string;
+  mobileLabel?: string;
+  shortLabel?: string;
   icon: React.ComponentType<{ size?: number }>;
 };
 
@@ -26,9 +28,9 @@ export type NavItem = {
 // tab bar and its "More" sheet DERIVE their items from this same array (by
 // href), so the two navigation surfaces can never drift in label/icon/href.
 export const NAV_ITEMS: NavItem[] = [
-  { href: "/dashboard",          label: "Weekly Dashboard",   icon: LayoutDashboard },
+  { href: "/dashboard",          label: "Weekly Dashboard",   mobileLabel: "Dashboard", shortLabel: "Home", icon: LayoutDashboard },
   { href: "/plan-insights",      label: "Plan Insights",      icon: BarChart2 },
-  { href: "/personal-insights",  label: "Personal Insights",  icon: TrendingUp },
+  { href: "/personal-insights",  label: "Personal Insights",  mobileLabel: "Personal Insights", shortLabel: "Insights", icon: TrendingUp },
   { href: "/annual-insights",    label: "Annual Insights",    icon: CalendarRange },
   { href: "/health",             label: "Health",             icon: Heart },
   { href: "/workouts",           label: "Workouts",           icon: Dumbbell },
@@ -68,3 +70,13 @@ export const PRIMARY_MOBILE_ITEMS: NavItem[] = PRIMARY_MOBILE_HREFS.map((href) =
 export const SECONDARY_MOBILE_ITEMS: NavItem[] = NAV_ITEMS.filter(
   (i) => !PRIMARY_SET.has(i.href)
 );
+
+
+// Workout sessions belong to Plans even though their detail URLs have a
+// separate prefix. Segment boundaries keep neighboring slugs independent.
+export function currentNavItem(pathname: string): NavItem | undefined {
+  return NAV_ITEMS.find(({ href }) =>
+    pathname === href || pathname.startsWith(href + "/") ||
+    (href === "/plans" && pathname.startsWith("/workout/"))
+  );
+}

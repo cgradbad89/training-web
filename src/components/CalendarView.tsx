@@ -37,6 +37,31 @@ const COMPACT_CATEGORY: Record<Exclude<CalendarCategory, "all">, string> = {
   pilates: "Pil.", yoga: "Yoga", hiit: "HIIT", other: "Other", race: "Race",
 };
 
+// Calm, low-saturation pill tones (TW-03B-08). EventPill keeps its own markup
+// and status text; these wrapper overrides only restyle it inside this view so
+// no colour reads as "missed" (the previous HIIT pill was solid red).
+const PILL_TONE: Record<Exclude<CalendarCategory, "all">, string> = {
+  running: "[&>button]:border-l-primary!", strength: "[&>button]:border-l-fuchsia-500!",
+  orangetheory: "[&>button]:border-l-orange-500!", cycling: "[&>button]:border-l-green-600!",
+  pilates: "[&>button]:border-l-violet-500!", yoga: "[&>button]:border-l-teal-600!",
+  hiit: "[&>button]:border-l-amber-500!", other: "[&>button]:border-l-slate-400!",
+  race: "[&>button]:border-l-warning!",
+};
+// Narrow grids (seven columns under 34 rem, which includes phones and 200 %
+// text on tablets): a thin accent and compact codes, so labels never split
+// mid-word. Wider grids: bordered card, thick accent, and titles that wrap at
+// spaces (no automatic hyphenation, TW-03B-10).
+const PILL_BASE = "[&>button]:min-h-8 [&>button]:rounded-md [&>button]:border-border [&>button]:border-l-2 @max-[34rem]:[&>button]:px-0.5 @min-[34rem]:[&>button]:border @min-[34rem]:[&>button]:border-l-4 [&>button]:bg-card! [&>button]:text-textPrimary! [&>button]:hover:bg-surface! @min-[34rem]:[&_.truncate]:whitespace-normal @min-[34rem]:[&_.truncate]:[overflow-wrap:break-word]";
+
+/** Colours only the status line EventPill renders (its `.block` span). */
+function statusTone(status: string): string {
+  if (status === "Missed") return "[&_.block]:text-danger";
+  if (status === "Partial match") return "[&_.block]:text-warning";
+  if (status === "Matched run" || status === "Matched workout" || status.startsWith("Completed")) return "[&_.block]:text-success";
+  if (status === "Pending" || status === "Additional activity") return "[&_.block]:text-primary";
+  return "[&_.block]:text-textSecondary";
+}
+
 function addDays(date: Date, n: number): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + n);
 }
@@ -110,6 +135,13 @@ export function CalendarView({
   const monthDays = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0).getDate();
   const cellCount = view === "week" ? 7 : Math.ceil(((month.getDay() + 6) % 7 + monthDays) / 7) * 7;
   const today = toLocalIsoDate(new Date());
+  // Historical coverage disclosure: recordings only exist from the earliest
+  // loaded workout; earlier calendar days can show plans but never matches.
+  const coverageFrom = useMemo(() => {
+    if (recordings !== "ready" || !actualWorkouts.length) return null;
+    const earliest = actualWorkouts.reduce((min, workout) => workout.startDate < min ? workout.startDate : min, actualWorkouts[0].startDate);
+    return earliest.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  }, [recordings, actualWorkouts]);
   const canRestore = !pending && recordings !== "loading";
   const last = addDays(first, 6);
   const dayLabel = (date: Date) => date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -222,7 +254,7 @@ export function CalendarView({
           aria-label={`Race: ${item.race.name}`} onClick={() => openItem(item, key)}
           className="w-full rounded bg-warning/10 px-1 py-1 text-left text-xs font-medium text-textPrimary">
           <Flag size={10} aria-hidden="true" className="mr-0.5 inline" />
-          {inDay ? item.race.name : <><span className="sm:hidden">Race</span><span className="hidden sm:inline">{item.race.name}</span></>}
+          {inDay ? item.race.name : <><span className="@min-[34rem]:hidden">Race</span><span className="hidden [overflow-wrap:break-word] @min-[34rem]:inline">{item.race.name}</span></>}
         </button>
       );
     }
@@ -231,7 +263,8 @@ export function CalendarView({
     const planned = event.kind === "planned-workout" || event.kind === "planned-running";
     const associatedWorkout = event.kind === "planned-workout" ? event.activity : undefined;
     return (
-      <div key={key} className="min-w-0">
+      <div key={key} data-calendar-category={item.category} data-calendar-status={status}
+        className={`min-w-0 ${PILL_BASE} ${PILL_TONE[item.category]} ${statusTone(status)} [&_.block]:font-semibold [&_.block]:opacity-100!`}>
         <EventPill event={event} returnKey={key} onClick={() => openItem(item, key)}
           statusLabel={status}
           compactLabel={inDay ? undefined : COMPACT_CATEGORY[item.category]} />
@@ -240,14 +273,14 @@ export function CalendarView({
             onClick={() => onOpenPlan(event.planId, event.weekIndex, {
               scope: currentScope(), position: positionAt(`${key}:plan`),
             })}
-            className="px-2 py-1 text-xs font-medium text-primary hover:underline">
+            className="min-h-11 px-2 py-1 text-sm font-medium text-primary hover:underline">
             View {event.planName}
           </button>
         )}
         {inDay && associatedWorkout && (
           <button type="button" data-activity-return={`${key}:recording`}
             onClick={() => openRecording(associatedWorkout, `${key}:recording`)}
-            className="px-2 py-1 text-xs font-medium text-primary hover:underline">
+            className="min-h-11 px-2 py-1 text-sm font-medium text-primary hover:underline">
             View recording
           </button>
         )}
@@ -257,37 +290,37 @@ export function CalendarView({
 
   return (
     <>
-      <section aria-labelledby="training-calendar" className="flex min-h-0 flex-1 flex-col gap-3 bg-card p-3 sm:p-5">
+      <section aria-labelledby="training-calendar" className="flex min-h-0 flex-1 flex-col gap-3 rounded-2xl border border-border bg-card p-3 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 ref={heading} id="training-calendar" tabIndex={-1} className="text-base font-semibold text-textPrimary">Training Calendar</h2>
-          <div className="flex gap-1 rounded-lg border border-border p-1" aria-label="Calendar view">
+          <div role="group" className="flex gap-1 rounded-xl border border-border bg-surface p-1" aria-label="Calendar view">
             {(["week", "month"] as const).map((choice) => (
               <button key={choice} type="button" aria-pressed={view === choice} onClick={() => {
                 if (choice === view) return;
                 clearPendingReturn();
                 setView(choice);
-              }} className={`rounded-md px-2.5 py-1 text-sm capitalize ${view === choice ? "bg-primary/10 text-primary" : "text-textSecondary"}`}>
+              }} className={`min-h-9 rounded-lg px-3 text-sm font-semibold capitalize ${view === choice ? "bg-card text-primary shadow-sm" : "text-textSecondary hover:text-textPrimary"}`}>
                 {choice}
               </button>
             ))}
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1 rounded-lg border border-border">
+          <div className="flex min-w-0 max-w-full items-center gap-1 rounded-xl border border-border">
             <button type="button" aria-label="Previous calendar period" onClick={() => changePeriod(-1)} className="grid min-h-11 min-w-11 place-items-center text-textSecondary">
               <ChevronLeft size={16} />
             </button>
-            <span className="text-center text-xs font-medium text-textPrimary sm:text-sm" aria-live="polite">{periodLabel}</span>
+            <span className="min-w-0 flex-1 text-center text-sm font-semibold text-textPrimary sm:min-w-28" aria-live="polite">{periodLabel}</span>
             <button type="button" aria-label="Next calendar period" onClick={() => changePeriod(1)} className="grid min-h-11 min-w-11 place-items-center text-textSecondary">
               <ChevronRight size={16} />
             </button>
           </div>
-          <label className="text-xs text-textSecondary">
-            <span className="sr-only">Calendar category</span>
+          <label className="flex items-center gap-2 text-sm text-textSecondary">
+            <span className="max-sm:sr-only">Show</span><span className="sr-only">Calendar category</span>
             <select value={category} onChange={(event) => {
               clearPendingReturn();
               setCategory(event.currentTarget.value as CalendarCategory);
-            }} className="rounded-lg border border-border bg-card px-2 py-1.5 text-textPrimary">
+            }} className="min-h-11 rounded-xl border border-border bg-card px-3 text-textPrimary">
               {Object.entries(CALENDAR_CATEGORIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
@@ -295,13 +328,23 @@ export function CalendarView({
         {recordings === "loading" && <p role="status" className="text-xs text-textSecondary">Loading workout recordings…</p>}
         {recordings === "error" && <p role="status" className="text-xs text-textSecondary">Workout recordings or corrections could not be loaded.</p>}
         {racesUnavailable && <p role="status" className="text-xs text-textSecondary">Race dates could not be loaded.</p>}
-        <p aria-label="Calendar key" className="text-xs text-textSecondary">
-          Plan · upcoming &nbsp; Full · matched &nbsp; Part · partial match &nbsp; Extra · additional activity
+        <p aria-label="Calendar key" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-textSecondary">
+          <span><span className="font-semibold text-success">Full</span> · matched</span>
+          <span><span className="font-semibold text-warning">Part</span> · partial match</span>
+          <span><span className="font-semibold text-danger">Missed</span> · past, no match</span>
+          <span><span className="font-semibold text-primary">Pending</span> · today</span>
+          <span><span className="font-semibold">Plan</span> · upcoming</span>
+          <span><span className="font-semibold text-primary">Extra</span> · additional activity</span>
         </p>
+        {coverageFrom && (
+          <p className="text-xs text-textSecondary">
+            Recordings shown from {coverageFrom}. Earlier days show planned sessions only; a matched recording appears once, on its planned session.
+          </p>
+        )}
         <div ref={grid} data-activity-report-scroll
           onWheel={clearPendingReturnOnScroll} onTouchMove={clearPendingReturnOnScroll}
-          className="min-h-0 overflow-y-auto rounded-xl border border-border p-1.5 sm:p-3">
-          <div className="grid grid-cols-7 gap-1 sm:gap-2">
+          className="@container min-h-0 overflow-y-auto rounded-xl border border-border p-1.5 sm:p-3">
+          <div className="grid grid-cols-7 gap-1 @min-[34rem]:gap-2">
             {DAYS.map((label) => <div key={label} className="py-1 text-center text-[10px] font-medium text-textSecondary">{label}</div>)}
             {Array.from({ length: cellCount }, (_, index) => {
               const date = addDays(first, index);
@@ -309,22 +352,24 @@ export function CalendarView({
               const dateLabel = date.toLocaleDateString("en-US", { dateStyle: "full" });
               const items = byDay.get(key) ?? [];
               const remaining = view === "month" ? items.length - 3 : 0;
+              const summary = `${items.length} ${items.length === 1 ? "item" : "items"}`;
               const dayKey = `calendar-date:${key}`;
               const moreKey = `calendar-more:${key}`;
               const inPeriod = view === "week" || date.getMonth() === month.getMonth();
               if (!inPeriod) return <div key={key} aria-hidden="true" />;
               return (
-                <div key={key} data-calendar-date={key} className={`min-w-0 min-h-16 rounded-lg border px-0.5 pb-1 sm:min-h-24 sm:p-1.5 ${key === today ? "border-primary/60 bg-primary/5" : "border-border bg-surface/50"}`}>
-                  <button type="button" data-activity-return={dayKey} aria-label={`View ${dateLabel}`}
+                <div key={key} data-calendar-date={key} className={`min-w-0 min-h-16 rounded-lg border px-0.5 pb-1 @min-[34rem]:min-h-24 @min-[34rem]:p-1.5 ${key === today ? "border-primary/60 bg-primary/5" : "border-border bg-surface/50"}`}>
+                  <button type="button" data-activity-return={dayKey} aria-label={`View ${dateLabel}${items.length ? `, ${summary}` : ""}`}
                     aria-current={key === today ? "date" : undefined} onClick={() => openDay(key, dayKey)}
-                    className="w-full rounded px-0.5 py-1 text-xs font-semibold text-textPrimary sm:text-left">
+                    className={`flex min-h-8 w-full flex-wrap items-center justify-center rounded px-0.5 py-1 text-xs font-semibold @min-[34rem]:justify-start ${key === today ? "text-primary" : "text-textPrimary"}`}>
                     {date.getDate()}
+                    {key === today && <span className="ml-1 hidden text-[10px] font-semibold uppercase @min-[34rem]:inline">Today</span>}
                   </button>
                   <div className="flex flex-col gap-0.5">
                     {(view === "month" ? items.slice(0, 3) : items).map((item) => renderItem(item, false))}
                     {remaining > 0 && (
                       <button type="button" data-activity-return={moreKey} title={`${remaining} more on ${dateLabel}`}
-                        onClick={() => openDay(key, moreKey)} className="text-[10px] text-primary hover:underline">
+                        onClick={() => openDay(key, moreKey)} className="min-h-8 rounded text-xs font-semibold text-primary hover:bg-primary/10 hover:underline">
                         +{remaining} more
                       </button>
                     )}
@@ -347,7 +392,8 @@ export function CalendarView({
         onRunDetailNavigate={() => remember(detail.origin)} />}
       {detail?.kind === "workout" && userId && <WorkoutDetailModal workout={detail.activity}
         override={overrides[detail.activity.workoutId] ?? null} userId={userId}
-        maxHr={maxHr} restingHr={restingHr} onClose={() => setDetail(null)}
+        maxHr={maxHr} restingHr={restingHr} effectiveWorkouts={actualWorkouts} plans={plans}
+        onClose={() => setDetail(null)}
         onExcludeChange={(workoutId, persisted) => {
           onWorkoutExcludeChange(workoutId, persisted);
           setDetail(null);

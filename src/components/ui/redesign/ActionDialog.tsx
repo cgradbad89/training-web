@@ -24,7 +24,7 @@ export function ActionDialog({ title, busy, onClose, children, dismissOnBackdrop
   }, []);
   return (
     <dialog ref={ref} aria-label={title} aria-busy={busy}
-      className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-sm overflow-auto rounded-2xl bg-card p-0 text-textPrimary shadow-xl backdrop:bg-black/50"
+      className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-min(2rem,32px))] max-w-sm overflow-auto rounded-2xl bg-card p-0 text-textPrimary shadow-xl backdrop:bg-black/50"
       onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}
       onClick={event => {
         if (dismissOnBackdrop && !busy && event.target === event.currentTarget) onClose();

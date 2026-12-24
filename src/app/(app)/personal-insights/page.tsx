@@ -8,8 +8,8 @@ import {
   Trophy,
   TrendingUp,
   BotMessageSquare,
-  Heart,
-  CloudSun,
+
+
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
@@ -18,7 +18,12 @@ import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { PersonalInsightsSkeleton } from "./PersonalInsightsSkeleton";
 import { InsightsTabsBar, type InsightsTab } from "./InsightsTabsBar";
 import { selectRuns } from "@/utils/runSelection";
-import { observedRunningStats } from "@/utils/reporting/annualActivity";
+import { InsightControls, type ReportProps } from "@/components/insights/InsightControls";
+import { Endurance, WeeklyEvidence } from "@/components/insights/InsightEvidence";
+import { loadObservation, recordedMiles, reportDates, type Selection } from "@/components/insights/personalReport";
+import { inRange, type Range } from "@/components/activities/activityPresentation";
+import { buildPaceTrendsByDistanceBucket } from "@/utils/paceTrends";
+import s from "@/components/insights/personal.module.css";
 import type { RunAnalysisSelection } from "@/components/insights/RunAnalysisSection";
 // Best Efforts hidden per product decision (restore with the render block below).
 // import { BestEffortsSection } from "./BestEffortsSection";
@@ -48,7 +53,7 @@ import {
 import { useCurrentLocalYear, useRollingSelectedYear } from "@/hooks/useCurrentLocalYear";
 import { formatPaceLabel } from "@/utils/pace";
 import {
-  isDateOnlyWithinPastMonths,
+  daysUntil, parseLocalDate,
   toLocalIsoDate,
 } from "@/utils/dates";
 import {
@@ -95,11 +100,7 @@ const VO2_BAND_RANGES = [
   '49.5+',
 ];
 
-const VO2_TOOLTIP_COPY =
-  "VO₂ max (Cardio Fitness) is your body's capacity to use oxygen during sustained exercise. " +
-  "Unlike training load, it IS population-normed — a genuine comparison to other people. " +
-  "It improves gradually over months of aerobic training. " +
-  "This is your most clinically meaningful fitness number.";
+const VO2_TOOLTIP_COPY = "Estimated oxygen use in milliliters per kilogram per minute. The historical Apple Health readings have no verified sport.";
 
 function ratingBand(value: number): { label: string; color: string; index: number } {
   for (let i = 0; i < VO2_NORMS.bands.length; i++) {
@@ -221,8 +222,8 @@ function RunningIntensity({
           Running Intensity by HR Zone
         </h3>
         <p className="text-xs text-textSecondary mb-3">
-          Percentage of running miles in each HR zone, weighted by distance.
-          Based on available per-mile HR from the last 8 weeks of GPS runs, using current HR reserve settings.
+          Training Web HR reserve zones · Share of covered running miles, weighted by distance.
+          Based on available per-mile HR from the last 8 weeks of GPS runs (up to 40), using current HR reserve settings.
         </p>
 
         {!intensity || intensity.totalMiles <= 0 ? (
@@ -261,9 +262,9 @@ function RunningIntensity({
                 return (
                   <div
                     key={z}
-                    className="flex items-center justify-between text-xs"
+                    className="flex flex-wrap items-center justify-between text-xs"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span
                         className={`inline-block w-2.5 h-2.5 rounded-sm shrink-0 ${ZONE_STYLES[z].bg}`}
                       />
@@ -275,7 +276,7 @@ function RunningIntensity({
                       </span>
                     </div>
                     <span className="text-textPrimary font-semibold tabular-nums">
-                      {pct.toFixed(1)}%
+                      {miles.toFixed(1)} mi · {pct.toFixed(1)}%
                     </span>
                   </div>
                 );
@@ -308,9 +309,11 @@ function formatVo2DateShort(iso: string): string {
 
 function CardioFitnessCard({
   series,
+  start,
   asOf,
   loading,
 }: {
+  start: string;
   series: Vo2TrendSeries;
   asOf: string;
   loading: boolean;
@@ -328,9 +331,9 @@ function CardioFitnessCard({
   if (series.points.length === 0) {
     return (
       <Card>
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex flex-wrap items-center justify-between mb-3">
           <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide inline-flex items-center">
-            <span>Cardio fitness (VO₂ max)</span>
+            <span>Cardio Fitness (VO₂ max)</span>
             <InfoTooltip
               ariaLabel="What is VO₂ max?"
               content={VO2_TOOLTIP_COPY}
@@ -347,20 +350,17 @@ function CardioFitnessCard({
 
   const latest = series.points[series.points.length - 1];
   const currentVo2 = latest.value;
-  const currentVo2Date = formatVo2DateShort(latest.date);
+
   const band = ratingBand(currentVo2);
 
   // Descriptive only (Phase 3L): the 28-day median is computed over the FULL
   // history so early chart points have their trailing window, and uses only
   // readings dated on or before each point. Nothing is interpolated.
-  const recentPoints = series.points.filter(
-    (p) => isDateOnlyWithinPastMonths(p.date, 12),
-  );
-  const chartData = recentPoints.map((p) => ({
-    date: formatVo2DateShort(p.date),
-    value: Number(p.value.toFixed(1)),
-    trend: p.median28 === null ? null : Number(p.median28.toFixed(1)),
-  }));
+  const recentPoints = series.points.filter(p => p.date >= start);
+  const chartData = recentPoints.flatMap(p => [
+    ...(p.gapBefore && p !== recentPoints[0] ? [{date:"",value:null,trend:null}] : []),
+    {date:formatVo2DateShort(p.date),value:Number(p.value.toFixed(1)),trend:p.median28},
+  ]);
   const recentLevel = summarizeVo2Trend(
     { ...series, points: recentPoints },
     asOf,
@@ -368,32 +368,21 @@ function CardioFitnessCard({
 
   return (
     <Card>
-      {/* Header row */}
-      <div className="flex items-center justify-between mb-5">
-        <p className="text-xs font-semibold text-textSecondary uppercase tracking-wide inline-flex items-center">
-          <span>Cardio fitness (VO₂ max)</span>
-          <InfoTooltip
-            ariaLabel="What is VO₂ max?"
-            content={VO2_TOOLTIP_COPY}
-            widthPx={300}
-          />
-        </p>
+      <div className={s.between}>
+        <h2 className={s.title}>Cardio Fitness (VO₂ max)<InfoTooltip ariaLabel="What is VO₂ max?" content={VO2_TOOLTIP_COPY} widthPx={260}/></h2>
+        <span className={s.note}>Apple Health · Sport unknown</span>
       </div>
-
-      {/* KPI row */}
-      <div className="text-center mb-6">
-        <p className="text-4xl font-bold text-textPrimary tabular-nums">
-          {currentVo2.toFixed(1)}
-        </p>
-        <p className="text-xs text-textSecondary mt-1">ml/kg·min</p>
-        <p className="text-xs text-textSecondary mt-0.5">
-          Updated {currentVo2Date}
-        </p>
-      </div>
-
+      <dl className={s.metrics}>
+        <div><dt>Latest · {latest.date}</dt><dd>{currentVo2.toFixed(1)} mL/kg/min</dd></div>
+        <div><dt>First in interval</dt><dd>{recentPoints.length ? recentPoints[0].value.toFixed(1) : "—"}</dd></div>
+        <div><dt>Readings</dt><dd>{recentPoints.length}</dd></div>
+        <div><dt>Median</dt><dd>{recentLevel.referenceMedian?.toFixed(1) ?? "—"}</dd></div>
+      </dl>
+      {latest.date<start && <p className={s.note}>The latest reading predates the selected interval.</p>}
+      <details data-disclosure="rating"><summary>Reference band · {band.label}</summary>
       {/* Population band */}
       <div className="mb-2">
-        <div className="grid grid-cols-5 gap-1 items-end">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,5rem),1fr))] gap-1 items-end">
           {VO2_NORMS.bands.map((b, i) => {
             const active = i === band.index;
             const height = active ? 36 : 18;
@@ -433,7 +422,7 @@ function CardioFitnessCard({
         </p>
       </div>
 
-      {/* Trend chart */}
+      </details>
       <div className="mt-5">
         {chartData.length === 0 ? (
           <p className="text-sm text-textSecondary text-center py-10">
@@ -442,7 +431,7 @@ function CardioFitnessCard({
         ) : (
           <Vo2TrendChart data={chartData} referenceLevel={recentLevel.referenceMedian} />
         )}
-        <div className="flex items-center justify-center gap-4 mt-2 text-[11px] text-textSecondary">
+        <div className="flex flex-wrap items-center justify-center gap-4 mt-2 text-[11px] text-textSecondary">
           <span className="inline-flex items-center gap-1.5">
             <span
               className="inline-block w-3 h-0.5 rounded-full"
@@ -465,12 +454,11 @@ function CardioFitnessCard({
             28-day median (3+ readings)
           </span>
         </div>
-        <p className="text-[11px] text-textSecondary text-center mt-2">
-          Apple Watch estimates, not a lab measurement. Descriptive only — not a race prediction.
-          {recentLevel.stale && recentLevel.daysSinceLatest !== null
-            ? ` Latest reading is ${recentLevel.daysSinceLatest} days old.`
-            : ''}
-        </p>
+        <p className={s.note}>Medians can use earlier readings from the available history.</p>
+        <details data-disclosure="vo2"><summary>Reading history · mL/kg/min</summary><div className={s.table}>
+          <table><thead><tr><th>Date</th><th>Observed</th><th>28-day median</th></tr></thead>
+            <tbody>{recentPoints.map(p=><tr key={p.date}><td>{p.date}</td><td>{p.value.toFixed(1)}</td><td>{p.median28?.toFixed(1) ?? "—"}</td></tr>)}</tbody></table>
+        </div></details>
       </div>
     </Card>
   );
@@ -484,6 +472,7 @@ function FitnessInsightsTab({
   restingHr,
   statsData,
   cardioSeries,
+  report, remember, today,
   asOf,
 }: {
   workouts: HealthWorkout[];
@@ -491,13 +480,14 @@ function FitnessInsightsTab({
   restingHr: number;
   statsData: AggregatedStatsDoc | null;
   cardioSeries: Vo2TrendSeries;
+  report: ReportProps; remember: (key:string)=>void; today: string;
   asOf: string;
 }) {
+  const [expanded,setExpanded] = useState(false);
   const history = useMemo(() => {
     const DISPLAY_DAYS = 112;
     const SEED_DAYS = 180;
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const today = parseLocalDate(asOf);
     const earliestWorkoutTime = workouts.reduce(
       (min, workout) => Math.min(min, workout.startDate.getTime()),
       Infinity
@@ -522,25 +512,60 @@ function FitnessInsightsTab({
     const dailyMap = buildDailyLoadMap(seedableWorkouts, maxHr, restingHr);
     const fullSeries = buildLoadEwmaSeries(dailyMap, seedStart, today);
     return fullSeries.slice(-DISPLAY_DAYS);
-  }, [workouts, maxHr, restingHr]);
+  }, [workouts, maxHr, restingHr, asOf]);
   const chart = history.map((point) => ({
     date: point.date, ctl: Math.round(point.ctl), atl: Math.round(point.atl), tsb: Math.round(point.tsb),
   }));
 
   return (
     <>
-      <SectionHeader icon={Heart} title="Cardio Fitness (VO₂ max)" />
-      <CardioFitnessCard series={cardioSeries} asOf={asOf} loading={false} />
-      <RunningIntensity intensity={statsData?.hrZoneDistribution ?? null} maxHr={maxHr} restingHr={restingHr} />
-      <p className="text-sm text-textSecondary">Qualified provider exercise load is unavailable.</p>
-      <details className="rounded-2xl border border-border bg-card p-4">
-        <summary className="cursor-pointer text-sm font-semibold text-textPrimary">Historical Training Web fitness curve</summary>
-        <p className="my-3 text-xs text-textSecondary">Last 16 weeks · 42-day fitness, 7-day fatigue, and the difference between them.</p>
-        {history.some((point) => point.load > 0) ? <FitnessCurveChart data={chart} />
-          : <p className="text-sm text-textSecondary">Not enough recorded HR activity to plot the curve.</p>}
+      <CardioFitnessCard series={cardioSeries} start={report.range.start} asOf={asOf} loading={false}/>
+      <WeeklyEvidence {...report} rows={workouts} remember={remember} max={maxHr} rest={restingHr}/>
+      {today===asOf && statsData ? <RunningIntensity intensity={statsData?.hrZoneDistribution ?? null} maxHr={maxHr} restingHr={restingHr} /> :
+        <p className={s.note}>Per-mile HR coverage is unavailable for this cutoff. The zone summary covers the current eight weeks only.</p>}
+      <p className={s.note}>Qualified provider exercise load is unavailable.</p>
+      <details data-disclosure="curves" className={s.panel} onToggle={e=>setExpanded(e.currentTarget.open)}>
+        <summary>Historical Training Web fitness curve</summary>
+        <p className={s.note}>Legacy Training Web points · Up to 112 days through {asOf}. Fitness (CTL) uses 42 days, fatigue (ATL) uses 7 days. Form (TSB) is the difference. This legacy series uses the original combined daily inputs and current HR settings.</p>
+        {expanded && (history.some(point=>point.load>0)? <>
+          <FitnessCurveChart data={chart}/>
+          <div className={s.table}><table><thead><tr><th>Date</th><th>CTL</th><th>ATL</th><th>TSB</th></tr></thead>
+            <tbody>{chart.map(p=><tr key={p.date}><td>{p.date}</td><td>{p.ctl}</td><td>{p.atl}</td><td>{p.tsb}</td></tr>)}</tbody></table></div>
+        </> : <p className={s.note}>Not enough recorded HR activity to plot the curve.</p>)}
       </details>
     </>
   );
+}
+
+function RecordRow({ label, target, record, runs, remember }: {
+  label: string;
+  target?: number;
+  record: { date: Date; miles: number; pace: number; totalSeconds?: number } | null;
+  runs: HealthWorkout[];
+  remember: (key: string) => void;
+}) {
+  if (!record) return <li className={s.record}>{label}<span className={s.note}>No match</span></li>;
+  // Cached PRs contain observations, not IDs. Only link an exact, unique
+  // match in the same corrected population, including the recording instant.
+  const matches = runs.filter(w => +w.startDate === +record.date && w.distanceMiles === record.miles &&
+    w.durationSeconds / w.distanceMiles === record.pace &&
+    (record.totalSeconds === undefined || record.totalSeconds === w.durationSeconds));
+  const id = matches.length === 1 ? matches[0].workoutId : undefined;
+  const key = "record-" + label + "-" + id;
+  const date = record.date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return <li className={s.record}>
+    <div>
+      <strong>{label}</strong>
+      {target !== undefined && target !== record.miles && <span className={s.note}> · Approximate match</span>}
+      <p>{recordedMiles(record.miles)} recorded · {formatPaceLabel(record.pace)}/mi</p>
+    </div>
+    <div>
+      <strong>{formatTotalTime(record.totalSeconds ?? record.pace * record.miles)}</strong>
+      <p>{id ? <Link className={s.link} href={"/runs/" + encodeURIComponent(id)} prefetch={false}
+        data-activity-return={key} aria-label={label + " recording · " + date} onNavigate={() => remember(key)}>{date}</Link> :
+        <span className={s.note}>{date} · Recording unresolved</span>}</p>
+    </div>
+  </li>;
 }
 
 function overallConfidence(
@@ -575,18 +600,16 @@ interface PerformanceTabData {
 }
 
 const PR_BUCKETS = ["1–3 mi", "3–6 mi", "6–7 mi", "7–10 mi", "10+ mi"];
+// Display references only. Eligibility and ranking stay in personalRecords.
 const SPECIFIC_DISTANCES = [
-  "5K",
-  "5 Miles",
-  "10K",
-  "15K",
-  "10 Miles",
-  "Half Marathon",
-];
+  ["5K", 3.107, 0.3], ["5 Miles", 5, 0.5], ["10K", 6.214, 0.5],
+  ["15K", 9.321, 0.75], ["10 Miles", 10, 0.75], ["Half Marathon", 13.109, 1],
+] as const;
 
 function PerformanceTabScope({
   workouts,
   raceInputs,
+  range, cutoff, month, maxHr, restingHr,
   selectedYear,
   currentYear,
   statsData,
@@ -594,6 +617,7 @@ function PerformanceTabScope({
   children,
 }: {
   workouts: HealthWorkout[];
+  range: Range; cutoff: HealthWorkout[]; month?: number; maxHr:number; restingHr:number;
   raceInputs: { raceDate: Date | string; distanceMiles: number }[];
   selectedYear: number;
   currentYear: number;
@@ -603,12 +627,13 @@ function PerformanceTabScope({
 }) {
   const racePerformanceEnabled = isRacePerformanceDisplayEnabled();
   const runs = useMemo(
-    () => workouts.filter((workout) => workout.isRunLike),
+    () => selectRuns(workouts),
     [workouts]
   );
   const runAnalysisWorkouts = useMemo<RunAnalysisWorkout[]>(
     () =>
-      runs.map((run) => ({
+      selectRuns(cutoff).map((run) => ({
+        ...run, loadMethod:loadObservation(run,maxHr,restingHr)?.method,
         workoutId: run.workoutId,
         date: run.startDate.toISOString(),
         distanceMiles: run.distanceMiles,
@@ -619,7 +644,7 @@ function PerformanceTabScope({
         activityType: run.activityType,
         trainingLoadV2: run.trainingLoadV2,
       })),
-    [runs]
+    [cutoff,maxHr,restingHr]
   );
   const runInputs = useMemo(
     () =>
@@ -654,31 +679,31 @@ function PerformanceTabScope({
     [efforts, racePerformanceEnabled]
   );
   const yearRuns = useMemo(
-    () => runs.filter((run) => run.startDate.getFullYear() === selectedYear),
-    [runs, selectedYear]
+    () => selectRuns(cutoff).filter(run=>inRange(run,range)),
+    [cutoff,range]
   );
 
   const prYearOptions = useMemo(
-    () => buildPrYearOptions(runs, currentYear),
-    [runs, currentYear]
+    () => buildPrYearOptions(runs.filter(r=>r.startDate<=new Date()), currentYear),
+    [runs,currentYear]
   );
   // Current-year records come from the cached aggregate, but ONLY once its
   // statsYear matches the local year (a 2026 doc must never be painted under a
   // 2027 label). Every other year — and the current year when the aggregate
   // cannot be validated because it errored — is computed from live workouts
   // with the same functions the aggregate uses. No extra Firestore reads.
-  const isCurrentYear = selectedYear === currentYear;
+  const isCurrentYear = selectedYear === currentYear && month === undefined && cutoff.length===workouts.length;
   const statsYearFresh = isStatsYearCurrent(statsData, currentYear);
   const prsPending = isCurrentYear && !statsYearFresh && !statsFailed;
   const liveRecords = useMemo(
     () =>
       !isCurrentYear || (!statsYearFresh && statsFailed)
         ? {
-            records: buildPersonalRecordsByYear(workouts, selectedYear),
-            fastestMile: buildFastestMileFromBestEfforts(workouts, selectedYear),
+            records: buildPersonalRecordsByYear(yearRuns, selectedYear),
+            fastestMile: buildFastestMileFromBestEfforts(yearRuns, selectedYear),
           }
         : null,
-    [isCurrentYear, statsYearFresh, statsFailed, workouts, selectedYear]
+    [isCurrentYear, statsYearFresh, statsFailed, yearRuns, selectedYear]
   );
   const yearRecords = prsPending
     ? null
@@ -690,7 +715,8 @@ function PerformanceTabScope({
       : statsData?.fastestMileSegment ?? null;
 
   const confidence = overallConfidence(fit5k, fitHalf);
-  const paceTrendData = statsData?.paceTrends ?? [];
+  const paceTrendData = range.end === toLocalIsoDate(new Date()) && cutoff.length === workouts.length && statsData?.paceTrends
+    ? statsData.paceTrends : buildPaceTrendsByDistanceBucket(cutoff,8,parseLocalDate(range.end));
   const t5k = fit5k ? predictSeconds(fit5k, 3.1069) : null;
   const t10 = fitTen ? predictSeconds(fitTen, 10.0) : null;
   const tHalf = fitHalf ? predictSeconds(fitHalf, 13.109) : null;
@@ -731,6 +757,9 @@ type PersonalInsightReturn = {
   year: number;
   analysis?: RunAnalysisSelection;
   physiologyRequested: boolean;
+  epoch: number;
+  views: Partial<Record<InsightsTab,Selection>>;
+  disclosures: string[];
 };
 
 export default function PersonalInsightsPage() {
@@ -768,7 +797,11 @@ export default function PersonalInsightsPage() {
     tabParam === "workouts"
       ? tabParam
       : "performance";
-  const [saved] = useState(() => readActivityReportReturn<PersonalInsightReturn>("/personal-insights", uid));
+  const [saved] = useState(() => {
+    const back=readActivityReportReturn<PersonalInsightReturn>("/personal-insights",uid);
+    return back && back.scope.epoch===sessionEpoch && (!tabParam || initialTab===back.scope.tab) ? back : undefined;
+  });
+  const [views,setViews]=useState<Partial<Record<InsightsTab,Selection>>>(saved?.scope.views ?? {});
   const [activeTab, setActiveTab] = useState<InsightsTab>(saved?.scope.tab ?? initialTab);
   const [physiologyRequested, setPhysiologyRequested] = useState(
     saved?.scope.physiologyRequested ?? tabParam === "performance",
@@ -810,6 +843,7 @@ export default function PersonalInsightsPage() {
     restingHr,
     workoutsLoading,
     workoutsHistoryComplete,
+    refreshWorkouts, refreshOverrides, workoutsRefreshing, overridesRefreshing,
     workoutsResolution,
     settingsResolution,
     racesResolution,
@@ -912,48 +946,80 @@ export default function PersonalInsightsPage() {
     setRollingYear(year);
   }
 
-  const asOf = toLocalIsoDate(new Date());
-  const cardioHistory = stats.data?.vo2History ?? (retainedCardio?.uid === uid && retainedCardio.epoch === sessionEpoch
+  const today=toLocalIsoDate(new Date());
+  const view = views[activeTab] ?? {mode:activeTab==="performance"?"year":activeTab==="fitness"?"90":"weeks"};
+  const available=useMemo(()=>workouts.filter(w=>Number.isFinite(+w.startDate) && toLocalIsoDate(w.startDate)<=today && w.startDate<=new Date())
+    .sort((a,b)=>+b.startDate-+a.startDate),[workouts,today]);
+  const years=Array.from(new Set([currentYear,...available.map(w=>w.startDate.getFullYear())]));
+  const first=[today,stats.data?.vo2History?.[0]?.date ?? today,available.length?toLocalIsoDate(available.at(-1)!.startDate):today].sort()[0];
+  const range=reportDates(activeTab==="performance"?{...view,year:selectedYear}:view,today,first);
+  const asOf=range.end;
+  const cutoff=useMemo(()=>available.filter(w=>toLocalIsoDate(w.startDate)<=asOf),[available,asOf]);
+  function change(next:Selection) {
+    if(activeTab==="performance" && next.year!==undefined && next.year!==selectedYear) setSelectedYear(next.year);
+    if (next.year!==view.year || next.month!==view.month) setAnalysisReturn(undefined);
+    setViews(prev=>({...prev,[activeTab]:next}));
+  }
+  const report={view,range,change};
+  const cardioHistory = stats.data?.vo2History ?? (activeTab==="workouts" && retainedCardio?.uid === uid && retainedCardio.epoch === sessionEpoch
     ? retainedCardio.history : undefined);
   const cardioSeries = useMemo(() => buildVo2TrendSeries(cardioHistory ?? [], { asOf }), [cardioHistory, asOf]);
   const cardio = summarizeVo2Trend(cardioSeries, asOf);
   const workoutEvidenceReady = sourceHasLoaded.workouts && sourceHasLoaded.overrides &&
     workoutsResolution === "success" && overridesResolution === "success";
 
-  const endurance = useMemo(() => {
-    if (!workoutEvidenceReady) return null;
-    const start = new Date(asOf + "T00:00:00");
-    start.setDate(start.getDate() - 27);
-    const end = new Date(asOf + "T00:00:00");
-    end.setDate(end.getDate() + 1);
-    return observedRunningStats(selectRuns(workouts).filter(run => run.startDate >= start && run.startDate < end));
-  }, [workoutEvidenceReady, workouts, asOf]);
-
+  const failed=workoutsResolution==="error" || overridesResolution==="error";
+  const historyMissing = !sourceHasLoaded.workouts || !sourceHasLoaded.overrides;
+  const retrying = workoutsLoading || workoutsRefreshing || overridesRefreshing || overridesResolution === "loading";
+  const historyBlocked = historyMissing && (failed || retrying);
+  function retryHistory() {
+    if (workoutsResolution === "error") void refreshWorkouts();
+    if (overridesResolution === "error") void refreshOverrides();
+  }
+  const eligibleRaces=races.filter(r=>r.raceDate>=today).sort((a,b)=>Number(b.isActive)-Number(a.isActive)||a.raceDate.localeCompare(b.raceDate));
+  const events=asOf===today?eligibleRaces:races.filter(r=>r.raceDate>=range.start && r.raceDate<=asOf);
   function rememberInsightPosition(focusKey: string, analysis?: RunAnalysisSelection) {
-    rememberActivityReportReturn<PersonalInsightReturn>(uid, { tab: activeTab, year: selectedYear, analysis, physiologyRequested }, focusKey);
+    const disclosures=Array.from(document.querySelectorAll<HTMLDetailsElement>("details[open][data-disclosure]"),d=>d.dataset.disclosure!);
+    const node=Array.from(document.querySelectorAll<HTMLElement>("[data-activity-return]")).find(n=>n.dataset.activityReturn===focusKey);
+    rememberActivityReportReturn<PersonalInsightReturn>(uid, { tab:activeTab,year:selectedYear,analysis,physiologyRequested,epoch:sessionEpoch,views,disclosures },
+      focusKey,node?.closest<HTMLElement>("[data-activity-report-scroll]"));
   }
 
-  useEffect(() => {
-    if (!saved || restored.current || showInitialSkeleton || activeTab === "workouts" || saved.scope.analysis ||
-        workoutsResolution === "loading" || overridesResolution === "loading" || racesResolution === "loading") return;
-    restored.current = true;
-    restoreActivityReportPosition(saved.position, heading.current);
-  }, [saved, showInitialSkeleton, workoutsResolution, overridesResolution, racesResolution, activeTab]);
+  useEffect(()=>{
+    if (!saved || showInitialSkeleton || restored.current || workoutsResolution==="loading" || overridesResolution==="loading") return;
+    // A returning link can live inside a deferred chart or disclosure.
+    const restore=()=>{
+      document.querySelectorAll<HTMLDetailsElement>("details[data-disclosure]").forEach(d=>{
+        if (saved.scope.disclosures.includes(d.dataset.disclosure!)) d.open=true;
+      });
+      if (saved.scope.analysis) return !!document.querySelector("[data-disclosure=analysis]");
+      const found=Array.from(document.querySelectorAll<HTMLElement>("[data-activity-return]")).some(n=>n.dataset.activityReturn===saved.position.focusKey);
+      if (found) {
+        restored.current=true;
+        restoreActivityReportPosition(saved.position,heading.current);
+      }
+      return found;
+    };
+    if (restore()) return;
+    const observer=new MutationObserver(()=>{ if(restore()) observer.disconnect(); });
+    observer.observe(heading.current?.parentElement?.parentElement ?? document.body,{childList:true,subtree:true});
+    const timer=window.setTimeout(()=>{
+      observer.disconnect();
+      if (!restored.current && !saved.scope.analysis) restoreActivityReportPosition(saved.position,heading.current);
+    },2500);
+    return ()=>{observer.disconnect();window.clearTimeout(timer);};
+  },[saved,showInitialSkeleton,workoutsResolution,overridesResolution,activeTab]);
 
-  function restoreWorkoutWeek() {
-    if (!saved || restored.current || workoutsResolution === "loading" || overridesResolution === "loading") return;
-    restored.current = true;
-    restoreActivityReportPosition(saved.position, heading.current);
-  }
+
 
   if (showInitialSkeleton) {
     return <PersonalInsightsSkeleton />;
   }
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-4">
+    <div className={s.page}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold text-textPrimary">Personal Insights</h1>
+        <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold tracking-tight text-textPrimary">Personal Insights</h1>
         <button
           onClick={() => askCoach(
             isRacePerformanceDisplayEnabled()
@@ -971,11 +1037,13 @@ export default function PersonalInsightsPage() {
       </div>
 
       <section aria-label="Cardio fitness evidence" className="rounded-2xl border border-border bg-card px-4 py-3">
-        <p className="text-sm font-semibold text-textPrimary">Running VO₂ max unavailable</p>
+        <div className={s.between}><p className="text-sm font-semibold text-textPrimary">Running VO₂ max unavailable</p>
+          {cardio.latestDate && <Link href="/health" prefetch={false} className={s.link+" text-xs"} data-activity-return="apple" onNavigate={()=>rememberInsightPosition("apple")}>Source history</Link>}
+        </div>
         {cardio.latestValue !== null && cardio.latestDate ? (
           <p className="mt-1 text-xs text-textSecondary">
             Apple Health cardio fitness · {cardio.latestValue.toFixed(1)} mL/kg/min · {cardio.latestDate}
-            {cardio.stale ? ` · Last recorded ${cardio.daysSinceLatest} days ago` : ""}. Sport is unavailable for this estimate.
+            {cardio.stale ? ` · Last recorded ${cardio.daysSinceLatest} days ago${asOf===today?"":" at cutoff"}` : ""}. Sport is unavailable for this estimate.
           </p>
         ) : (
           <p className="mt-1 text-xs text-textSecondary">
@@ -985,10 +1053,19 @@ export default function PersonalInsightsPage() {
       </section>
       <InsightsTabsBar value={activeTab} onChange={selectTab} />
 
+      <InsightControls key={activeTab} {...report} view={activeTab==="performance"?{...view,year:selectedYear}:view}
+        years={years} today={today} race={activeTab==="performance"}/>
+      {failed ? <div className={s.between} role={historyMissing ? "alert" : "status"}>
+        <p className={s.note}>{historyMissing ? "Training history or corrections could not be loaded." : "Refresh failed. Retained recordings may be stale."}</p>
+        <button type="button" className={s.control} disabled={retrying} onClick={retryHistory}>{retrying ? "Retrying…" : "Retry"}</button>
+      </div> : historyBlocked ? <p role="status">Loading training history…</p> :
+        activeTab !== "workouts" && (stats.error || racesResolution === "error" || settingsResolution === "error") &&
+          <p role="status" className={s.note}>Some sources could not refresh. Retained evidence may be stale.</p>}
+      {!historyBlocked && !workoutsHistoryComplete && <p className={s.note}>Results reflect loaded history only. Gaps may reflect missing coverage.</p>}
       {/* ── Fitness & Load ───────────────────────────────── */}
-      {activeTab === "fitness" && (
+      {activeTab === "fitness" && !historyBlocked && (
         <FitnessInsightsTab
-          workouts={workouts}
+          workouts={cutoff} report={report} today={today} remember={rememberInsightPosition}
           maxHr={maxHr}
           restingHr={restingHr}
           statsData={stats.data}
@@ -998,10 +1075,10 @@ export default function PersonalInsightsPage() {
       )}
 
       {/* ── Race Readiness ───────────────────────────────── */}
-      {activeTab === "performance" && (
+      {activeTab === "performance" && !historyBlocked && (
         <PerformanceTabScope
           workouts={workouts}
-          raceInputs={raceInputs}
+          raceInputs={raceInputs} range={range} cutoff={cutoff} month={view.month} maxHr={maxHr} restingHr={restingHr}
           selectedYear={selectedYear}
           currentYear={currentYear}
           statsData={stats.data}
@@ -1034,7 +1111,8 @@ export default function PersonalInsightsPage() {
           </h2>
           <span className="rounded-lg bg-primary/10 px-2 py-1 text-xs font-semibold text-primary">Training Web</span>
         </div>
-      {hybridV11 ? (
+      {asOf!==today ? <p className={s.note}>Current estimates are withheld for historical reports. Model evaluation uses today’s evidence.</p> :
+        failed || racesResolution==="error" ? <p role="status">Current race evidence unavailable.</p> : hybridV11 ? (
         // One table of Hybrid v1.1 current-fitness estimates (5K, 10 miles, half marathon, marathon). Replaces the legacy Riegel presentation here;
         // the Plan Insights official / HR-enhanced / race-day-forecast rows are separate and untouched.
         <>
@@ -1071,11 +1149,12 @@ export default function PersonalInsightsPage() {
         </>
       ) : <>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-textSecondary">Based on last 8 weeks of training</p>
+          <p className="text-xs text-textSecondary">Legacy Riegel · {today} · Based on last 8 weeks of training</p>
           <MetricBadge label="Confidence" value={confidence} level={confidenceLevel} />
         </div>
 
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <div className="@container">
+        <div className="grid grid-cols-1 gap-3 @min-[16rem]:grid-cols-2 @min-[34rem]:grid-cols-4">
           {predictions.map((p) => (
             <div key={p.label} className="min-w-0">
               <p className="mb-1 text-xs font-medium text-textSecondary">
@@ -1089,6 +1168,7 @@ export default function PersonalInsightsPage() {
               </p>
             </div>
           ))}
+        </div>
         </div>
 
         {!fit5k && !fitTen && !fitHalf && !fitMarathon && (
@@ -1126,31 +1206,30 @@ export default function PersonalInsightsPage() {
 
         <p className="mt-3 border-t border-border pt-2 text-xs text-textSecondary">Garmin race predictions unavailable.</p>
       </section>
-      {activeRace && (
-        <section aria-label="Goal race" className="rounded-2xl border border-border bg-card p-4">
-          <div className="flex flex-wrap items-center justify-between gap-x-3">
-            <h2 className="min-w-0 font-bold text-textPrimary [overflow-wrap:anywhere]">
-              <Link href={`/races#race-${encodeURIComponent(activeRace.id)}`} prefetch={false}
-                data-activity-return="personal-goal-race" onNavigate={() => rememberInsightPosition("personal-goal-race")}
-                className="inline-flex min-h-11 items-center hover:underline">{activeRace.name}</Link>
-            </h2>
-            <Link href="/plan-insights" prefetch={false} data-activity-return="personal-plan-insights"
-              onNavigate={() => rememberInsightPosition("personal-plan-insights")}
-              className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline">Plan Insights</Link>
-          </div>
-          <p className="text-sm text-textSecondary">Goal race · {activeRace.raceDate} · {RACE_DISTANCE_LABELS[activeRace.raceDistance]}</p>
-          <dl className="mt-3 grid grid-cols-2 gap-3 text-xs text-textSecondary">
-            <div>
-              <dt>Goal pace</dt>
-              <dd className="mt-1 text-sm font-semibold text-textPrimary">
-                {activeRace.targetPaceSecondsPerMile !== undefined && Number.isFinite(activeRace.targetPaceSecondsPerMile) && activeRace.targetPaceSecondsPerMile > 0
-                  ? `${formatPaceLabel(activeRace.targetPaceSecondsPerMile)} /mi` : "Not set"}
-              </dd>
+      {events.length ? <section aria-label="Goal race" className={s.panel}>
+        {events.map((race,i)=>{
+          const key="race-"+race.id;
+          const pace=race.targetPaceSecondsPerMile;
+          const historical=asOf!==today;
+          const row=<>
+            <div className={s.between}>
+              <Link href={`/races#race-${encodeURIComponent(race.id)}`} prefetch={false} data-activity-return={key}
+                className={s.title+" hover:underline"} onNavigate={()=>rememberInsightPosition(key)}>{race.name}</Link>
+              {!i && <Link className={s.link+" text-sm"} prefetch={false} href="/plan-insights" data-activity-return="personal-plan-insights"
+                onNavigate={()=>rememberInsightPosition("personal-plan-insights")}>Plan Insights</Link>}
             </div>
-            <div><dt>Garmin event prediction</dt><dd className="mt-1 text-sm font-semibold text-textPrimary">Unavailable</dd></div>
-          </dl>
-        </section>
-      )}
+            <p className={s.note}>{race.raceDate} · {RACE_DISTANCE_LABELS[race.raceDistance]} · {historical?"Historical event":daysUntil(race.raceDate)+" days to go"}</p>
+            {!historical && <p className="mt-1 text-sm">Goal pace · <strong>{pace && pace>0 && Number.isFinite(pace)?formatPaceLabel(pace)+" /mi":"Not set"}</strong>
+              {race.linkedPlanId?" · Linked plan":" · No linked plan"}</p>}
+          </>;
+          return i===0?<div key={key}>{row}</div>:<details data-disclosure={key} key={key}><summary>{race.raceDate} · {race.name}</summary>{row}</details>;
+        })}
+        {asOf===today && <p className={s.note}>Race-day forecasts are separate from current fitness. See Plan Insights for eligible forecasts.</p>}
+      </section> : <p className={s.note}>{racesResolution==="error"?"Race history unavailable.":asOf===today?"No upcoming race.":"No events recorded in this interval."} <Link href="/races" prefetch={false} className={s.link}>Races</Link></p>}
+      <nav className={s.line+" text-sm text-primary"} aria-label="Race Readiness sections">
+        {Object.entries({endurance:"Endurance",analysis:"Run Analysis",pace:"Pace",weather:"Weather",records:"Records"}).map(([id,title])=>
+          <a className="rounded-lg px-2 py-2 font-medium hover:underline" key={id} href={"#"+id}>{title}</a>)}
+      </nav>
 
       {/* Best Efforts hidden per product decision (overlaps the PR table below).
           Calc + data retained (./BestEffortsSection); restore by uncommenting. */}
@@ -1161,38 +1240,32 @@ export default function PersonalInsightsPage() {
       */}
 
       {/* ── Run Analysis (merged metric trend by distance range) ──────── */}
-      <section aria-labelledby="endurance" className="rounded-2xl border border-border bg-card p-4">
-        <h2 id="endurance" className="text-lg font-semibold">Endurance preparation</h2>
-        <p className="mt-1 text-xs text-textSecondary">Recorded runs · 28 days through {asOf}</p>
-        {endurance && endurance.count > 0 ? <>
-          <dl className="mt-3 grid grid-cols-3 gap-2 text-xs text-textSecondary">
-            <div><dt>Runs</dt><dd className="text-base font-semibold text-textPrimary">{endurance.count}</dd></div>
-            <div><dt>Volume</dt><dd className="text-base font-semibold text-textPrimary">{endurance.miles === null ? "—" : endurance.miles.toFixed(1) + " mi"}</dd></div>
-            <div><dt>Longest run</dt><dd className="text-base font-semibold text-textPrimary">{endurance.longestMiles === null ? "—" : endurance.longestMiles.toFixed(1) + " mi"}</dd></div>
-          </dl>
-          {(!workoutsHistoryComplete || endurance.distanceCount !== endurance.count) &&
-            <p className="mt-2 text-xs text-textSecondary">Partial coverage · distance available for {endurance.distanceCount} of {endurance.count} observed runs.</p>}
-        </> : <p className="mt-2 text-sm text-textSecondary">Run volume and longest run unavailable in this period.</p>}
-      </section>
-
+      {workoutEvidenceReady && <Endurance {...report} rows={selectRuns(cutoff)} max={maxHr} rest={restingHr} remember={rememberInsightPosition}/>}
+      <div id="analysis">
       <RunAnalysisSection
         workouts={runAnalysisWorkouts}
         restingHr={restingHr}
         maxHr={maxHr}
-        showLegacyLoad={false}
+        key={asOf} asOf={asOf}
         sourcePending={workoutsResolution === "loading" || overridesResolution === "loading"}
         initialReturn={analysisReturn}
         onRunNavigate={(selection, key) => rememberInsightPosition(key, selection)}
       />
 
+      </div>
+      <div id="pace">
       {/* ── Pace Trends (Last 8 Weeks) ───────────────────── */}
       <SectionHeader icon={TrendingUp} title="Pace Trends — Last 8 Weeks" />
 
       {hasPaceTrend ? (
         <Card>
           <PaceTrendChart data={paceTrendData} />
+          <details data-disclosure="pace"><summary>Weekly pace per mile through {asOf}</summary><div className={s.table}>
+            <table><thead><tr><th>Week</th><th>1 to &lt;3 mi</th><th>3 to &lt;6 mi</th><th>6+ mi</th></tr></thead>
+              <tbody>{paceTrendData.map(w=><tr key={w.label}><td>{w.label}</td>{[w.short,w.medium,w.long].map((v,i)=><td key={i}>{v?formatPaceLabel(v):"—"}</td>)}</tr>)}</tbody>
+            </table></div></details>
           <p className="text-xs text-textSecondary mt-3 text-center">
-            Lower on chart = faster pace. Gaps indicate no runs in that bucket for the week.
+            Faster pace appears higher. Weighted by paired miles. Gaps indicate no eligible runs.
           </p>
         </Card>
       ) : (
@@ -1203,24 +1276,23 @@ export default function PersonalInsightsPage() {
         </Card>
       )}
 
-      {/* ── Weather impact (pace & HR vs. temperature) ──── */}
-      <SectionHeader icon={CloudSun} title="Weather Impact" />
-
-      <WeatherImpactSection workouts={workouts} />
-
-      {/* ── Personal Records by Year ─────────────────────── */}
-      <SectionHeader icon={Trophy} title="Personal Records by Year" />
+      </div>
+      <div id="weather"><WeatherImpactSection workouts={selectRuns(cutoff)} asOf={asOf} range={view.weather??180}
+        setRange={weather=>change({...view,weather})} remember={rememberInsightPosition}/></div>
+      <div id="records">
+      <SectionHeader icon={Trophy} title={view.month === undefined ? "Personal Records by Year" : "Personal Records by Month"} />
 
       <Card>
+        <p className={s.note}>{view.month===undefined?"Calendar-year records":"Selected-month records"} · {range.start} – {range.end}</p>
         {/* Year selector — same chevron navigator as the Runs page. Years are
             newest-first: ← goes older (idx + 1), → goes newer (idx - 1). */}
         {(() => {
           const years = prYearOptions.map((o) => o.year);
           const idx = years.indexOf(selectedYear);
           return (
-            <div className="flex items-center justify-center gap-1 mb-5">
+            <div className="flex items-center justify-center gap-1 mb-2">
               <button
-                onClick={() => { if (idx >= 0 && idx < years.length - 1) setSelectedYear(years[idx + 1]); }}
+                onClick={() => { if (idx >= 0 && idx < years.length - 1) change({mode:"year", year:years[idx + 1],month:view.month}); }}
                 disabled={idx < 0 || idx >= years.length - 1}
                 className="p-1.5 rounded-lg hover:bg-surface text-textSecondary disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                 aria-label="Previous year"
@@ -1231,7 +1303,7 @@ export default function PersonalInsightsPage() {
                 {selectedYear}
               </span>
               <button
-                onClick={() => { if (idx > 0) setSelectedYear(years[idx - 1]); }}
+                onClick={() => { if (idx > 0) change({mode:"year",year:years[idx - 1], month:years[idx-1]===currentYear && (view.month??0)>new Date().getMonth()?undefined:view.month}); }}
                 disabled={idx <= 0}
                 className="p-1.5 rounded-lg hover:bg-surface text-textSecondary disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                 aria-label="Next year"
@@ -1244,7 +1316,7 @@ export default function PersonalInsightsPage() {
 
         {yearRuns.length === 0 ? (
           <p className="text-sm text-textSecondary text-center py-8">
-            No runs logged in {selectedYear} yet.
+            No runs logged in {view.month===undefined?selectedYear:range.start.slice(0,7)} yet.
           </p>
         ) : prsPending ? (
           <div className="flex flex-col gap-3 py-2" aria-busy="true" aria-label="Loading personal records">
@@ -1255,125 +1327,31 @@ export default function PersonalInsightsPage() {
         ) : (
         <>
 
-        {/* Unified PR table with two sections */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border">
-                <th className="text-left py-2 text-textSecondary font-medium">Distance</th>
-                <th className="text-right py-2 text-textSecondary font-medium">Pace</th>
-                <th className="text-right py-2 text-textSecondary font-medium">Time</th>
-                <th className="text-right py-2 text-textSecondary font-medium">Date</th>
-              </tr>
-            </thead>
-            <tbody>
-              {/* Section 1: Best Pace by Distance */}
-              <tr>
-                <td colSpan={4} className="pt-4 pb-1">
-                  <span className="text-xs font-semibold text-textSecondary uppercase tracking-widest">
-                    Best Pace by Distance
-                  </span>
-                </td>
-              </tr>
-
-              {/* 1 Mile — from GPS segments */}
-              {(() => {
-                const mile = fastestMileByYear[selectedYear];
-                return (
-                  <tr className="border-b border-border/50">
-                    <td className="py-3 text-textSecondary font-medium">1 Mile</td>
-                    {mile ? (
-                      <>
-                        <td className="py-3 text-right font-semibold text-textPrimary tabular-nums">
-                          {formatPaceLabel(mile.seconds)} /mi
-                        </td>
-                        <td className="py-3 text-right text-textSecondary tabular-nums">
-                          {formatTotalTime(mile.seconds)}
-                        </td>
-                        <td className="py-3 text-right text-textSecondary text-xs">
-                          {mile.date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-                        </td>
-                      </>
-                    ) : (
-                      <>
-                        <td className="py-3 text-right text-textSecondary">—</td>
-                        <td className="py-3 text-right text-textSecondary">—</td>
-                        <td className="py-3 text-right text-textSecondary">—</td>
-                      </>
-                    )}
-                  </tr>
-                );
-              })()}
-
-              {PR_BUCKETS.map((label, idx) => {
-                const pr = prs[idx];
-                return (
-                  <tr key={label} className="border-b border-border/50">
-                    <td className="py-3 text-textSecondary font-medium">{label}</td>
-                    {pr ? (
-                      <>
-                        <td className="py-3 text-right font-semibold text-textPrimary tabular-nums">
-                          {formatPaceLabel(pr.pace)} /mi
-                        </td>
-                        <td className="py-3 text-right text-textSecondary tabular-nums">
-                          {formatTotalTime(pr.pace * pr.miles)}
-                        </td>
-                        <td className="py-3 text-right text-textSecondary text-xs">
-                          {pr.date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-                        </td>
-                      </>
-                    ) : (
-                      <>
-                        <td className="py-3 text-right text-textSecondary">—</td>
-                        <td className="py-3 text-right text-textSecondary">—</td>
-                        <td className="py-3 text-right text-textSecondary">—</td>
-                      </>
-                    )}
-                  </tr>
-                );
-              })}
-
-              {/* Section 2: Specific Runs */}
-              <tr>
-                <td colSpan={4} className="pt-6 pb-1">
-                  <span className="text-xs font-semibold text-textSecondary uppercase tracking-widest">
-                    Specific Runs
-                  </span>
-                </td>
-              </tr>
-              {SPECIFIC_DISTANCES.map((label, idx) => {
-                const pr = specificPrs[idx];
-                return (
-                  <tr key={label} className="border-b border-border/50">
-                    <td className="py-3 text-textSecondary font-medium">{label}</td>
-                    {pr ? (
-                      <>
-                        <td className="py-3 text-right font-semibold text-textPrimary tabular-nums">
-                          {formatPaceLabel(pr.pace)} /mi
-                        </td>
-                        <td className="py-3 text-right text-textSecondary tabular-nums">
-                          {formatTotalTime(pr.totalSeconds)}
-                        </td>
-                        <td className="py-3 text-right text-textSecondary text-xs">
-                          {pr.date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-                        </td>
-                      </>
-                    ) : (
-                      <>
-                        <td className="py-3 text-right text-textSecondary">—</td>
-                        <td className="py-3 text-right text-textSecondary">—</td>
-                        <td className="py-3 text-right text-textSecondary">—</td>
-                      </>
-                    )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <h3 className="text-sm font-semibold">Race-distance categories</h3>
+        <p className={s.note}>Times are raw recordings. Distance alone cannot verify an official result.</p>
+        <details data-disclosure="eligibility">
+          <summary>How distances qualify</summary>
+          <p className={s.note}>Fastest recorded pace wins within each inclusive tolerance. Pace must be over 3:00 and under 20:00 per mile. Times are never scaled.</p>
+          <ul className={s.note}>{SPECIFIC_DISTANCES.map(([label, miles, tolerance]) =>
+            <li key={label}>{label} · {miles} ± {tolerance} mi</li>)}</ul>
+        </details>
+        <ul aria-label="Race-distance records">
+          {SPECIFIC_DISTANCES.map(([label, target], idx) => <RecordRow key={label} label={label} target={target}
+            record={specificPrs[idx]} runs={yearRuns} remember={rememberInsightPosition} />)}
+        </ul>
+        <details data-disclosure="bands">
+          <summary>Best pace by distance band and mile segment</summary>
+          <ul>
+            <li className={s.record}>1 Mile · GPS segment
+              {fastestMileByYear[selectedYear] ? <span>{formatTotalTime(fastestMileByYear[selectedYear]!.seconds)} · {fastestMileByYear[selectedYear]!.date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span> : " —"}
+            </li>
+            {PR_BUCKETS.map((label, idx) => <RecordRow key={label} label={label}
+              record={prs[idx]} runs={yearRuns} remember={rememberInsightPosition} />)}
+          </ul>
+        </details>
 
         <p className="text-xs text-textSecondary mt-3 text-center">
-          {yearRuns.length} runs in {selectedYear}{workoutsHistoryComplete ? "" : " in the available history"}
+          {yearRuns.length} runs in {view.month===undefined?selectedYear:range.start.slice(0,7)}{workoutsHistoryComplete ? "" : " in the available history"}
         </p>
         </>
         )}
@@ -1390,16 +1368,17 @@ export default function PersonalInsightsPage() {
         </button>
       </Card>
 
+        </div>
         </>
           )}
         </PerformanceTabScope>
       )}
 
       {/* ── Workout Trends ───────────────────────────────── */}
-      {activeTab === "workouts" && uid && (
-        <WorkoutTrendsSection workouts={workouts} completeHistory={workoutsHistoryComplete}
+      {activeTab === "workouts" && uid && !historyBlocked && (
+        <WorkoutTrendsSection report={report} max={maxHr} rest={restingHr} workouts={cutoff} completeHistory={workoutsHistoryComplete}
           activityReady={workoutEvidenceReady} onWeekNavigate={rememberInsightPosition}
-          onWeekListReady={restoreWorkoutWeek} />
+          />
       )}
     </div>
   );

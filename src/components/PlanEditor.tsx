@@ -17,10 +17,11 @@
  */
 
 import React, { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Plus, Copy, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, Copy, X, MoveHorizontal } from "lucide-react";
 
 import type { Plan } from "@/types/plan";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ActionDialog } from "@/components/ui/redesign/ActionDialog";
 import { planWeekIndexFor } from "@/utils/planMatching";
 import {
   pageWeekIndex,
@@ -77,6 +78,8 @@ export interface PlanEditorConfig<TEntry> {
   /** Render a single day's read/edit row for one entry (type-specific fields). */
   renderEntryRow: (args: {
     entry: TEntry;
+    /** The entry's local calendar date (same date math as the day grid). */
+    date: Date;
     isEditing: boolean;
     onEdit: () => void;
     onDelete: () => void;
@@ -178,6 +181,8 @@ export function PlanEditor<TEntry extends PlanEditorEntryBase>({
   const [swapConfirm, setSwapConfirm] = useState<{ from: number; to: number } | null>(
     null
   );
+  // Keyboard/touch alternative to dragging a day (same move/swap path as drop).
+  const [moveSource, setMoveSource] = useState<number | null>(null);
 
   // Copy-day state
   const [copyDaySource, setCopyDaySource] = useState<number | null>(null);
@@ -382,24 +387,26 @@ export function PlanEditor<TEntry extends PlanEditorEntryBase>({
   return (
     <div className="flex flex-col flex-1 min-h-0">
       {/* Week navigation */}
-      <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-card gap-2">
+      <div className="flex flex-wrap items-center justify-between px-4 py-2 border-b border-border bg-card gap-2">
         <button
+          type="button"
+          aria-label="Previous week"
           onClick={() => {
             setSelectedWeekIndex((i) => pageWeekIndex(i, -1, weekCount));
             setCopyWeekOpen(false);
           }}
           disabled={selectedWeekIndex === 0}
-          className="p-1.5 rounded-lg hover:bg-surface text-textSecondary disabled:opacity-30"
+          className="grid size-11 shrink-0 place-items-center rounded-xl border border-border text-textSecondary hover:bg-surface hover:text-textPrimary disabled:opacity-30"
         >
-          <ChevronLeft className="w-4 h-4" />
+          <ChevronLeft className="w-4 h-4" aria-hidden />
         </button>
 
-        <div className="text-center flex-1 min-w-0">
+        <div className="text-center flex-1 min-w-0" aria-live="polite" aria-atomic="true">
           {/* Edit mode on mobile collapses the 3-line center into ONE compact
               row so the sticky bar stops crowding the day list; view mode and
               desktop (lg+) keep the full stack unchanged. */}
           {isEditMode && (
-            <div className="lg:hidden text-sm font-semibold text-textPrimary truncate">
+            <div className="lg:hidden text-sm font-semibold text-textPrimary break-words">
               Week {week?.weekNumber ?? selectedWeekIndex + 1}
               <span className="font-normal text-xs text-textSecondary">
                 {" "}· {dateRange}
@@ -423,6 +430,9 @@ export function PlanEditor<TEntry extends PlanEditorEntryBase>({
           {/* Copy week button — edit mode only */}
           {isEditMode && (
             <button
+              type="button"
+              aria-expanded={copyWeekOpen}
+              aria-label="Copy week"
               onClick={() => setCopyWeekOpen((v) => !v)}
               disabled={weekCount <= 1}
               title={
@@ -430,9 +440,9 @@ export function PlanEditor<TEntry extends PlanEditorEntryBase>({
                   ? "No other weeks to copy to"
                   : "Copy this week to another week"
               }
-              className="flex items-center gap-1 text-xs px-2 py-1 rounded-lg border border-border text-textSecondary hover:text-textPrimary hover:bg-surface disabled:opacity-30 disabled:cursor-not-allowed"
+              className="flex min-h-11 items-center gap-1 rounded-xl border border-border px-3 text-sm text-textSecondary hover:text-textPrimary hover:bg-surface disabled:opacity-30 disabled:cursor-not-allowed"
             >
-              <Copy className="w-3 h-3" />
+              <Copy className="w-3.5 h-3.5" aria-hidden />
               {/* Icon-only on mobile keeps the edit-mode nav to one row */}
               <span className="hidden lg:inline">Copy week →</span>
             </button>
@@ -467,23 +477,31 @@ export function PlanEditor<TEntry extends PlanEditorEntryBase>({
           )}
 
           <button
+            type="button"
+            aria-label="Next week"
             onClick={() => {
               setSelectedWeekIndex((i) => pageWeekIndex(i, 1, weekCount));
               setCopyWeekOpen(false);
             }}
             disabled={selectedWeekIndex >= weekCount - 1}
-            className="p-1.5 rounded-lg hover:bg-surface text-textSecondary disabled:opacity-30"
+            className="grid size-11 shrink-0 place-items-center rounded-xl border border-border text-textSecondary hover:bg-surface hover:text-textPrimary disabled:opacity-30"
           >
-            <ChevronRight className="w-4 h-4" />
+            <ChevronRight className="w-4 h-4" aria-hidden />
           </button>
         </div>
       </div>
 
       {config.renderWeekMetrics?.(weekEntries, selectedWeekIndex)}
 
+      {isEditMode && (
+        <p className="mx-4 mt-3 text-xs leading-5 text-textSecondary">
+          Drag a day onto another day, or use Move. A day that already has {noun.plural} swaps after you confirm. Changes stay in this draft until Done.
+        </p>
+      )}
+
       {/* Week content */}
       <div className="flex-1 overflow-y-auto p-4">
-        <div className="rounded-xl border border-border overflow-hidden bg-card">
+        <div className="@container rounded-xl border border-border overflow-hidden bg-card">
           {[1, 2, 3, 4, 5, 6, 7].map((weekday) => {
             const daySessions = sorted.filter(
               (e) => e.weekday === weekday && !config.isRest(e)
@@ -550,13 +568,13 @@ export function PlanEditor<TEntry extends PlanEditorEntryBase>({
                 }
               >
                 <div
-                  className={`flex items-start gap-3 py-2 px-3 hover:bg-surface/50 group min-h-[52px] transition-all ${
+                  className={`flex items-start gap-3 py-2 px-3 hover:bg-surface/50 group min-h-[52px] transition-all @max-xs:flex-col @max-xs:items-stretch @max-xs:gap-1 ${
                     isDragging ? "opacity-50" : ""
                   } ${
                     isDragOver ? "ring-2 ring-inset ring-primary bg-primary/10" : ""
                   }`}
                 >
-                  <div className="w-14 shrink-0 pt-1">
+                  <div className="w-14 shrink-0 pt-1 @max-xs:flex @max-xs:w-auto @max-xs:items-baseline @max-xs:gap-2">
                     <div className="text-xs font-bold text-textSecondary">
                       {DAY_ABBREVS[weekday - 1]}
                     </div>
@@ -573,7 +591,8 @@ export function PlanEditor<TEntry extends PlanEditorEntryBase>({
                           onClick={() =>
                             setEditingDay({ weekday, newEntry: true })
                           }
-                          className="text-xs text-primary hover:text-primary/80 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5 pt-1"
+                          type="button"
+                          className="flex min-h-11 items-center gap-0.5 rounded-lg px-2 text-xs text-primary hover:text-primary/80 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 lg:focus:opacity-100"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           Add {noun.cap}
@@ -616,6 +635,7 @@ export function PlanEditor<TEntry extends PlanEditorEntryBase>({
                             )}
                             {config.renderEntryRow({
                               entry,
+                              date,
                               isEditing: isEditMode,
                               onEdit: () =>
                                 setEditingDay({ weekday, entryId: entry.id }),
@@ -628,16 +648,29 @@ export function PlanEditor<TEntry extends PlanEditorEntryBase>({
 
                       {/* Add-another row — edit mode, when this day already has ≥1 */}
                       {isEditMode && hasSessions && !isAddingNew && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditingDay({ weekday, newEntry: true })
-                          }
-                          className="self-start text-xs text-primary hover:text-primary/80 flex items-center gap-0.5 pt-1"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Add {noun.cap}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingDay({ weekday, newEntry: true })
+                            }
+                            className="flex min-h-11 items-center gap-0.5 rounded-lg px-2 text-xs text-primary hover:text-primary/80"
+                          >
+                            <Plus className="w-3.5 h-3.5" aria-hidden />
+                            Add {noun.cap}
+                          </button>
+                          {!editingState && (
+                            <button
+                              type="button"
+                              onClick={() => setMoveSource(weekday)}
+                              aria-label={`Move ${DAY_SHORT[weekday - 1]} ${dateLabel}`}
+                              className="flex min-h-11 items-center gap-1 rounded-lg border border-border px-3 text-xs font-semibold text-textPrimary hover:bg-surface"
+                            >
+                              <MoveHorizontal className="w-3.5 h-3.5" aria-hidden />
+                              Move
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   )}
@@ -685,6 +718,41 @@ export function PlanEditor<TEntry extends PlanEditorEntryBase>({
         }}
         onCancel={() => setSwapConfirm(null)}
       />
+
+      {/* Keyboard and touch alternative to drag-and-drop */}
+      {moveSource !== null && (
+        <ActionDialog title={`Move ${DAY_SHORT[moveSource - 1]} to another day`} onClose={() => setMoveSource(null)} dismissOnBackdrop>
+          <div className="p-5">
+            <h2 className="text-lg font-semibold">Move {DAY_SHORT[moveSource - 1]} to…</h2>
+            <p className="mt-1 text-sm text-textSecondary">
+              Week {week?.weekNumber ?? selectedWeekIndex + 1}. Choosing a day that already has {noun.plural} asks before swapping.
+            </p>
+            <div className="mt-4 grid gap-2">
+              {[1, 2, 3, 4, 5, 6, 7].filter((target) => target !== moveSource).map((target) => {
+                const occupied = sorted.some((e) => e.weekday === target && !config.isRest(e));
+                const label = dayDate(plan.startDate, selectedWeekIndex, target)
+                  .toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+                return (
+                  <button key={target} type="button"
+                    onClick={() => {
+                      const from = moveSource;
+                      setMoveSource(null);
+                      handleMoveDay(from, target);
+                    }}
+                    className="flex min-h-11 items-center justify-between rounded-xl border border-border px-3 text-left text-sm hover:bg-surface">
+                    <span className="font-semibold">{label}</span>
+                    <span className="text-xs text-textSecondary">{occupied ? `Swap with ${noun.plural}` : "Move here"}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-4 flex justify-end">
+              <button type="button" onClick={() => setMoveSource(null)}
+                className="min-h-11 rounded-xl border border-border px-4 text-sm hover:bg-surface">Cancel</button>
+            </div>
+          </div>
+        </ActionDialog>
+      )}
 
       {/* Copy-day overwrite confirm */}
       <ConfirmDialog
@@ -824,11 +892,11 @@ export function PlanWeekMetrics({ scheduled, matched, planned }: {
   planned?: number | null;
 }) {
   return (
-    <dl aria-label="Selected week" className="mx-4 mt-3 grid grid-flow-col auto-cols-fr gap-2 text-center text-xs text-textSecondary">
-      <div className="rounded-lg bg-surface p-2"><dt>Scheduled</dt><dd className="text-base font-semibold text-textPrimary">{scheduled}</dd></div>
-      <div className="rounded-lg bg-surface p-2"><dt>Matched</dt><dd className="text-base font-semibold text-textPrimary">{matched ?? "—"}</dd></div>
-      {planned !== undefined && <div className="rounded-lg bg-surface p-2"><dt>Planned</dt>
-        <dd className="text-base font-semibold text-textPrimary">{planned === null ? "—" : planned.toFixed(1) + " mi"}</dd>
+    <dl aria-label="Selected week" className="mx-4 mt-3 grid grid-cols-2 gap-x-4 gap-y-3 border-b border-border pb-3 text-sm text-textSecondary sm:grid-flow-col sm:grid-cols-none sm:auto-cols-fr">
+      <div><dt>Scheduled</dt><dd className="text-2xl font-bold tabular-nums text-textPrimary">{scheduled}</dd></div>
+      <div><dt>Matched</dt><dd className="text-2xl font-bold tabular-nums text-textPrimary">{matched ?? "—"}</dd></div>
+      {planned !== undefined && <div><dt>Planned</dt>
+        <dd className="text-2xl font-bold tabular-nums text-textPrimary">{planned === null ? "—" : planned.toFixed(1) + " mi"}</dd>
       </div>}
     </dl>
   );

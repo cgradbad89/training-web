@@ -4,6 +4,7 @@ import {
   formatHrActualLabel,
   formatHrTarget,
 } from "@/utils/hrTarget";
+import s from "@/components/detail/detail.module.css";
 
 interface HrTargetCardProps {
   target: TargetHeartRate;
@@ -36,50 +37,51 @@ export function HrTargetCard({
   const underPct = 100 - abovePct;
 
   return (
-    <div
+    <section
       data-testid="hr-target-card"
-      className="bg-card rounded-2xl border border-border p-5"
+      aria-label="Heart rate vs target"
+      className={s.card}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <h2 className="text-sm font-semibold text-textPrimary">Heart rate vs target</h2>
+      <div className={s.cardHead}>
+        <h2 className={s.cardTitle}>Heart rate vs target</h2>
         {label ? (
           <span
             data-testid="hr-target-status"
             data-hr-status={result.status}
-            className={`text-xs px-2 py-0.5 rounded-full bg-surface border border-border whitespace-nowrap ${
-              result.status === "on-target" ? "text-success" : "text-warning"
+            className={`${s.badge} ${
+              result.status === "on-target"
+                ? `${s.badgeSuccess} text-success`
+                : `${s.badgeWarning} text-warning`
             }`}
           >
             {label}
           </span>
         ) : (
-          <span data-testid="hr-target-status" className="text-xs text-textSecondary">
+          <span data-testid="hr-target-status" className={s.caption}>
             No average heart rate recorded
           </span>
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-5">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-textSecondary uppercase tracking-wide">Target</span>
-          <span className="text-lg font-semibold text-textPrimary tabular-nums">
+      <div className={s.metrics}>
+        <div className={s.metric}>
+          <span className={s.metricLabel}>Target</span>
+          <span className={s.metricValue}>
             {formatHrTarget(target)}
-            <span className="text-xs font-normal text-textSecondary ml-1">bpm</span>
+            <span className={s.metricUnit}>bpm</span>
           </span>
         </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-textSecondary uppercase tracking-wide">Your average</span>
-          <span className="text-lg font-semibold text-textPrimary tabular-nums">
+        <div className={s.metric}>
+          <span className={s.metricLabel}>Your average</span>
+          <span className={s.metricValue}>
             {result.avgBpm != null ? result.avgBpm : "—"}
-            {result.avgBpm != null && (
-              <span className="text-xs font-normal text-textSecondary ml-1">bpm</span>
-            )}
+            {result.avgBpm != null && <span className={s.metricUnit}>bpm</span>}
           </span>
         </div>
       </div>
 
       {isWholeRunWorkout && (
-        <p className="mt-3 text-xs text-textSecondary">
+        <p className={s.caption}>
           Whole-run average (incl. warm-up/cool-down)
         </p>
       )}
@@ -87,12 +89,12 @@ export function HrTargetCard({
       {timeAboveLoading && !timeAbove && (
         <div
           data-testid="hr-time-above-skeleton"
-          className="mt-4 h-5 rounded-lg bg-surface animate-pulse"
+          className="h-5 rounded-lg bg-surface animate-pulse"
         />
       )}
 
       {timeAbove && (
-        <div data-testid="hr-time-above" className="mt-4">
+        <div data-testid="hr-time-above" className={s.divider}>
           <div
             role="img"
             aria-label={`${underPct}% of time under ${timeAbove.capBpm}, ${abovePct}% above`}
@@ -106,6 +108,6 @@ export function HrTargetCard({
           </p>
         </div>
       )}
-    </div>
+    </section>
   );
 }

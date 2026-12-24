@@ -62,10 +62,10 @@ export function HealthTrendChart({
         value: recordedHealthValue(point.value),
         time: Date.parse(`${point.date}T12:00:00Z`),
       }))
-    : data.filter((point) => point.value !== undefined && point.value > 0);
+    : data.map(point => ({ ...point, value: recordedHealthValue(point.value) }));
   const hasEnoughData = dailyEvidence
     ? filtered.some((point) => point.value !== undefined)
-    : filtered.length >= 2;
+    : filtered.filter(point => point.value !== undefined).length >= 2;
   if (!hasEnoughData) {
     return (
       <div className="h-28 flex items-center justify-center">
@@ -156,7 +156,7 @@ export function HealthTrendChart({
         />
         <YAxis
           tick={{ fontSize: 9, fill: 'var(--color-chart-axis)' }}
-          tickFormatter={fmt}
+          tickFormatter={yFmt}
           axisLine={false}
           tickLine={false}
           width={52}
@@ -194,7 +194,7 @@ export function HealthTrendChart({
           dataKey="value"
           stroke={color}
           strokeWidth={sparseArchive ? 0 : 2}
-          dot={dailyEvidence ? { r: 3, fill: color, strokeWidth: 0 } : false}
+          dot={dailyEvidence ? { r: 3, fill: color, strokeWidth: 0 } : { r: 2, fill: color, strokeWidth: 0 }}
           connectNulls={false}
           isAnimationActive={dailyEvidence ? false : "auto"}
           activeDot={{ r: 4 }}

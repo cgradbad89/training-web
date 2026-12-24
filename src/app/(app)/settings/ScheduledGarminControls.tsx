@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { User } from "firebase/auth";
+import { CircleAlert, CircleCheck, CirclePause, Clock3, RefreshCw, SkipForward, TriangleAlert } from "lucide-react";
+import { Chip, Tile, TileGrid, primaryButtonClass, secondaryButtonClass } from "@/components/secondary/SurfacePrimitives";
 import { garminSyncStatus, type SyncAction, type SyncStatus } from "@/services/garminSyncClient";
 
 const reasons = {
@@ -27,11 +29,42 @@ const reasons = {
   manual_limit: "Manual checks are limited to two per day with ten minutes between checks.",
   first_import_required: "The first import must reconcile before routine checks begin.",
 };
-const button = "rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-sm font-semibold text-[var(--foreground)] disabled:opacity-50";
+// Long labels wrap inside the shared 44 px buttons at narrow widths and 200 % text.
+const wrap = "max-w-full py-2 text-center disabled:cursor-not-allowed";
+const primaryButton = `${primaryButtonClass} ${wrap}`;
+const button = `${secondaryButtonClass} ${wrap}`;
 const formatter = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York", dateStyle: "medium", timeStyle: "short",
 });
 const date = (value: number | string) => formatter.format(new Date(value));
+
+/** Tinted message row. The icon and text carry the meaning; the tint only supports it. */
+function Notice({ role, tone, children }: { role: "alert" | "status"; tone: "warning" | "danger"; children: ReactNode }) {
+  const Icon = tone === "danger" ? CircleAlert : TriangleAlert;
+  return (
+    <div className={`flex min-w-0 items-start gap-2 rounded-xl border px-3 py-2.5 ${tone === "danger" ? "border-danger/30 bg-danger/5" : "border-warning/30 bg-warning/5"}`}>
+      <Icon size={16} aria-hidden="true" className={`mt-0.5 shrink-0 ${tone === "danger" ? "text-danger" : "text-warning"}`} />
+      <p role={role} className="min-w-0 text-textPrimary [overflow-wrap:break-word]">{children}</p>
+    </div>
+  );
+}
+
+function IssueRow({ issue }: { issue: SyncStatus["issues"][number] }) {
+  const deferred = issue.state === "deferred";
+  return (
+    <li className="min-w-0 py-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="min-w-0 font-semibold text-textPrimary">{date(issue.startMs)}</span>
+        <span className="min-w-0 text-xs tabular-nums text-textSecondary [overflow-wrap:anywhere]">{issue.id}</span>
+        <Chip tone={deferred ? "warning" : "neutral"}>
+          {deferred ? <Clock3 size={12} aria-hidden="true" /> : <SkipForward size={12} aria-hidden="true" />}
+          {issue.state}
+        </Chip>
+      </div>
+      <p className="mt-1 text-textSecondary [overflow-wrap:break-word]">{reasons[issue.reason]}</p>
+    </li>
+  );
+}
 
 export function ScheduledGarminControls({ user, refresh }: { user: User; refresh: () => Promise<void> }) {
   const [status, setStatus] = useState<SyncStatus>();
@@ -72,26 +105,33 @@ export function ScheduledGarminControls({ user, refresh }: { user: User; refresh
 
   const last = status?.result ?? status?.last;
   const error = last?.errorCode;
+  const StateIcon = status?.running ? RefreshCw : status?.paused ? CirclePause : CircleCheck;
   return (
-    <div className="space-y-3 text-sm text-[var(--foreground)]">
-      {unavailable && <p role="alert" className="text-danger">Garmin Sync is unavailable. Workout editing is available separately.</p>}
+    <div className="flex min-w-0 flex-col gap-3 text-sm text-textPrimary">
+      {unavailable && <Notice role="alert" tone="danger">Garmin Sync is unavailable. Workout editing is available separately.</Notice>}
       {status && <>
-        <p role="status">{status.running ? "Sync in progress" : status.paused ? "Sync paused" : "Hourly sync on"}</p>
-        {last && <p>Last check {date(last.ranAt)} · {last.status.replaceAll("_", " ")}</p>}
-        {status.budgetStopped ? <p role="alert" className="text-danger">{reasons.budget_limit}</p> :
-          status.budgetWarning ? <p role="alert" className="text-warning">Estimated Garmin Sync cost has passed $5 this month.</p> : null}
-        <p>Estimated cost for {status.budgetMonth} · ${status.estimatedCost.toFixed(2)} of $10</p>
-        {error && <p role="status" className="text-warning">{reasons[error]}</p>}
+        <p role="status">
+          <Chip tone={status.running ? "primary" : status.paused ? "warning" : "success"}>
+            <StateIcon size={14} aria-hidden="true" />
+            {status.running ? "Sync in progress" : status.paused ? "Sync paused" : "Hourly sync on"}
+          </Chip>
+        </p>
+        <TileGrid columns={2}>
+          {last && <Tile label="Last check" value={date(last.ranAt)} sub={last.status.replaceAll("_", " ")} />}
+          <Tile label={`Estimated cost for ${status.budgetMonth}`} value={`$${status.estimatedCost.toFixed(2)} of $10`}
+            tone={status.budgetStopped ? "danger" : status.budgetWarning ? "warning" : "default"} />
+        </TileGrid>
+        {status.budgetStopped ? <Notice role="alert" tone="danger">{reasons.budget_limit}</Notice> :
+          status.budgetWarning ? <Notice role="alert" tone="warning">Estimated Garmin Sync cost has passed $5 this month.</Notice> : null}
+        {error && <Notice role="status" tone="warning">{reasons[error]}</Notice>}
         {status.issues.length > 0 && (
-          <ul className="space-y-1" aria-label="Skipped and deferred Garmin activities">
-            {status.issues.map(issue => (
-              <li key={issue.id}>{date(issue.startMs)} · {issue.id} · {issue.state}. {reasons[issue.reason]}</li>
-            ))}
+          <ul className="divide-y divide-border border-y border-border" aria-label="Skipped and deferred Garmin activities">
+            {status.issues.map(issue => <IssueRow key={issue.id} issue={issue} />)}
           </ul>
         )}
       </>}
       <div className="flex flex-wrap gap-2">
-        <button className={button} disabled={busy || unavailable || status?.paused !== false || status.budgetStopped || status.running}
+        <button className={primaryButton} disabled={busy || unavailable || status?.paused !== false || status.budgetStopped || status.running}
           onClick={() => void act("manual")}>Sync Now</button>
         <button className={button} disabled={busy} onClick={() => void act("status")}>Check status</button>
         {status?.hourly && <button className={button} disabled={busy || unavailable}

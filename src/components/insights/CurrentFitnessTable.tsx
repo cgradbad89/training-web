@@ -51,7 +51,7 @@ function MarathonEquivalent({ benchmark }: { benchmark: MarathonPerformanceEquiv
 export function CurrentFitnessTable({ fitness }: { fitness: CurrentFitness }) {
   return (
     <div data-testid="current-fitness" className="min-w-0">
-      <div className="mb-4">
+      <div className="mb-2">
         <p className="text-sm font-semibold text-textPrimary">{CURRENT_FITNESS_TITLE}</p>
         <p className="text-xs text-textSecondary mt-0.5" data-testid="current-fitness-asof">
           Current fitness as of {formatAsOfDate(fitness.asOfDate)} — what you could reasonably race today, not a race-day forecast. Evidence quality reflects model rules, not a calibrated probability.
@@ -72,14 +72,14 @@ export function CurrentFitnessTable({ fitness }: { fitness: CurrentFitness }) {
           </thead>
           <tbody>
             {fitness.rows.map((row, index) => {
-              const note = rowNote(row), unavailable = row.status === "unavailable";
-              // A row's note sits on its own full-width line beneath it; the divider follows the pair.
+              const unavailable = row.status === "unavailable";
+
               const divider = index < fitness.rows.length - 1 ? "border-b border-border" : "";
-              const pad = note ? "pb-1" : "pb-3";
-              const padTop = note ? "pb-1" : "pb-3 max-sm:pb-1";   // first line of the stacked (phone) layout always sits tight above the second
+              const pad = "pb-2";
+              const padTop = "pb-2 max-sm:pb-1";   // first line of the stacked (phone) layout always sits tight above the second
               return (
                 <React.Fragment key={row.id}>
-                  <tr data-testid={`current-fitness-row-${row.id}`} data-status={row.status} className={`align-top max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:gap-x-3 ${note ? "" : divider}`}>
+                  <tr data-testid={`current-fitness-row-${row.id}`} data-status={row.status} className={`align-top max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:gap-x-3 ${divider}`}>
                     <th scope="row" className={`text-left pt-3 pr-2 font-semibold text-textPrimary ${padTop}`}>{row.label}</th>
                     <td className={`text-right pt-3 px-2 max-sm:px-0 tabular-nums whitespace-nowrap ${unavailable ? "text-textSecondary" : "font-bold text-textPrimary"} ${padTop}`} data-testid={`current-fitness-time-${row.id}`}>
                       {unavailable ? "—" : formatFinishTime(row.finishSeconds)}
@@ -88,20 +88,26 @@ export function CurrentFitnessTable({ fitness }: { fitness: CurrentFitness }) {
                       {unavailable ? "—" : formatPacePerMile(row.paceSecondsPerMile)}
                     </td>
                     <td className={`text-right pt-3 max-sm:pt-0 pl-2 max-sm:pl-0 text-textSecondary ${pad}`} data-testid={`current-fitness-confidence-${row.id}`}>
-                      {confidenceLabel(row)}
+                      <span>{confidenceLabel(row)}</span>
                     </td>
                   </tr>
-                  {note && (
-                    <tr data-testid={`current-fitness-notes-${row.id}`} className={`max-sm:block ${divider}`}>
-                      <td colSpan={4} className="pb-3 text-xs text-textSecondary max-sm:block" data-testid={`current-fitness-note-${row.id}`}>{note}</td>
-                    </tr>
-                  )}
                 </React.Fragment>
               );
             })}
           </tbody>
         </table>
       </div>
+      <details className="mt-2 text-sm" data-disclosure="model">
+        <summary>Confidence and model evidence</summary>
+        <p className="text-xs text-textSecondary">The official Experimental half-marathon baseline (experimental-current-hm-v2) and HR-enhanced estimate support the Hybrid model. Weights describe the evidence behind each distance.</p>
+        {fitness.rows.map(row=><div key={row.id} className="mt-3 border-t border-border pt-2">
+          <strong>{row.label} · {row.status} · {confidenceLabel(row)}</strong>
+          {rowNote(row) && <p data-testid={`current-fitness-note-${row.id}`} className="text-xs text-textSecondary">{rowNote(row)}</p>}
+          <ul>{row.estimate.combination.items.map(item=><li key={item.clusterId} className="mt-1 text-xs">
+            {item.date} · {item.kind.replaceAll("_"," ")} · {(item.sourceDistanceMeters/1609.344).toFixed(2)} mi · {formatFinishTime(item.sourceSeconds)} · {(100*item.effectiveShare).toFixed(1)}%
+          </li>)}</ul>
+        </div>)}
+      </details>
       {fitness.marathonEquivalent && <MarathonEquivalent benchmark={fitness.marathonEquivalent} />}
     </div>
   );

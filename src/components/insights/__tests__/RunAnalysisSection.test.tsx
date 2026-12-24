@@ -126,19 +126,19 @@ describe("RunAnalysisSection", () => {
     expect(presetButton("Long").getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("renders the pace-only 'lower = faster' caption, distinct from other metrics", () => {
+  it("renders the pace-only 'higher = faster' caption, distinct from other metrics", () => {
     render(weeklyRuns(12));
-    // The ordinary numeric pace scale puts less time per mile lower.
-    expect(container.textContent).toContain("Pace: lower on chart = faster (less time per mile); higher = slower");
+    // The inverted pace scale puts less time per mile higher.
+    expect(container.textContent).toContain("Faster pace appears higher");
 
     // Pace is still selected alongside HR, so
     // the caption must STAY — it's keyed on pace being on either axis.
     clickButton("Heart rate");
     expect(container.textContent).toContain("Avg HR");
-    expect(container.textContent).toContain("Pace: lower on chart = faster");
+    expect(container.textContent).toContain("Faster pace appears higher");
 
     // Only once pace leaves the selection entirely does the caption drop.
     clickButton("Pace");
-    expect(container.textContent).not.toContain("Pace: lower on chart = faster");
+    expect(container.textContent).not.toContain("Faster pace appears higher");
   });
 });

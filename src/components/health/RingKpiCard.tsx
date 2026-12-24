@@ -6,6 +6,8 @@ import type { RingMetric } from "@/types/healthGoal";
 export interface RingKpiCardProps {
   metric: RingMetric;
   label: string;
+  coverage?: string;
+  measured?: boolean;
   /** Period actual (today's value, or the summed actual for 7d/30d/YTD). */
   value: number;
   /** Resolved goal for the same period (daily goal, or summed daily goals). */
@@ -27,6 +29,8 @@ export interface RingKpiCardProps {
 export function RingKpiCard({
   metric,
   label,
+  coverage,
+  measured,
   value,
   goal,
   progress,
@@ -47,21 +51,22 @@ export function RingKpiCard({
 
   const content = (
     <>
-      <div className="flex items-center justify-between w-full">
+      <div className="flex flex-wrap items-center justify-between w-full">
         <ActivityRings rings={ring} size={52} />
         <span
           className="text-sm font-bold tabular-nums"
           style={{ color }}
         >
-          {pct}%
+          {measured && "Historical "}{pct}%
         </span>
       </div>
       <div className="min-w-0">
-        <p className="text-xl font-bold text-textPrimary tabular-nums truncate">
+        <p className="text-base font-bold text-textPrimary tabular-nums break-words">
           {valueFormatter(value)}
         </p>
-        <p className="text-xs text-textSecondary truncate">
-          {label} · goal {valueFormatter(goal)}
+        <p className="text-xs text-textSecondary break-words">
+          {label} · {measured && "avg "}goal {valueFormatter(goal)}
+          {coverage && <span className="block">{coverage}</span>}
         </p>
       </div>
     </>
@@ -69,7 +74,7 @@ export function RingKpiCard({
 
   if (!onClick) {
     return (
-      <div className="bg-card rounded-2xl border border-border p-4 flex flex-col gap-2">
+      <div className="bg-card rounded-2xl border border-border p-3 flex flex-col gap-2">
         {content}
       </div>
     );
@@ -80,8 +85,12 @@ export function RingKpiCard({
       type="button"
       onClick={onClick}
       aria-label={`${label} — open trends`}
-      className="bg-card rounded-2xl border border-border p-4 flex flex-col gap-2 text-left hover:bg-surface transition-colors cursor-pointer"
+      aria-describedby={"ring-info-" + metric}
+      className="bg-card rounded-2xl border border-border p-3 flex flex-col gap-2 text-left hover:bg-surface transition-colors cursor-pointer"
     >
+      <span className="sr-only" id={"ring-info-" + metric}>
+        {valueFormatter(value)} of {valueFormatter(goal)}. {coverage}. Historical progress {pct}%.
+      </span>
       {content}
     </button>
   );

@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { X, RotateCcw, Calendar, Clock, Heart } from "lucide-react";
 import { type HealthWorkout } from "@/types/healthWorkout";
 import { type WorkoutOverride } from "@/types/workoutOverride";
+import { SAVE_UNCONFIRMED, useSaveWithFeedback } from "@/hooks/useSaveWithFeedback";
 import { restoreWorkout } from "@/services/workoutOverrides";
 import { formatDuration } from "@/utils/pace";
 
@@ -31,20 +32,18 @@ export function ExcludedItemsModal({
   userId,
   onRestored,
 }: ExcludedItemsModalProps) {
-  const [restoringId, setRestoringId] = useState<string | null>(null);
+  // The row that the running or failed restore belongs to.
+  const [attemptedId, setAttemptedId] = useState<string | null>(null);
+  const restore = useSaveWithFeedback<string, WorkoutOverride | null>(
+    (workoutId) => restoreWorkout(userId, workoutId),
+    { message: SAVE_UNCONFIRMED, onSaved: (persisted, workoutId) => onRestored(workoutId, persisted) }
+  );
 
   if (!isOpen) return null;
 
-  async function handleRestore(workoutId: string) {
-    setRestoringId(workoutId);
-    try {
-      const persisted = await restoreWorkout(userId, workoutId);
-      onRestored(workoutId, persisted);
-    } catch (err) {
-      console.error("Failed to restore workout:", err);
-    } finally {
-      setRestoringId(null);
-    }
+  function handleRestore(workoutId: string) {
+    setAttemptedId(workoutId);
+    void restore.run(workoutId);
   }
 
   return (
@@ -89,7 +88,7 @@ export function ExcludedItemsModal({
               excludedItems.map((item) => (
                 <div
                   key={item.workoutId}
-                  className="flex items-center gap-3 bg-surface rounded-xl border border-border p-3"
+                  className="flex flex-wrap items-center gap-3 bg-surface rounded-xl border border-border p-3"
                 >
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold text-textPrimary truncate">
@@ -120,14 +119,17 @@ export function ExcludedItemsModal({
 
                   <button
                     onClick={() => handleRestore(item.workoutId)}
-                    disabled={restoringId === item.workoutId}
+                    disabled={restore.saving}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    {restoringId === item.workoutId
+                    {restore.saving && attemptedId === item.workoutId
                       ? "Restoring..."
                       : "Restore"}
                   </button>
+                  {restore.error && attemptedId === item.workoutId && (
+                    <p role="alert" className="basis-full text-sm text-danger">{restore.error}</p>
+                  )}
                 </div>
               ))
             )}

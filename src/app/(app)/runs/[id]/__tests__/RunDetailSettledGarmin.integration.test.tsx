@@ -1,0 +1,149 @@
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { qualifyRun, type QualifiedRun } from "@/utils/effectiveRunHistory";
+import type { RoutePoint } from "@/services/routes";
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const workoutId = "230b44e4-1fbc-4785-9603-85ae0df3b500";
+const h = vi.hoisted(() => ({
+  path: "", currentEpoch: 1, workout: null as unknown,
+  user: { uid: "synthetic-owner" }, settled: vi.fn(), native: vi.fn(),
+}));
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ id: "230b44e4-1fbc-4785-9603-85ae0df3b500" }), usePathname: () => h.path, useRouter: () => ({ back: vi.fn() }),
+}));
+// The map is the visible consumer of the projection's route points.
+vi.mock("next/dynamic", () => ({ default: () => ({ points }: { points?: unknown[] }) => <i data-points={points?.length} /> }));
+vi.mock("@/hooks/useAuth", () => {
+  // Stable identity, as AuthContext provides: the detail effect depends on it.
+  const isSessionCurrent = (epoch: number) => epoch === h.currentEpoch;
+  return { useAuth: () => ({ user: h.user, sessionEpoch: 1, isSessionCurrent }) };
+});
+const appData = vi.hoisted(() => ({
+  value: {
+    workouts: [] as unknown[], races: [], overrides: {}, patchOverrides: () => {},
+    sourceHasLoaded: { workouts: true, overrides: true, races: true, plans: true, settings: true },
+    workoutsHistoryComplete: true, workoutsResolution: "success", racesResolution: "success", overridesResolution: "success",
+  },
+}));
+vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => appData.value }));
+vi.mock("@/hooks/useUnsavedChanges", () => ({ useUnsavedChanges: () => ({ showNavWarning: false, confirmNav: vi.fn(), cancelNav: vi.fn(), guardNavigation: (go: () => void) => go() }) }));
+vi.mock("@/lib/firebase", () => ({ db: {} }));
+vi.mock("firebase/firestore", () => ({ doc: vi.fn(), getDoc: async () => ({ exists: () => false }) }));
+vi.mock("@/services/workoutAuthorityMode", () => ({ standingWorkoutWrites: () => true }));
+vi.mock("@/services/garminSyncClient", () => ({ garminSettledDetail: h.settled }));
+vi.mock("@/services/healthWorkouts", () => ({
+  fetchHealthWorkout: async () => h.workout, fetchHealthWorkoutsInRange: async () => [], fetchLatestWorkoutId: async () => null,
+  fetchWorkoutsByRouteCluster: async () => [], saveRunDetailCaches: h.native, computeAndStoreBestEfforts: h.native,
+  hasAttemptedBestEfforts: () => false, checkBestEffortsRouteGrowth: async () => false,
+  saveWeatherForWorkoutIfAbsent: h.native, saveRouteClusterId: h.native,
+  // Page-wide upkeep over the recent-runs list, not a reader or writer for this run.
+  backfillRouteClusterIds: async () => {},
+}));
+vi.mock("@/services/shoes", () => ({ fetchShoes: async () => [], fetchManualShoeAssignmentsMap: async () => ({}), saveManualAssignments: vi.fn() }));
+vi.mock("@/services/workoutOverrides", () => ({
+  fetchOverride: async () => null, fetchAllOverrides: async () => ({}), saveOverride: vi.fn(), deleteOverride: vi.fn(),
+  excludeWorkout: vi.fn(), restoreWorkout: vi.fn(),
+}));
+vi.mock("@/services/userSettings", () => ({ fetchUserSettings: async () => null }));
+vi.mock("@/services/races", () => ({ fetchRaces: async () => [] }));
+vi.mock("@/services/plans", () => ({ fetchPlans: async () => [] }));
+vi.mock("@/utils/routeCache", () => ({
+  getRoutePoints: h.native, isRouteCached: () => false, evictRoute: vi.fn(), getRouteCacheEpoch: () => 0,
+}));
+vi.mock("@/utils/mileSplitsCache", () => ({ getMileSplits: h.native, saveMileSplitCache: h.native }));
+vi.mock("@/lib/weather", () => ({ fetchWeatherForRun: async () => null }));
+
+import RunDetailPage from "../page";
+
+const start = Date.UTC(2026, 11, 22, 13);
+const summary = qualifyRun({
+  workoutId, activeGeneration: "a".repeat(64), publicationRevision: 1, startMs: start, importedMs: start + 3_600_000,
+  distanceMeters: 1609.344, timerSeconds: 510, elapsedSeconds: 540,
+});
+const points: RoutePoint[] = Array.from({ length: 20 }, (_, index) => ({
+  index, lat: 38 + index * 0.0007, lng: -77, altitude: 10, timestamp: new Date(start + index * 27_000).toISOString(), speed: 3, hr: 140,
+}));
+function detail(distanceBreaks: { ordinal: number; reset: boolean; afterMissing: boolean }[] = []): QualifiedRun {
+  return {
+    ...summary,
+    laps: [{ lapIndex: 0, distanceM: 1609.344, timerSeconds: 511, elapsedSeconds: 541, avgHeartRate: 143 }],
+    projection: {
+      geometry: { status: "unavailable" }, altitudeRoute: { status: "available", values: points },
+      hrStream: { status: "unavailable" }, mileHR: { status: "unavailable" }, distanceBreaks,
+    },
+  };
+}
+
+let root: Root;
+let container: HTMLDivElement;
+const render = () => act(async () => root.render(<RunDetailPage />));
+const press = (name: string) => act(async () =>
+  [...container.querySelectorAll<HTMLElement>("button")].find(item => item.textContent === name)!.click());
+beforeEach(() => {
+  h.path = "/runs/" + workoutId;
+  h.currentEpoch = 1;
+  h.workout = summary;
+  appData.value.workouts = [summary];
+  h.settled.mockReset();
+  h.native.mockReset();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+describe("Run Detail settled Garmin detail under standing writes", () => {
+  it("requests the owner's detail once and shows its laps and route points", async () => {
+    h.settled.mockResolvedValue(detail());
+    await render();
+    expect(h.settled).toHaveBeenCalledExactlyOnceWith(h.user, summary, expect.any(AbortSignal));
+    await press("Show route map");
+    expect(container.querySelector('[data-points="20"]')).toBeTruthy();
+    await press("Splits & Laps");
+    const laps = container.querySelector('[aria-label="Device laps"]')!;
+    expect(laps.textContent).toContain("Lap 1");
+    expect(laps.textContent).toContain("143 bpm");
+    // Garmin detail never falls through to the native readers or cache writers.
+    expect(h.native).not.toHaveBeenCalled();
+  });
+
+  it("withholds route points when the projection reports a distance break", async () => {
+    h.settled.mockResolvedValue(detail([{ ordinal: 4, reset: true, afterMissing: false }]));
+    await render();
+    expect(container.textContent).not.toContain("Show route map");
+    await press("Splits & Laps");
+    expect(container.querySelector('[aria-label="Device laps"]')?.textContent).toContain("Lap 1");
+  });
+
+  it("keeps the verified summary when the detail request fails", async () => {
+    h.settled.mockRejectedValue(new Error("synthetic outage"));
+    await render();
+    expect(h.settled).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain("Garmin · Timer");
+    expect(container.textContent).not.toContain("Show route map");
+    await press("Splits & Laps");
+    expect(container.querySelector('[aria-label="Device laps"]')?.textContent).not.toContain("Lap 1");
+    expect(h.native).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the page has left this run", async () => { h.path = "/personal-insights"; await render(); }],
+    ["the session has retired", async () => { h.currentEpoch = 2; }],
+  ])("applies nothing when %s before the detail arrives", async (_name, retire) => {
+    let arrive!: (run: QualifiedRun) => void;
+    h.settled.mockReturnValue(new Promise<QualifiedRun>(resolve => { arrive = resolve; }));
+    await render();
+    await retire();
+    await act(async () => arrive(detail()));
+    expect(h.settled).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain("Garmin · Timer");
+    expect(container.textContent).not.toContain("Show route map");
+    await press("Splits & Laps");
+    expect(container.querySelector('[aria-label="Device laps"]')?.textContent).not.toContain("Lap 1");
+  });
+});
