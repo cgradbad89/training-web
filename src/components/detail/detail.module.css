@@ -138,6 +138,13 @@
   color: #ffffff;
 }
 
+/* Dark mode only: white on the light blue fill is 2.29:1 (TW-03B-12A). */
+@media (prefers-color-scheme: dark) {
+  .btnPrimary {
+    color: var(--tw-card, #ffffff);
+  }
+}
+
 .btnPrimary:hover:not(:disabled) {
   background: var(--tw-blue, var(--color-primary));
   border-color: var(--tw-blue, var(--color-primary));

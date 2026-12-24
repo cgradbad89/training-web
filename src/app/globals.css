@@ -26,6 +26,12 @@
   --color-danger-raw:   #dc2626; /* red-600   */
   --color-recovery-raw: #6366f1; /* indigo-500 — for "deload" load badge */
 
+  /* Text-only status colors (TW-03B-12A): 4.5:1 on cards, the page and tinted
+     chips. Fills, borders, icons and charts keep the -raw values above. */
+  --color-success-ink-raw: #127035;
+  --color-warning-ink-raw: #9a5404;
+  --color-danger-ink-raw:  #b91c1c; /* red-700 */
+
   /* ── Chart color tokens (light) ─────────────────────────────── */
   --color-chart-primary-raw:        #2563eb; /* blue-600 — main data series */
   --color-chart-primary-muted-raw:  #93c5fd; /* blue-300 — inactive/background bars */
@@ -72,6 +78,11 @@
     --color-danger-raw:   #ef4444; /* red-500   */
     --color-recovery-raw: #818cf8; /* indigo-400 */
 
+    /* Text-only status colors: green and amber already pass on dark surfaces */
+    --color-success-ink-raw: #22c55e;
+    --color-warning-ink-raw: #eab308;
+    --color-danger-ink-raw:  #f87171; /* red-400 */
+
     /* ── Chart color tokens (dark overrides) ──────────────────── */
     --color-chart-primary-raw:        #60a5fa; /* blue-400 — brighter on dark bg */
     --color-chart-primary-muted-raw:  #1e3a5f; /* deep navy — inactive bars */
@@ -97,6 +108,12 @@
     --color-level-poor:       #7f1d1d;
     --color-level-poor-text:  #fca5a5; /* red-300 — lightened from red-400 for WCAG AA 4.5:1 */
   }
+
+  /* White on the light blue dark-mode fill is 2.29:1. Buttons use the card
+     color as their label, like primaryButtonClass (TW-03B-12A). */
+  button.bg-primary.text-white {
+    color: var(--tw-card, #ffffff);
+  }
 }
 
 @theme inline {
@@ -121,6 +138,11 @@
   --color-danger:   var(--color-danger-raw);
   --color-recovery: var(--color-recovery-raw);
 
+  /* Read by text-* utilities only; bg-*, border-* and the rest use --color-* */
+  --text-color-success: var(--color-success-ink-raw);
+  --text-color-warning: var(--color-warning-ink-raw);
+  --text-color-danger:  var(--color-danger-ink-raw);
+
   /* Chart color tokens — referenced directly in Recharts color props */
   --color-chart-primary:        var(--color-chart-primary-raw);
   --color-chart-primary-muted:  var(--color-chart-primary-muted-raw);
@@ -142,6 +164,25 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans, Arial, Helvetica, sans-serif);
+}
+
+/* Icons keep the original status colors (TW-03B-12A). First: an icon with its
+   own text-* class. Second: an icon directly inside colored text; this sits in
+   a lower layer, so any color class on the icon itself still wins. The
+   :not() parts skip buttons whose neutral text class already wins over danger. */
+svg.text-success { color: var(--color-success-raw); }
+svg.text-warning { color: var(--color-warning-raw); }
+svg.text-danger  { color: var(--color-danger-raw); }
+
+@layer components {
+  .text-success > svg { color: var(--color-success-raw); }
+  .text-warning > svg { color: var(--color-warning-raw); }
+  .text-danger:not(.text-textSecondary) > svg { color: var(--color-danger-raw); }
+
+  @media (hover: hover) {
+    .hover\:text-danger:not(.hover\:text-textPrimary):hover > svg { color: var(--color-danger-raw); }
+    .hover\:text-danger\/80:hover > svg { color: color-mix(in oklab, var(--color-danger-raw) 80%, transparent); }
+  }
 }
 
 /* Shared form input style */
