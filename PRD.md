@@ -888,6 +888,7 @@ D27 keeps outdoor running as the only Garmin import category. The fixed cutoff i
 | Run-only metric gate (F1–F4, F6) | High | Done (2026-11-12) | `selectRuns()` (`src/utils/runSelection.ts`) gates PRs by year, pace trends, the cached race-prediction input and running-goal progress; dead `isRunLike(type)` / `RUN_LIKE_TYPES` removed; PR bands unified at 10.0 mi; weather chart `58°°F` fixed; `AGGREGATED_STATS_VERSION` 5. See §4 #19, §6 #98–#100. |
 | Migrate the ~40 ad hoc `.isRunLike` call sites onto `selectRuns()` | Low | Backlog | Dashboard, Runs, Workouts, Settings, shoes, races, routes, weather, coach, hub and research utilities each re-implement `w.isRunLike`. Behavior is currently correct; the migration is for a single source of truth. Load callers must stay on the full list. |
 | Decide whether anything outside this repo reads cached `racePredictions` | Low | Backlog | `insights/aggregatedStats.racePredictions` has no reader in this repo, so contamination was latent. Confirm whether the iOS app or my-hub reads it before relying on it; the v5 recompute rewrites it run-only regardless. |
+| Garmin D27 legacy cleanup | Low | Backlog | Deletion is not approved. Holds an unused worker image, a failed Cloud Run revision and legacy file deletion. Before deleting any image, confirm it does not share a digest with a live or rollback revision; the unused image currently shares the live worker's. [Backlog](docs/garmin/GAR-R1-03-D27.md#legacy-cleanup-backlog) |
 
 ---
 
