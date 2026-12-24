@@ -1,0 +1,150 @@
+// @vitest-environment node
+import { createHmac } from "node:crypto";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { GarminTransport, GarminTransportRequest } from "@/lib/garmin/client";
+import { GarminFailure } from "@/lib/garmin/execution";
+import { discoverScheduled } from "./d27Provider.mts";
+import { trace } from "./d27Trace.mts";
+
+const now = Date.parse("2026-12-23T23:07:00Z");
+const apiKey = "invented-api-key", continuityKey = Buffer.alloc(32, 7), account = "invented-account";
+const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+const token = [part({ alg: "RS256" }), part({ exp: now / 1000 + 3600, garmin_guid: account }), "c2ln"].join(".");
+const policy = {
+  accountLineage: "fixture", bindingRevision: "one",
+  accountDigest: createHmac("sha256", continuityKey).update(JSON.stringify(account)).digest("hex"),
+};
+
+function reply(status: number, type: string, text: string) {
+  return {
+    status, close: vi.fn(),
+    headers: { get: (name: string) => name === "content-type" ? type : null },
+    body: (async function* () { yield Buffer.from(text); })(),
+  };
+}
+const page = (id: number): Answer => async () => reply(200, "application/json",
+  `[{"activityId":${id},"startTimeLocal":"2026-12-22 10:00:00","startTimeGMT":"2026-12-22 15:00:00","activityType":{"typeKey":"running"}}]`);
+type Answer = (request: GarminTransportRequest) => ReturnType<GarminTransport>;
+const tokenReply: Answer = async () => reply(200, "text/plain", token);
+const emptyPage: Answer = async () => reply(200, "application/json", "[]");
+const status = (code: number): Answer => async () => reply(code, "text/plain", "private provider text");
+const dropped: Answer = async request => {
+  request.reached?.("reply");
+  throw new GarminFailure("http");
+};
+const silent: Answer = request => new Promise((_, reject) => {
+  request.reached?.("reply");
+  request.signal.addEventListener("abort", () => reject(new GarminFailure("http")), { once: true });
+});
+
+let logged: string[];
+function discover(answers: Answer[], check: () => Promise<void> = async () => {}, parent = new AbortController().signal) {
+  const requests: GarminTransportRequest[] = [];
+  const result = trace.run("garmin_token", () => discoverScheduled({ enabled: () => true, now: () => now, policy }, {
+    credential: () => ({ role: "discovery", accountLineage: "fixture", version: "one", apiKey, continuityKey: Buffer.from(continuityKey) }),
+    sendOnce: async request => {
+      requests.push(request);
+      const answer = answers[requests.length - 1];
+      if (!answer) throw Error("unexpected send");
+      return answer(request);
+    },
+  }, "2026-12-22", "2026-12-23", parent, check));
+  return { requests, result };
+}
+const events = () => logged.map(line => JSON.parse(line) as Record<string, unknown>);
+
+beforeEach(() => {
+  logged = [];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  vi.spyOn(console, "warn").mockImplementation(line => { logged.push(String(line)); });
+  trace.begin();
+});
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+it.each([
+  ["a request with no reply", silent, null, "reply"],
+  ["a dropped connection", dropped, null, "reply"],
+  ["a gateway timeout", status(504), 504, "body"],
+  ["a server error", status(503), 503, "body"],
+])("retries the token once after %s", async (_, first, code, waitingFor) => {
+  const { requests, result } = discover([first, tokenReply, emptyPage]);
+  void result.catch(() => {});
+  await vi.advanceTimersByTimeAsync(20_000);
+  await expect(result).resolves.toEqual([]);
+  expect(requests.map(request => request.method)).toEqual(["POST", "POST", "GET"]);
+  expect(events()).toEqual([expect.objectContaining({
+    event: "garmin_d27_step_failed", step: "garmin_token", attempt: 1, status: code, waitingFor, willRetry: true,
+  })]);
+});
+
+it("stops after the second failure and reports both attempts", async () => {
+  const { requests, result } = discover([silent, silent]);
+  const failure = expect(result).rejects.toMatchObject({ reason: "provider_unavailable" });
+  await vi.advanceTimersByTimeAsync(30_000);
+  await failure;
+  expect(requests).toHaveLength(2);
+  expect(events().map(event => [event.step, event.attempt, event.willRetry, event.elapsedMs])).toEqual([
+    ["garmin_token", 1, true, 10_000], ["garmin_token", 2, false, 10_000],
+  ]);
+});
+
+it.each([
+  [401, "credential_expired"], [403, "credential_expired"], [429, "provider_rate_limited"], [400, "provider_unavailable"],
+])("never resends the key after a %s reply", async (code, reason) => {
+  const { requests, result } = discover([status(code)]);
+  await expect(result).rejects.toMatchObject({ reason });
+  expect(requests).toHaveLength(1);
+  expect(events()).toEqual([expect.objectContaining({ step: "garmin_token", status: code, willRetry: false })]);
+});
+
+it("keeps the five-send limit when the token was retried", async () => {
+  const { requests, result } = discover([dropped, tokenReply, page(1), page(2), page(3), emptyPage]);
+  const failure = expect(result).rejects.toMatchObject({ reason: "incomplete_discovery" });
+  await vi.advanceTimersByTimeAsync(5_000);
+  await failure;
+  expect(requests).toHaveLength(5);
+});
+
+it("does not retry an activity page", async () => {
+  const { requests, result } = discover([tokenReply, dropped]);
+  await expect(result).rejects.toMatchObject({ reason: "provider_unavailable" });
+  expect(requests).toHaveLength(2);
+  expect(events()).toEqual([expect.objectContaining({ step: "garmin_activities", attempt: 1, willRetry: false })]);
+});
+
+it("does not retry once the sync is paused or cancelled", async () => {
+  let checks = 0;
+  const { requests, result } = discover([dropped, tokenReply], async () => { if (++checks > 1) throw Error("paused"); });
+  void result.catch(() => {});
+  await vi.advanceTimersByTimeAsync(5_000);
+  await expect(result).rejects.toBeDefined();
+  expect(requests).toHaveLength(1);
+
+  const stop = new AbortController();
+  const second = discover([silent, tokenReply], undefined, stop.signal);
+  void second.result.catch(() => {});
+  await vi.advanceTimersByTimeAsync(1);
+  stop.abort();
+  await vi.advanceTimersByTimeAsync(5_000);
+  await expect(second.result).rejects.toBeDefined();
+  expect(second.requests).toHaveLength(1);
+});
+
+it("marks only the first request on a server as a cold start and logs no private values", async () => {
+  vi.resetModules();
+  const fresh = (await import("./d27Trace.mts")).trace;
+  for (let i = 0; i < 2; i++) {
+    fresh.begin();
+    fresh.enter("read_key");
+    fresh.failed(Error(apiKey + token));
+  }
+  expect(events().map(event => event.coldStart)).toEqual([true, false]);
+  const { result } = discover([status(503), status(503)]);
+  void result.catch(() => {});
+  await vi.advanceTimersByTimeAsync(5_000);
+  await expect(result).rejects.toBeDefined();
+  expect(Object.keys(events().at(-1)!).sort()).toEqual(["attempt", "coldStart", "elapsedMs", "error", "event", "runMs",
+    "serverAgeMs", "status", "step", "waitingFor", "willRetry"]);
+  expect(logged.join()).not.toMatch(/invented|ApiKey|Bearer|garmin\.com|private provider/);
+  expect(logged.join()).not.toContain(token);
+});

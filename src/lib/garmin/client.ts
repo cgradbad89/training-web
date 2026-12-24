@@ -37,6 +37,8 @@ export type GarminTransportRequest = Readonly<{
   accept: string;
   redirect: "error";
   signal: AbortSignal;
+  // Diagnostic only: which part of the connection the request is waiting for.
+  reached?: (waitingFor: "connection" | "tls" | "reply") => void;
 }>;
 export type GarminTransportResponse = {
   status: number;
@@ -129,6 +131,11 @@ export const garminHttpsTransport: GarminTransport = async input => {
         body: incoming,
         close: () => incoming.destroy(),
       });
+    });
+    outgoing.on("socket", socket => {
+      socket.once("lookup", error => { if (!error) input.reached?.("connection"); });
+      socket.once("connect", () => input.reached?.("tls"));
+      socket.once("secureConnect", () => input.reached?.("reply"));
     });
     outgoing.on("error", () => reject(new GarminFailure("http")));
     outgoing.end();
