@@ -44,4 +44,12 @@ export interface HealthGoalDoc {
     stand_hours: DayOfWeekGoals;
     sleep_total_hours: DayOfWeekGoals;
   };
+  /**
+   * Weekly target (Monday start) for moderate + 2 × vigorous Garmin intensity
+   * minutes. Absent on versions saved before it existed.
+   */
+  intensity_minutes_weekly?: number;
 }
+
+/** One saved version of the append-only goal history. */
+export type HealthGoalVersion = HealthGoalDoc;

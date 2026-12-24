@@ -18,7 +18,9 @@
     "plan:replace-rnr:dry": "RNR_REPLACE=dry vitest run scripts/replaceRnrPlanFrom20261118.test.ts",
     "plan:replace-rnr:commit": "RNR_REPLACE=commit vitest run scripts/replaceRnrPlanFrom20261118.test.ts",
     "plan:backfill-hr:dry": "HR_BACKFILL=dry vitest run scripts/backfillHrTargets20261118.test.ts",
-    "plan:backfill-hr:commit": "HR_BACKFILL=commit vitest run scripts/backfillHrTargets20261118.test.ts"
+    "plan:backfill-hr:commit": "HR_BACKFILL=commit vitest run scripts/backfillHrTargets20261118.test.ts",
+    "goals:garmin-rings:dry": "GARMIN_RING_GOALS=dry vitest run scripts/set-garmin-ring-goals.test.ts",
+    "goals:garmin-rings:commit": "GARMIN_RING_GOALS=commit vitest run scripts/set-garmin-ring-goals.test.ts"
   },
   "dependencies": {
     "@google-cloud/firestore": "^7.11.6",
