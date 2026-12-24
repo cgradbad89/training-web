@@ -47,6 +47,7 @@ import {
   labels,
   mileageSeries,
   rangeLabel,
+  sourcesComparable,
   summarize,
   type Metric,
   type WindowSize,
@@ -216,10 +217,7 @@ function AnnualInsights() {
           !selected.conflicted &&
           metric.value !== null &&
           selected.value !== null &&
-          metric.providers.length === 1 &&
-          selected.providers.length === 1 &&
-          selected.providers[0] === metric.providers[0] &&
-          metric.providers[0] !== "Unknown"
+          sourcesComparable(selected, metric)
         );
       })
     : [];

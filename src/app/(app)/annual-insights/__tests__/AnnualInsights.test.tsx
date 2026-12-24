@@ -469,6 +469,52 @@ describe("Annual presentation over bounded evidence", () => {
   });
 });
 
+it.each(["2028", "2027"])("draws the prior-year line with one manual run in %s", async (manualYear) => {
+  service.workouts.mockResolvedValue([
+    activity("a", "2028-02-14T12:00:00"),
+    activity("b", "2027-02-10T12:00:00"),
+    activity("typed", manualYear + "-01-20T12:00:00", {
+      entrySource: "manual",
+      sourceName: "Manual Entry",
+      distanceMiles: 3,
+      durationSeconds: 1500,
+    }),
+  ]);
+  await render();
+  expect(text()).toContain("Compare 2027 · equivalent dates");
+  expect([...chart(0).querySelectorAll('[data-series="1"]')].length).toBeGreaterThan(0);
+  expect(container.querySelector("tbody tr")?.lastElementChild?.textContent).toBe(
+    manualYear === "2028" ? "+3.00 mi" : "−3.00 mi",
+  );
+  expect(text()).not.toContain("Change withheld");
+});
+
+it("shows mixed sources and each withheld reason without hover", async () => {
+  const session = (id: string, date: string, sourceName: string) =>
+    activity(id, date, { isRunLike: false, activityType: "cycling", sourceName });
+  service.workouts.mockResolvedValue([
+    activity("a", "2028-02-14T12:00:00"),
+    activity("typed", "2028-01-20T12:00:00", { entrySource: "manual", sourceName: "Manual Entry" }),
+    activity("b", "2027-02-10T12:00:00"),
+    session("ride", "2028-02-02T12:00:00", "Synthetic Apple Watch"),
+    session("class", "2028-02-03T12:00:00", "Synthetic Studio App"),
+    activity("lift", "2028-02-04T12:00:00", { isRunLike: false, activityType: "traditionalStrengthTraining" }),
+    session("old ride", "2027-02-02T12:00:00", "Synthetic Apple Watch"),
+  ]);
+  await render();
+  const sources = container.querySelector("details")!;
+  expect(sources.open).toBe(false);
+  const reasons = [...container.querySelectorAll("p")]
+    .filter((p) => !p.closest("details"))
+    .map((p) => p.textContent);
+  expect(reasons).toContain("Change withheld · Different or unverified sources: Workouts, Workout time");
+  expect(sources.textContent).toContain("Manual Entry");
+  expect(sources.textContent).toContain("Running comparisons combine Apple, Garmin and manual runs.");
+  expect(text()).not.toContain("Mixed sources can prevent");
+  await choose("Change", "percent");
+  expect(text()).toContain("Zero baseline: Strength sessions");
+});
+
 it("switches full and alternative years without mutating the primary period or adding reads", async () => {
   service.workouts.mockResolvedValue([
     activity("a", "2028-02-14T12:00:00"),

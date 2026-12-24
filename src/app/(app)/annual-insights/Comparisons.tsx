@@ -72,6 +72,14 @@ export function Comparison({
     key,
     result: comparison(selected.metrics[key], prior.metrics[key], aligned),
   }));
+  // These cases already have a sentence above the table covering every row.
+  const explained = !aligned || a.limited || b.limited || !prior.records.length;
+  const withheld = new Map<string, string[]>();
+  for (const { key, result } of explained ? [] : results) {
+    const reason =
+      typeof result === "string" ? result : percent && result.percent === null ? "Zero baseline" : null;
+    if (reason) withheld.set(reason, [...(withheld.get(reason) ?? []), labels[key]]);
+  }
   function cell(report: Report, key: Metric, heading: string) {
     const metric = report.metrics[key];
     const value = display(key, metric.value);
@@ -145,6 +153,11 @@ export function Comparison({
           ))}
         </tbody>
       </table>
+      {[...withheld].map(([reason, names]) => (
+        <p key={reason}>
+          Change withheld · {reason}: {names.join(", ")}
+        </p>
+      ))}
       <div className={styles.links}>
         {[a, b].map(
           (r, i) =>
@@ -167,8 +180,9 @@ export function Comparison({
           ))}
           <p>
             Recorded differences only. * Partial samples. Pace uses total time over distance on paired runs. Times
-            use h:mm:ss or m:ss. Workouts exclude runs. Strength counts tagged sessions. Manual entries count
-            toward sessions. Mixed sources can prevent timed comparisons.
+            use h:mm:ss or m:ss. Workouts exclude runs. Strength counts tagged sessions. Running comparisons
+            combine Apple, Garmin and manual runs. Heart rate and workout comparisons need one matching source,
+            though manual entries still count toward session totals.
           </p>
           <p>
             {developmentMode
@@ -176,14 +190,6 @@ export function Comparison({
               : "Active weeks include partial Monday–Sunday weeks."}{" "}
             A dash means missing evidence or a withheld change. Percentages require a nonzero baseline.
           </p>
-          {results.map(
-            ({ key, result }) =>
-              typeof result === "string" && (
-                <p key={key}>
-                  {labels[key]} · {result}
-                </p>
-              ),
-          )}
         </details>
       </div>
     </>
