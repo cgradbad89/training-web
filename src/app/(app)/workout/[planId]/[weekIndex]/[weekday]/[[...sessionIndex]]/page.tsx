@@ -18,6 +18,7 @@ import {
   isExerciseItem,
   isSectionItem,
 } from "@/types/plan";
+import { applySessionCompletion } from "@/utils/workoutPlanCompletion";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -92,7 +93,7 @@ export default function WorkoutDetailPage() {
   const [logs, setLogs] = useState<ExerciseLog[]>([]);
   const [finishing, setFinishing] = useState(false);
   const [finished, setFinished] = useState(false);
-  const [finishError, setFinishError] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!uid || !planId) return;
@@ -195,28 +196,28 @@ export default function WorkoutDetailPage() {
   async function handleFinish() {
     if (!uid || !plan || !session) return;
     setFinishing(true);
-    setFinishError(false);
+    setFinishError(null);
     try {
-      const updatedWeeks = plan.weeks.map((w, wi) => {
-        if (wi !== weekIndex) return w;
-        return {
-          ...w,
-          entries: w.entries.map((e) =>
-            e.id === session.id
-              ? { ...e, completed: true, completedAt: new Date().toISOString(), matchedWorkoutId: undefined }
-              : e
-          ),
-        };
-      });
-      const updated: WorkoutPlan = { ...plan, weeks: updatedWeeks };
+      // updatePlan replaces the whole document, so build on what is stored now.
+      // Saving the copy loaded with the page would undo later edits or restore a deleted plan.
+      const latest = await fetchPlan(uid, plan.id);
+      const completedAt = new Date().toISOString();
+      const updated = latest && isWorkoutPlan(latest)
+        ? applySessionCompletion(latest, weekIndex, session.id, completedAt)
+        : null;
+      if (!updated) {
+        setFinishError("This session is no longer in your plan, so it was not marked complete.");
+        return;
+      }
       await updatePlan(uid, updated);
-      setPlan(updated);
+      // Only the completion mark goes on screen: a reordered newer plan could swap the session shown.
+      setPlan(applySessionCompletion(plan, weekIndex, session.id, completedAt));
       await refreshPlans({ afterMutation: true });
       setFinished(true);
       setTimeout(() => router.back(), 2000);
     } catch (err) {
       console.error("[WorkoutDetail] finish failed:", err);
-      setFinishError(true);
+      setFinishError("Could not finish updating this session. Try again.");
     } finally {
       setFinishing(false);
     }
@@ -430,7 +431,7 @@ export default function WorkoutDetailPage() {
           </div>
         </div>
 
-        {finishError && <p role="alert" className="text-sm text-danger">Could not finish updating this session. Try again.</p>}
+        {finishError && <p role="alert" className="text-sm text-danger">{finishError}</p>}
         {/* Navigation (static: a sticky bar would sit under the fixed mobile tab bar) */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button

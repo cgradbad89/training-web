@@ -58,6 +58,103 @@ describe("Workout session manual Finish", () => {
   });
 });
 
+describe("Workout Finish against the latest plan", () => {
+  const entry = plan.weeks[0].entries[0];
+  const weekOf = (...entries: typeof plan.weeks[number]["entries"]): WorkoutPlan =>
+    ({ ...plan, weeks: [{ weekNumber: 1, entries }] });
+  const GONE = "This session is no longer in your plan, so it was not marked complete.";
+  const alertText = () => container.querySelector("[role=alert]")?.textContent;
+
+  // A one-time result left unused by a failing test must not reach the next test.
+  afterEach(() => { h.fetchPlan.mockReset(); h.updatePlan.mockReset(); h.refreshPlans.mockReset(); });
+
+  async function startThenChange(latest: WorkoutPlan | { planType: "running" } | null) {
+    h.fetchPlan.mockResolvedValueOnce(plan).mockResolvedValue(latest);
+    await mount();
+    await click("Start Workout");
+  }
+
+  function expectStillFollowingAlong() {
+    expect(h.updatePlan).not.toHaveBeenCalled();
+    expect(h.refreshPlans).not.toHaveBeenCalled();
+    expect(h.back).not.toHaveBeenCalled();
+    expect(container.querySelector('button[aria-label="Set 1 complete"]')?.getAttribute("aria-pressed")).toBe("true");
+  }
+
+  const markSet = () => act(async () => {
+    container.querySelector<HTMLButtonElement>('button[aria-label="Set 1 complete"]')!.click();
+  });
+
+  it("saves from the freshly fetched plan so later edits survive", async () => {
+    const added = { ...entry, id: "added", weekday: 3, label: "Added later", matchedWorkoutId: undefined };
+    await startThenChange({ ...weekOf({ ...entry, label: "Edited later" }, added), name: "Renamed" });
+    await click("Finish Workout");
+    expect(h.fetchPlan).toHaveBeenLastCalledWith("u1", "p1");
+    expect(h.updatePlan).toHaveBeenCalledTimes(1);
+    const saved = h.updatePlan.mock.calls[0][1] as WorkoutPlan;
+    expect(saved.name).toBe("Renamed");
+    expect(saved.weeks[0].entries[0]).toMatchObject({ label: "Edited later", completed: true });
+    expect(saved.weeks[0].entries[1]).toEqual(added);
+    expect(container.textContent).toContain("Workout complete!");
+  });
+
+  it("still confirms completion when the session has since moved to another day", async () => {
+    await startThenChange(weekOf({ ...entry, weekday: 4 }));
+    await click("Finish Workout");
+    expect((h.updatePlan.mock.calls[0][1] as WorkoutPlan).weeks[0].entries[0]).toMatchObject({ weekday: 4, completed: true });
+    expect(container.textContent).toContain("Workout complete!");
+  });
+
+  it("does not recreate a deleted plan", async () => {
+    await startThenChange(null);
+    await markSet();
+    await click("Finish Workout");
+    expect(alertText()).toBe(GONE);
+    expectStillFollowingAlong();
+  });
+
+  it("does not save when the session was removed or the plan is no longer a workout plan", async () => {
+    await startThenChange(weekOf({ ...entry, id: "replacement" }));
+    await markSet();
+    await click("Finish Workout");
+    expect(alertText()).toBe(GONE);
+    h.fetchPlan.mockResolvedValue({ planType: "running" });
+    await click("Finish Workout");
+    expect(alertText()).toBe(GONE);
+    expectStillFollowingAlong();
+  });
+
+  it("keeps the existing error when the fetch fails, then saves on retry", async () => {
+    h.fetchPlan.mockResolvedValueOnce(plan).mockRejectedValueOnce(new Error("synthetic read failure")).mockResolvedValue(plan);
+    await mount();
+    await click("Start Workout");
+    await click("Finish Workout");
+    expect(alertText()).toBe("Could not finish updating this session. Try again.");
+    expect(h.updatePlan).not.toHaveBeenCalled();
+    await click("Finish Workout");
+    expect(h.updatePlan).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("Workout complete!");
+  });
+
+  it("keeps the button disabled through both the fetch and the save", async () => {
+    let fetched!: (value: WorkoutPlan) => void;
+    let saved!: () => void;
+    h.fetchPlan.mockResolvedValueOnce(plan).mockReturnValueOnce(new Promise((resolve) => { fetched = resolve; }));
+    h.updatePlan.mockReturnValueOnce(new Promise<void>((resolve) => { saved = resolve; }));
+    await mount();
+    await click("Start Workout");
+    await click("Finish Workout");
+    const button = () => Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Saving…");
+    expect(button()?.disabled).toBe(true);
+    expect(h.updatePlan).not.toHaveBeenCalled();
+    await act(async () => fetched(plan));
+    expect(h.updatePlan).toHaveBeenCalledTimes(1);
+    expect(button()?.disabled).toBe(true);
+    await act(async () => saved());
+    expect(container.textContent).toContain("Workout complete!");
+  });
+});
+
 describe("Calendar workout session links", () => {
   it("uses the canonical entry ID on a multi-session day even when its position changed", async () => {
     const second = { ...plan.weeks[0].entries[0], id: "second", label: "Evening Pilates", duration_mins: 25, exercises: [] };
