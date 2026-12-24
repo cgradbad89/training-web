@@ -258,13 +258,14 @@ function GoalRace({ race, today, pending }: { race?: Race; today: string; pendin
   const days = race ? reportingDateCount({ start: today, end: race.raceDate }) : null;
   return (
     <Link href={race ? "/races#race-" + encodeURIComponent(race.id) : "/races"}
-      className="relative isolate lg:order-last flex min-w-0 flex-col gap-2 overflow-hidden rounded-2xl bg-linear-to-br from-[#1c51c6] to-[#2867e6] p-3 text-white shadow-sm hover:brightness-105 sm:p-4">
+      className="relative isolate lg:order-last flex min-w-0 flex-col gap-2 overflow-hidden rounded-2xl bg-linear-to-br from-[#1c51c6] to-[#2867e6] px-3 pt-3 pb-10 text-white shadow-sm hover:brightness-105 sm:px-4 sm:pt-4">
+      {/* Art keeps to a bottom strip; the card's bottom padding matches its height so no text sits on it. */}
       <svg viewBox="0 0 300 120" preserveAspectRatio="none" aria-hidden
-        className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-2/3 w-full">
-        <path fill="currentColor" opacity=".06" d="M0 116 99 74 145 88 239 10 300 65V120H0Z" />
+        className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-10 w-full">
+        <path fill="currentColor" opacity=".19" d="M0 116 99 74 145 88 239 10 300 65V120H0Z" />
         <path fill="currentColor" opacity=".4" d="m207 37 32-27 30 27-19-5-8 8-7-12-8 9-4-6Z" />
-        <path fill="var(--color-chart-secondary-muted)" opacity=".06" d="M0 120 120 91 165 104 217 64 265 82 300 56V120Z" />
-        <path fill="none" stroke="currentColor" opacity=".049" strokeDasharray="3 5"
+        <path fill="var(--color-chart-secondary-muted)" opacity=".3" d="M0 120 120 91 165 104 217 64 265 82 300 56V120Z" />
+        <path fill="none" stroke="currentColor" opacity=".7" strokeDasharray="3 5"
           d="M144 120Q271 84 231 76T241 48" />
       </svg>
       <span className="flex items-center gap-1.5 text-sm font-semibold">

@@ -370,20 +370,32 @@ describe("remaining contrast failures (TW-03B-12B)", () => {
     ]);
   });
 
-  it("keeps the race card date solid and the mountain art faint behind the text", () => {
-    const card = capture(read("src/app/(app)/dashboard/page.tsx"), /function GoalRace([\s\S]*?)\nfunction /)[0];
-    const [from, to] = capture(card, /from-\[(#\w+)\] to-\[(#\w+)\]/).map(parseHex);
-    const [dateClass] = capture(card, /<time [^>]*className="([^"]*)"/);
+  const raceCard = () => capture(read("src/app/(app)/dashboard/page.tsx"), /function GoalRace([\s\S]*?)\nfunction /)[0];
+
+  it("keeps the race card mountain art in a bottom strip that no text can reach", () => {
+    const card = raceCard();
+    const [link] = capture(card, /<Link [\s\S]*?className="([^"]*)"/);
+    const [art] = capture(card, /<svg [\s\S]*?className="([^"]*)"/);
     const opacities = [...card.matchAll(/<path [^>]*opacity="([\d.]+)"/g)].map((m) => Number(m[1]));
+    const [strip] = capture(art, /(?:^| )h-(\d+)(?= |$)/);
+    expect(art.split(" ")).toEqual(expect.arrayContaining(["absolute", "inset-x-0", "bottom-0"]));
+    // The reserved bottom padding equals the strip, and no later padding utility undoes it.
+    expect(link.split(" ").filter((name) => /^(?:[a-z]+:)?(?:p|py|pb)-/.test(name))).toEqual([`pb-${strip}`]);
+    // Order: lower mountain, snow cap, front slope, dashed trail.
+    expect(opacities).toEqual([0.19, 0.4, 0.3, 0.7]);
+  });
+
+  it("keeps solid white race card text at 4.5:1 on the whole blue gradient, including hover", () => {
+    const card = raceCard();
+    const ends = capture(card, /from-\[(#\w+)\] to-\[(#\w+)\]/).map(parseHex);
+    const brightness = Number(capture(card, /hover:brightness-(\d+)/)[0]) / 100;
+    const [dateClass] = capture(card, /<time [^>]*className="([^"]*)"/);
     expect(dateClass.split(" ")).toContain("text-white");
-    // Order: lower mountain, snow cap, front slope, dashed trail. 0.049 is the
-    // strongest trail that measured 4.5:1 behind "days to go" at 320px (rendered pixels).
-    expect(opacities).toEqual([0.06, 0.4, 0.06, 0.049]);
-    expectRatios(modes.map((mode) => {
-      const slope = mix(WHITE, mix(from, to, 0.5), opacities[0]);
-      return [`${mode} date over both lower fills`, WHITE,
-        mix(styled(mode, "--color-chart-secondary-muted"), slope, opacities[2])];
-    }));
+    expect(card).not.toMatch(/text-white\/|opacity-\d/);
+    expectRatios(ends.flatMap((end): [string, Rgb, Rgb][] => [
+      ["race card text", WHITE, end],
+      ["race card text on hover", WHITE, end.map((c) => Math.min(255, Math.round(c * brightness))) as Rgb],
+    ]));
   });
 
   it("leaves icon colors as they were", () => {
