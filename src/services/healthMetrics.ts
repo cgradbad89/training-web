@@ -14,6 +14,8 @@ import {
   type Timestamp,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { GARMIN_DAILY_HEALTH_CUTOVER, type GarminDailyHealth } from "@/types/garminDailyHealth";
+import { mergeDailyHealth } from "@/utils/garminDailyHealthMerge";
 
 export interface HealthMetric {
   date: string; // "YYYY-MM-DD"
@@ -23,6 +25,9 @@ export interface HealthMetric {
   steps?: number;
   exercise_mins?: number;
   move_calories?: number;
+  /** Garmin only. Ring value = moderate + 2 × vigorous (`intensityRingMinutes`). */
+  intensity_moderate_mins?: number;
+  intensity_vigorous_mins?: number;
   stand_hours?: number;
   sleep_total_hours?: number;
   sleep_awake_mins?: number;
@@ -80,20 +85,57 @@ export function healthMetricsCutoffISO(
   return `${year}-${month}-${day}`;
 }
 
+/** Build-time switch back to the unmerged healthMetrics values. On by default. */
+const garminMergeEnabled = () => process.env.NEXT_PUBLIC_GARMIN_DAILY_HEALTH !== "off";
+
+/**
+ * Garmin days from the cutover on. A denied or failed read counts as no Garmin
+ * values, so the pass-through fields still reach the page.
+ */
+async function fetchGarminDays(uid: string, from: string, to?: string): Promise<GarminDailyHealth[]> {
+  const start = from > GARMIN_DAILY_HEALTH_CUTOVER ? from : GARMIN_DAILY_HEALTH_CUTOVER;
+  if (!garminMergeEnabled() || (to !== undefined && to < start)) return [];
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, `users/${uid}/garminDailyHealth`),
+        where("date", ">=", start),
+        ...(to === undefined ? [] : [where("date", "<=", to)]),
+        orderBy("date", "asc")
+      )
+    );
+    return snap.docs.map((d) => d.data() as GarminDailyHealth);
+  } catch (err) {
+    console.warn("[garminDailyHealth] read failed; showing other health fields only", err);
+    return [];
+  }
+}
+
+/** Every daily reader goes through here, so all pages see the same values. */
+function withGarminDays(metrics: HealthMetric[], garmin: GarminDailyHealth[]): HealthMetric[] {
+  return garminMergeEnabled()
+    ? mergeDailyHealth(metrics, garmin, GARMIN_DAILY_HEALTH_CUTOVER)
+    : metrics;
+}
+
 export async function fetchHealthMetrics(
   uid: string,
   days = 90
 ): Promise<HealthMetric[]> {
   const cutoffStr = healthMetricsCutoffISO(days);
 
-  const snap = await getDocs(
-    query(
-      collection(db, `users/${uid}/healthMetrics`),
-      where("date", ">=", cutoffStr),
-      orderBy("date", "desc")
-    )
-  );
-  return snap.docs.map((d) => d.data() as HealthMetric);
+  const [snap, garmin] = await Promise.all([
+    getDocs(
+      query(
+        collection(db, `users/${uid}/healthMetrics`),
+        where("date", ">=", cutoffStr),
+        orderBy("date", "desc")
+      )
+    ),
+    fetchGarminDays(uid, cutoffStr),
+  ]);
+  return withGarminDays(snap.docs.map((d) => d.data() as HealthMetric), garmin)
+    .sort((a, b) => b.date.localeCompare(a.date));
 }
 
 /**
@@ -107,27 +149,33 @@ export async function fetchHealthMetricsRange(
   fromDate: string,
   toDate: string
 ): Promise<HealthMetric[]> {
-  const snap = await getDocs(
-    query(
-      collection(db, `users/${uid}/healthMetrics`),
-      where("date", ">=", fromDate),
-      where("date", "<=", toDate),
-      orderBy("date", "asc")
-    )
-  );
-  return snap.docs.map((d) => d.data() as HealthMetric);
+  const [snap, garmin] = await Promise.all([
+    getDocs(
+      query(
+        collection(db, `users/${uid}/healthMetrics`),
+        where("date", ">=", fromDate),
+        where("date", "<=", toDate),
+        orderBy("date", "asc")
+      )
+    ),
+    fetchGarminDays(uid, fromDate, toDate),
+  ]);
+  return withGarminDays(snap.docs.map((d) => d.data() as HealthMetric), garmin);
 }
 
 export async function fetchAllHealthMetrics(
   uid: string
 ): Promise<HealthMetric[]> {
-  const snap = await getDocs(
-    query(
-      collection(db, `users/${uid}/healthMetrics`),
-      orderBy("date", "asc")
-    )
-  );
-  return snap.docs.map((d) => d.data() as HealthMetric);
+  const [snap, garmin] = await Promise.all([
+    getDocs(
+      query(
+        collection(db, `users/${uid}/healthMetrics`),
+        orderBy("date", "asc")
+      )
+    ),
+    fetchGarminDays(uid, GARMIN_DAILY_HEALTH_CUTOVER),
+  ]);
+  return withGarminDays(snap.docs.map((d) => d.data() as HealthMetric), garmin);
 }
 
 // ── Hourly Heart Rate ────────────────────────────────────────────────────────
