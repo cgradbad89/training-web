@@ -431,7 +431,7 @@ function EntryEditor({ entry, isNew, onSave, onCancel }: EntryEditorProps) {
             </button>
             <button
               onClick={addSection}
-              className="text-xs text-purple-600 hover:text-purple-500 flex items-center gap-1"
+              className="text-xs text-chart-secondary hover:underline flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
               Add section
@@ -530,7 +530,7 @@ function DayCard({
           {allItems.length > 0 && (
             <ChevronDown aria-hidden className={`w-4 h-4 shrink-0 text-textSecondary transition-transform ${expanded ? "rotate-180" : ""}`} />
           )}
-          <span className="text-xs font-bold uppercase tracking-wide text-purple-600">
+          <span className="text-xs font-bold uppercase tracking-wide text-chart-secondary">
             {isDurationOnly ? "Session" : "Workout"}
           </span>
           {entry.label && (
@@ -615,7 +615,7 @@ function DayCard({
             isSectionItem(item) ? (
               <li
                 key={item.id}
-                className="text-xs font-bold text-purple-600 pt-1.5 pb-0.5 border-t border-border/40 mt-1 first:mt-0 first:border-0"
+                className="text-xs font-bold text-chart-secondary pt-1.5 pb-0.5 border-t border-border/40 mt-1 first:mt-0 first:border-0"
               >
                 {item.title}
               </li>

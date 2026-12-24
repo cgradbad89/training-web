@@ -424,3 +424,53 @@ describe("remaining contrast failures (TW-03B-12B)", () => {
     expect(old.filter(([, fg, bg, minimum = 4.5]) => contrastRatio(fg, bg) >= minimum).map(([name]) => name)).toEqual([]);
   });
 });
+
+/* TW-03B-FIX-1: ring percentages (A-12) and purple workout headings (A-13). */
+
+describe("ring percentages and workout headings (TW-03B-FIX-1)", () => {
+  const tokens = readTokens();
+
+  it("keeps every ring percentage at 4.5:1 on the card and its hover fill", () => {
+    const [percent, inkToken] = capture(read("src/components/health/RingKpiCard.tsx"),
+      /color-mix\(in srgb, \$\{color\} (\d+)%, var\((--[\w-]+)\)\)/);
+    // The five ring colors the card receives, read from where they are defined.
+    const rings = capture(read("src/components/ActivityRings.tsx"), /RING_COLORS[^=]*= \{([\s\S]*?)\};/)[0];
+    const names = [...rings.matchAll(/var\((--[\w-]+)\)/g)].map(([, name]) => `${name}-raw`);
+    expect(names).toHaveLength(5);
+    expect(modes.flatMap((mode) => names.flatMap((name) => [CARD, PAGE].flatMap((surface) => {
+      const text = mix(resolveColor(tokens, mode, name), resolveColor(tokens, mode, inkToken), Number(percent) / 100);
+      const ratio = contrastRatio(text, resolveColor(tokens, mode, surface));
+      return ratio >= 4.5 ? [] : [`${mode} ${name} on ${surface}: ${ratio.toFixed(2)}`];
+    })))).toEqual([]);
+  });
+
+  it("keeps purple workout headings at 4.5:1 in both modes", () => {
+    const detail = read("src/components/CrossTrainingPlanDetail.tsx");
+    const headings = [
+      capture(detail, /className="(text-xs font-bold uppercase tracking-wide [^"]*)"/)[0],
+      capture(detail, /className="(text-xs font-bold [^"]* pt-1\.5 pb-0\.5 [^"]*)"/)[0],
+      capture(detail, /onClick=\{addSection\}\s*className="([^"]*)"/)[0],
+      capture(read("src/app/(app)/plans/page.tsx"), /<Dumbbell className="(w-5 h-5 [^"]*)"/)[0],
+    ];
+    for (const classes of headings) {
+      expect(classes.split(" ")).toContain("text-chart-secondary");
+      expect(classes).not.toMatch(/purple|violet|hover:text-/);
+    }
+    // An inline theme: the utility reads the raw token on the element itself.
+    expect(declarations(blockAfter(globalsCss, "@theme inline")))
+      .toContainEqual(["--color-chart-secondary", "var(--color-chart-secondary-raw)"]);
+    expect(failures(tokens, modes.flatMap((mode) => [CARD, PAGE].map((surface): TextPairing => ({
+      name: `workout heading on ${surface}`, mode, foreground: "--color-chart-secondary-raw",
+      background: surface, minimum: 4.5,
+    }))))).toEqual([]);
+  });
+
+  it("still rejects the old ring and heading colors", () => {
+    const card = (mode: Mode) => resolveColor(tokens, mode, CARD);
+    for (const name of ["success", "orange", "warning", "cyan", "recovery"]) {
+      const token = name === "recovery" ? "--color-recovery-raw" : `--color-chart-${name}-raw`;
+      expect(contrastRatio(resolveColor(tokens, "light", token), card("light"))).toBeLessThan(4.5);
+    }
+    expect(contrastRatio(palette("purple-600"), card("dark"))).toBeLessThan(4.5);
+  });
+});
