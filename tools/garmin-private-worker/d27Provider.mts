@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { GarminFailure } from "../../src/lib/garmin/execution";
-import { activityId, readActivityDetail, readToken } from "../../src/lib/garmin/providerResponses";
+import { activityId, parseProviderJson, readActivityDetail, readToken, utf8 } from "../../src/lib/garmin/providerResponses";
+import { dailyHealthPort } from "../../src/lib/garmin/dailyHealthProvider.server";
 import { discoveryPort, importPort, type ProviderPort } from "../../src/lib/garmin/routineProvider.server";
+import { combineDailyHealth, parseGarminDailySleep, parseGarminDailySummary } from "../../src/lib/garmin/dailyHealthSync";
 import { searchPages } from "../../src/lib/garmin/routineSearch.server";
-import { ineligible, SyncFailure, syncLimits, type Candidate, type SkipReason } from "../../src/lib/garmin/scheduledSync.server";
+import { ineligible, SyncFailure, syncLimits, type Candidate, type HealthWindow, type SkipReason } from "../../src/lib/garmin/scheduledSync.server";
 import { serializeNormalizedFitDetail } from "../../src/lib/garmin/fitNormalization";
 import { encodeCompactWorkout } from "./compactWorkoutEnvelope.mts";
 import { acquisitionStepCaps } from "./acquisitionEvidence.mts";
@@ -26,6 +28,8 @@ function requestStep({ method, url }: { method: string; url: string }) {
   if (method === "POST") return "garmin_token";
   const { pathname } = new URL(url);
   if (pathname.startsWith("/activitylist-service/")) return "garmin_activities";
+  if (pathname.startsWith("/usersummary-service/")) return "garmin_daily_summary";
+  if (pathname.startsWith("/sleep-service/")) return "garmin_daily_sleep";
   if (pathname.startsWith("/download-service/")) return "garmin_original";
   return pathname.endsWith("/workouts") ? "garmin_associated" : "garmin_detail";
 }
@@ -60,17 +64,66 @@ function traced(provider: ProviderPort, retry?: () => Promise<void>): ProviderPo
   } };
 }
 
+function retryToken(signal: AbortSignal, check: () => Promise<void>) {
+  return async () => {
+    await new Promise(resolve => setTimeout(resolve, syncLimits.tokenRetryDelay));
+    signal.throwIfAborted();
+    await check();
+  };
+}
+
+/**
+ * One token, then a summary and a sleep request per window. Either request
+ * failing fails the pull, so a day is never stored with half of its sources.
+ */
+export async function pullDailyHealth(context: ProviderContext, provider: ProviderPort, windows: HealthWindow[],
+  signal: AbortSignal, check: () => Promise<void>) {
+  let exchangingKey = true;
+  try {
+    const port = dailyHealthPort(context, traced(provider, retryToken(signal, check)));
+    async function read(query: Parameters<typeof port.send>[0], limit: number) {
+      await check();
+      signal.throwIfAborted();
+      const response = await port.send(query, signal);
+      const parts: Buffer[] = [];
+      let length = 0;
+      try {
+        for await (const chunk of response.chunks) {
+          length += chunk.length;
+          if (length > limit) throw new SyncFailure("provider_unavailable");
+          parts.push(Buffer.from(chunk));
+        }
+      } catch (error) {
+        // Garmin answers 204 when it has no observation to return.
+        if (response.status === 204 && !length) return [];
+        throw error;
+      }
+      return query.endpoint === "token" ? undefined : parseProviderJson(utf8(Buffer.concat(parts)));
+    }
+    await read({ endpoint: "token" }, 8 * 1024);
+    exchangingKey = false;
+    const batches = [];
+    for (const window of windows) {
+      const summary = parseGarminDailySummary(await read({ endpoint: "wellnessV2", ...window }, syncLimits.healthBytes));
+      const sleep = parseGarminDailySleep(await read({ endpoint: "sleepRange", ...window }, syncLimits.healthBytes));
+      batches.push(combineDailyHealth(summary, sleep, window, new Date(context.now()).toISOString()));
+    }
+    return batches.filter(days => days.length);
+  } catch (error) {
+    throw providerFailure(error, exchangingKey);
+  }
+}
+
 export async function discoverScheduled(context: ProviderContext, provider: ProviderPort, from: string,
   through: string, signal: AbortSignal, check: () => Promise<void>) {
   let exchangingKey = true;
   let retries = 0;
   const candidates = new Map<string, Candidate>();
   try {
-    const port = discoveryPort(context, traced(provider, async () => {
+    const retry = retryToken(signal, check);
+    const port = discoveryPort(context, traced(provider, () => {
       retries++;
-      await new Promise(resolve => setTimeout(resolve, syncLimits.tokenRetryDelay));
-      signal.throwIfAborted();
-      await check();
+      return retry();
     }));
     await searchPages(port, from, port.principal === "production-discovery", through, signal, async (i, _cursor, bytes) => {
       if (bytes === undefined) {

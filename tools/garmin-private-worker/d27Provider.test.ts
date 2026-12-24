@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GarminTransport, GarminTransportRequest } from "@/lib/garmin/client";
 import { GarminFailure } from "@/lib/garmin/execution";
-import { discoverScheduled } from "./d27Provider.mts";
+import { discoverScheduled, pullDailyHealth } from "./d27Provider.mts";
 import { trace } from "./d27Trace.mts";
 
 const now = Date.parse("2026-12-23T23:07:00Z");
@@ -147,4 +147,50 @@ it("marks only the first request on a server as a cold start and logs no private
     "serverAgeMs", "status", "step", "waitingFor", "willRetry"]);
   expect(logged.join()).not.toMatch(/invented|ApiKey|Bearer|garmin\.com|private provider/);
   expect(logged.join()).not.toContain(token);
+});
+
+function pull(answers: Answer[], windows = [{ startDate: "2026-11-30", endDate: "2026-12-02" }], role: "discovery" | "import" = "discovery") {
+  const requests: GarminTransportRequest[] = [];
+  const result = trace.run("garmin_token", () => pullDailyHealth({ enabled: () => true, now: () => now, policy }, {
+    credential: () => ({ role, accountLineage: "fixture", version: "one", apiKey, continuityKey: Buffer.from(continuityKey) }),
+    sendOnce: async request => { requests.push(request); return answers[requests.length - 1](request); },
+  }, windows, new AbortController().signal, async () => {}));
+  return { requests, result };
+}
+const dailyJson = (value: unknown): Answer => async () => reply(200, "application/json", JSON.stringify(value));
+const summaryDay = (calendarDate: string) => ({ calendarDate, movement: { steps: { value: 4321 } } });
+
+it("pulls daily health with one discovery token and two range requests per window", async () => {
+  const { requests, result } = pull([tokenReply, dailyJson([summaryDay("2026-12-01")]), dailyJson([]),
+    dailyJson([summaryDay("2027-01-01")]), dailyJson([])],
+  [{ startDate: "2026-11-30", endDate: "2026-12-30" }, { startDate: "2026-12-31", endDate: "2027-01-02" }]);
+  const fetchedAt = new Date(now).toISOString();
+  await expect(result).resolves.toEqual([
+    [{ date: "2026-12-01", steps: 4321, source: "garmin", fetchedAt }], [{ date: "2027-01-01", steps: 4321, source: "garmin", fetchedAt }],
+  ]);
+  const base = "https://personal.connectapi.garmin.com";
+  expect(requests.slice(1).map(request => request.url)).toEqual([
+    base + "/usersummary-service/v2/dailysummaries?startDate=2026-11-30&endDate=2026-12-30",
+    base + "/sleep-service/sleep/dailySleepSummariesByDate?startDate=2026-11-30&endDate=2026-12-30",
+    base + "/usersummary-service/v2/dailysummaries?startDate=2026-12-31&endDate=2027-01-02",
+    base + "/sleep-service/sleep/dailySleepSummariesByDate?startDate=2026-12-31&endDate=2027-01-02",
+  ]);
+});
+
+it("treats a 204 as no observation and returns nothing to store", async () => {
+  const none: Answer = async () => ({ ...reply(204, "application/json", ""), body: (async function* () {})() });
+  await expect(pull([tokenReply, none, none]).result).resolves.toEqual([]);
+});
+
+it("stores nothing when either daily request fails, and names the step", async () => {
+  const { requests, result } = pull([tokenReply, dailyJson([summaryDay("2026-12-01")]), status(503)]);
+  await expect(result).rejects.toMatchObject({ reason: "provider_unavailable" });
+  expect(requests).toHaveLength(3);
+  expect(events()).toEqual([expect.objectContaining({ step: "garmin_daily_sleep", status: 503, willRetry: false })]);
+});
+
+it("refuses a credential of another role before any request", async () => {
+  const { requests, result } = pull([tokenReply], undefined, "import");
+  await expect(result).rejects.toBeDefined();
+  expect(requests).toHaveLength(0);
 });

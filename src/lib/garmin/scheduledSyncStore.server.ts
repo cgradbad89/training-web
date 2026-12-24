@@ -4,7 +4,7 @@ import { ownerRoot } from "./routineStore.server";
 import { exact, requireR1 } from "./routineContracts.server";
 import { ownerDatabase, ownerProject } from "./routineOwnerAuthority.server";
 import type { StoredDetail } from "./d27Detail.server";
-import type { Candidate, SkipReason, SyncState } from "./scheduledSync.server";
+import { initialDailyState, type Candidate, type DailySyncState, type SkipReason, type SyncState } from "./scheduledSync.server";
 
 type Claim = {
   id: string;
@@ -19,6 +19,18 @@ export function scheduledSyncStore(db: Firestore, ownerUid: string) {
   requireR1(db.databaseId === ownerDatabase && "projectId" in db && db.projectId === ownerProject);
   const owner = db.doc(ownerRoot(ownerUid));
   const control = owner.collection("d27").doc("control");
+  const dailyRef = owner.collection("d27").doc("daily");
+  // Absent until the first run of a worker that knows it.
+  function parseDaily(raw: unknown): DailySyncState {
+    if (raw === undefined) return initialDailyState(Date.now());
+    exact(raw, "schema day month scheduledAttempts workoutsDone healthDone dayPulls monthPulls newestStored last");
+    const data = raw as DailySyncState;
+    requireR1(data.schema === "garmin-d27-daily/v1" && /^\d{4}-\d\d-\d\d$/.test(data.day) && /^\d{4}-\d\d$/.test(data.month) &&
+      typeof data.workoutsDone === "boolean" && typeof data.healthDone === "boolean" &&
+      [data.scheduledAttempts, data.dayPulls, data.monthPulls].every(v => Number.isSafeInteger(v) && v >= 0) &&
+      (data.newestStored === null || /^\d{4}-\d\d-\d\d$/.test(data.newestStored)));
+    return data;
+  }
   function parseState(raw: unknown): SyncState {
     exact(raw, "schema paused hourly firstArmed firstStarted firstSettled active day month estimatedMicros storageBytes monthAcquisitions dayAcquisitions manualChecks lastManual lastScheduledHour scanDate routineFromMs last issues");
     const data = raw as SyncState;
@@ -46,13 +58,19 @@ export function scheduledSyncStore(db: Firestore, ownerUid: string) {
       const row = await control.get();
       return parseState(row.data());
     },
-    update<T>(mutate: (state: SyncState) => T) {
+    async readDaily() {
+      return parseDaily((await dailyRef.get()).data());
+    },
+    update<T>(mutate: (state: SyncState, daily: DailySyncState) => T) {
       return db.runTransaction(async tx => {
-        const row = await tx.get(control);
+        const [row, dailyRow] = await tx.getAll(control, dailyRef);
         const state = parseState(row.data());
+        const daily = parseDaily(dailyRow.data());
         const before = JSON.stringify(state);
-        const result = mutate(state);
+        const dailyBefore = JSON.stringify(daily);
+        const result = mutate(state, daily);
         if (JSON.stringify(state) !== before) tx.set(control, stripUndefined(state));
+        if (JSON.stringify(daily) !== dailyBefore) tx.set(dailyRef, stripUndefined(daily));
         return result;
       }, { maxAttempts: 1 });
     },

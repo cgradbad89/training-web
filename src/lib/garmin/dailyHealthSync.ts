@@ -2,13 +2,13 @@ import { GARMIN_DAILY_HEALTH_CUTOVER, type GarminDailyHealth } from "@/types/gar
 import type { DailyHealthMetric } from "@/types/dailyHealth";
 import { metricNumber, weightedIntensity } from "../dailyHealthQualification";
 import { normalizeGarminHealthDay } from "./dailyHealthNormalization";
+import { dailyHealthWindowDays } from "./dailyHealthEndpoints";
 import { GarminFailure } from "./execution";
 import { day } from "./providerResponses";
 
 type Day = Partial<GarminDailyHealth>;
 type Row = Record<string, unknown>;
 
-export const dailyHealthWindowDays = 31;
 const rereadDays = 3;
 
 const object = (value: unknown): Row | undefined =>

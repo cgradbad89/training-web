@@ -22,6 +22,10 @@ export type GarminDailyResponse = Readonly<{
   rows: readonly Readonly<Record<string, unknown>>[];
 }>;
 
+/** The most days Garmin returns for one daily range request. */
+export const dailyHealthWindowDays = 31;
+export const garminDailyEndpointPath = (endpoint: GarminDailyEndpoint) => endpoints[endpoint][0];
+
 export function garminDailyPath(query: GarminDailyQuery, windowDays: number): string {
   const { startDate, endDate, endpoint } = query;
   if (!isGarminDailyEndpoint(endpoint) || !day(startDate) || !day(endDate) || startDate > endDate ||

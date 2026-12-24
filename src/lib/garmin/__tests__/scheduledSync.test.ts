@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import {
-  createGarminSync, firstActivity, initialSyncState, rollCalendar, SyncFailure, syncLimits,
-  type Candidate, type SyncState,
+  createGarminSync, firstActivity, initialDailyState, initialSyncState, rollCalendar, scheduledRetryDue, SyncFailure,
+  syncLimits, type Candidate, type DailySyncState, type HealthWindow, type SyncState,
 } from "../scheduledSync.server";
 
 const start = Date.parse("2026-12-23T17:00:00Z");
@@ -14,7 +14,8 @@ function harness(ready = true) {
   const state = initialSyncState(now);
   if (ready) Object.assign(state, { firstArmed: true, firstStarted: true, firstSettled: true, routineFromMs: start,
     paused: false, hourly: true });
-  const store = { async update<T>(apply: (s: SyncState) => T) { return apply(state); } };
+  const daily = initialDailyState(now);
+  const store = { async update<T>(apply: (s: SyncState, d: DailySyncState) => T) { return apply(state, daily); } };
   const discover = vi.fn(async (_from: string, _through: string) => [candidate]);
   const decided = new Set<string>();
   const settle = vi.fn(async (row: Candidate, reserve: () => Promise<string | undefined>) => {
@@ -23,8 +24,13 @@ function harness(ready = true) {
     decided.add(row.id);
     return { state: "imported" } as const;
   });
-  const run = createGarminSync({ store, now: () => now, discover, settle });
-  return { state, run, discover, settle, advance: (ms: number) => { now += ms; } };
+  const pullHealth = vi.fn(async (windows: HealthWindow[]) => windows.map(window => window.endDate));
+  const run = createGarminSync({ store, now: () => now, discover, settle, pullHealth });
+  const scheduled = async () => {
+    const result = await run("scheduled", signal);
+    return { result, retry: scheduledRetryDue(state, daily, result, now) };
+  };
+  return { state, daily, run, scheduled, discover, settle, pullHealth, advance: (ms: number) => { now += ms; } };
 }
 
 describe("D27 bounded sync", () => {
@@ -40,7 +46,7 @@ describe("D27 bounded sync", () => {
     expect(state).toMatchObject({ firstSettled: true, paused: true, hourly: false });
   });
 
-  it("serializes manual and hourly entry and gives a prior publication no new debit", async () => {
+  it("serializes manual and scheduled entry and gives a prior publication no new debit", async () => {
     const { state, run, discover, advance } = harness();
     let release!: (rows: Candidate[]) => void;
     discover.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
@@ -67,7 +73,7 @@ describe("D27 bounded sync", () => {
     expect(settle).not.toHaveBeenCalled();
   });
 
-  it("leaves the checkpoint on incomplete or failed discovery and catches up a missed day", async () => {
+  it("leaves the checkpoint on incomplete or failed discovery and catches up the missed days in one check", async () => {
     const { state, run, discover, advance } = harness();
     advance(3 * 86_400_000);
     discover.mockRejectedValueOnce(new SyncFailure("incomplete_discovery")).mockResolvedValueOnce([]);
@@ -75,8 +81,24 @@ describe("D27 bounded sync", () => {
     expect(state.scanDate).toBe("2026-12-23");
     advance(3_600_000);
     await run("scheduled", signal);
-    expect(discover).toHaveBeenLastCalledWith("2026-12-23", "2026-12-23", expect.any(AbortSignal), expect.any(Function));
-    expect(state.scanDate).toBe("2026-12-24");
+    expect(discover).toHaveBeenLastCalledWith("2026-12-23", "2026-12-26", expect.any(AbortSignal), expect.any(Function));
+    expect(state.scanDate).toBe("2026-12-25");
+  });
+
+  it("stays current on one check a day and works through a long backlog a week at a time", async () => {
+    const { state, run, discover, advance } = harness();
+    discover.mockResolvedValue([]);
+    for (let i = 0; i < 4; i++) {
+      await run("scheduled", signal);
+      advance(86_400_000);
+    }
+    expect(discover.mock.calls.map(call => call.slice(0, 2))).toEqual([
+      ["2026-12-23", "2026-12-23"], ["2026-12-22", "2026-12-24"], ["2026-12-23", "2026-12-25"], ["2026-12-24", "2026-12-26"],
+    ]);
+    advance(16 * 86_400_000);
+    await run("scheduled", signal);
+    expect(discover).toHaveBeenLastCalledWith("2026-12-25", "2026-12-31", expect.any(AbortSignal), expect.any(Function));
+    expect(state.scanDate).toBe("2027-01-01");
   });
 
   it.each(["credential_expired", "provider_unavailable", "provider_rate_limited"] as const)(
@@ -103,5 +125,166 @@ describe("D27 bounded sync", () => {
     expect(state.estimatedMicros).toBe(syncLimits.stop);
     rollCalendar(state, Date.parse("2027-01-01T05:00:00Z"));
     expect(state).toMatchObject({ month: "2027-01", estimatedMicros: syncLimits.minimumMonthlyReserve, storageBytes: 100 });
+  });
+});
+
+describe("once-a-day schedule", () => {
+  it("runs workouts and daily health once a day, whatever calls it again", async () => {
+    const { state, daily, scheduled, discover, pullHealth, advance } = harness();
+    expect(await scheduled()).toMatchObject({ result: { status: "imported" }, retry: false });
+    advance(3_600_000);
+    expect(await scheduled()).toMatchObject({ result: { status: "paused" }, retry: false });
+    expect([discover.mock.calls.length, pullHealth.mock.calls.length, daily.scheduledAttempts]).toEqual([1, 1, 1]);
+    expect(state.active).toBeNull();
+    advance(86_400_000);
+    await scheduled();
+    expect([discover.mock.calls.length, pullHealth.mock.calls.length]).toEqual([2, 2]);
+  });
+
+  it("retries a failed workout check the same day without pulling daily health again", async () => {
+    const { scheduled, discover, pullHealth, advance } = harness();
+    discover.mockRejectedValueOnce(new SyncFailure("provider_unavailable"));
+    expect((await scheduled()).retry).toBe(true);
+    advance(600_000);
+    expect(await scheduled()).toMatchObject({ result: { status: "imported" }, retry: false });
+    expect([discover.mock.calls.length, pullHealth.mock.calls.length]).toEqual([2, 1]);
+  });
+
+  it("stops retrying after four attempts in one day", async () => {
+    const { daily, scheduled, discover, advance } = harness();
+    discover.mockRejectedValue(new SyncFailure("provider_unavailable"));
+    const retries = [];
+    for (let i = 0; i < 6; i++) {
+      retries.push((await scheduled()).retry);
+      advance(600_000);
+    }
+    expect(retries).toEqual([true, true, true, false, false, false]);
+    expect([discover.mock.calls.length, daily.scheduledAttempts]).toEqual([4, 4]);
+  });
+
+  it("does not retry what another attempt cannot fix, or while paused", async () => {
+    const rejected = harness();
+    rejected.discover.mockRejectedValueOnce(new SyncFailure("credential_expired"));
+    rejected.pullHealth.mockRejectedValueOnce(new SyncFailure("credential_expired"));
+    expect((await rejected.scheduled()).retry).toBe(false);
+    const paused = harness();
+    paused.state.paused = true;
+    expect(await paused.scheduled()).toMatchObject({ result: { status: "paused" }, retry: false });
+    expect(paused.pullHealth).not.toHaveBeenCalled();
+  });
+
+  it("asks for a retry when Sync Now holds the lock, and Sync Now does not replace the scheduled run", async () => {
+    const { state, scheduled, run, discover, advance } = harness();
+    state.active = { id: "other", until: start + 60_000 };
+    expect(await scheduled()).toMatchObject({ result: { errorCode: "already_running" }, retry: true });
+    advance(120_000);
+    await run("manual", signal);
+    await scheduled();
+    expect(discover).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("import limits", () => {
+  const many = (count: number) => Array.from({ length: count }, (_, i) => ({ ...candidate, id: String(9000 + i), startMs: start + i }));
+
+  it("imports six activities in one check and leaves the seventh to the daily cap", async () => {
+    const { state, scheduled, discover, settle } = harness();
+    discover.mockResolvedValue(many(7));
+    const { result, retry } = await scheduled();
+    expect(result.importedActivityIds).toHaveLength(6);
+    expect(result.issues).toMatchObject([{ id: "9006", state: "deferred", reason: "acquisition_limit" }]);
+    expect(settle).toHaveBeenCalledTimes(7);
+    expect([state.dayAcquisitions, retry]).toEqual([6, false]);
+  });
+
+  it("still counts imports from earlier checks against the daily cap", async () => {
+    const { state, run, discover } = harness();
+    state.dayAcquisitions = 4;
+    discover.mockResolvedValue(many(6));
+    expect((await run("manual", signal)).importedActivityIds).toHaveLength(2);
+    expect(state.dayAcquisitions).toBe(6);
+  });
+
+  it("starts no import it cannot finish, and the retry imports the rest", async () => {
+    const { state, scheduled, discover, settle, advance } = harness();
+    discover.mockResolvedValue(many(6));
+    const original = settle.getMockImplementation()!;
+    settle.mockImplementation(async (row, reserve) => {
+      const outcome = await original(row, reserve);
+      if (outcome.state === "imported") advance(20_000);
+      return outcome;
+    });
+    const first = await scheduled();
+    expect([first.result.importedActivityIds.length, first.retry]).toEqual([4, true]);
+    advance(600_000);
+    const second = await scheduled();
+    expect([second.result.importedActivityIds.length, second.retry, state.dayAcquisitions]).toEqual([2, false, 6]);
+  });
+});
+
+describe("daily health pulls", () => {
+  it("pulls with Sync Now as well, from the cutover first and then the last three days", async () => {
+    const { daily, run, scheduled, pullHealth, advance } = harness();
+    await run("manual", signal);
+    expect(pullHealth.mock.calls[0][0]).toEqual([{ startDate: "2026-11-30", endDate: "2026-12-23" }]);
+    expect(daily).toMatchObject({ newestStored: "2026-12-23", last: { status: "stored", days: 1 } });
+    advance(86_400_000);
+    await scheduled();
+    expect(pullHealth.mock.calls[1][0]).toEqual([{ startDate: "2026-12-22", endDate: "2026-12-24" }]);
+  });
+
+  it("keeps the workout outcome when the pull fails, and retries only the pull", async () => {
+    const { state, daily, scheduled, discover, pullHealth, advance } = harness();
+    pullHealth.mockRejectedValueOnce(new SyncFailure("provider_rate_limited"));
+    const first = await scheduled();
+    expect(first).toMatchObject({ result: { status: "imported", importedActivityIds: [candidate.id] }, retry: true });
+    expect(first.result.errorCode).toBeUndefined();
+    expect(state).toMatchObject({ active: null, last: { status: "imported" } });
+    expect(daily).toMatchObject({ newestStored: null, last: { status: "failed", errorCode: "provider_rate_limited" } });
+    advance(600_000);
+    expect((await scheduled()).retry).toBe(false);
+    expect([discover.mock.calls.length, pullHealth.mock.calls.length]).toEqual([1, 2]);
+    expect(state.last).toMatchObject({ status: "imported" });
+  });
+
+  it("still pulls when the workout check fails", async () => {
+    const { daily, run, discover } = harness();
+    discover.mockRejectedValueOnce(new SyncFailure("provider_unavailable"));
+    expect(await run("manual", signal)).toMatchObject({ status: "failed" });
+    expect(daily.last?.status).toBe("stored");
+  });
+
+  it("uses its own counter and reserve, never the acquisition caps", async () => {
+    const { state, daily, run, discover } = harness();
+    discover.mockResolvedValue([]);
+    state.dayAcquisitions = syncLimits.dailyAcquisitions;
+    state.monthAcquisitions = syncLimits.monthlyAcquisitions;
+    const before = state.estimatedMicros;
+    await run("manual", signal);
+    expect(daily).toMatchObject({ dayPulls: 1, monthPulls: 1, last: { status: "stored" } });
+    expect([state.dayAcquisitions, state.monthAcquisitions]).toEqual([6, 100]);
+    expect(state.estimatedMicros - before).toBe(syncLimits.discoveryReserve + syncLimits.healthReserve);
+  });
+
+  it("obeys the budget stop and gives workouts the last of the budget", async () => {
+    const { state, run, discover, pullHealth, advance } = harness();
+    discover.mockResolvedValue([]);
+    state.estimatedMicros = syncLimits.stop - syncLimits.discoveryReserve;
+    await run("manual", signal);
+    expect([discover.mock.calls.length, pullHealth.mock.calls.length, state.estimatedMicros]).toEqual([1, 0, syncLimits.stop]);
+    advance(syncLimits.manualCooldown);
+    expect(await run("manual", signal)).toMatchObject({ errorCode: "budget_limit" });
+    expect(pullHealth).not.toHaveBeenCalled();
+  });
+
+  it("splits a long first range and bounds one pull", async () => {
+    const { daily, run, pullHealth, advance } = harness();
+    advance(150 * 86_400_000);
+    pullHealth.mockResolvedValueOnce([]);
+    await run("manual", signal);
+    const windows = pullHealth.mock.calls[0][0];
+    expect(windows).toHaveLength(syncLimits.healthWindows);
+    expect(windows[1].startDate).toBe("2026-12-31");
+    expect(daily.newestStored).toBe(windows[3].endDate);
   });
 });

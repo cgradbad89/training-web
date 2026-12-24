@@ -52,7 +52,7 @@ describe("Scheduled Garmin controls", () => {
   });
 
   it.each([
-    ["Hourly sync on", {}],
+    ["Daily sync on", {}],
     ["Sync paused", { paused: true }],
     ["Sync in progress", { running: true }],
   ])("states %s in words", async (text, status) => {
@@ -82,7 +82,7 @@ describe("Scheduled Garmin controls", () => {
     expect(actions()).toEqual(["status", "manual"]);
   });
 
-  it("offers Pause or Resume only for hourly sync and sends the matching action", async () => {
+  it("offers Pause or Resume only for scheduled sync and sends the matching action", async () => {
     await show({ hourly: false });
     expect(button("Pause sync")).toBeUndefined();
     expect(button("Resume sync")).toBeUndefined();
@@ -145,6 +145,20 @@ describe("Scheduled Garmin controls", () => {
     expect([...container.querySelectorAll('[role="alert"]')].map(item => item.textContent)).toEqual([message]);
     expect(container.textContent).toContain("Estimated cost for 2026-12");
     expect(container.textContent).toContain(cost);
+  });
+
+  it("reports the daily health check apart from workouts, and nothing for a worker without it", async () => {
+    await show();
+    expect(container.textContent).not.toContain("Daily health");
+    const health = (last: NonNullable<SyncStatus["health"]>["last"]) => ({ health: { last, newestStored: null, monthPulls: 1 } });
+    h.sync.mockResolvedValue({ ...ready, ...health({ status: "stored", days: 3, ranAt: "2026-12-24T14:07:00.000Z" }) });
+    await click("Check status");
+    for (const text of ["Daily health check", "Dec 24, 2026", "9:07", "3 days updated"]) expect(container.textContent).toContain(text);
+    h.sync.mockResolvedValue({ ...ready, last: result(),
+      ...health({ status: "failed", days: 0, errorCode: "provider_unavailable", ranAt: "2026-12-24T14:07:00.000Z" }) });
+    await click("Check status");
+    expect(container.textContent).toContain("Daily health was not updated. Garmin could not complete the request.");
+    expect(container.textContent).toContain("nothing new");
   });
 
   it("raises an alert when unavailable and still allows a status check", async () => {
