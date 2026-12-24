@@ -54,17 +54,32 @@ function toSleepRow(row: Row): Row {
   return Object.hasOwn(row, "dailySleepDTO") ? row : { dailySleepDTO: row };
 }
 
+// Keys only a night carries, so an unknown shape is not mistaken for an empty night.
+const nightKeys = ["calendarDate", "sleepTimeSeconds", "sleepWindowConfirmed", "sleepFromDevice",
+  "sleepStartTimestampGMT", "sleepEndTimestampGMT", "nextSleepNeed"];
+const sleepDataKeys = ["sleepTimeSeconds", "napTimeSeconds", "deepSleepSeconds", "lightSleepSeconds",
+  "remSleepSeconds", "awakeSleepSeconds", "unmeasurableSleepSeconds", "sleepStartTimestampGMT", "sleepEndTimestampGMT",
+  "sleepStartTimestampLocal", "sleepEndTimestampLocal"];
+
+/** Garmin's answer for a date without sleep: a night with no calendarDate and nothing measured. */
+function isPlaceholderNight(row: Row) {
+  const night = object(row.dailySleepDTO);
+  return !!night && night.calendarDate == null && nightKeys.some(key => Object.hasOwn(night, key)) &&
+    sleepDataKeys.every(key => !night[key]);
+}
+
 /**
  * Reads each calendarDate with the qualified normalizer. A malformed,
  * conflicting or unconfirmed value is left out of its own day only.
  */
 function readDays(payload: unknown, endpoint: "wellnessV2" | "sleepRange", dateOf: (row: Row) => unknown,
   prepare: (row: Row) => Row, convert: (values: ReadonlyMap<DailyHealthMetric, number>) => Day) {
-  const received = unwrapGarminRows(payload);
-  const rows = new Map<string, Row[]>();
-  for (const value of received) {
+  const received = unwrapGarminRows(payload).map(value => {
     const source = object(value);
-    const row = source && prepare(source);
+    return source && prepare(source);
+  }).filter(row => !(row && isPlaceholderNight(row)));
+  const rows = new Map<string, Row[]>();
+  for (const row of received) {
     const date = row && dateOf(row);
     if (row && day(date)) rows.set(date, [...rows.get(date) ?? [], row]);
   }

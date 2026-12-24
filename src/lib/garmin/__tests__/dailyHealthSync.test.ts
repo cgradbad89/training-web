@@ -106,6 +106,35 @@ describe("Garmin daily sleep parsing", () => {
     expect(parseGarminDailySleep([night(null, empty), night("2026-12-02", empty), { dailySleepDTO: null }]).size).toBe(0);
   });
 
+  // A date without sleep: no calendarDate, every measurement null or left out.
+  const placeholders = [night(null, empty), night(null, { ...empty, napTimeSeconds: 0, nextSleepNeed: { actual: 480 } }),
+    { nextSleepNeed: { actual: 480 } }];
+
+  it("succeeds with no days when every row is a no-sleep placeholder", () => {
+    for (const rows of [placeholders, placeholders.map(nested)]) {
+      expect(parseGarminDailySleep(rows).size).toBe(0);
+    }
+  });
+
+  it("keeps a dated night that arrives with placeholders", () => {
+    expect(parseGarminDailySleep([...placeholders, night("2026-12-02")])).toEqual(new Map([["2026-12-02", sleptDay]]));
+  });
+
+  it.each([
+    ["sleepTimeSeconds", 27_000], ["deepSleepSeconds", 5_400], ["napTimeSeconds", 1_200],
+    ["unmeasurableSleepSeconds", 600], ["sleepStartTimestampGMT", start], ["sleepEndTimestampLocal", end + offset],
+  ])("counts a row with %s but no readable date as unreadable", (key, value) => {
+    const row = { ...night(null, empty), [key]: value };
+    expect(() => parseGarminDailySleep([row])).toThrow();
+    expect(() => parseGarminDailySleep([...placeholders, row])).toThrow();
+  });
+
+  it("does not take an unknown shape or an unreadable date for a placeholder", () => {
+    for (const row of [{}, { night: night("2026-12-02") }, { dailySleepDTO: null }, night("12/02/2026", empty)]) {
+      expect(() => parseGarminDailySleep([...placeholders, row])).toThrow();
+    }
+  });
+
   it("does not store an unconfirmed night", () => {
     expect(parseGarminDailySleep([night("2026-12-02", { sleepWindowConfirmed: false })]).size).toBe(0);
   });

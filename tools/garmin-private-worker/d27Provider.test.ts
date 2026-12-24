@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GarminTransport, GarminTransportRequest } from "@/lib/garmin/client";
 import { GarminFailure } from "@/lib/garmin/execution";
+import { parseProviderJson } from "@/lib/garmin/providerResponses";
 import { discoverScheduled, pullDailyHealth } from "./d27Provider.mts";
 import { trace } from "./d27Trace.mts";
 
@@ -210,6 +211,39 @@ it("stores a day from answers shaped like the public definition", async () => {
     sleep_total_hours: 7.5, sleep_awake_mins: 30,
     sleep_start: "2026-12-01T04:10:00.000Z", sleep_end: "2026-12-01T12:10:00.000Z",
   }]]);
+});
+
+const batteryEvent = (activityId: unknown) => ({ bodyBattery: { activityEvents: [{ eventType: "SLEEP", activityId }] } });
+
+it("stores a day whose Body Battery events carry a null activity ID", async () => {
+  const summaries = summaryList({ ...summaryDay("2026-12-01"), ...batteryEvent(null) });
+  await expect(pull([tokenReply, summaries, dailyJson([])]).result).resolves.toEqual([[
+    { date: "2026-12-01", steps: 4321, source: "garmin", fetchedAt: new Date(now).toISOString() },
+  ]]);
+});
+
+it.each([
+  ["elsewhere in the summary", { data: [{ ...summaryDay("2026-12-01"), activityId: null }] }, []],
+  ["as an invalid value in the event", { data: [{ ...summaryDay("2026-12-01"), ...batteryEvent(0) }] }, []],
+  ["in the sleep response", { data: [summaryDay("2026-12-01")] }, { data: [batteryEvent(null)] }],
+])("still rejects a bad activity ID %s", async (_, summaries, nights) => {
+  await expect(pull([tokenReply, dailyJson(summaries), dailyJson(nights)]).result)
+    .rejects.toMatchObject({ reason: "provider_unavailable" });
+});
+
+it("leaves workout parsing strict about a null activity ID", async () => {
+  const body = JSON.stringify({ data: [batteryEvent(null)] });
+  expect(() => parseProviderJson(body)).toThrow();
+  const nullPage: Answer = async () => reply(200, "application/json",
+    '[{"activityId":null,"startTimeLocal":"2026-12-22 10:00:00","startTimeGMT":"2026-12-22 15:00:00","activityType":{"typeKey":"running"}}]');
+  await expect(discover([tokenReply, nullPage]).result).rejects.toMatchObject({ reason: "provider_unavailable" });
+});
+
+it("stores the summary when the sleep answer holds only placeholders", async () => {
+  const nights = [{ calendarDate: null, sleepTimeSeconds: null, nextSleepNeed: { actual: 480 } }];
+  await expect(pull([tokenReply, summaryList(summaryDay("2026-12-01")), dailyJson(nights)]).result).resolves.toEqual([[
+    { date: "2026-12-01", steps: 4321, source: "garmin", fetchedAt: new Date(now).toISOString() },
+  ]]);
 });
 
 it("treats a 204 as no observation and returns nothing to store", async () => {
