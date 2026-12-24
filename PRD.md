@@ -806,7 +806,14 @@ D27 keeps outdoor running as the only Garmin import category. The fixed cutoff i
 
 105. **Garmin daily health gaps look like missing data (2026-12-24).** From 2026-11-30 there is no fallback to Apple values, so an unsynced watch, a failed pull or a missing Console rule leaves steps, sleep, resting HR and active calories blank. Sleep and resting HR trends can also step at that date because Garmin measures them differently. Setting `NEXT_PUBLIC_GARMIN_DAILY_HEALTH=off`, rebuilding and promoting restores the stored Apple values.
 
-106. **Garmin daily health is not proven on live payloads (2026-12-24).** Tests use invented payloads. Naps, daylight saving nights, travel across time zones and Garmin edits older than the three-day reread are unverified. A night Garmin has not confirmed is left out until a later pull.
+106. **Garmin daily health is not proven on live payloads (2026-12-24).** Tests use invented payloads. The public Personal API definition and Garmin's official client confirm two different shapes: the daily summary range answers `{ data: [...] }`, and the sleep range answers a bare list of flat nights, with `calendarDate`, `sleepFromDevice`, `sleepWindowConfirmed` and `sleepScores` on each row. The parser also accepts a bare summary list and a night nested under `dailySleepDTO`. A non-empty answer in which no row has a readable `calendarDate` fails the whole pull, so nothing is stored. That includes a range holding only no-sleep placeholders, whose `calendarDate` is null (seen live 2026-12-03).
+Still untested live:
+- The definition types the sleep timestamps as strings. The 2026-12-03 read saw integer milliseconds, which the parser requires. String values would drop every night without an error.
+- The shared JSON parser rejects the whole summary if any `bodyBattery.activityEvents[].activityId` is `null`.
+- The definition says `heartRate.restingValue` is the day's minimum when Garmin has no resting value.
+- Naps, daylight saving nights, travel across time zones and Garmin edits older than the three-day reread.
+
+A night Garmin has not confirmed is left out until a later pull.
 
 107. **The Garmin schedule lives only in Cloud Scheduler (2026-12-24).** The repo cannot set or show it. The worker answers 503 while the day's work is unfinished, so same-day retries need the job's own retry settings. The stored field `hourly` keeps its old name and means that scheduled sync is on.
 

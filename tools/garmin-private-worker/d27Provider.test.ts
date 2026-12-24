@@ -159,10 +159,11 @@ function pull(answers: Answer[], windows = [{ startDate: "2026-11-30", endDate: 
 }
 const dailyJson = (value: unknown): Answer => async () => reply(200, "application/json", JSON.stringify(value));
 const summaryDay = (calendarDate: string) => ({ calendarDate, movement: { steps: { value: 4321 } } });
+const summaryList = (...data: object[]) => dailyJson({ data });
 
 it("pulls daily health with one discovery token and two range requests per window", async () => {
-  const { requests, result } = pull([tokenReply, dailyJson([summaryDay("2026-12-01")]), dailyJson([]),
-    dailyJson([summaryDay("2027-01-01")]), dailyJson([])],
+  const { requests, result } = pull([tokenReply, summaryList(summaryDay("2026-12-01")), dailyJson([]),
+    summaryList(summaryDay("2027-01-01")), dailyJson([])],
   [{ startDate: "2026-11-30", endDate: "2026-12-30" }, { startDate: "2026-12-31", endDate: "2027-01-02" }]);
   const fetchedAt = new Date(now).toISOString();
   await expect(result).resolves.toEqual([
@@ -177,13 +178,47 @@ it("pulls daily health with one discovery token and two range requests per windo
   ]);
 });
 
+it("stores a day from answers shaped like the public definition", async () => {
+  // Invented values. Field names, nesting and the two wrappers follow the definition.
+  const bedtime = Date.parse("2026-12-01T04:10:00Z"), wake = bedtime + 8 * 3_600_000, offset = -5 * 3_600_000;
+  const summaries = { data: [{
+    uuid: "00000000-0000-4000-8000-000000000000", userProfilePk: 1000001, calendarDate: "2026-12-01", source: "INVENTED",
+    includesWellnessData: true, includesActivityData: true,
+    wellnessChronology: { startTimestampGmt: "2026-12-01T05:00:00", startTimestampLocal: "2026-12-01T00:00:00",
+      endTimestampGmt: "2026-12-02T05:00:00", endTimestampLocal: "2026-12-02T00:00:00", totalDurationInMillis: 86_400_000 },
+    movement: { steps: { goal: 8000, value: 9876, distanceInMeters: 7100.5 }, floorsAscended: { goal: 10, value: 4 } },
+    calories: { burnedResting: 1800, burnedActive: 640, burnedTotal: 2440, consumedGoal: 2200 },
+    heartRate: { minValue: 47, maxValue: 162, restingValue: 52, alertCount: 0 },
+    intensityMinutes: { goal: 150, moderate: 14, vigorous: 22 },
+    stress: { avgLevel: 31, maxLevel: 88, qualifier: "BALANCED", totalDurationInMillis: 80_000_000 },
+    bodyBattery: { minValue: 22, maxValue: 91, latestValue: 40,
+      activityEvents: [{ eventType: "ACTIVITY", activityId: 9000000001, bodyBatteryImpact: -9 }] },
+  }] };
+  const nights = [{
+    id: 1, userProfilePK: 1000001, calendarDate: "2026-12-01", sleepTimeSeconds: 27_000, napTimeSeconds: 0,
+    sleepWindowConfirmed: true, sleepWindowConfirmationType: "auto_confirmed_final", sleepFromDevice: true,
+    // The definition types these as strings. The live read of 2026-12-03 saw integer milliseconds.
+    sleepStartTimestampGMT: bedtime, sleepEndTimestampGMT: wake,
+    sleepStartTimestampLocal: bedtime + offset, sleepEndTimestampLocal: wake + offset,
+    deepSleepSeconds: 5_400, lightSleepSeconds: 16_200, remSleepSeconds: 5_400, awakeSleepSeconds: 1_800,
+    unmeasurableSleepSeconds: 0, deviceRemCapable: true, awakeCount: 2, avgHeartRate: 54.5,
+    sleepScores: { overall: { value: 81, qualifierKey: "GOOD" } }, sleepNeed: { actual: 480 }, dailyNapDTOS: [],
+  }];
+  await expect(pull([tokenReply, dailyJson(summaries), dailyJson(nights)]).result).resolves.toEqual([[{
+    date: "2026-12-01", source: "garmin", fetchedAt: new Date(now).toISOString(),
+    steps: 9876, resting_hr: 52, move_calories: 640, intensity_moderate_mins: 14, intensity_vigorous_mins: 22,
+    sleep_total_hours: 7.5, sleep_awake_mins: 30,
+    sleep_start: "2026-12-01T04:10:00.000Z", sleep_end: "2026-12-01T12:10:00.000Z",
+  }]]);
+});
+
 it("treats a 204 as no observation and returns nothing to store", async () => {
   const none: Answer = async () => ({ ...reply(204, "application/json", ""), body: (async function* () {})() });
   await expect(pull([tokenReply, none, none]).result).resolves.toEqual([]);
 });
 
 it("stores nothing when either daily request fails, and names the step", async () => {
-  const { requests, result } = pull([tokenReply, dailyJson([summaryDay("2026-12-01")]), status(503)]);
+  const { requests, result } = pull([tokenReply, summaryList(summaryDay("2026-12-01")), status(503)]);
   await expect(result).rejects.toMatchObject({ reason: "provider_unavailable" });
   expect(requests).toHaveLength(3);
   expect(events()).toEqual([expect.objectContaining({ step: "garmin_daily_sleep", status: 503, willRetry: false })]);

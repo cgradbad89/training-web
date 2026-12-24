@@ -41,19 +41,35 @@ export function dailyHealthRange(newestStored: string | null, today: string) {
   return { startDate: startDate < GARMIN_DAILY_HEALTH_CUTOVER ? GARMIN_DAILY_HEALTH_CUTOVER : startDate, endDate: today };
 }
 
+/** The daily summary range answers { data: [...] }. The sleep range answers a bare list. */
+function unwrapGarminRows(payload: unknown): unknown[] {
+  if (Array.isArray(payload)) return payload;
+  const data = object(payload)?.data;
+  if (Array.isArray(data)) return data;
+  throw new GarminFailure("response");
+}
+
+/** The sleep range sends flat nights. The normalizer reads a night under dailySleepDTO. */
+function toSleepRow(row: Row): Row {
+  return Object.hasOwn(row, "dailySleepDTO") ? row : { dailySleepDTO: row };
+}
+
 /**
  * Reads each calendarDate with the qualified normalizer. A malformed,
  * conflicting or unconfirmed value is left out of its own day only.
  */
 function readDays(payload: unknown, endpoint: "wellnessV2" | "sleepRange", dateOf: (row: Row) => unknown,
   prepare: (row: Row) => Row, convert: (values: ReadonlyMap<DailyHealthMetric, number>) => Day) {
-  if (!Array.isArray(payload)) throw new GarminFailure("response");
+  const received = unwrapGarminRows(payload);
   const rows = new Map<string, Row[]>();
-  for (const value of payload) {
-    const row = object(value);
+  for (const value of received) {
+    const source = object(value);
+    const row = source && prepare(source);
     const date = row && dateOf(row);
-    if (row && day(date)) rows.set(date, [...rows.get(date) ?? [], prepare(row)]);
+    if (row && day(date)) rows.set(date, [...rows.get(date) ?? [], row]);
   }
+  // Rows with no readable date at all mean an unknown shape, not an empty range.
+  if (received.length && !rows.size) throw new GarminFailure("response");
   const days = new Map<string, Day>();
   for (const [date, dated] of rows) {
     let measurements: ReturnType<typeof normalizeGarminHealthDay>;
@@ -86,7 +102,7 @@ export function parseGarminDailySummary(payload: unknown): Map<string, Partial<G
 
 export function parseGarminDailySleep(payload: unknown): Map<string, Partial<GarminDailyHealth>> {
   const instant = (value: number | undefined) => value === undefined ? undefined : new Date(value).toISOString();
-  return readDays(payload, "sleepRange", row => object(row.dailySleepDTO)?.calendarDate, row => row, values => ({
+  return readDays(payload, "sleepRange", row => object(row.dailySleepDTO)?.calendarDate, toSleepRow, values => ({
     sleep_total_hours: values.get("sleepHours"),
     sleep_awake_mins: values.get("awakeMinutes"),
     sleep_start: instant(values.get("sleepStart")),
