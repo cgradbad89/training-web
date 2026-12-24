@@ -9,7 +9,7 @@
 .health button[aria-pressed=true] { box-shadow: inset 0 -3px 0 currentColor; }
 .health [id] { scroll-margin-top: 6rem; }
 .health :is(input,select) { background: var(--color-surface); color: var(--color-textPrimary); padding: .45rem .65rem; border: 1px solid var(--color-border); border-radius: .6rem; min-width: 0; }
-.health summary { display: list-item; align-content: center; font-size: .875rem; font-weight: 600; color: var(--color-primary); padding-block: .55rem; }
+.health summary { display: list-item; align-content: center; font-size: .875rem; font-weight: 600; color: var(--color-primary-raw); padding-block: .55rem; }
 .stack, .panel { display: grid; grid-template-columns: minmax(0,1fr); gap: .85rem; }
 .panel {
   border: 1px solid var(--color-border);
@@ -22,7 +22,14 @@
 }
 .panel h2 { font-size: 1.05rem; letter-spacing: -.02em; font-weight: 650; }
 .panel p, .row > span, .panel dt, .panel dd + dd { color: var(--color-textSecondary); font-size: .8125rem; }
-.panel :is(button,a), .controls :is(button,a) { display: inline-flex; justify-content: center; align-items: center; padding: .45rem .65rem; border-radius: .6rem; color: var(--color-primary); font-weight: 600; }
+.panel :is(button,a), .controls :is(button,a) { display: inline-flex; justify-content: center; align-items: center; padding: .45rem .65rem; border-radius: .6rem; color: var(--color-primary-raw); font-weight: 600; }
+/* Icons inside the recolored text keep their color (TW-03B-12B). */
+.health summary > svg:not([class*="text-"]),
+.panel :is(button:not([aria-pressed=true]),a) > svg:not([class*="text-"]),
+.controls :is(button:not([aria-pressed=true]),a) > svg:not([class*="text-"]),
+.notice button > svg:not([class*="text-"]) { color: var(--color-primary); }
+/* So does the underline of a selected date, which would otherwise follow the label. */
+.panel .row > button[aria-pressed=true] { box-shadow: inset 0 -3px 0 var(--color-primary); }
 .controls :is(button,a) { background: var(--color-surface); }
 .controls button[aria-pressed=true] { background: var(--color-primary); color: white; }
 .panel :is(button,a):hover { text-decoration: underline; }
@@ -106,7 +113,7 @@
   background: var(--color-card);
   font-size: .875rem;
 }
-.notice button { background: var(--color-surface); color: var(--color-primary); font-weight: 600; border-radius: .6rem; padding: .4rem .85rem; }
+.notice button { background: var(--color-surface); color: var(--color-primary-raw); font-weight: 600; border-radius: .6rem; padding: .4rem .85rem; }
 .category { border-top: 1px solid var(--color-border); padding-block: .25rem; }
 .category > summary { color: var(--color-textPrimary); font-size: 1rem; }
 .category[open] > summary { margin-bottom: .5rem; }

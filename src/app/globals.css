@@ -31,6 +31,7 @@
   --color-success-ink-raw: #127035;
   --color-warning-ink-raw: #9a5404;
   --color-danger-ink-raw:  #b91c1c; /* red-700 */
+  --color-danger-solid-raw: #dc2626; /* fill behind white labels in dark mode */
 
   /* ── Chart color tokens (light) ─────────────────────────────── */
   --color-chart-primary-raw:        #2563eb; /* blue-600 — main data series */
@@ -113,6 +114,37 @@
      color as their label, like primaryButtonClass (TW-03B-12A). */
   button.bg-primary.text-white {
     color: var(--tw-card, #ffffff);
+  }
+
+  /* White on the dark-mode red fill is 3.76:1, so filled red buttons use the
+     deeper red (TW-03B-12B). */
+  button.bg-danger.text-white {
+    background-color: var(--color-danger-solid-raw);
+  }
+
+  @media (hover: hover) {
+    button.bg-danger.text-white.hover\:bg-danger\/90:hover {
+      background-color: color-mix(in oklab, var(--color-danger-solid-raw) 90%, transparent);
+    }
+
+    /* Fade red text less on hover: 80% is 3.96:1 on the dark card. */
+    .hover\:text-danger\/80:hover {
+      color: color-mix(in oklab, var(--color-danger-ink-raw) 90%, transparent);
+    }
+  }
+}
+
+/* Light mode only: blue text faded to 80% on hover is 3.81:1. Icons keep the
+   80% fade (TW-03B-12B). */
+@media (prefers-color-scheme: light) {
+  @media (hover: hover) {
+    .hover\:text-primary\/80:hover {
+      color: color-mix(in oklab, var(--color-primary-raw) 90%, transparent);
+    }
+
+    .hover\:text-primary\/80:hover > svg:not([class*="text-"]) {
+      color: color-mix(in oklab, var(--color-primary-raw) 80%, transparent);
+    }
   }
 }
 

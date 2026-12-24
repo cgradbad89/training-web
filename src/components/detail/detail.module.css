@@ -173,6 +173,15 @@
   filter: brightness(0.92);
 }
 
+/* Dark mode only: white on the light red fill is 2.27:1 (TW-03B-12B). */
+@media (prefers-color-scheme: dark) {
+  .btnDangerSolid,
+  .btnDangerSolid:hover:not(:disabled) {
+    background: var(--color-danger-solid-raw);
+    border-color: var(--color-danger-solid-raw);
+  }
+}
+
 .linkBtn {
   display: inline-flex;
   align-items: center;

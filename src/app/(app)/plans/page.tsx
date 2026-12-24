@@ -1137,7 +1137,7 @@ function PlansContent() {
 
       {/* Copy plan success flash (running plans — shown in header area) */}
       {copyPlanFlash && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-success text-white text-sm font-medium px-4 py-2 rounded-xl shadow-lg">
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-[color:var(--color-success-ink-raw)] text-[color:var(--tw-card)] text-sm font-medium px-4 py-2 rounded-xl shadow-lg">
           {copyPlanFlash}
         </div>
       )}

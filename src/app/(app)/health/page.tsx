@@ -365,7 +365,7 @@ function KpiCard({
       }
     >
       {selected && (
-        <div className="absolute top-1 right-1 w-4 h-4 rounded-full bg-primary text-white text-[10px] flex items-center justify-center">
+        <div className="absolute top-1 right-1 w-4 h-4 rounded-full bg-primary text-[color:var(--tw-card)] text-[10px] flex items-center justify-center">
           <Check className="w-2.5 h-2.5" strokeWidth={3} />
         </div>
       )}
@@ -383,7 +383,7 @@ function KpiCard({
 
       <p
         className="text-2xl font-bold mb-1"
-        style={{ color: status !== "neutral" ? sc : undefined }}
+        style={{ color: status !== "neutral" ? `var(--color-${status}-ink-raw)` : undefined }}
       >
         {formatter(today)}
       </p>

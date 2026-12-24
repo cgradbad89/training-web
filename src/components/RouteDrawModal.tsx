@@ -749,7 +749,7 @@ function RouteDrawModalInner({
           {/* Shift-held indicator */}
           {shiftHeld && mapReady && (
             // TODO: map overlay — intentionally amber for contrast over map tiles
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[999] bg-amber-500/95 text-white text-xs font-semibold px-3 py-1.5 rounded-full shadow-lg pointer-events-none">
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[999] bg-amber-700 text-white text-xs font-semibold px-3 py-1.5 rounded-full shadow-lg pointer-events-none">
               Straight-line mode (Shift)
             </div>
           )}

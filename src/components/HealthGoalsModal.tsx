@@ -735,7 +735,7 @@ export function HealthGoalsModal({
               type="button"
               onClick={() => setConfirmingClear(true)}
               disabled={saving}
-              className="text-sm text-danger hover:opacity-80 disabled:opacity-50"
+              className="text-sm text-danger hover:opacity-90 disabled:opacity-50"
             >
               Clear All Goals
             </button>

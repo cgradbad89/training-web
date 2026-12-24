@@ -64,7 +64,7 @@ export function HubBanner() {
         <button
           onClick={handleSignOut}
           disabled={signingOut}
-          className="text-xs text-danger hover:opacity-80 transition-opacity disabled:opacity-50"
+          className="text-xs text-danger hover:opacity-90 transition-opacity disabled:opacity-50"
         >
           Sign Out
         </button>

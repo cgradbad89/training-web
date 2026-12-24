@@ -2,12 +2,12 @@
 .page :is(section,details,div,button,select,input) {min-width:0}
 .page :focus-visible {outline:2px solid var(--color-primary);outline-offset:2px}
 .page :is(h2,section,details) {scroll-margin-top:1rem}
-.page summary {cursor:pointer; padding-block:.55rem; font-weight:600; color:var(--color-primary); font-size:.875rem}
+.page summary {cursor:pointer; padding-block:.55rem; font-weight:600; color:var(--color-primary-raw); font-size:.875rem}
 .page :is(p,dd,dt) {text-wrap:pretty}
 .page :is(select,input[type=date]),.control {max-width:100%;padding:.45rem .65rem;min-height:40px;border-radius:.6rem;background:var(--color-card);border:1px solid var(--color-border);color:var(--color-textPrimary);font-size:.8125rem;font-weight:550}
 .page input[type=date] {width:min(100%,11rem)}
 .page button:disabled {opacity:.55}
-.page .control[aria-pressed=true],.page .control:hover {color:var(--color-primary);background:color-mix(in srgb,var(--color-primary) 10%,var(--color-card))}
+.page .control[aria-pressed=true],.page .control:hover {color:var(--color-primary-raw);background:color-mix(in srgb,var(--color-primary) 10%,var(--color-card))}
 .panel {background:var(--color-card);border:1px solid var(--color-border);border-radius:1rem;padding:clamp(12px,1.4vw,18px);min-width:0}
 .line,.between {display:flex;align-items:center;flex-wrap:wrap;gap:.45rem}
 .between {justify-content:space-between}
@@ -21,7 +21,7 @@
 .table :is(th,td):first-child {text-align:left}
 .table th {color:var(--color-textSecondary);font-weight:550}
 .table thead {position:sticky;top:0;background:var(--color-card)}
-.table a,.link {color:var(--color-primary);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.table a,.link {color:var(--color-primary-raw);font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .list {max-height:19rem; overflow:auto}
 .row {display:flex;align-items:center;flex-wrap:wrap;gap:.4rem 1rem;justify-content:space-between;padding:.6rem .2rem;border-top:1px solid var(--color-border);font-size:.8125rem}
 .row strong {font-weight:600}
@@ -38,7 +38,7 @@
 .bars button::before {content:"";position:absolute;inset:0 0 2rem;border-block:1px solid var(--color-border);background:linear-gradient(transparent calc(50% - .5px),var(--color-border) 50%, transparent calc(50% + .5px));pointer-events:none}
 .bars i {width:58%;max-width:3.5rem;margin:auto auto 0;background:var(--color-primary);opacity:.72;border-radius:4px 4px 0 0;z-index:1}
 .bars button:is([aria-pressed=true],:hover) i {opacity:1}
-.bars button[aria-pressed=true] {color:var(--color-primary);font-weight:700;background:color-mix(in srgb,var(--color-primary) 7%,transparent)}
+.bars button[aria-pressed=true] {color:var(--color-primary-raw);font-weight:700;background:color-mix(in srgb,var(--color-primary) 7%,transparent)}
 .page .bars [data-tick] {position:absolute;bottom:0;line-height:2rem;white-space:nowrap;max-width:none;left:50%;transform:translateX(-50%);visibility:hidden}
 .bars button:first-child [data-tick] {left:0;transform:none}
 .bars button:last-child [data-tick] {left:auto;right:0;transform:none}
@@ -81,7 +81,14 @@
 .bars [aria-pressed=true] .dot {outline:2px solid var(--color-card);box-shadow:0 0 0 4px var(--color-chart-primary)}
 .segment {display:flex;flex-wrap:wrap;gap:.2rem;background:var(--color-surface);padding:.2rem;border-radius:.7rem}
 .segment button {padding:.45rem .55rem;flex:auto;min-height:36px;font-size:.8125rem;font-weight:600;border-radius:.5rem}
-.segment button[aria-pressed=true] {background:var(--color-card);color:var(--color-primary);box-shadow:0 1px 4px #0002}
+.segment button[aria-pressed=true] {background:var(--color-card);color:var(--color-primary-raw);box-shadow:0 1px 4px #0002}
+/* Icons inside the recolored text keep their color (TW-03B-12B). */
+.page summary > svg:not([class*="text-"]),
+.page .control[aria-pressed=true] > svg:not([class*="text-"]),
+.page .control:hover > svg:not([class*="text-"]),
+.table a > svg:not([class*="text-"]),
+.link > svg:not([class*="text-"]),
+.segment button[aria-pressed=true] > svg:not([class*="text-"]) {color:var(--color-primary)}
 .period {margin-block:.6rem;border-bottom:1px solid var(--color-border);padding-bottom:.6rem}
 .period strong,.readout {font-size:.9375rem;font-weight:650}
 .readout {margin-top:.65rem}

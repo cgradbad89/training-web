@@ -448,7 +448,7 @@ export default function WorkoutDetailPage() {
               type="button"
               onClick={handleFinish}
               disabled={finishing}
-              className="min-h-11 px-6 text-sm font-semibold text-white bg-success rounded-xl hover:bg-success/90 disabled:opacity-50"
+              className="min-h-11 px-6 text-sm font-semibold text-[color:var(--tw-card)] bg-[color:var(--color-success-ink-raw)] rounded-xl hover:bg-[color:var(--color-success-ink-raw)]/90 disabled:opacity-50"
             >
               {finishing ? "Saving…" : "Finish Workout"}
             </button>

@@ -185,3 +185,230 @@ describe("text contrast (TW-03B-12A)", () => {
     }])).toThrow('Unknown color token "--color-succes-ink-raw" in dark mode');
   });
 });
+
+/*
+ * TW-03B-12B. Each test reads the token or class the source really uses, so
+ * going back to the old color changes the computed ratio and fails here.
+ */
+
+const personalCss = read("src/components/insights/personal.module.css");
+const healthCss = read("src/app/(app)/health/health.module.css");
+const planCss = read("src/app/(app)/plan-insights/plan.module.css");
+const tailwindTheme = read("node_modules/tailwindcss/theme.css");
+
+/** globals.css only: theme aliases such as var(--color-primary) resolve at :root. */
+function readRootTokens(): Tokens {
+  const light = new Map(declarations(blockAfter(globalsCss, ":root {")));
+  const darkMedia = blockAfter(globalsCss, "@media (prefers-color-scheme: dark)");
+  return { light, dark: new Map([...light, ...declarations(blockAfter(darkMedia, ":root {"))]) };
+}
+
+function capture(source: string, pattern: RegExp): string[] {
+  const match = pattern.exec(source);
+  if (!match) throw new Error(`Pattern not found: ${pattern}`);
+  return match.slice(1);
+}
+
+const mix = (fill: Rgb, base: Rgb, alpha: number): Rgb =>
+  fill.map((channel, i) => Math.round(channel * alpha + base[i] * (1 - alpha))) as Rgb;
+
+/** Tailwind ships its palette as oklch; convert to the sRGB the browser paints. */
+function palette(name: string): Rgb {
+  const [l, c, h] = capture(tailwindTheme, new RegExp(`--color-${name}: oklch\\(([\\d.]+)% ([\\d.]+) ([\\d.]+)\\)`)).map(Number);
+  const a = c * Math.cos((h * Math.PI) / 180);
+  const b = c * Math.sin((h * Math.PI) / 180);
+  const [x, y, z] = [
+    (l / 100 + 0.3963377774 * a + 0.2158037573 * b) ** 3,
+    (l / 100 - 0.1055613458 * a - 0.0638541728 * b) ** 3,
+    (l / 100 - 0.0894841775 * a - 1.291485548 * b) ** 3,
+  ];
+  return [
+    4.0767416621 * x - 3.3077115913 * y + 0.2309699292 * z,
+    -1.2684380046 * x + 2.6097574011 * y - 0.3413193965 * z,
+    -0.0041960863 * x - 0.7034186147 * y + 1.707614701 * z,
+  ].map((v) => {
+    const s = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+    return Math.round(255 * Math.min(1, Math.max(0, s)));
+  }) as Rgb;
+}
+
+const WHITE: Rgb = [255, 255, 255];
+
+describe("remaining contrast failures (TW-03B-12B)", () => {
+  const tokens = readTokens();
+  const root = readRootTokens();
+
+  /** A CSS color value: "--color-x-raw" resolves in place, "--color-x" at :root. */
+  const styled = (mode: Mode, name: string): Rgb =>
+    name.startsWith("--color-") && !name.endsWith("-raw")
+      ? resolveColor(root, mode, `${name}-raw`)
+      : resolveColor(tokens, mode, name);
+
+  const ruleColor = (css: string, opener: string) =>
+    capture(blockAfter(css, opener), /(?<![-\w])color:\s*var\((--[\w-]+)\)/)[0];
+
+  const darkRule = (css: string, opener: string) =>
+    blockAfter(blockAfter(css, "@media (prefers-color-scheme: dark)"), opener);
+
+  function expectRatios(checks: [string, Rgb, Rgb, number?][]) {
+    expect(checks.flatMap(([name, foreground, background, minimum = 4.5]) => {
+      const ratio = contrastRatio(foreground, background);
+      return ratio >= minimum ? [] : [`${name}: ${ratio.toFixed(2)} is below ${minimum}`];
+    })).toEqual([]);
+  }
+
+  it("keeps blue link and heading text at 4.5:1 on insight and health pages", () => {
+    const rules: [string, string][] = [
+      [personalCss, ".page summary {"], [personalCss, ".page .control:hover {"], [personalCss, ".table a,.link {"],
+      [personalCss, ".bars button[aria-pressed=true] {"], [personalCss, ".segment button[aria-pressed=true] {"],
+      [healthCss, ".health summary {"], [healthCss, ".controls :is(button,a) {"], [healthCss, ".notice button {"],
+    ];
+    expectRatios(modes.flatMap((mode) => {
+      const card = resolveColor(tokens, mode, CARD);
+      const page = resolveColor(tokens, mode, PAGE);
+      const tinted = mix(styled(mode, "--color-primary"), card, 0.1);
+      const text = rules.flatMap(([css, opener]): [string, Rgb, Rgb][] => {
+        const color = styled(mode, ruleColor(css, opener));
+        return [card, page, tinted].map((surface) => [`${mode} ${opener}`, color, surface]);
+      });
+      const tag = styled(mode, ruleColor(planCss, ".line .tag {"));
+      const fill = styled(mode, "--color-chart-primary");
+      return [...text, ...[card, page].map((s): [string, Rgb, Rgb] => [`${mode} plan tag`, tag, mix(fill, s, 0.1)])];
+    }));
+  });
+
+  it("keeps the selected run metric label at 4.5:1 on both series colors", () => {
+    const [label] = capture(read("src/components/insights/RunAnalysisSection.tsx"),
+      /active\s*\?\s*"text-\[color:var\((--[\w-]+)\)\]"/);
+    expectRatios(modes.flatMap((mode) => ["--color-chart-primary", "--color-chart-secondary"]
+      .map((fill): [string, Rgb, Rgb] => [`${mode} ${fill}`, styled(mode, label), styled(mode, fill)])));
+  });
+
+  it("keeps white labels on filled red buttons at 4.5:1, at rest and on hover", () => {
+    const fillOf = (block: string) => capture(block, /background(?:-color)?:\s*var\((--[\w-]+)\)/)[0];
+    const dialog = resolveColor(tokens, "dark", fillOf(darkRule(globalsCss, "button.bg-danger.text-white {")));
+    const [hoverFill, hoverPercent] = capture(
+      darkRule(globalsCss, "button.bg-danger.text-white.hover\\:bg-danger\\/90:hover {"),
+      /color-mix\(in oklab, var\((--[\w-]+)\) (\d+)%/);
+    const detailDark = detailCss.slice(detailCss.lastIndexOf("@media (prefers-color-scheme: dark)"));
+    const detail = resolveColor(tokens, "dark", fillOf(darkRule(detailDark, ".btnDangerSolid,")));
+    const [dim] = capture(blockAfter(detailCss, ".btnDangerSolid:hover:not(:disabled) {"), /brightness\(([\d.]+)\)/);
+    const dimmed = (rgb: Rgb) => rgb.map((v) => Math.round(v * Number(dim))) as Rgb;
+    const card = resolveColor(tokens, "dark", CARD);
+    const lightDialog = resolveColor(tokens, "light", "--color-danger-raw");
+    const lightDetail = resolveColor(tokens, "light", "--tw-red");
+    expectRatios([
+      ["dark dialog", WHITE, dialog],
+      ["dark dialog hover", WHITE, mix(resolveColor(tokens, "dark", hoverFill), card, Number(hoverPercent) / 100)],
+      ["dark workout detail", WHITE, detail],
+      ["dark workout detail hover", dimmed(WHITE), dimmed(detail)],
+      ["light dialog", WHITE, lightDialog],
+      ["light workout detail", WHITE, lightDetail],
+      ["light workout detail hover", dimmed(WHITE), dimmed(lightDetail)],
+    ]);
+  });
+
+  it("keeps white text on filled amber buttons and hints at 4.5:1", () => {
+    const checks: [string, Rgb, Rgb][] = ["runs", "workouts"].flatMap((page) =>
+      capture(read(`src/app/(app)/${page}/page.tsx`), /bg-(amber-\d+) text-white [^"]*hover:bg-(amber-\d+)/)
+        .map((shade): [string, Rgb, Rgb] => [`${page} ${shade}`, WHITE, palette(shade)]));
+    const [hint] = capture(read("src/components/RouteDrawModal.tsx"), /z-\[999\] bg-(amber-\d+) text-white/);
+    expectRatios([...checks, ["route drawing hint", WHITE, palette(hint)]]);
+    expect(palette("amber-700")).toEqual([187, 77, 0]); // the converter matches the painted color
+  });
+
+  it("keeps the Finish Workout and copied-plan labels at 4.5:1, including hover", () => {
+    const sources: [string, RegExp][] = [
+      ["src/app/(app)/workout/[planId]/[weekIndex]/[weekday]/[[...sessionIndex]]/page.tsx", /"(min-h-11 px-6 [^"]*)"/],
+      ["src/app/(app)/plans/page.tsx", /"(fixed bottom-6 [^"]*)"/],
+    ];
+    expectRatios(sources.flatMap(([file, anchor]) => {
+      const [classes] = capture(read(file), anchor);
+      const [fill] = capture(classes, /(?:^| )bg-\[color:var\((--[\w-]+)\)\]/);
+      const [label] = capture(classes, /(?:^| )text-\[color:var\((--[\w-]+)\)\]/);
+      const hover = /hover:bg-\[color:var\(--[\w-]+\)\]\/(\d+)/.exec(classes)?.[1];
+      return modes.flatMap((mode): [string, Rgb, Rgb][] => {
+        const rest = resolveColor(tokens, mode, fill);
+        const text = resolveColor(tokens, mode, label);
+        const under = resolveColor(tokens, mode, PAGE);
+        return [[`${mode} ${file}`, text, rest],
+          ...(hover ? [[`${mode} ${file} hover`, text, mix(rest, under, Number(hover) / 100)] as [string, Rgb, Rgb]] : [])];
+      });
+    }));
+  });
+
+  it("keeps health goal values and the goal check mark at 3:1 or better", () => {
+    const health = read("src/app/(app)/health/page.tsx");
+    const [prefix, suffix] = capture(health,
+      /text-2xl font-bold mb-1"\s*style=\{\{ color: status !== "neutral" \? `var\((--[\w-]*)\$\{status\}([\w-]*)\)`/);
+    const [tint] = capture(health, /color-mix\(in srgb, var\(--color-success\) (\d+)%, transparent\)/);
+    const [badge] = capture(health, /rounded-full bg-primary text-\[color:var\((--[\w-]+)\)\]/);
+    expectRatios(modes.flatMap((mode) => [
+      ...tones.map((tone): [string, Rgb, Rgb, number] => [`${mode} ${tone} value`,
+        resolveColor(tokens, mode, `${prefix}${tone}${suffix}`),
+        resolveBackground(tokens, mode, `--color-${tone}-raw ${tint}% over ${PAGE}`), 3]),
+      [`${mode} check mark`, resolveColor(tokens, mode, badge), resolveColor(tokens, mode, "--color-primary-raw"), 3] as [string, Rgb, Rgb, number],
+    ]));
+  });
+
+  it("keeps faded red and blue text at 4.5:1 on hover", () => {
+    const [red, redPercent] = capture(darkRule(globalsCss, ".hover\\:text-danger\\/80:hover {"),
+      /color-mix\(in oklab, var\((--[\w-]+)\) (\d+)%/);
+    const lightBlock = blockAfter(globalsCss, "@media (prefers-color-scheme: light)");
+    const [blue, bluePercent] = capture(blockAfter(lightBlock, ".hover\\:text-primary\\/80:hover {"),
+      /color-mix\(in oklab, var\((--[\w-]+)\) (\d+)%/);
+    const fades = ["src/components/HealthGoalsModal.tsx", "src/components/layout/HubBanner.tsx"]
+      .map((file) => Number(capture(read(file), /text-danger hover:opacity-(\d+)/)[0]) / 100);
+    const faded = (mode: Mode, token: string, alpha: number, surface: string): [Rgb, Rgb] => {
+      const base = resolveColor(tokens, mode, surface);
+      return [mix(resolveColor(tokens, mode, token), base, alpha), base];
+    };
+    expectRatios([
+      ["dark red link hover", ...faded("dark", red, Number(redPercent) / 100, CARD)],
+      ...fades.map((alpha): [string, Rgb, Rgb] => [`dark red button hover ${alpha}`, ...faded("dark", "--color-danger-ink-raw", alpha, CARD)]),
+      ["light blue link hover", ...faded("light", blue, Number(bluePercent) / 100, CARD)],
+    ]);
+  });
+
+  it("keeps the race card date solid and the mountain art faint behind the text", () => {
+    const card = capture(read("src/app/(app)/dashboard/page.tsx"), /function GoalRace([\s\S]*?)\nfunction /)[0];
+    const [from, to] = capture(card, /from-\[(#\w+)\] to-\[(#\w+)\]/).map(parseHex);
+    const [dateClass] = capture(card, /<time [^>]*className="([^"]*)"/);
+    const opacities = [...card.matchAll(/<path [^>]*opacity="([\d.]+)"/g)].map((m) => Number(m[1]));
+    expect(dateClass.split(" ")).toContain("text-white");
+    // Order: lower mountain, snow cap, front slope, dashed trail. 0.049 is the
+    // strongest trail that measured 4.5:1 behind "days to go" at 320px (rendered pixels).
+    expect(opacities).toEqual([0.06, 0.4, 0.06, 0.049]);
+    expectRatios(modes.map((mode) => {
+      const slope = mix(WHITE, mix(from, to, 0.5), opacities[0]);
+      return [`${mode} date over both lower fills`, WHITE,
+        mix(styled(mode, "--color-chart-secondary-muted"), slope, opacities[2])];
+    }));
+  });
+
+  it("leaves icon colors as they were", () => {
+    const moduleGuard = /> svg:not\(\[class\*="text-"\]\)\s*\{\s*color:\s*var\(--color-primary\)/;
+    expect(personalCss).toMatch(moduleGuard);
+    expect(healthCss).toMatch(moduleGuard);
+    expect(healthCss).toContain(".panel .row > button[aria-pressed=true] { box-shadow: inset 0 -3px 0 var(--color-primary); }");
+    for (const tone of tones) expect(globalsCss).toContain(`svg.text-${tone}`);
+    expect(blockAfter(globalsCss, ".hover\\:text-danger\\/80:hover > svg {"))
+      .toContain("var(--color-danger-raw) 80%");
+    const lightBlock = blockAfter(globalsCss, "@media (prefers-color-scheme: light)");
+    expect(blockAfter(lightBlock, ".hover\\:text-primary\\/80:hover > svg:not([class*=\"text-\"]) {"))
+      .toContain("var(--color-primary-raw) 80%");
+  });
+
+  it("still rejects each old failing pair", () => {
+    const old: [string, Rgb, Rgb, number?][] = [
+      ["root blue on a dark card", styled("dark", "--color-primary"), resolveColor(tokens, "dark", CARD)],
+      ["white on the light dark-mode series color", WHITE, styled("dark", "--color-chart-primary")],
+      ["white on the dark-mode red fill", WHITE, styled("dark", "--color-danger")],
+      ["white on amber-600", WHITE, palette("amber-600")],
+      ["white on the light green fill", WHITE, styled("light", "--color-success")],
+      ["raw amber value on its tint", styled("light", "--color-warning"),
+        resolveBackground(tokens, "light", `--color-warning-raw 8% over ${PAGE}`), 3],
+    ];
+    expect(old.filter(([, fg, bg, minimum = 4.5]) => contrastRatio(fg, bg) >= minimum).map(([name]) => name)).toEqual([]);
+  });
+});

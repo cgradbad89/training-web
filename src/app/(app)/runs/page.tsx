@@ -124,7 +124,7 @@ function DuplicateSuggestionBanner({
           <button
             onClick={() => void exclude.run()}
             disabled={exclude.saving}
-            className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 transition-colors"
+            className="px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 disabled:opacity-50 transition-colors"
           >
             {exclude.saving ? "Excluding..." : `Exclude ${pair.otfDisplayType}`}
           </button>

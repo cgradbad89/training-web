@@ -583,7 +583,7 @@ export function RunAnalysisSection({
               }
               className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
                 active
-                  ? "text-white"
+                  ? "text-[color:var(--tw-card)]"
                   : blocked
                     ? // Dimming is opacity over the SAME inactive styling, not a
                       // new color — nothing new to keep in step across themes.

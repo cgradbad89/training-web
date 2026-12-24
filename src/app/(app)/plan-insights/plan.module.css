@@ -163,7 +163,7 @@
 }
 .line .tag {
   background: color-mix(in srgb, var(--blue) 10%, transparent);
-  color: var(--blue);
+  color: var(--color-primary-raw);
 }
 .chips {
   justify-content: flex-start;
