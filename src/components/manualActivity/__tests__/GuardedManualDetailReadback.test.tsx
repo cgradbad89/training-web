@@ -15,7 +15,7 @@ const h = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({ useParams: () => ({ id: h.id }), usePathname: () => "/runs/" + h.id, useRouter: () => ({}) }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: h.user, sessionEpoch: 4, isSessionCurrent: h.current }) }));
-vi.mock("@/hooks/useUnsavedChanges", () => ({ useUnsavedChanges: vi.fn() }));
+vi.mock("@/hooks/useUnsavedChanges", () => ({ useUnsavedChanges: () => ({ showNavWarning: false, confirmNav: vi.fn(), cancelNav: vi.fn(), guardNavigation: (go: () => void) => go() }) }));
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("firebase/firestore", () => ({
   doc: (_db: unknown, ...path: string[]) => path.join("/"), getDoc: async () => ({ exists: () => false }),

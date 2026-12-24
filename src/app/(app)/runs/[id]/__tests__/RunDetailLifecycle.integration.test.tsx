@@ -27,7 +27,7 @@ const appData = vi.hoisted(() => ({
   },
 }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => appData.value }));
-vi.mock("@/hooks/useUnsavedChanges", () => ({ useUnsavedChanges: vi.fn() }));
+vi.mock("@/hooks/useUnsavedChanges", () => ({ useUnsavedChanges: () => ({ showNavWarning: false, confirmNav: vi.fn(), cancelNav: vi.fn(), guardNavigation: (go: () => void) => go() }) }));
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("firebase/firestore", () => ({ doc: vi.fn(), getDoc: async () => ({ exists: () => false }) }));
 vi.mock("@/services/healthWorkouts", () => ({

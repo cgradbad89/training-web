@@ -19,6 +19,8 @@ interface RoutePerformanceSectionProps {
   currentRunId: string;
   /** The route's nominal distance (cluster representative). */
   routeDistanceMiles: number;
+  /** Passed to the matched-runs flyout; see MatchedRunsList. */
+  beforeNavigate?: (go: () => void) => void;
 }
 
 function ordinal(n: number): string {
@@ -64,6 +66,7 @@ export function RoutePerformanceSection({
   matchedRuns,
   currentRunId,
   routeDistanceMiles,
+  beforeNavigate,
 }: RoutePerformanceSectionProps) {
   const [showAllRuns, setShowAllRuns] = useState(false);
 
@@ -179,6 +182,7 @@ export function RoutePerformanceSection({
           runs={flyoutRuns}
           currentRunId={currentRunId}
           onClose={() => setShowAllRuns(false)}
+          beforeNavigate={beforeNavigate}
           title={"Matched runs · approx. " + routeDistanceMiles.toFixed(1) + " mi group"}
         />
       )}

@@ -66,7 +66,7 @@ vi.mock("@/contexts/AppDataContext", () => ({
 }));
 
 vi.mock("@/hooks/useUnsavedChanges", () => ({
-  useUnsavedChanges: vi.fn(),
+  useUnsavedChanges: () => ({ showNavWarning: false, confirmNav: vi.fn(), cancelNav: vi.fn(), guardNavigation: (go: () => void) => go() }),
 }));
 
 // Mock services

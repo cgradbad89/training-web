@@ -39,7 +39,8 @@ import {
 import s from "@/components/detail/detail.module.css";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
-import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
+import { usePlanNavigation } from "@/contexts/PlanNavigationContext";
+import { PlanDiscardDialog } from "@/components/ui/redesign/PlanDiscardDialog";
 import { DIRECT_WRITE_LIMIT_MS, SAVE_UNCONFIRMED, useSaveWithFeedback } from "@/hooks/useSaveWithFeedback";
 import {
   buildEfficiencyBaseline,
@@ -349,6 +350,8 @@ export default function RunDetailPage() {
   // Edit panel state
   const [isEditing, setIsEditing] = useState(false);
   const editBasis = useRef<EditForm | null>(null);
+  // The same values as editBasis, as state, so the leave warning can compare during render.
+  const [editBaseline, setEditBaseline] = useState<EditForm | null>(null);
   const [formDistance, setFormDistance] = useState("");
   const [formDuration, setFormDuration] = useState("");
   const [formRunType, setFormRunType] = useState("");
@@ -367,6 +370,7 @@ export default function RunDetailPage() {
         patchOverrides((previous) => withPersistedOverride(previous, edit.workoutId, persisted));
         // From here a retry sends only the shoe.
         editBasis.current = edit.form;
+        setEditBaseline(edit.form);
         setDetailsSaved(true);
         finishEdit({ ...edit, basis: edit.form });
       },
@@ -433,14 +437,25 @@ export default function RunDetailPage() {
   );
   const excluding = excludeSave.saving || restoreSave.saving;
 
-  // Unsaved-changes warning for the edit form
-  const editFormDirty = isEditing && (
-    formDistance !== "" ||
-    formDuration !== "" ||
-    formRunType !== "" ||
-    selectedShoeId !== (assignments[workoutId] ?? null)
+  // Unsaved-changes warning for the edit form: dirty only when Save would write something.
+  const editHasChanges = isEditing && editBaseline !== null && (
+    formDistance !== editBaseline.distance ||
+    formDuration !== editBaseline.duration ||
+    formRunType !== editBaseline.type ||
+    selectedShoeId !== (assignments[workoutId] ?? null) ||
+    shoeSave.error !== null
   );
-  useUnsavedChanges(editFormDirty);
+  const editSaving = detailsSave.saving || shoeSave.saving;
+  const leave = usePlanNavigation(editHasChanges, editSaving);
+
+  // A link is held while a save runs: leaving would skip the shoe write that follows.
+  function guardLink(href: string) {
+    return (event: { preventDefault: () => void }) => {
+      if (!editHasChanges && !editSaving) return;
+      event.preventDefault();
+      if (!editSaving) leave.guardNavigation(() => router.push(href));
+    };
+  }
 
   // Compute mile splits unconditionally (before early returns) to satisfy Rules of Hooks
   const displayWorkoutForSplits = workout ? applyOverride(workout, override) : null;
@@ -1426,6 +1441,7 @@ export default function RunDetailPage() {
       : "";
     const type = override?.runTypeOverride ?? displayWorkout.displayType;
     editBasis.current = { distance, duration, type };
+    setEditBaseline(editBasis.current);
     setFormDistance(distance);
     setFormDuration(duration);
     setFormRunType(type);
@@ -1573,7 +1589,7 @@ export default function RunDetailPage() {
       <div className="flex flex-col gap-2">
         <button
           type="button"
-          onClick={() => router.back()}
+          onClick={() => { if (!editSaving) leave.guardNavigation(() => router.back()); }}
           aria-label="Back"
           className={s.backBtn}
         >
@@ -1799,7 +1815,7 @@ export default function RunDetailPage() {
             {assignableShoes.length === 0 ? (
               <p className="text-sm text-textSecondary">
                 No shoes registered —{" "}
-                <Link href="/shoes" className={s.linkBtn}>
+                <Link href="/shoes" onNavigate={guardLink("/shoes")} className={s.linkBtn}>
                   add shoes on the Shoes page
                 </Link>
               </p>
@@ -1951,6 +1967,7 @@ export default function RunDetailPage() {
                     <div className={s.lineList}>
                       <Link
                         href={`/plans?id=${encodeURIComponent(activeRunningPlan.id)}`}
+                        onNavigate={guardLink(`/plans?id=${encodeURIComponent(activeRunningPlan.id)}`)}
                         className={s.linkBtn}
                       >
                         {activeRunningPlan.name}
@@ -2468,6 +2485,7 @@ export default function RunDetailPage() {
                         <Link
                           key={peer.workoutId}
                           href={`/runs/${encodeURIComponent(peer.workoutId)}`}
+                          onNavigate={guardLink(`/runs/${encodeURIComponent(peer.workoutId)}`)}
                           className={s.listItemLink}
                         >
                           <div className="min-w-0">
@@ -2506,11 +2524,24 @@ export default function RunDetailPage() {
                   matchedRuns={matchedSummaries}
                   currentRunId={workoutId}
                   routeDistanceMiles={routeDistanceMiles}
+                  beforeNavigate={(go) => {
+                    if (!editHasChanges && !editSaving) { go(); return; }
+                    if (!editSaving) leave.guardNavigation(go);
+                  }}
                 />
               )}
             </>
           ),
         }}
+      />
+
+      <PlanDiscardDialog
+        isOpen={leave.showNavWarning}
+        title="Leave without saving?"
+        message="Your changes to this run have not been saved."
+        confirmLabel="Leave"
+        onConfirm={leave.confirmNav}
+        onCancel={leave.cancelNav}
       />
     </div>
   );
