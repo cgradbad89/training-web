@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   isSessionCurrent: () => true,
   push: vi.fn(),
   back: vi.fn(),
+  readRun: vi.fn(),
   saveOverrideFields: vi.fn(),
   saveManualAssignments: vi.fn(),
   assignments: {} as Record<string, string | null>,
@@ -75,7 +76,7 @@ vi.mock("@/contexts/ShoeDataContext", () => ({
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("firebase/firestore", () => ({ doc: vi.fn(), getDoc: async () => ({ exists: () => false }) }));
 vi.mock("@/services/healthWorkouts", () => ({
-  fetchHealthWorkout: async () => h.workouts[0],
+  fetchHealthWorkout: h.readRun,
   fetchHealthWorkoutsInRange: async () => [],
   fetchWorkoutsByRouteCluster: async () => h.workouts,
   saveRunDetailCaches: vi.fn().mockResolvedValue(undefined),
@@ -200,9 +201,40 @@ function unloadPrevented() {
   return event.defaultPrevented;
 }
 
+// The page re-reads the run when the shared record's publication revision changes.
+async function shareRevision(publicationRevision: number) {
+  appData.value = { ...(appData.value as object), workouts: [{ ...h.workouts[0], publicationRevision }, h.workouts[1]] };
+  await renderPage();
+}
+
+async function expectGuardInView(enterView: () => Promise<void>, returnToRun: () => Promise<void>) {
+  h.workouts[0] = { ...h.workouts[0], publicationRevision: 1 };
+  await renderPage();
+  await openEditPanel();
+  await enterView();
+  await click(container.querySelector(SHELL_SHOES_LINK));
+  expect(dialog()).toBeNull();
+  expect(h.push).toHaveBeenCalledExactlyOnceWith("/shoes");
+
+  h.push.mockReset();
+  await returnToRun();
+  await type(distanceInput(), "5.2");
+  await enterView();
+  await click(container.querySelector(SHELL_SHOES_LINK));
+  expect(dialog()).not.toBeNull();
+  expect(h.push).not.toHaveBeenCalled();
+  await click(button("Cancel", dialog()!));
+  expect(dialog()).toBeNull();
+  expect(h.push).not.toHaveBeenCalled();
+  await click(container.querySelector(SHELL_SHOES_LINK));
+  await click(button("Leave", dialog()!));
+  expect(h.push).toHaveBeenCalledExactlyOnceWith("/shoes");
+}
+
 beforeEach(async () => {
   h.push.mockReset();
   h.back.mockReset();
+  h.readRun.mockReset().mockImplementation(async () => h.workouts[0]);
   h.saveOverrideFields.mockReset().mockImplementation(async (_uid, _id, changes) => savedOverride(changes));
   h.saveManualAssignments.mockReset().mockResolvedValue(undefined);
   h.assignments = { "run-1": "shoe-1" };
@@ -410,6 +442,25 @@ describe("Run Detail unsaved-changes guard", () => {
     expect(h.back).not.toHaveBeenCalled();
     await click(button("Leave", dialog()!));
     expect(h.back).toHaveBeenCalledOnce();
+  });
+
+  it("still asks from the \"Workout not found\" view", async () => {
+    await expectGuardInView(async () => {
+      await shareRevision(2); // the re-read still returns revision 1
+      expect(container.textContent).toContain("Workout not found");
+    }, () => shareRevision(1));
+  });
+
+  it("still asks from the loading view", async () => {
+    await expectGuardInView(async () => {
+      h.readRun.mockReturnValue(new Promise(() => {}));
+      await shareRevision(2);
+      expect(panel()).toBeNull();
+      expect(container.textContent).not.toContain("Workout not found");
+    }, async () => {
+      h.readRun.mockImplementation(async () => h.workouts[0]);
+      await shareRevision(1);
+    });
   });
 
   it("never replaces history.pushState (stuck-address regression)", async () => {

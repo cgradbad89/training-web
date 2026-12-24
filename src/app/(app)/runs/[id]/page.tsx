@@ -1348,10 +1348,23 @@ export default function RunDetailPage() {
     return pct == null ? null : { pct, capBpm: hrTarget.maxBpm };
   }, [timeAboveEligible, hrTarget, hrTimedSamples]);
 
+  // Shown by every view: the guard stays registered while the page reloads or loses the run.
+  const leaveDialog = (
+    <PlanDiscardDialog
+      isOpen={leave.showNavWarning}
+      title="Leave without saving?"
+      message="Your changes to this run have not been saved."
+      confirmLabel="Leave"
+      onConfirm={leave.confirmNav}
+      onCancel={leave.cancelNav}
+    />
+  );
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
         <LoadingSpinner size="lg" />
+        {leaveDialog}
       </div>
     );
   }
@@ -1366,6 +1379,7 @@ export default function RunDetailPage() {
         >
           Go back
         </button>
+        {leaveDialog}
       </div>
     );
   }
@@ -2535,14 +2549,7 @@ export default function RunDetailPage() {
         }}
       />
 
-      <PlanDiscardDialog
-        isOpen={leave.showNavWarning}
-        title="Leave without saving?"
-        message="Your changes to this run have not been saved."
-        confirmLabel="Leave"
-        onConfirm={leave.confirmNav}
-        onCancel={leave.cancelNav}
-      />
+      {leaveDialog}
     </div>
   );
 }
