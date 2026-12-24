@@ -489,12 +489,16 @@ it.each(["2028", "2027"])("draws the prior-year line with one manual run in %s",
   expect(text()).not.toContain("Change withheld");
 });
 
-it("shows mixed sources and each withheld reason without hover", async () => {
+it("compares mixed-source workouts and shows why heart rate is withheld without hover", async () => {
   const session = (id: string, date: string, sourceName: string) =>
     activity(id, date, { isRunLike: false, activityType: "cycling", sourceName });
   service.workouts.mockResolvedValue([
-    activity("a", "2028-02-14T12:00:00"),
-    activity("typed", "2028-01-20T12:00:00", { entrySource: "manual", sourceName: "Manual Entry" }),
+    activity("a", "2028-02-14T12:00:00", { avgHeartRate: 150 }),
+    activity("typed", "2028-01-20T12:00:00", {
+      entrySource: "manual",
+      sourceName: "Manual Entry",
+      avgHeartRate: 148,
+    }),
     activity("b", "2027-02-10T12:00:00"),
     session("ride", "2028-02-02T12:00:00", "Synthetic Apple Watch"),
     session("class", "2028-02-03T12:00:00", "Synthetic Studio App"),
@@ -507,10 +511,14 @@ it("shows mixed sources and each withheld reason without hover", async () => {
   const reasons = [...container.querySelectorAll("p")]
     .filter((p) => !p.closest("details"))
     .map((p) => p.textContent);
-  expect(reasons).toContain("Change withheld · Different or unverified sources: Workouts, Workout time");
+  expect(reasons).toContain("Change withheld · Different or unverified sources: Average run HR");
+  const change = (name: string) =>
+    [...container.querySelectorAll("tbody tr")].find((row) => row.firstElementChild?.textContent === name)
+      ?.lastElementChild?.textContent;
+  expect([change("Workouts"), change("Workout time")]).toEqual(["+2", "+1:40:00"]);
   expect(sources.textContent).toContain("Manual Entry");
-  expect(sources.textContent).toContain("Running comparisons combine Apple, Garmin and manual runs.");
-  expect(text()).not.toContain("Mixed sources can prevent");
+  expect(sources.textContent).toContain("Comparisons combine Apple, Garmin and manual recordings.");
+  expect(text()).not.toContain("workout comparisons need");
   await choose("Change", "percent");
   expect(text()).toContain("Zero baseline: Strength sessions");
 });

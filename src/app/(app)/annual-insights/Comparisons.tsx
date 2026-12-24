@@ -180,9 +180,8 @@ export function Comparison({
           ))}
           <p>
             Recorded differences only. * Partial samples. Pace uses total time over distance on paired runs. Times
-            use h:mm:ss or m:ss. Workouts exclude runs. Strength counts tagged sessions. Running comparisons
-            combine Apple, Garmin and manual runs. Heart rate and workout comparisons need one matching source,
-            though manual entries still count toward session totals.
+            use h:mm:ss or m:ss. Workouts exclude runs. Strength counts tagged sessions. Comparisons combine
+            Apple, Garmin and manual recordings. Heart rate comparisons need one matching source.
           </p>
           <p>
             {developmentMode

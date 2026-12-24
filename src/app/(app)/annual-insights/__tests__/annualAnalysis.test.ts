@@ -179,7 +179,7 @@ describe("recorded observations", () => {
   });
 });
 
-it("allows session counts alongside manual entries without pooling timed workout methods", () => {
+it("counts manual and synced sessions together, including timed totals", () => {
   const session = (date: string, patch: Partial<HealthWorkout> = {}) =>
     run(date, 0, 1200, { isRunLike: false, activityType: "cycling", ...patch });
   const a = session("2026-01-01"),
@@ -187,15 +187,16 @@ it("allows session counts alongside manual entries without pooling timed workout
   const both = period(a, b).metrics,
     prior = period(a).metrics;
   expect(comparison(both.workouts, prior.workouts)).toEqual({ delta: 1, percent: 100 });
-  expect(comparison(both.workoutTime, prior.workoutTime)).toMatch(/sources/);
-  expect(comparison(both.workouts, { ...prior.workouts, providers: ["other"] })).toMatch(/sources/);
+  expect(comparison(both.workoutTime, prior.workoutTime)).toEqual({ delta: 1200, percent: 100 });
+  expect(comparison(both.workouts, { ...prior.workouts, providers: ["other"] })).toEqual({ delta: 1, percent: 100 });
   const miles = single(5).miles;
   expect(comparison(miles, { ...miles, value: Number.MIN_VALUE })).toMatchObject({ percent: null });
 });
 
 describe("comparison source rule", () => {
-  const anySource = ["miles", "time", "pace", "longest", "weekly", "runs", "active", "frequency"] as const;
-  const sameSource = ["hr", "workouts", "workoutTime", "strength", "strengthRate", "cross"] as const;
+  const running = ["miles", "time", "pace", "longest", "weekly", "runs", "active", "frequency"] as const;
+  const training = ["workouts", "workoutTime", "strength", "strengthRate", "cross"] as const;
+  const anySource = [...running, ...training];
   const apple = (date: string, patch: Partial<HealthWorkout> = {}) => run(date, 5, 3000, patch);
   const manual = (date: string) => run(date, 3, 1500, { entrySource: "manual", sourceName: "Manual Entry" });
   // Shaped to pass the published Garmin run filter in annualWorkoutRecords.
@@ -225,7 +226,7 @@ describe("comparison source rule", () => {
       [current, base],
       [base, current],
     ])
-      for (const key of anySource)
+      for (const key of running)
         expect(comparison(a[key], b[key]), key).toEqual({ delta: a[key].value! - b[key].value!, percent: expect.any(Number) });
     expect([current.miles.value, current.runs.value, current.time.value, current.longest.value]).toEqual([
       miles,
@@ -236,7 +237,63 @@ describe("comparison source rule", () => {
     expect(current.pace.value).toBe(seconds / miles);
   });
 
-  it("still withholds heart rate and workout measurements across sources", () => {
+  // Direct Garmin records reach this page only as runs. Other Garmin workouts
+  // arrive through Apple Health, under Garmin Connect's source identity.
+  const session = (id: string, activityType: string, patch: Partial<HealthWorkout> = {}) =>
+    run(id.slice(0, 10), 0, 1200, { workoutId: id, isRunLike: false, activityType, ...patch });
+  const pair = (day: string, source: string, patch: Partial<HealthWorkout> = {}) => [
+    session(day + "-lift-" + source, "traditionalStrengthTraining", patch),
+    session(day + "-ride-" + source, "cycling", patch),
+  ];
+  const appleSessions = pair("2026-01-05", "apple", { sourceBundle: "com.apple.health.synthetic" });
+  const garminSessions = pair("2026-02-02", "garmin", {
+    sourceName: "Connect",
+    sourceBundle: "com.garmin.connect.mobile",
+  });
+  const manualSessions = pair("2026-03-02", "manual", { entrySource: "manual", sourceName: "Manual Entry" });
+
+  it.each([
+    ["Apple and manual", [appleSessions, manualSessions]],
+    ["Apple and Garmin", [appleSessions, garminSessions]],
+    ["Apple, Garmin and manual", [appleSessions, garminSessions, manualSessions]],
+  ])("returns every workout change for %s", (_, groups) => {
+    const h = history(
+      ...pair("2025-01-06", "apple", { sourceBundle: "com.apple.health.synthetic" }),
+      ...groups.flat(),
+    );
+    const current = summarize(h, year).metrics,
+      base = summarize(h, prior).metrics,
+      sources = groups.length;
+    expect(current.workoutTime.providers).toHaveLength(sources);
+    for (const [a, b] of [
+      [current, base],
+      [base, current],
+    ])
+      for (const key of training)
+        expect(comparison(a[key], b[key]), key).toEqual({ delta: a[key].value! - b[key].value!, percent: expect.any(Number) });
+    expect([current.workouts.value, current.strength.value, current.workoutTime.value, current.cross.value]).toEqual([
+      2 * sources,
+      sources,
+      2400 * sources,
+      1200 * sources,
+    ]);
+  });
+
+  it("still withholds partial workout durations with mixed sources", () => {
+    const h = history(
+      ...pair("2025-01-06", "apple"),
+      ...appleSessions,
+      ...garminSessions,
+      session("2026-04-06-untimed", "cycling", { durationSeconds: 0, entrySource: "manual" }),
+    );
+    const current = summarize(h, year).metrics,
+      base = summarize(h, prior).metrics;
+    for (const key of ["workoutTime", "cross"] as const)
+      expect(comparison(current[key], base[key]), key).toBe("Partial coverage");
+    expect(comparison(current.workouts, base.workouts)).toEqual({ delta: 3, percent: 150 });
+  });
+
+  it("withholds only heart rate across sources", () => {
     const rows = (y: string, name: string) => [
       apple(y + "-01-05", { avgHeartRate: 150, sourceName: name }),
       run(y + "-01-06", 0, 1500, { isRunLike: false, activityType: "coreTraining", sourceName: name }),
@@ -249,11 +306,12 @@ describe("comparison source rule", () => {
     );
     const current = summarize(h, year).metrics,
       base = summarize(h, prior).metrics;
-    for (const key of sameSource) {
-      expect(current[key].sourceRule, key).toBe("same-source");
-      expect(comparison(current[key], base[key]), key).toBe("Different or unverified sources");
+    expect(current.hr.sourceRule).toBe("same-source");
+    expect(comparison(current.hr, base.hr)).toBe("Different or unverified sources");
+    for (const key of anySource) {
+      expect(current[key].sourceRule, key).toBe("any-source");
+      expect(comparison(current[key], base[key]), key).toEqual(expect.objectContaining({ delta: expect.any(Number) }));
     }
-    for (const key of anySource) expect(current[key].sourceRule, key).toBe("any-source");
   });
 
   it("skips the source check only when both observations allow any source", () => {
