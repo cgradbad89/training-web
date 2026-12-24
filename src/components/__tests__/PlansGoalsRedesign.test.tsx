@@ -307,7 +307,7 @@ describe("goals redesign", () => {
     await click(container.querySelector('button[aria-label="Delete goal Ahead goal"]'));
     await click(button("Delete goal"));
     expect(h.softDeleteGoal).toHaveBeenCalledTimes(1);
-    expect(dialog("Delete goal?")?.querySelector('[role="alert"]')?.textContent).toContain("Could not delete this goal");
+    expect(dialog("Delete goal?")?.querySelector('[role="alert"]')?.textContent).toContain("Deleting this goal wasn't confirmed. Check your goals before trying again.");
     expect(onChanged).not.toHaveBeenCalled();
 
     await click(button("Delete goal"));
