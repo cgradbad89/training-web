@@ -1,5 +1,5 @@
 // Detached ordinary-outdoor FIT port. No credential, network, storage, or runtime composition.
-import type { Observation, Outcome } from "../../src/lib/garmin/outdoorPolicy";
+import type { AddedObservation, AddedOutcome, Observation, Outcome } from "../../src/lib/garmin/outdoorPolicy";
 import { Worker } from "node:worker_threads";
 import type { GarminOriginal } from "../../src/lib/garmin/client.ts";
 import type { FitDecodeResult } from "../../src/lib/garmin/fitIntake.ts";
@@ -100,7 +100,20 @@ export async function decodeOwnerOriginal(
   observation: Observation,
 ): Promise<Outcome> {
   const value = await runBounded(original, cutoff, signal, { routine: observation, manual: false });
-  return "state" in value ? value : { state: "uncertain", reason: "original" };
+  return "state" in value && value.state !== "verified" && value.state !== "unverified"
+    ? value : { state: "uncertain", reason: "original" };
+}
+
+/** The same bounded decoder for a treadmill, strength or Pilates original. */
+export async function decodeAddedOriginal(
+  original: Uint8Array,
+  cutoff: number,
+  signal: AbortSignal,
+  observation: AddedObservation,
+): Promise<AddedOutcome> {
+  const value = await runBounded(original, cutoff, signal, { routine: observation, manual: false });
+  return "state" in value && (value.state === "verified" || value.state === "unverified")
+    ? value : { state: "unverified", reason: "original" };
 }
 
 async function runBounded(
@@ -108,7 +121,7 @@ async function runBounded(
   cutoff: number,
   signal: AbortSignal,
   source: object,
-): Promise<FitDecodeResult | Outcome> {
+): Promise<FitDecodeResult | Outcome | AddedOutcome> {
   const remaining = cutoff - Date.now();
   if (remaining < 1) return rejected("timeout");
   if (original.byteLength > fitLimits.archiveBytes) return rejected("limit");
@@ -133,8 +146,8 @@ async function runBounded(
         stackSizeMb: fitLimits.stackMb,
       },
     });
-    const result = await new Promise<FitDecodeResult | Outcome>((resolve) => {
-      let message: FitDecodeResult | Outcome | undefined;
+    const result = await new Promise<FitDecodeResult | Outcome | AddedOutcome>((resolve) => {
+      let message: FitDecodeResult | Outcome | AddedOutcome | undefined;
       let stopped: Failure | undefined;
       function stop(code: Failure["code"]) {
         if (stopped) return;
@@ -145,7 +158,7 @@ async function runBounded(
       const timer = setTimeout(() => stop("timeout"), Math.max(0, deadline - performance.now()));
       worker.stdout.resume();
       worker.stderr.resume();
-      worker.on("message", (value: FitDecodeResult | Outcome) => {
+      worker.on("message", (value: FitDecodeResult | Outcome | AddedOutcome) => {
         if (message) stop("worker");
         else message = value;
       });

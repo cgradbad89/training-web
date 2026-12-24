@@ -1,0 +1,195 @@
+// @vitest-environment node
+import { createHmac } from "node:crypto";
+import * as firestore from "@google-cloud/firestore";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { encodeAddedDetail, parseStoredDetail, workoutSummary } from "@/lib/garmin/d27Detail.server";
+import type { GarminTransportRequest } from "@/lib/garmin/client";
+import type { FitActivityProjection } from "@/lib/garmin/fitNormalization";
+import type { FitIntakeEvidence } from "@/lib/garmin/fitIntake";
+import { assessAddedKind, type AddedObservation, type AddedOutcome } from "@/lib/garmin/outdoorPolicy";
+import type { Candidate } from "@/lib/garmin/scheduledSync.server";
+import { addedKinds, kindStart, typeKeys } from "@/lib/garmin/__tests__/addedKindFixtures";
+import { memoryStore } from "@/services/__tests__/memoryStore";
+import { garminParentWorkout } from "@/utils/garminWorkout";
+import { acquireScheduled } from "./d27Provider.mts";
+import { screenOrdinaryActivity } from "./ownerAssessment.mts";
+import * as decoder from "./ordinaryFitDecode.mts";
+import { trace } from "./d27Trace.mts";
+
+// The FIT SDK is not installed here, so each fixture is the decoder's projection
+// of an invented file. The bounded decoder thread itself is not exercised.
+type Kind = (typeof addedKinds)[number];
+const codes = { treadmill_run: [1, 1], strength: [10, 20], pilates: [10, 44] } as const;
+const manual = "manual_f4137838-6438-49da-84ba-90c7de96838a";
+const activity = "9001", start = kindStart, elapsed = 1860, timer = 1800, meters = 4828.03;
+const fitStart = (start - Date.UTC(1989, 11, 31)) / 1000;
+type Projection = Omit<FitActivityProjection, "environment">;
+function projection(kind: Kind, session: object = {}, change: Partial<Projection> = {}): Projection {
+  const treadmill = kind === "treadmill_run";
+  return {
+    manual: false, reportedSessions: 1,
+    sessions: [{ index: 0, sport: codes[kind][0], subSport: codes[kind][1], startTime: fitStart, timestamp: fitStart + elapsed,
+      elapsedSeconds: elapsed, timerSeconds: timer, avgHeartRate: 121, maxHeartRate: 150,
+      ...(treadmill ? { distanceM: meters, avgCadenceRpm: 85 } : {}), ...session }],
+    records: Array.from({ length: 4 }, (_, i) => ({ ordinal: i + 10, timestamp: fitStart + i * 600, heartRate: 120 + i,
+      ...(treadmill ? { distanceM: i * 1600 } : {}) })),
+    laps: [], events: [], ...change,
+  };
+}
+const intake = (input: Projection) => ({ counts: { sessions: input.sessions.length, records: input.records.length } }) as FitIntakeEvidence;
+const observed = (kind: Kind): AddedObservation => ({ kind, start, elapsed, timer, ...(kind === "treadmill_run" ? { meters } : {}) });
+const assess = (kind: Kind, input = projection(kind)) => assessAddedKind(input, observed(kind), intake(input));
+
+function detailReply(typeKey: string, change: { summary?: object; metadata?: object } = {}) {
+  const gmt = new Date(start).toISOString().slice(0, 19);
+  return JSON.stringify({
+    activityId: Number(activity), activityTypeDTO: { typeKey }, timeZoneUnitDTO: { timeZone: "America/New_York" },
+    metadataDTO: { isOriginal: true, manualActivity: false, ...change.metadata },
+    summaryDTO: { startTimeGMT: gmt + ".0", startTimeLocal: new Date(start - 5 * 3_600_000).toISOString().slice(0, 19) + ".0",
+      elapsedDuration: elapsed, duration: timer, ...(typeKey === "treadmill_running" ? { distance: meters } : {}), ...change.summary },
+  });
+}
+const now = start + 86_400_000, account = "invented-account", continuityKey = Buffer.alloc(32, 7);
+const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+const token = [part({ alg: "RS256" }), part({ exp: now / 1000 + 3600, garmin_guid: account }), "c2ln"].join(".");
+const policy = { accountLineage: "fixture", bindingRevision: "one",
+  accountDigest: createHmac("sha256", continuityKey).update(JSON.stringify(account)).digest("hex") };
+const row = (type: string): Candidate => ({ id: activity, startMs: start, type });
+
+async function acquire(type: string, detail = detailReply(type), addedFromMs: number | undefined = start) {
+  const paths: string[] = [];
+  const reply = (contentType: string, text: string) => ({ status: 200, close: vi.fn(),
+    headers: { get: (name: string) => name === "content-type" ? contentType : null },
+    body: (async function* () { yield Buffer.from(text); })() });
+  const result = await trace.run("garmin_token", () => acquireScheduled({ enabled: () => true, now: () => now, policy }, {
+    credential: () => ({ role: "import", accountLineage: "fixture", version: "one", apiKey: "invented", continuityKey: Buffer.from(continuityKey) }),
+    sendOnce: async (request: GarminTransportRequest) => {
+      const { pathname } = new URL(request.url);
+      paths.push(pathname);
+      if (request.method === "POST") return reply("text/plain", token);
+      return pathname.startsWith("/download-service/") ? reply("application/x-zip-compressed", "invented file") : reply("application/json", detail);
+    },
+  }, row(type), new AbortController().signal, async () => {}, addedFromMs));
+  return { result, paths };
+}
+const decodes = (value: AddedOutcome) => vi.spyOn(decoder, "decodeAddedOriginal").mockResolvedValue(value);
+
+beforeEach(() => { vi.spyOn(console, "warn").mockImplementation(() => {}); trace.begin(); });
+afterEach(() => vi.restoreAllMocks());
+
+describe("treadmill, strength and Pilates import", () => {
+  it.each(addedKinds)("takes %s from screen to stored record and back", async kind => {
+    const outcome = assess(kind);
+    expect(outcome.state).toBe("verified");
+    const decode = decodes(outcome);
+    const { result, paths } = await acquire(typeKeys[kind]);
+    if (result.state !== "normalized") throw Error("not acquired");
+    // A linked workout is not requested. It cannot disqualify these kinds.
+    expect(paths.slice(1)).toEqual(["/activity-service/activity/" + activity, "/download-service/files/activity/" + activity]);
+    expect(decode.mock.calls[0][3]).toMatchObject({ kind, start, elapsed, timer });
+
+    const parsed = parseStoredDetail(result.bytes.toString(), { id: activity, startMs: start });
+    const claim = "c".repeat(64), workoutId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const summary = workoutSummary(parsed, workoutId, result.sha256, 1, now);
+    const { docs, inventory } = memoryStore(firestore, "owner", [{ id: manual, data: {
+      workoutId: manual, source: "manual", entrySource: "manual", sourceName: "Manual Entry", activityType: "pilates",
+      displayType: "Pilates", isRunLike: false, durationSeconds: 3600,
+      startDate: new Date("2026-11-01T14:00:00Z"), endDate: new Date("2026-11-01T15:00:00Z"),
+    } }]);
+    const object = { key: "k", generation: "1", sha256: result.sha256, bytes: result.bytes.length };
+    expect(await inventory.publishGarmin({ claim, id: activity, startMs: start, object, summary }, () => true)).toBe("published");
+    expect((await inventory.view()).rows).toHaveLength(2);
+    const treadmill = kind === "treadmill_run";
+    expect(garminParentWorkout(workoutId, docs.get("users/owner/healthWorkouts/" + workoutId)!)).toMatchObject({
+      isRunLike: treadmill, avgHeartRate: 121, durationSeconds: timer, distanceMeters: treadmill ? meters : null, hasRoute: false,
+    });
+  });
+
+  it.each([
+    ["another sport", "strength", { sport: 1, subSport: 1, distanceM: 1 }, "conflict"],
+    ["an outdoor run listed as a treadmill run", "treadmill_run", { subSport: 0 }, "conflict"],
+    ["another start", "pilates", { startTime: fitStart + 1 }, "identity"],
+    ["another timer", "strength", { timerSeconds: timer - 1 }, "clock"],
+    ["a different treadmill distance", "treadmill_run", { distanceM: meters + 5 }, "clock"],
+    ["a missing treadmill distance", "treadmill_run", { distanceM: undefined }, "clock"],
+  ] as const)("refuses a file with %s", (_name, kind, session, reason) => {
+    expect(assess(kind, projection(kind, session))).toEqual({ state: "unverified", reason });
+  });
+
+  it("refuses a manual file and more than one session", () => {
+    const base = projection("strength");
+    expect(assess("strength", { ...base, manual: true })).toEqual({ state: "unverified", reason: "manual" });
+    expect(assess("strength", { ...base, reportedSessions: 2, sessions: [...base.sessions, ...base.sessions] }))
+      .toEqual({ state: "unverified", reason: "original" });
+  });
+
+  it("drops positions, so no route can be stored", () => {
+    const base = projection("treadmill_run");
+    const outcome = assess("treadmill_run", { ...base, records: base.records.map(r => ({ ...r, positionLat: 1e8, positionLong: -1e8 })) });
+    if (outcome.state !== "verified") throw Error("not verified");
+    expect(outcome.detail.coverage.gps.availability).toBe("missing");
+    expect(JSON.stringify(outcome.detail)).not.toMatch(/latDeg|lonDeg/);
+  });
+
+  it("carries a missing heart rate through as missing", () => {
+    const outcome = assess("pilates", projection("pilates", { avgHeartRate: undefined, maxHeartRate: undefined }, { records: [] }));
+    if (outcome.state !== "verified") throw Error("not verified");
+    const parsed = parseStoredDetail(encodeAddedDetail("pilates", outcome.detail).toString(), { id: activity, startMs: start });
+    expect(workoutSummary(parsed, "w", "a", 1, now)).not.toHaveProperty("avgHeartRate");
+  });
+
+  it.each([
+    ["a treadmill run without a distance", "treadmill_running", { summary: { distance: undefined } }, "recording_unverified"],
+    ["a manual entry", "strength_training", { metadata: { manualActivity: true } }, "manual_or_structured"],
+    ["another time zone", "pilates", { summary: { startTimeLocal: "2027-01-04T09:00:00.0" } }, "identity_changed"],
+  ])("skips %s before downloading the file", async (_name, type, change, reason) => {
+    const { result, paths } = await acquire(type, detailReply(type, change));
+    expect(result).toEqual({ state: "skipped", reason });
+    expect(paths.some(path => path.startsWith("/download-service/"))).toBe(false);
+  });
+
+  it("skips a file that does not verify", async () => {
+    decodes({ state: "unverified", reason: "clock" });
+    expect((await acquire("pilates")).result).toEqual({ state: "skipped", reason: "recording_unverified" });
+  });
+
+  it.each([["the switch off", undefined, "other_activity_type"], ["a later first start", start + 1, "before_activation"]] as const)(
+    "sends nothing to Garmin with %s", async (_name, from, reason) => {
+      const sent: string[] = [];
+      const result = await acquireScheduled({ enabled: () => true, now: () => now, policy }, {
+        credential: () => { throw Error("unused"); }, sendOnce: async request => { sent.push(request.url); throw Error("unused"); },
+      }, row("pilates"), new AbortController().signal, async () => {}, from);
+      expect(result).toEqual({ state: "skipped", reason });
+      expect(sent).toEqual([]);
+    });
+
+  it("screens a type against the kind it was listed as", () => {
+    const data = (type: string) => ({ detail: Buffer.from(detailReply(type)), associated: Buffer.alloc(0) });
+    expect(screenOrdinaryActivity(activity, start, data("strength_training"), "strength_training")).toBe("fit");
+    expect(screenOrdinaryActivity(activity, start, data("strength_training"), "pilates")).toEqual({ state: "uncertain", reason: "conflict" });
+    // The outdoor default is unchanged: it refuses other types and asks for linked workouts.
+    expect(screenOrdinaryActivity(activity, start, data("treadmill_running"))).toEqual({ state: "uncertain", reason: "conflict" });
+    expect(screenOrdinaryActivity(activity, start, data("running"))).toBe("associated");
+  });
+});
+
+describe("stored detail v2", () => {
+  const encoded = (kind: Kind) => {
+    const outcome = assess(kind);
+    if (outcome.state !== "verified") throw Error("not verified");
+    return JSON.parse(encodeAddedDetail(kind, outcome.detail).toString());
+  };
+  const candidate = { id: activity, startMs: start };
+  it.each([
+    ["an unknown kind", (e: Record<string, unknown>) => ({ ...e, kind: "yoga" })],
+    ["another kind", (e: Record<string, unknown>) => ({ ...e, kind: "pilates" })],
+    ["an extra field", (e: Record<string, unknown>) => ({ ...e, compact: "" })],
+    ["an outdoor version", (e: Record<string, unknown>) => ({ ...e, v: 1 })],
+    ["a changed detail", (e: Record<string, unknown>) => ({ ...e, normalized: String(e.normalized) + " " })],
+  ])("rejects %s", (_name, change) => {
+    expect(() => parseStoredDetail(JSON.stringify(change(encoded("strength"))), candidate)).toThrow();
+  });
+  it("rejects a detail stored for another start", () => {
+    expect(() => parseStoredDetail(JSON.stringify(encoded("treadmill_run")), { ...candidate, startMs: start + 1000 })).toThrow();
+  });
+});

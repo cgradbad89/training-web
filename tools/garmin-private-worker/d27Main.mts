@@ -8,7 +8,7 @@ import { activityId } from "../../src/lib/garmin/providerResponses";
 import { exact, requireR1 } from "../../src/lib/garmin/routineContracts.server";
 import { scheduledSyncStore } from "../../src/lib/garmin/scheduledSyncStore.server";
 import { detailObjects, parseStoredDetail, type StoredDetail } from "../../src/lib/garmin/d27Detail.server";
-import { createGarminSync, firstActivity, rollCalendar, rollDaily, scheduledRetryDue, SyncFailure, syncLimits,
+import { addedKindsEnabled, claimAfterSkip, createGarminSync, firstActivity, rollCalendar, rollDaily, scheduledRetryDue, SyncFailure, syncLimits,
   type Candidate, type HealthWindow, type DelayReason, type SyncOutcome } from "../../src/lib/garmin/scheduledSync.server";
 import { account, coverageURL, environment, reply, requestJson, serviceIdentity, verifyCaller } from "./d27Identity.mts";
 import { qualifyOwnerSdk } from "./ownerSdk.mts";
@@ -35,6 +35,19 @@ const scope = {
 };
 const store = scheduledSyncStore(database(ownerDatabase, account("worker"), () => google), uid);
 const objects = detailObjects(google);
+// Off by default. While it is off, treadmill, strength and Pilates activities
+// are skipped without a claim and nothing about them is stored.
+const addedKinds = addedKindsEnabled(process.env.GARMIN_D27_ADDED_KINDS);
+let addedFrom: number | undefined;
+async function addedKindsFrom() {
+  if (addedKinds) addedFrom ??= await store.addedKindsFrom(Date.now());
+  return addedFrom;
+}
+// Record the first start with the switch on, without holding up startup. A
+// failed write is tried again by the next run.
+void addedKindsFrom().then(
+  fromMs => console.log(JSON.stringify({ event: "garmin_d27_added_kinds", enabled: addedKinds, fromMs: fromMs ?? null })),
+  () => console.warn(JSON.stringify({ event: "garmin_d27_added_kinds_unavailable" })));
 
 async function credential(role: "discovery" | "import", signal: AbortSignal) {
   const value = await secret<Omit<ReturnType<ProviderPort["credential"]>, "continuityKey"> & { continuityKey: string }>(
@@ -106,13 +119,13 @@ async function settle(row: Candidate, reserve: (() => Promise<DelayReason | unde
         observed = await trace.run("garmin_token", () => acquireScheduled(
           { enabled: () => !signal.aborted, now: Date.now, policy: parts },
           { credential: () => value, sendOnce: garminHttpsTransport }, row, signal,
-          () => trace.run("sync_state", check)));
+          () => trace.run("sync_state", check), addedFrom));
       } catch (error) {
         await store.changeClaim(claim, row, "acquiring", { state: "retryable" });
         throw error;
       } finally { value.continuityKey.fill(0); }
       if (observed.state === "skipped") {
-        await store.changeClaim(claim, row, "acquiring", observed);
+        await store.changeClaim(claim, row, "acquiring", claimAfterSkip(row, observed.reason));
         return observed;
       }
       try {
@@ -159,7 +172,7 @@ async function publishHealth(days: GarminDailyHealth[], signal: AbortSignal) {
 }
 
 const run = createGarminSync({
-  store, settle,
+  store, settle, addedKindsFrom,
   async pullHealth(windows: HealthWindow[], signal, check) {
     const value = await trace.run("read_key", () => credential("discovery", signal));
     try {

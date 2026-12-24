@@ -32,6 +32,8 @@ createServer(async (request, response) => {
     const body = raw as { claim: string; id: string; startMs: number; workoutId: string;
       object: StoredDetail; until: number; importedMs: number };
     exact(body.object, "key generation sha256 bytes");
+    // The stored detail says which kind this is. Here "running" only reaches the
+    // exclusion and cutoff checks that apply to every kind.
     requireR1(/^[a-f0-9]{64}$/.test(body.claim) && /^[1-9]\d{0,18}$/.test(body.id) &&
       Number.isSafeInteger(body.startMs) && Number.isSafeInteger(body.importedMs) && body.importedMs <= Date.now() &&
       Number.isSafeInteger(body.until) && body.until > Date.now() && body.until <= Date.now() + 120_000 &&

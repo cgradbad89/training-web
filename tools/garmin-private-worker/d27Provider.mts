@@ -9,7 +9,9 @@ import { ineligible, SyncFailure, syncLimits, type Candidate, type HealthWindow,
 import { serializeNormalizedFitDetail } from "../../src/lib/garmin/fitNormalization";
 import { encodeCompactWorkout } from "./compactWorkoutEnvelope.mts";
 import { acquisitionStepCaps } from "./acquisitionEvidence.mts";
-import { decodeOwnerOriginal } from "./ordinaryFitDecode.mts";
+import { classifyGarminActivity } from "../../src/lib/garmin/activityKinds";
+import { encodeAddedDetail } from "../../src/lib/garmin/d27Detail.server";
+import { decodeAddedOriginal, decodeOwnerOriginal } from "./ordinaryFitDecode.mts";
 import { screenOrdinaryActivity } from "./ownerAssessment.mts";
 import { trace } from "./d27Trace.mts";
 
@@ -152,9 +154,10 @@ export type Acquisition =
   | { state: "skipped"; reason: SkipReason }
   | { state: "normalized"; bytes: Buffer; sha256: string };
 export async function acquireScheduled(context: ProviderContext, provider: ProviderPort,
-  candidate: Candidate, parent: AbortSignal, check: () => Promise<void>): Promise<Acquisition> {
-  const reason = ineligible(candidate);
-  if (reason) return { state: "skipped", reason };
+  candidate: Candidate, parent: AbortSignal, check: () => Promise<void>, addedFromMs?: number): Promise<Acquisition> {
+  const reason = ineligible(candidate, addedFromMs);
+  const kind = classifyGarminActivity(candidate.type);
+  if (reason || !kind) return { state: "skipped", reason: reason ?? "other_activity_type" };
   const signal = AbortSignal.any([parent, AbortSignal.timeout(syncLimits.acquisitionElapsed)]);
   const deadline = context.now() + syncLimits.acquisitionElapsed;
   const id = activityId(candidate.id);
@@ -190,7 +193,7 @@ export async function acquireScheduled(context: ProviderContext, provider: Provi
     if (token.expiresAt < deadline) throw new SyncFailure("access_token_expired");
     exchangingKey = false;
     const detail = await consume("detail");
-    let screened = screenOrdinaryActivity(id, candidate.startMs, { detail, associated: Buffer.alloc(0) });
+    let screened = screenOrdinaryActivity(id, candidate.startMs, { detail, associated: Buffer.alloc(0) }, candidate.type);
     if (screened === "associated")
       screened = screenOrdinaryActivity(id, candidate.startMs, { detail, associated: await consume("associated") });
     if (typeof screened !== "string") return {
@@ -199,6 +202,18 @@ export async function acquireScheduled(context: ProviderContext, provider: Provi
     };
     if (screened !== "fit") throw new SyncFailure("provider_unavailable");
     const { elapsedDuration: elapsed, duration: timer, distance: meters } = readActivityDetail(detail, id).summaryDTO;
+    if (kind !== "outdoor_run") {
+      const refused = { state: "skipped", reason: "recording_unverified" } as const;
+      if (!elapsed || !timer || (kind === "treadmill_run" && !meters)) return refused;
+      const outcome = await decodeAddedOriginal(await consume("fit"), deadline, signal, {
+        kind, start: candidate.startMs, elapsed, timer, meters,
+      });
+      signal.throwIfAborted();
+      if (outcome.state !== "verified") return refused;
+      const bytes = encodeAddedDetail(kind, outcome.detail);
+      if (bytes.length > syncLimits.bytesPerAcquisition) return refused;
+      return { state: "normalized", bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+    }
     if (!elapsed || !timer || !meters) return { state: "skipped", reason: "outdoor_unverified" };
     const outcome = await decodeOwnerOriginal(await consume("fit"), deadline, signal, {
       start: candidate.startMs, elapsed, timer, meters,

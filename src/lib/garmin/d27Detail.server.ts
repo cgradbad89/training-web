@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { NormalizedDetail } from "@/types/workoutDetail";
 import { recordIssue, structureIssue } from "@/utils/normalizedWorkoutDetail";
-import { type RunWire } from "@/utils/effectiveRunHistory";
+import type { GarminWire } from "@/utils/garminWorkout";
+import { garminAddedKinds, isAddedKind, type GarminAddedKind } from "./activityKinds";
 import { decodeCompactWorkout } from "./compactWorkoutEnvelope.server";
 import { serializeNormalizedFitDetail } from "./fitNormalization";
 import { binary, readBounded, type Google } from "./ownerCloud.server";
@@ -68,8 +69,29 @@ export function detailObjects(google: Google) {
   };
 }
 
+/** v2 holds a treadmill, strength or Pilates detail. v1 stays the outdoor run envelope. */
+export function encodeAddedDetail(kind: GarminAddedKind, detail: NormalizedDetail) {
+  return Buffer.from(JSON.stringify({ v: 2, kind, normalized: serializeNormalizedFitDetail(detail) }));
+}
+
+function parseAddedDetail(envelope: { kind: unknown; normalized: unknown }, candidate: Pick<Candidate, "startMs">) {
+  exact(envelope, "v kind normalized");
+  const { kind, normalized } = envelope;
+  requireR1(isAddedKind(kind) && typeof normalized === "string");
+  const detail: NormalizedDetail = JSON.parse(normalized);
+  const session = detail.sessions[0];
+  const treadmill = kind === "treadmill_run";
+  requireR1(detail.schemaVersion === 1 && detail.sessions.length === 1 && session.sport === garminAddedKinds[kind].sport &&
+    (session.subtype === "treadmill") === treadmill && session.startMs === candidate.startMs &&
+    session.timerSeconds > 0 && (!treadmill || (session.recordedDistanceM ?? 0) > 0) &&
+    detail.records.every(row => row.latDeg === undefined && row.lonDeg === undefined) &&
+    !recordIssue(detail.records) && !structureIssue(detail) && serializeNormalizedFitDetail(detail) === normalized);
+  return { kind, detail };
+}
+
 export function parseStoredDetail(raw: string, candidate: Pick<Candidate, "id" | "startMs">) {
   const envelope = JSON.parse(raw);
+  if (envelope?.v === 2) return parseAddedDetail(envelope, candidate);
   exact(envelope, "v compact normalized");
   requireR1(envelope.v === 1 && typeof envelope.normalized === "string");
   const compact = decodeCompactWorkout({ workoutId: candidate.id, startMs: candidate.startMs }, binary(envelope.compact));
@@ -79,11 +101,22 @@ export function parseStoredDetail(raw: string, candidate: Pick<Candidate, "id" |
     session.startMs === candidate.startMs && session.elapsedSeconds === compact.elapsedSeconds &&
     session.timerSeconds === compact.timerSeconds && session.recordedDistanceM === compact.recordedDistanceM &&
     !recordIssue(detail.records) && !structureIssue(detail) && serializeNormalizedFitDetail(detail) === envelope.normalized);
-  return { compact, detail };
+  return { kind: "outdoor_run" as const, compact, detail };
 }
 
 export function workoutSummary(raw: ReturnType<typeof parseStoredDetail>, workoutId: string,
-  activeGeneration: string, publicationRevision: number, importedMs: number): RunWire {
+  activeGeneration: string, publicationRevision: number, importedMs: number): GarminWire {
+  if (raw.kind !== "outdoor_run") {
+    const { startMs, timerSeconds, elapsedSeconds, recordedDistanceM, avgHeartRate, cadenceSPM } = raw.detail.sessions[0];
+    const treadmill = raw.kind === "treadmill_run";
+    // Missing values stay missing. Zero is not a measurement here.
+    return {
+      kind: raw.kind, workoutId, activeGeneration, publicationRevision, startMs, timerSeconds, elapsedSeconds, importedMs,
+      ...(treadmill ? { distanceMeters: recordedDistanceM } : {}),
+      ...(avgHeartRate ? { avgHeartRate } : {}),
+      ...(treadmill && cadenceSPM ? { cadenceSPM } : {}),
+    };
+  }
   const { avgHeartRate, cadenceSPM, elevationGainM } = raw.detail.sessions[0];
   return {
     workoutId, activeGeneration, publicationRevision, startMs: Date.parse(raw.compact.startUtc),

@@ -1,9 +1,4 @@
-/**
- * The Garmin activity types the direct import understands.
- *
- * Keep this file free of imports. The FIT decoder thread loads it without the
- * bundler or the path aliases.
- */
+/** The Garmin activity types the direct import understands. */
 export type GarminImportKind = "outdoor_run" | "treadmill_run" | "strength" | "pilates";
 /** Kinds added by GAR-D29C. Outdoor runs keep their original stored shape. */
 export type GarminAddedKind = Exclude<GarminImportKind, "outdoor_run">;

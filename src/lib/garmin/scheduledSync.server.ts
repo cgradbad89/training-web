@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { dailyHealthRange, shiftCalendarDate, splitDateRange } from "./dailyHealthSync";
+import { classifyGarminActivity } from "./activityKinds";
 import { routineEasternDay } from "./routineManualAdmission.server";
 
 export const firstActivity = Object.freeze({
@@ -23,6 +24,9 @@ export const syncLimits = Object.freeze({
   // Six slow imports do not fit in one run. Start one only with time to finish
   // and publish it, and leave the rest to the same-day retry.
   acquisitionStartMargin: 45_000,
+  // How long a failing treadmill, strength or Pilates activity may hold the
+  // checkpoint. It must stay below scanDays, or it would block later imports.
+  addedKindRetry: 3 * 86_400_000,
   // Days of activities per check. One check a day must cover more than one day
   // or it could never catch up.
   scanDays: 7,
@@ -50,7 +54,7 @@ export const syncLimits = Object.freeze({
 export type Trigger = "manual" | "scheduled" | "one_time";
 export type Candidate = { id: string; startMs: number; type: string };
 export type SkipReason = "excluded" | "before_cutoff" | "before_activation" | "other_activity_type" | "manual_or_structured" |
-  "outdoor_unverified" | "identity_changed" | "overlaps_workout" | "already_imported";
+  "outdoor_unverified" | "recording_unverified" | "identity_changed" | "overlaps_workout" | "already_imported";
 export type DelayReason = "credential_expired" | "access_token_expired" | "provider_unavailable" | "provider_rate_limited" |
   "pending_settlement" | "acquisition_limit" | "budget_limit" | "storage_limit" | "incomplete_discovery";
 export type SyncIssue = { id: string; startMs: number; state: "skipped" | "deferred"; reason: SkipReason | DelayReason };
@@ -148,10 +152,30 @@ export function rollCalendar(state: SyncState, now: number) {
   }
 }
 
-export function ineligible(row: Candidate): SkipReason | undefined {
+/** Treadmill, strength and Pilates import. Off unless the worker says "on". */
+export function addedKindsEnabled(value: string | undefined) {
+  if (value !== undefined && value !== "" && value !== "off" && value !== "on")
+    throw Error("GARMIN_D27_ADDED_KINDS must be on or off");
+  return value === "on";
+}
+function isAdded(row: Candidate) {
+  const kind = classifyGarminActivity(row.type);
+  return kind !== null && kind !== "outdoor_run";
+}
+
+/** `addedFromMs` is when the added kinds were first turned on. Absent means they are off. */
+export function ineligible(row: Candidate, addedFromMs?: number): SkipReason | undefined {
   if (excluded.has(row.id)) return "excluded";
   if (row.startMs < cutoff) return "before_cutoff";
-  if (row.type !== "running") return "other_activity_type";
+  if (row.type === "running") return;
+  if (addedFromMs === undefined || !isAdded(row)) return "other_activity_type";
+  if (row.startMs < addedFromMs) return "before_activation";
+}
+
+/** What to keep on the claim after a skipped acquisition. The file types of the
+ * added kinds are not proven on live data, so a later worker may try them again. */
+export function claimAfterSkip(row: Candidate, reason: SkipReason) {
+  return isAdded(row) ? { state: "retryable" as const } : { state: "skipped" as const, reason };
 }
 
 type Ports = {
@@ -161,6 +185,8 @@ type Ports = {
   settle(row: Candidate, reserve: () => Promise<DelayReason | undefined>, signal: AbortSignal, check: () => Promise<void>): Promise<SyncOutcome>;
   /** Stores every window and returns the dates it stored. */
   pullHealth(windows: HealthWindow[], signal: AbortSignal, check: () => Promise<void>): Promise<string[]>;
+  /** When the added kinds were first turned on. Absent or undefined means they are off. */
+  addedKindsFrom?(): Promise<number | undefined>;
 };
 
 // Another attempt today cannot change these.
@@ -181,7 +207,7 @@ export function scheduledRetryDue(state: SyncState, daily: DailySyncState, resul
   return !(daily.workoutsDone && daily.healthDone) && daily.scheduledAttempts < syncLimits.scheduledAttempts;
 }
 
-export function createGarminSync({ store, discover, settle, pullHealth, now = Date.now }: Ports) {
+export function createGarminSync({ store, discover, settle, pullHealth, addedKindsFrom, now = Date.now }: Ports) {
   return async function runGarminSync(trigger: Trigger, parent: AbortSignal): Promise<SyncResult> {
     const start = now();
     const id = randomUUID();
@@ -252,12 +278,19 @@ export function createGarminSync({ store, discover, settle, pullHealth, now = Da
         ? [{ ...firstActivity, type: "running" }]
         : await discover(from, endDate, signal, check);
       if (candidates.length > 80) throw new SyncFailure("incomplete_discovery");
-      for (const candidate of candidates.sort((a, b) => a.startMs - b.startMs || a.id.localeCompare(b.id))) {
+      // An unreadable start time holds the added kinds back. It never stops outdoor runs.
+      let addedFromMs: number | undefined, unreadable = false;
+      if (trigger !== "one_time" && addedKindsFrom) try {
+        addedFromMs = await addedKindsFrom();
+      } catch { addedFromMs = 0; unreadable = true; }
+      // Outdoor runs go first, so the added kinds cannot use up their time or limits.
+      const last = (row: Candidate) => Number(addedFromMs !== undefined && isAdded(row));
+      let holding = false;
+      for (const candidate of candidates.sort((a, b) => last(a) - last(b) || a.startMs - b.startMs || a.id.localeCompare(b.id))) {
         await check();
-        const reason = ineligible(candidate) ?? (trigger !== "one_time" && candidate.id !== firstActivity.id &&
+        const reason = ineligible(candidate, addedFromMs) ?? (trigger !== "one_time" && candidate.id !== firstActivity.id &&
           candidate.startMs < routineFromMs ? "before_activation" : undefined);
-        const outcome: SyncOutcome = reason ? { state: "skipped", reason } :
-          await settle(candidate, () => store.update(s => {
+        const attempt = (): Promise<SyncOutcome> => settle(candidate, () => store.update(s => {
             current(s);
             rollCalendar(s, now());
             if (now() + syncLimits.acquisitionStartMargin > start + syncLimits.elapsed) return "acquisition_limit";
@@ -275,10 +308,17 @@ export function createGarminSync({ store, discover, settle, pullHealth, now = Da
             if (!reason) acquisitions++;
             return reason;
           }), signal, check);
+        const failed = { state: "deferred", reason: "pending_settlement" } as const;
+        const outcome: SyncOutcome = reason ? { state: "skipped", reason } : !isAdded(candidate) ? await attempt() :
+          // One bad activity is reported. The next check() still stops a lost or paused run.
+          unreadable ? failed : await attempt().catch(() => failed);
         if (outcome.state === "imported") result.importedActivityIds.push(candidate.id);
         else result.issues.push({ id: candidate.id, startMs: candidate.startMs, ...outcome });
+        holding ||= outcome.state === "deferred" && !(isAdded(candidate) &&
+          (outcome.reason === "provider_unavailable" || outcome.reason === "pending_settlement") &&
+          start - candidate.startMs > syncLimits.addedKindRetry);
       }
-      advance = result.issues.every(issue => issue.state !== "deferred");
+      advance = !holding;
       result.status = result.importedActivityIds.length ? "imported" : advance ? "nothing_new" : "deferred";
     } catch (error) {
       result.status = result.importedActivityIds.length ? "imported" : "failed";
