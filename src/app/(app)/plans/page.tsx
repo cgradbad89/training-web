@@ -329,6 +329,9 @@ function PlansContent() {
     selectionOrigin.current = window.scrollY;
     const panel = detail.current;
     panel?.focus({ preventScroll: true });
+    // From md up the plan sits beside the list and the page scrolls, so move
+    // only when the plan's top has been scrolled past.
+    if (panel && window.matchMedia?.("(min-width: 48rem)").matches && panel.getBoundingClientRect().top >= 0) return;
     panel?.scrollIntoView?.({ block: "start" });
   }
 
@@ -704,7 +707,7 @@ function PlansContent() {
   }
 
   return (
-    <div className={`flex flex-col gap-4 ${pageView === "plans" ? "md:h-[calc(100dvh-8rem)] md:min-h-[38rem]" : "h-[calc(100vh-4rem)] overflow-hidden"}`}>
+    <div className={`flex flex-col gap-4 ${pageView === "plans" ? "md:min-h-[38rem]" : "h-[calc(100vh-4rem)] overflow-hidden"}`}>
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Plans &amp; Goals</h1>
         {pageView === "plans" && (
