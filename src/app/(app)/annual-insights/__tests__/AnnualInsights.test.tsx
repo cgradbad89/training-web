@@ -229,9 +229,9 @@ describe("Annual Insights entry point", () => {
   it("keeps scheduled races independent of completed days and preserves the month when selecting a race-only year", async () => {
     service.races.mockResolvedValue([
       race("future-race", "2028-03-20"),
-      race("year/end", "2029-03-30"),
-      race("wrong-month", "2029-04-01"),
-      race("bad civil date", "2029-02-29"),
+      race("year/end", "2027-03-30"),
+      race("wrong-month", "2027-04-01"),
+      race("bad civil date", "2027-02-29"),
     ]);
     window.history.replaceState(null, "", `${route}?year=2028&month=03`);
     await render();
@@ -239,11 +239,11 @@ describe("Annual Insights entry point", () => {
     expect(text()).toContain("No completed workout days in this selection yet");
     expect(metric("Observed runs")).toBeUndefined();
     await act(async () => {
-      select("Year").value = "2029";
+      select("Year").value = "2027";
       select("Year").dispatchEvent(new Event("change", { bubbles: true }));
     });
     await render();
-    expect(window.location.search).toBe("?year=2029&month=03");
+    expect(window.location.search).toBe("?year=2027&month=03");
     expect(select("Month").value).toBe("03");
     expect(link("/races#race-year%2Fend")).toBeTruthy();
     expect(text()).not.toContain("wrong-month");
