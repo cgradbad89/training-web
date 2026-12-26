@@ -1,6 +1,7 @@
 import { stripUndefined } from "@/utils/stripUndefined";
 import { qualifyGarminWorkout, type GarminWire } from "@/utils/garminWorkout";
 import type { StoredDetail } from "@/lib/garmin/d27Detail.server";
+import { runBackfillFloor, runLimits } from "@/lib/garmin/runLimits";
 import { cutoff } from "@/lib/garmin/scheduledSync.server";
 import { isDeepStrictEqual } from "node:util";
 import type { Firestore, Transaction } from "@google-cloud/firestore";
@@ -310,6 +311,12 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
   async function view() {
     return checkedView(await db.runTransaction(load, { readOnly: true }));
   }
+  /** The same half-open intervals as the overlap guard, including duration extensions. */
+  async function recordedAt(startMs: number): Promise<boolean> {
+    requireR1(positive(startMs));
+    const { rows } = await view();
+    return rows.some(row => row.kind !== "reservation" && row.startMs <= startMs && startMs < end(row));
+  }
   async function lease(
     expected: number | ((view: ReturnType<typeof checkedView>) => Promise<void>),
     until: number,
@@ -349,7 +356,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       const { state, size } = await load(tx);
       requireR1(current() && !blockingConflicts(state.rows).length && hash.test(slot.key) && slot.binding &&
         hash.test(slot.binding) && positive(slot.startMs) && positive(slot.endMs) && slot.endMs > slot.startMs &&
-        slot.endMs - slot.startMs <= 21600000 && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(slot.workoutID));
+        slot.endMs - slot.startMs <= runLimits.elapsedSeconds * 1000 && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(slot.workoutID));
       const row: Row = { ...slot, ownerID, kind: "reservation", generation: ++state.version, reservedThrough: slot.endMs };
       requireR1(!state.rows.some(r => sameId(r.workoutID,row.workoutID) || r.key === row.key || overlaps(r,row)));
       state.rows.push(row);
@@ -490,7 +497,8 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     record: { claim: string; id: string; startMs: number; object: StoredDetail; summary: GarminWire },
     current: () => boolean,
   ) {
-    requireR1(useStandingAuthority && hash.test(record.claim) && record.startMs >= cutoff &&
+    const floor = "schema" in record.summary && record.summary.schema === 3 ? runBackfillFloor : cutoff;
+    requireR1(useStandingAuthority && hash.test(record.claim) && record.startMs >= floor &&
       /^[1-9][0-9]{0,18}$/.test(record.id));
     const w = qualifyGarminWorkout(record.summary);
     const added = record.summary.kind !== undefined;
@@ -520,7 +528,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
         workoutId: w.workoutId, source: "garmin", sourceProvider: "garmin", sourceName: "Garmin",
         publicationStatus: "published", activeGeneration: w.activeGeneration, publicationRevision: w.publicationRevision,
         startDate: w.startDate, endDate: w.endDate, syncedAt: w.syncedAt, isRunLike: w.isRunLike,
-        displayType: w.displayType, activityType: w.activityType, hasRoute: false, durationSeconds: w.durationSeconds,
+        displayType: w.displayType, activityType: w.activityType, hasRoute: w.hasRoute, durationSeconds: w.durationSeconds,
         // Missing heart rate and distance stay absent. Never store a zero.
         ...(w.distanceMeters === null ? {} : { distanceMiles: w.distanceMiles, distanceMeters: w.distanceMeters }),
         ...(added && w.avgHeartRate !== null ? { avgHeartRate: w.avgHeartRate } : {}),
@@ -556,7 +564,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       ![...loaded.records.values()].some(d => "heldForReview" in d.receipt.outcome));
     return loaded;
   }
-  return { db, session, guard, preview, initialize, view, lease, drain, reserve, reject, promote, native, edit,
+  return { db, session, guard, preview, initialize, view, recordedAt, lease, drain, reserve, reject, promote, native, edit,
     checkHandoff, migrateStanding, readStandingSource, publishGarmin };
 }
 export type OwnerInventory = ReturnType<typeof ownerWorkoutInventory>;

@@ -288,7 +288,7 @@ Production Firestore rules are manually maintained in Firebase Console by the pr
 
 D27 ordinary editing uses the shared workout transaction and a standing, keyless Web identity. The generation-2 inventory is copied into `ownerWorkoutControl/d27` and `ownerWorkoutInventoryD27` after a verified checkpoint and drain. A Garmin settlement atomically advances the shared inventory and writes the existing `healthWorkouts` parent and publication receipt. The named private database holds sync state and claims. `d27/control` holds the workout state. `d27/daily` (`garmin-d27-daily/v1`) holds the day's scheduled attempts and the daily health counters, and the worker creates it on its first run. The private object bucket holds exact normalized detail generations under `r1/owner/d27/`. [D27 cutover and data contract](docs/garmin/GAR-R1-03-D27.md)
 
-**Garmin activity kinds (GAR-D29C, 2026-12-24).** `classifyGarminActivity` (`src/lib/garmin/activityKinds.ts`) is the only map from Garmin's type key. Unknown types are skipped.
+**Garmin activity kinds (GAR-D29C, 2026-12-24).** `classifyGarminActivity` (`src/lib/garmin/activityKinds.ts`) maps Garmin's type key for the import worker. The worker skips unknown types.
 
 | Garmin type | Kind | `activityType` | `displayType` | `isRunLike` | Distance |
 |---|---|---|---|---|---|
@@ -298,6 +298,14 @@ D27 ordinary editing uses the shared workout transaction and a standing, keyless
 | `pilates` | `pilates` | `pilates` | Pilates | false | never stored |
 
 The three added kinds carry `d27Summary.kind`, `durationSeconds` and, when Garmin recorded it, `avgHeartRate`. They have no route or splits. Outdoor records have no `kind` and are unchanged. Every reader goes through `garminParentWorkout` or `qualifyGarminWorkout` (`src/utils/garminWorkout.ts`). Stored detail for the added kinds is version 2, `{ v: 2, kind, normalized }`. Outdoor detail keeps version 1. `d27/added-kinds` (`garmin-d27-added-kinds/v1`) in the named database holds `fromMs`, the time the switch was first on. It is created once and never changed.
+
+**Garmin run readers (GAR-D31B-1).** A `users/{uid}/healthWorkouts/{workoutId}` parent can carry `d27Summary.schema = 3`. Readers check the schema before `kind` because v2 and v3 both use `treadmill_run`. The matching detail envelope has `v: 3` and a normalized device recording. The worker still produces only v1 and v2. This change starts no imports or backfill.
+
+- `kind` becomes `garminRunKind`. Outdoor, trail, track, ultra and other runs use `running` / Run. Treadmill, indoor and virtual runs use `treadmill_running` / Treadmill Run and never carry positions. All eight set `isRunLike` and contribute run miles.
+- `sourceDate` (YYYY-MM-DD) and `sourceTime` (HH:mm:ss) preserve Garmin's local start. Readers omit `sourceTimeZone` if missing or inconsistent. Page grouping stays unchanged.
+- `structured` records whether the run followed a workout. `route` becomes `routeEvidence`. Only `verified` sets `hasRoute` and permits map coordinates. Both `unverified` and `none` withhold geometry.
+- `distanceSource` is `file` or `corrected`. The summary's `distanceMeters` includes any Garmin Connect correction. Device laps retain their original distances. The six-hour and 150 km limits still apply.
+- The inventory accepts v3 runs from 2026-11-30T05:00:00Z. V1 and v2 keep the existing cutoff. The read-only `recordedAt` check includes the workout start and excludes the end.
 
 ## Section 4 — Domain Invariants
 
@@ -837,6 +845,8 @@ A night Garmin has not confirmed is left out until a later pull.
 109. **The added Garmin kinds are not proven on live files (2026-12-24).** Tests use invented payloads. A treadmill distance corrected in Garmin Connect no longer matches the original file, so that run is refused as `recording_unverified`. That refusal is not permanent. An activity that overlaps an existing record, including a manual entry, is skipped.
 
 110. **An unfinished added kind holds the checkpoint for at most three days (2026-12-24).** After that the check moves on so it cannot block newer workouts, and the activity may need the D29D backfill. Outdoor runs still hold the checkpoint until they finish.
+
+111. **Garmin v3 rollback boundary (GAR-D31B-1).** After the first v3 run is stored, keep both the web app and publisher on versions that understand v3. Older inventory readers would reject the record and block all guarded edits. Fix forward. Turning off imports leaves existing runs readable.
 
 ## Section 7 — Feature Backlog
 

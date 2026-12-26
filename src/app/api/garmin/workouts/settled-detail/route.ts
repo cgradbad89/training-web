@@ -30,13 +30,24 @@ export async function GET(request: Request) {
       parent.get("sourceProvider") !== "garmin" || parent.get("activeGeneration") !== record.object.sha256 ||
       parent.get("publicationRevision") !== record.summary.publicationRevision) return reply({}, 404);
     const objects = detailObjects(webIdentity(workoutWebIdentity).google);
-    const { detail } = parseStoredDetail(await objects.read(record.claim, record.object, signal), { id: record.id, startMs: record.startMs });
+    const stored = parseStoredDetail(await objects.read(record.claim, record.object, signal), { id: record.id, startMs: record.startMs });
+    const { detail } = stored;
     const [fresh, exactReceipt] = await inventory.db.getAll(...refs);
     if (!fresh.updateTime?.isEqual(parent.updateTime!) || !exactReceipt.updateTime?.isEqual(receipt.updateTime!))
       return reply({}, 409);
+    const projection = projectComplete(detail, []);
+    // v1 compact files already prove an outdoor route. For v3, both coordinate channels
+    // require matching evidence on the immutable detail, receipt and current parent.
+    const summary = parent.get("d27Summary");
+    const verified = "compact" in stored || ("route" in stored && stored.route === "verified" &&
+      [record.summary, summary].every(row => row?.schema === 3 && row.kind === stored.kind && row.route === "verified"));
+    if (!verified) {
+      projection.geometry = { status: "unavailable" };
+      projection.altitudeRoute = { status: "unavailable" };
+    }
     return reply({
       activeGeneration: record.object.sha256, publicationRevision: record.summary.publicationRevision,
-      projection: projectComplete(detail, []),
+      projection,
       laps: detail.laps.map(({ lapIndex, distanceM, timerSeconds, elapsedSeconds, avgHeartRate }) => ({
         lapIndex, distanceM, timerSeconds, elapsedSeconds, avgHeartRate,
       })),

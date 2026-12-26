@@ -1,6 +1,7 @@
+import { runLimits } from "@/lib/garmin/runLimits";
 import type { HealthWorkout, MeasurementAvailability, ProviderWorkoutSummary } from "@/types/healthWorkout";
 import type { DetailProjection } from "@/types/workoutDetail";
-import { garminAddedKinds, isAddedKind, type GarminAddedKind } from "@/lib/garmin/activityKinds";
+import { garminAddedKinds, garminRunKinds, isAddedKind, isRunKind, type GarminAddedKind, type GarminRunKind } from "@/lib/garmin/activityKinds";
 import { qualifyRun, type QualifiedRun, type RunWire } from "./effectiveRunHistory";
 
 /** `d27Summary` of a treadmill run, strength session or Pilates session.
@@ -11,7 +12,36 @@ export type AddedWire = Pick<RunWire, "workoutId" | "activeGeneration" | "public
   /** Treadmill runs only. */
   distanceMeters?: number;
 };
-export type GarminWire = (RunWire & { kind?: undefined }) | AddedWire;
+
+export interface SourceLocalStart {
+  sourceDate: string;
+  sourceTime: string;
+  sourceTimeZone?: string;
+}
+export type RouteEvidence = "verified" | "unverified" | "none";
+export type DistanceSource = "file" | "corrected";
+
+export interface RunKindWire extends Omit<RunWire, "laps" | "projection">, SourceLocalStart {
+  kind: GarminRunKind;
+  schema: 3;
+  structured: boolean;
+  route: RouteEvidence;
+  distanceSource: DistanceSource;
+}
+export type GarminWire = (RunWire & { kind?: undefined }) | AddedWire | RunKindWire;
+
+export type QualifiedRunKind = HealthWorkout & Pick<ProviderWorkoutSummary, "availability"> & {
+  sourceProvider: "garmin";
+  activeGeneration: string;
+  publicationRevision: number;
+  elapsedSeconds: number;
+  hasRoute: boolean;
+  garminRunKind: GarminRunKind;
+  structured: boolean;
+  routeEvidence: RouteEvidence;
+  distanceSource: DistanceSource;
+};
+
 export type QualifiedAddedWorkout = HealthWorkout & Pick<ProviderWorkoutSummary, "availability"> & {
   sourceProvider: "garmin";
   activeGeneration: string;
@@ -39,9 +69,9 @@ function qualifyAdded(row: AddedWire): QualifiedAddedWorkout {
     !Number.isSafeInteger(startMs) || startMs <= 0 ||
     !Number.isSafeInteger(importedMs) || importedMs < endMs ||
     ![elapsedSeconds, timerSeconds].every(n => Number.isFinite(n) && n > 0) ||
-    timerSeconds > elapsedSeconds || elapsedSeconds > 21600 || endMs <= startMs ||
+    timerSeconds > elapsedSeconds || elapsedSeconds > runLimits.elapsedSeconds || endMs <= startMs ||
     // A treadmill run needs its distance. The others must not carry one.
-    (treadmill ? distanceMeters === undefined || !measuredOrMissing(distanceMeters) || distanceMeters > 150000
+    (treadmill ? distanceMeters === undefined || !measuredOrMissing(distanceMeters) || distanceMeters > runLimits.distanceMeters
       : distanceMeters !== undefined || cadenceSPM !== undefined) ||
     !measuredOrMissing(avgHeartRate) || !measuredOrMissing(cadenceSPM)
   )
@@ -68,8 +98,52 @@ function qualifyAdded(row: AddedWire): QualifiedAddedWorkout {
   };
 }
 
+type RunMetadata = Pick<RunKindWire, keyof SourceLocalStart | "kind" | "structured" | "route" | "distanceSource">;
+
+/** Shared by the summary and detail readers. Garmin's wall clock survives a missing or conflicting zone. */
+export function readRunMetadata(row: RunMetadata, startMs: number): RunMetadata {
+  const { kind, structured, route, distanceSource, sourceDate, sourceTime, sourceTimeZone } = row;
+  if (!isRunKind(kind) || typeof structured !== "boolean" ||
+      (route !== "verified" && route !== "unverified" && route !== "none") ||
+      (garminRunKinds[kind].route === "never" && route === "verified") ||
+      (distanceSource !== "file" && distanceSource !== "corrected") ||
+      typeof sourceDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sourceDate) ||
+      new Date(sourceDate + "T00:00:00Z").getUTCDate() !== Number(sourceDate.slice(-2)) ||
+      typeof sourceTime !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(sourceTime))
+    throw Error("Invalid Garmin run metadata");
+
+  const metadata = { kind, structured, route, distanceSource, sourceDate, sourceTime };
+  if (typeof sourceTimeZone === "string" && sourceTimeZone) {
+    try {
+      const clock = new Intl.DateTimeFormat("sv-SE", {
+        timeZone: sourceTimeZone, year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+      });
+      if (clock.format(startMs) === sourceDate + " " + sourceTime) return { ...metadata, sourceTimeZone };
+    } catch {
+      // An unknown zone does not invalidate the source date or time.
+    }
+  }
+  return metadata;
+}
+
+export function qualifyRunKind(row: RunKindWire): QualifiedRunKind {
+  if (row.schema !== 3 || "laps" in row || "projection" in row) throw Error("Invalid Garmin run summary");
+  const { kind, structured, route, distanceSource, ...local } = readRunMetadata(row, row.startMs);
+  const { activityType, displayType } = garminRunKinds[kind];
+  // distanceMeters already contains any Connect correction. Device laps belong to detail only.
+  return {
+    ...qualifyRun(row), ...local, activityType, displayType, name: displayType, distanceMilesRecorded: true,
+    garminRunKind: kind, structured, routeEvidence: route, distanceSource, hasRoute: route === "verified",
+  };
+}
+
 /** The one check of a stored Garmin summary, for every reader and the inventory. */
-export function qualifyGarminWorkout(row: GarminWire): QualifiedRun | QualifiedAddedWorkout {
+export function qualifyGarminWorkout(row: GarminWire): QualifiedRun | QualifiedAddedWorkout | QualifiedRunKind {
+  if ("schema" in row) {
+    if (row.schema !== 3) throw Error("Unknown Garmin workout schema");
+    return qualifyRunKind(row);
+  }
   if (row.kind === undefined) return qualifyRun(row);
   if (!isAddedKind(row.kind)) throw Error("Unknown Garmin workout kind");
   return qualifyAdded(row);
