@@ -329,13 +329,46 @@ function parseResultSeconds(result: string): number | null {
 function ResultsByDistance({ races }: { races: Race[] }) {
   const rows = resultsByDistance(races);
   if (!rows.length) return null;
+  // One set of cell contents, shared by the phone blocks and the table.
+  const summaries = rows.map(({ distance, results }) => {
+    const { latest, best, tier, rankedCount, counts, mixed } = summarizeDistanceResults(results);
+    return {
+      distance,
+      latest: <>
+        {formatDuration(latest.seconds)}
+        <span className="block text-xs text-textSecondary">{SOURCE_LABEL[latest.source]} · {latest.race.name}</span>
+      </>,
+      best: <>
+        {formatDuration(best.seconds)}
+        <span className="block text-xs text-textSecondary">
+          {SOURCE_LABEL[tier]}{rankedCount > 1 ? ` · best of ${rankedCount}` : ""}{mixed ? " · other sources not compared" : ""}
+        </span>
+      </>,
+      count: counts.map(({ source, count }) => `${count} ${SOURCE_COUNT_LABEL[source]}`).join(" · "),
+    };
+  });
   return (
     <section aria-label="Results by distance" className={cardClass}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold text-textPrimary">Results by distance</h2>
         <p className="text-xs text-textSecondary">One result per race: official finish, else recorded run, else entered result. Best compares only the most-verified source.</p>
       </div>
-      <div className="mt-3 overflow-x-auto">
+      <ul className="mt-3 text-sm sm:hidden">
+        {summaries.map(({ distance, latest, best, count }) => (
+          <li key={distance} className="border-t border-border py-2">
+            <h3 className="font-semibold text-textPrimary">{RACE_DISTANCE_LABELS[distance]}</h3>
+            <dl className="mt-1 grid grid-cols-[4rem_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5">
+              <dt className="text-xs font-medium text-textSecondary">Latest</dt>
+              <dd className="break-words tabular-nums text-textPrimary">{latest}</dd>
+              <dt className="text-xs font-medium text-textSecondary">Best</dt>
+              <dd className="break-words tabular-nums text-textPrimary">{best}</dd>
+              <dt className="text-xs font-medium text-textSecondary">Results</dt>
+              <dd className="tabular-nums text-textSecondary">{count}</dd>
+            </dl>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 hidden overflow-x-auto sm:block">
         <table className="w-full min-w-[30rem] text-sm">
           <thead>
             <tr className="text-left text-xs text-textSecondary">
@@ -346,27 +379,14 @@ function ResultsByDistance({ races }: { races: Race[] }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ distance, results }) => {
-              const { latest, best, tier, rankedCount, counts, mixed } = summarizeDistanceResults(results);
-              return (
-                <tr key={distance} className="border-t border-border align-top">
-                  <th scope="row" className="py-2 pr-3 text-left font-semibold text-textPrimary">{RACE_DISTANCE_LABELS[distance]}</th>
-                  <td className="py-2 pr-3 tabular-nums text-textPrimary">
-                    {formatDuration(latest.seconds)}
-                    <span className="block text-xs text-textSecondary">{SOURCE_LABEL[latest.source]} · {latest.race.name}</span>
-                  </td>
-                  <td className="py-2 pr-3 tabular-nums text-textPrimary">
-                    {formatDuration(best.seconds)}
-                    <span className="block text-xs text-textSecondary">
-                      {SOURCE_LABEL[tier]}{rankedCount > 1 ? ` · best of ${rankedCount}` : ""}{mixed ? " · other sources not compared" : ""}
-                    </span>
-                  </td>
-                  <td className="py-2 tabular-nums text-textSecondary">
-                    {counts.map(({ source, count }) => `${count} ${SOURCE_COUNT_LABEL[source]}`).join(" · ")}
-                  </td>
-                </tr>
-              );
-            })}
+            {summaries.map(({ distance, latest, best, count }) => (
+              <tr key={distance} className="border-t border-border align-top">
+                <th scope="row" className="py-2 pr-3 text-left font-semibold text-textPrimary">{RACE_DISTANCE_LABELS[distance]}</th>
+                <td className="py-2 pr-3 tabular-nums text-textPrimary">{latest}</td>
+                <td className="py-2 pr-3 tabular-nums text-textPrimary">{best}</td>
+                <td className="py-2 tabular-nums text-textSecondary">{count}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>

@@ -196,6 +196,27 @@ describe("Races redesign (TW-03B-09)", () => {
     expect(tenK.textContent).not.toContain("45:00");
   });
 
+  it("repeats every results-by-distance value, labelled, in the phone layout", async () => {
+    h.races = [...races(), baseRace({ id: "lake", name: "Lake 10K", raceDate: "2026-05-02", raceDistance: "10K", result: "45:00" })];
+    await mount();
+    clickContaining("Past · 3");
+    const section = container.querySelector<HTMLElement>('section[aria-label="Results by distance"]')!;
+    const phone = Array.from(section.querySelectorAll("li")).map((item) => ({
+      distance: item.querySelector("h3")?.textContent,
+      labels: Array.from(item.querySelectorAll("dt"), (node) => node.textContent),
+      values: Array.from(item.querySelectorAll("dd"), (node) => node.textContent),
+    }));
+    const table = Array.from(section.querySelectorAll("tbody tr"), (row) => ({
+      distance: row.querySelector("th")?.textContent,
+      labels: ["Latest", "Best", "Results"],
+      values: Array.from(row.querySelectorAll("td"), (node) => node.textContent),
+    }));
+    expect(phone).toHaveLength(2);
+    expect(phone).toEqual(table);
+    expect(section.querySelector("ul")?.classList.contains("sm:hidden")).toBe(true);
+    expect(section.querySelector("table")?.parentElement?.classList.contains("hidden")).toBe(true);
+  });
+
   it("gives the race dialog modal semantics, named fields and Escape-as-Cancel (TW-03B-10)", async () => {
     await mount();
     const opener = Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Add Race")!;
