@@ -2,7 +2,9 @@
 import * as firestore from "@google-cloud/firestore";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ManualActivityInput } from "@/utils/manualActivity";
-import { addedKinds, addedWires, outdoorWire, storedParent } from "@/lib/garmin/__tests__/addedKindFixtures";
+import { runBackfillFloor } from "@/lib/garmin/runLimits";
+import { cutoff } from "@/lib/garmin/scheduledSync.server";
+import { addedKinds, addedWires, outdoorWire, storedParent, virtualWire } from "@/lib/garmin/__tests__/addedKindFixtures";
 import { garminParentWorkout, type AddedWire, type GarminWire } from "@/utils/garminWorkout";
 import { createManualActivityFirestoreMediation } from "./manualActivityMediation.server";
 import { standingOverride } from "./ownerWorkoutOverride.server";
@@ -131,9 +133,45 @@ it("reads every kind back as an app workout", async () => {
   }
 });
 
+it("checks half-open Apple, manual and published Garmin intervals without changing the inventory", async () => {
+  const apple = "DEADBEEF-ABCD-4000-8000-123456789012";
+  const start = new Date("2026-11-02T14:00:00Z"), end = new Date("2026-11-02T15:00:00Z");
+  const { docs, inventory, db } = memoryStore(firestore, uid, [
+    { id: manual, data: stored },
+    { id: apple, data: { workoutId: apple, source: "healthkit", sourceName: "Watch", activityType: "running",
+      displayType: "Run", isRunLike: true, durationSeconds: 3600, startDate: start, endDate: end, syncedAt: end } },
+  ]);
+  await inventory.publishGarmin(record(virtualWire, 5), () => true);
+  const before = JSON.stringify([...docs]);
+  for (const [from, until] of [[+stored.startDate, +stored.endDate], [+start, +end],
+    [virtualWire.startMs, virtualWire.startMs + virtualWire.elapsedSeconds * 1000]]) {
+    expect(await inventory.recordedAt(from - 1)).toBe(false);
+    expect(await inventory.recordedAt(from)).toBe(true);
+    expect(await inventory.recordedAt(until - 1)).toBe(true);
+    expect(await inventory.recordedAt(until)).toBe(false);
+  }
+  expect(db.runTransaction).toHaveBeenLastCalledWith(expect.any(Function), { readOnly: true });
+  expect(JSON.stringify([...docs])).toBe(before);
+});
+
+it("uses the November floor only for v3 and reloads its verified parent and corrected miles", async () => {
+  expect(runBackfillFloor).toBe(Date.parse("2026-11-30T05:00:00Z"));
+  const { inventory, docs } = store();
+  for (const wire of [outdoorWire, addedWires.treadmill_run]) {
+    await expect(inventory.publishGarmin(record({ ...wire, startMs: cutoff - 1 }, 1), () => true)).rejects.toThrow();
+  }
+  const trail = { ...virtualWire, kind: "trail_run", route: "verified", startMs: runBackfillFloor,
+    sourceDate: "2026-11-30", sourceTime: "00:00:00", sourceTimeZone: "America/New_York" } as const;
+  await expect(inventory.publishGarmin(record({ ...trail, startMs: runBackfillFloor - 1 }, 2), () => true)).rejects.toThrow();
+  expect(await inventory.publishGarmin(record(trail, 2), () => true)).toBe("published");
+  expect(docs.get(parentPath(trail))).toMatchObject({ hasRoute: true, distanceMiles: 3, d27Summary: trail });
+  expect(await inventory.recordedAt(trail.startMs)).toBe(true);
+});
+
 it("loads derived history that contains every kind", async () => {
   const { db, inventory } = await published();
+  await inventory.publishGarmin(record(virtualWire, 5), () => true);
   const basis = await derivedStorage(db, () => true, undefined, inventory).read(uid, manual, "badges");
   expect(basis?.history?.rows.map(row => row.activityType).sort())
-    .toEqual(["pilates", "pilates", "running", "traditional_strength_training", "treadmill_running"]);
+    .toEqual(["pilates", "pilates", "running", "traditional_strength_training", "treadmill_running", "treadmill_running"]);
 });
