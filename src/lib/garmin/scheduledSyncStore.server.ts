@@ -20,6 +20,8 @@ export function scheduledSyncStore(db: Firestore, ownerUid: string) {
   const owner = db.doc(ownerRoot(ownerUid));
   const control = owner.collection("d27").doc("control");
   const dailyRef = owner.collection("d27").doc("daily");
+  // Its own document: the previous worker rejects unknown fields in the others.
+  const addedKindsRef = owner.collection("d27").doc("added-kinds");
   // Absent until the first run of a worker that knows it.
   function parseDaily(raw: unknown): DailySyncState {
     if (raw === undefined) return initialDailyState(Date.now());
@@ -85,6 +87,20 @@ export function scheduledSyncStore(db: Firestore, ownerUid: string) {
         requireR1(current?.state === expected);
         tx.set(ref, stripUndefined({ id: row.id, startMs: row.startMs, ...next }));
       }, { maxAttempts: 1 });
+    },
+    /** When the added kinds were first turned on. The first call stores it and nothing changes it later. */
+    addedKindsFrom(now: number) {
+      return db.runTransaction(async tx => {
+        const data = (await tx.get(addedKindsRef)).data() as { schema: string; fromMs: number } | undefined;
+        if (!data) {
+          requireR1(Number.isSafeInteger(now) && now > 0);
+          tx.create(addedKindsRef, { schema: "garmin-d27-added-kinds/v1", fromMs: now });
+          return now;
+        }
+        exact(data, "schema fromMs");
+        requireR1(data.schema === "garmin-d27-added-kinds/v1" && Number.isSafeInteger(data.fromMs) && data.fromMs > 0);
+        return data.fromMs;
+      });
     },
     initialize(state: SyncState) { return control.create(stripUndefined(parseState(state))); },
   };

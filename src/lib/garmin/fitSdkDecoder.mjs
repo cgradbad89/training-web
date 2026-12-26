@@ -115,7 +115,8 @@ export async function decodeFit(fit, intake, ordinals, source) {
       laps: lapMesgs.map(row => numericFields(row, summaryFields)),
     };
     if (source.routine) {
-      const { assessProjection } = await import("./outdoorPolicy.ts");
+      const { assessAddedKind, assessProjection } = await import("./outdoorPolicy.ts");
+      if (source.routine.kind) return assessAddedKind(projection, source.routine, intake);
       return assessProjection(projection, workoutMesgs.length > 0 || workoutStepMesgs.length > 0,
         source.routine, intake);
     }

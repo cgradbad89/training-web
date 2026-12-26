@@ -1,5 +1,5 @@
 import { stripUndefined } from "@/utils/stripUndefined";
-import { qualifyRun, type RunWire } from "@/utils/effectiveRunHistory";
+import { qualifyGarminWorkout, type GarminWire } from "@/utils/garminWorkout";
 import type { StoredDetail } from "@/lib/garmin/d27Detail.server";
 import { cutoff } from "@/lib/garmin/scheduledSync.server";
 import { isDeepStrictEqual } from "node:util";
@@ -214,12 +214,18 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     for (const doc of liveParents) {
       const row = ids.get(doc.id), data = doc.data();
       if (useStandingAuthority && data.sourceProvider === "garmin") {
-        const run = qualifyRun(data.d27Summary);
+        const summary: GarminWire = data.d27Summary;
+        const run = qualifyGarminWorkout(summary);
         requireR1(row?.kind === "publication" && doc.id === run.workoutId && data.publicationStatus === "published" &&
           +run.startDate === row.startMs && +run.endDate === row.endMs && data.startDate.toMillis() === row.startMs &&
           data.endDate.toMillis() === row.endMs && data.durationSeconds === run.durationSeconds &&
-          data.distanceMeters === run.distanceMeters && data.distanceMiles === run.distanceMiles &&
+          (run.distanceMeters === null ? data.distanceMeters === undefined && data.distanceMiles === undefined
+            : data.distanceMeters === run.distanceMeters && data.distanceMiles === run.distanceMiles) &&
           data.activeGeneration === run.activeGeneration && data.publicationRevision === run.publicationRevision);
+        // Outdoor parents keep average heart rate in the summary only.
+        if (summary.kind) requireR1(row.activity === run.activityType && data.activityType === run.activityType &&
+          data.displayType === run.displayType && data.isRunLike === run.isRunLike &&
+          (data.avgHeartRate ?? null) === run.avgHeartRate);
         continue;
       }
       const facts = historicalRow(ownerID, doc.id, data, 1);
@@ -481,12 +487,13 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     guard();
   }
   async function publishGarmin(
-    record: { claim: string; id: string; startMs: number; object: StoredDetail; summary: RunWire },
+    record: { claim: string; id: string; startMs: number; object: StoredDetail; summary: GarminWire },
     current: () => boolean,
   ) {
     requireR1(useStandingAuthority && hash.test(record.claim) && record.startMs >= cutoff &&
       /^[1-9][0-9]{0,18}$/.test(record.id));
-    const w = qualifyRun(record.summary);
+    const w = qualifyGarminWorkout(record.summary);
+    const added = record.summary.kind !== undefined;
     requireR1(+w.startDate === record.startMs && w.activeGeneration === record.object.sha256);
     const receipt = user.collection("ownerWorkoutControl").doc("d27-pub-" + w.workoutId);
     return db.runTransaction(async tx => {
@@ -500,7 +507,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       }
       const row: Row = {
         ownerID, workoutID: w.workoutId, generation: state.version + 1, key: record.claim,
-        kind: "publication", startMs: +w.startDate, endMs: +w.endDate, activity: "running",
+        kind: "publication", startMs: +w.startDate, endMs: +w.endDate, activity: w.activityType,
         binding: record.object.sha256, settlement: digest(record.object), reservedThrough: +w.endDate,
       };
       const fingerprint = digest([record.claim, record.id, record.startMs, record.object]);
@@ -512,9 +519,12 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       tx.create(parent.ref, stripUndefined({
         workoutId: w.workoutId, source: "garmin", sourceProvider: "garmin", sourceName: "Garmin",
         publicationStatus: "published", activeGeneration: w.activeGeneration, publicationRevision: w.publicationRevision,
-        startDate: w.startDate, endDate: w.endDate, syncedAt: w.syncedAt, isRunLike: true,
-        displayType: "Run", activityType: "running", hasRoute: false, durationSeconds: w.durationSeconds,
-        distanceMiles: w.distanceMiles, distanceMeters: w.distanceMeters, d27Summary: record.summary,
+        startDate: w.startDate, endDate: w.endDate, syncedAt: w.syncedAt, isRunLike: w.isRunLike,
+        displayType: w.displayType, activityType: w.activityType, hasRoute: false, durationSeconds: w.durationSeconds,
+        // Missing heart rate and distance stay absent. Never store a zero.
+        ...(w.distanceMeters === null ? {} : { distanceMiles: w.distanceMiles, distanceMeters: w.distanceMeters }),
+        ...(added && w.avgHeartRate !== null ? { avgHeartRate: w.avgHeartRate } : {}),
+        d27Summary: record.summary,
       }));
       tx.create(receipt, stripUndefined({ ...record, fingerprint, outcome: "published" }));
       state.rows.push(row);

@@ -3,6 +3,7 @@ import type { DetailChannel, DetailEvent, DetailRecord, DetailSession, DeviceLap
 import {
   coverageIssue, DETAIL_CLOCK_TOLERANCE_MS, isWithinSessionPause, pauseDurationAgrees, recordIssue, structureIssue,
 } from "../../utils/normalizedWorkoutDetail.ts";
+import type { GarminAddedKind } from "./activityKinds";
 import { fitLimits } from "./fitLimits.mjs";
 
 type FitClock = {
@@ -348,6 +349,20 @@ function normalizeSingleSession(input: FitActivityProjection, sport: "running" |
   const sectionBytes = Buffer.byteLength(JSON.stringify({ ...detail, records: [] }));
   if (sectionBytes + Math.max(0, recordBytes - 1) > fitLimits.normalizedBytes) return held("limit");
   return { status: "mapped", detail };
+}
+
+/** Production mapping for an imported treadmill, strength or Pilates file. The
+ * caller has already matched the file to Garmin's own totals. */
+export function normalizeAddedKind(input: Omit<FitActivityProjection, "environment">, kind: GarminAddedKind) {
+  const projection = { ...input, environment: "indoor" } as const;
+  if (exceedsSectionLimits(projection)) return held("limit");
+  const { sport, subSport } = projection.sessions[0];
+  const matches = kind === "treadmill_run" ? sport === 1 && subSport === 1
+    : kind === "strength" ? sport === 10 && subSport === 20
+    : (sport === 4 || sport === 10) && subSport === 44;
+  if (!matches) return held("activity");
+  return normalizeSingleSession(projection, kind === "treadmill_run" ? "running" : kind,
+    kind === "treadmill_run" ? "treadmill" : undefined);
 }
 
 function candidateActivityClass(input: FitWorkoutCandidateInput): FitWorkoutClass | undefined {

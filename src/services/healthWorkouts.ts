@@ -1,4 +1,4 @@
-import { qualifyRun } from "@/utils/effectiveRunHistory";
+import { garminParentWorkout } from "@/utils/garminWorkout";
 import { standingWorkoutWrites } from "./workoutAuthorityMode";
 import { combinedRuns,routineById,routineEnabled,invalidateRoutineRuns } from "./routineRuns";
 import { guardedDerived, guardedWrites } from "./workoutDerivedClient";
@@ -202,13 +202,7 @@ export const docToHealthWorkout = withProviderWorkoutSummary<HealthWorkout>((id,
 });
 
 function readWorkoutDocument(id: string, data: Record<string, unknown>): HealthWorkout {
-  if (standingWorkoutWrites() && data.sourceProvider === "garmin") {
-    const summary = data.d27Summary as Parameters<typeof qualifyRun>[0];
-    if (data.publicationStatus !== "published" || !summary || summary.workoutId !== id ||
-      summary.activeGeneration !== data.activeGeneration || summary.publicationRevision !== data.publicationRevision)
-      throw Error("Invalid Garmin workout");
-    return qualifyRun(summary);
-  }
+  if (standingWorkoutWrites() && data.sourceProvider === "garmin") return garminParentWorkout(id, data);
   return docToHealthWorkout(id, data);
 }
 

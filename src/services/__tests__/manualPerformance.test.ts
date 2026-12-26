@@ -5,6 +5,7 @@ import { hashPerformanceValue } from "@/utils/performanceEvidence";
 import { extractWorkoutPerformanceFeature } from "@/utils/aerobicPerformance";
 import { PERFORMANCE_DEFAULTS, PERFORMANCE_VERSIONS } from "@/utils/performanceAnalysis";
 
+import { addedKinds, addedWires, outdoorWire, storedParent } from "@/lib/garmin/__tests__/addedKindFixtures";
 const h = vi.hoisted(() => ({ enabled: true, validSession: true, parents: [] as { id:string; data:Record<string,unknown> }[],
   overrides: [] as {id:string;data:Record<string,unknown>}[], features: [] as unknown[], current: null as unknown,
   reads: vi.fn(), save: vi.fn(), publish: vi.fn(), extract: vi.fn(), supporting: [] as unknown[], telemetryHr: 142 }));
@@ -86,6 +87,14 @@ describe("manual performance workflow",()=>{
   });
   it("only preselects three new runs and does no backfill",async()=>{h.parents=Array.from({length:10},(_,i)=>parent(`run-${i}`));const review=await prepareManualPerformanceReview(session);expect(review.candidates.filter(c=>c.preselected)).toHaveLength(3);expect(h.extract).not.toHaveBeenCalled();});
   it("shows incomplete parent evidence and missing completion concerns",async()=>{h.parents=[parent("run-1",{routeComplete:false}),parent("run-2",{routeComplete:undefined})];const review=await prepareManualPerformanceReview(session);expect(review.candidates[0].status).toBe("incomplete");expect(review.candidates[1].concerns.join(" ")).toContain("absent");});
+  it("reviews history that holds every Garmin kind and offers only its runs",async()=>{
+    vi.setSystemTime(new Date("2027-01-06T14:00:00Z"));
+    h.parents=[outdoorWire,...addedKinds.map(kind=>addedWires[kind])].map(wire=>({id:wire.workoutId,data:storedParent(wire)}));
+    h.parents.push({id:"gone",data:{...storedParent(addedWires.pilates),publicationStatus:"withdrawn"}});
+    const review=await prepareManualPerformanceReview(session);
+    expect(review.candidates.map(c=>c.workoutId).sort()).toEqual([outdoorWire.workoutId,addedWires.treadmill_run.workoutId].sort());
+    expect(review.candidates.some(c=>c.preselected)).toBe(false);
+  });
   it("requires at least one selected workout",async()=>{const review=await prepareManualPerformanceReview(session);await expect(runManualPerformanceUpdate(session,review,{...options,selectedWorkoutIds:[]},vi.fn())).rejects.toThrow("Select at least");expect(h.extract).not.toHaveBeenCalled();});
   it("requires readiness confirmation",async()=>{const review=await prepareManualPerformanceReview(session);await expect(runManualPerformanceUpdate(session,review,{...options,userConfirmedReady:false as true},vi.fn())).rejects.toThrow("confirm");});
   it("rejects arbitrary or session-replaced review input",async()=>{const review=await prepareManualPerformanceReview(session);await expect(runManualPerformanceUpdate({...session},review,options,vi.fn())).rejects.toThrow("Review expired");});

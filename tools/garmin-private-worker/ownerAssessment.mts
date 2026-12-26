@@ -49,7 +49,8 @@ export function screen(a: Attempt, data: Evidence) {
   return screenOrdinaryActivity(a.ticket.activityId, a.ticket.workoutStartMs, data);
 }
 
-export function screenOrdinaryActivity(id: string, start: number, data: Pick<Evidence, "detail" | "associated">): Outcome | "associated" | "fit" {
+export function screenOrdinaryActivity(id: string, start: number, data: Pick<Evidence, "detail" | "associated">,
+  typeKey = "running"): Outcome | "associated" | "fit" {
   const detail = readActivityDetail(data.detail, activityId(id));
   const local = new Intl.DateTimeFormat("sv-SE", {
     timeZone: "America/New_York",
@@ -68,8 +69,10 @@ export function screenOrdinaryActivity(id: string, start: number, data: Pick<Evi
   )
     return { state: "uncertain", reason: "identity" };
   if (detail.manualActivity === true) return { state: "ineligible", reason: "manual" };
-  if (detail.typeKey !== "running" || detail.manualActivity !== false || detail.isOriginal !== true)
+  if (detail.typeKey !== typeKey || detail.manualActivity !== false || detail.isOriginal !== true)
     return { state: "uncertain", reason: "conflict" };
+  // A linked workout matters only for the outdoor proof.
+  if (typeKey !== "running") return "fit";
   if (!data.associated.length) return "associated";
   if (readAssociatedWorkouts(data.associated).length) return { state: "ineligible", reason: "structured" };
   return "fit";

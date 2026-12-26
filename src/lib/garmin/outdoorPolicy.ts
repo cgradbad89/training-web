@@ -1,7 +1,9 @@
 // Shared by the bounded FIT thread and offline fixtures. Never accept a caller's
 // environment as evidence. Only the observed path is used for classification.
 import { fitDecoder, fitLimits } from "./fitLimits.mjs";
-import { normalizeFitProjection, type FitActivityProjection } from "./fitNormalization.ts";
+import { normalizeAddedKind, normalizeFitProjection, type FitActivityProjection } from "./fitNormalization.ts";
+import type { GarminAddedKind } from "./activityKinds";
+import type { NormalizedDetail } from "@/types/workoutDetail";
 import type { FitIntakeEvidence } from "./fitIntake";
 import type { GarminNormalizedResult } from "./stagingCodec";
 
@@ -11,6 +13,11 @@ export type Observation = {
   timer: number;
   meters: number;
 };
+/** Garmin's own totals for a treadmill, strength or Pilates activity. */
+export type AddedObservation = Omit<Observation, "meters"> & { kind: GarminAddedKind; meters?: number };
+export type AddedOutcome =
+  | { state: "verified"; detail: NormalizedDetail }
+  | { state: "unverified"; reason: "manual" | "original" | "identity" | "conflict" | "clock" };
 export type Outcome =
   | { state: "eligible"; fit: GarminNormalizedResult }
   | { state: "ineligible"; reason: "manual" | "structured" | "multisport" | "unsupported" }
@@ -148,4 +155,37 @@ export function assessProjection(
       },
     },
   };
+}
+
+/**
+ * Check that an original file is the one activity Garmin described. These kinds
+ * have no route to prove, so the file's sport, start, clocks and (for a
+ * treadmill) distance have to agree with Garmin's totals. A linked workout does
+ * not disqualify them. Any position is dropped before the detail is stored.
+ */
+export function assessAddedKind(
+  input: Omit<FitActivityProjection, "environment">,
+  observed: AddedObservation,
+  intake: FitIntakeEvidence,
+): AddedOutcome {
+  const unverified = (reason: Extract<AddedOutcome, { state: "unverified" }>["reason"]): AddedOutcome =>
+    ({ state: "unverified", reason });
+  if (input.manual) return unverified("manual");
+  if (input.reportedSessions !== 1 || input.sessions.length !== 1 || intake.counts.sessions !== 1 ||
+    intake.counts.records !== input.records.length) return unverified("original");
+  const { kind, start, elapsed, timer, meters: distance } = observed;
+  const s = input.sessions[0];
+  if (s.startTime === undefined || epoch + s.startTime * 1000 !== start) return unverified("identity");
+  const agrees = (recorded: number | undefined, reported: number | undefined, tolerance: number) =>
+    recorded !== undefined && reported !== undefined && Number.isFinite(reported) && reported > 0 &&
+    Math.abs(recorded - reported) <= tolerance;
+  if (!agrees(s.elapsedSeconds, elapsed, 0.001000001) || !agrees(s.timerSeconds, timer, 0.001000001) ||
+    timer > elapsed || elapsed > fitLimits.elapsedSeconds) return unverified("clock");
+  if (kind === "treadmill_run" && (!agrees(s.distanceM, distance, 0.010000001) || s.distanceM! > 10 * timer))
+    return unverified("clock");
+  const normalized = normalizeAddedKind({
+    ...input, records: input.records.map(row => ({ ...row, positionLat: undefined, positionLong: undefined })),
+  }, kind);
+  if (normalized.status === "held") return unverified(normalized.code === "activity" ? "conflict" : "original");
+  return { state: "verified", detail: normalized.detail };
 }

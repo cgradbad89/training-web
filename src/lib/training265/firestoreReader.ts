@@ -1,5 +1,5 @@
 import type { Firestore } from "@google-cloud/firestore";
-import { toHubWorkout } from "@/lib/hubTrainingWeek";
+import { readHubWorkout } from "@/lib/hubTrainingWeek";
 import type { WorkoutOverride } from "@/types/workoutOverride";
 import { APP_DATA_WORKOUTS_LIMIT } from "@/utils/workoutHistoryLimit";
 import type { Training265Reader } from "./summary";
@@ -30,7 +30,7 @@ export function firestoreTraining265Reader(db: Firestore,mileage:MileageScope|un
           .orderBy("startDate", "desc").limit(direct?3201:APP_DATA_WORKOUTS_LIMIT)
           .select("workoutId", "startDate", ...(direct ? ["endDate"] : []), "isRunLike", "distanceMiles", "distanceMeters",
             "durationSeconds", "displayType", "activityType", "avgPaceSecPerMile",
-            "sourceProvider", "activeGeneration", "publicationRevision", "publicationStatus"));
+            "sourceProvider", "activeGeneration", "publicationRevision", "publicationStatus", "d27Summary"));
         signal.throwIfAborted();
         // Limit before filtering, just as AppData does. Use the existing provider
         // guard even for non-running records, but only fetch overrides for runs.
@@ -38,7 +38,7 @@ export function firestoreTraining265Reader(db: Firestore,mileage:MileageScope|un
         const native = snapshot.docs.flatMap((doc) => {
           const data = doc.data();
           if (data.publicationStatus === "withdrawn") return [];
-          const workout = toHubWorkout(doc.id, data);
+          const workout = readHubWorkout(doc.id, data);
           return workout.isRunLike ? [workout] : [];
         });
         const workouts=direct?includeMileage(native,direct.rows,6400):native;

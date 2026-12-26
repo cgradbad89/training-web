@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import {
-  createGarminSync, firstActivity, initialDailyState, initialSyncState, rollCalendar, scheduledRetryDue, SyncFailure,
+  addedKindsEnabled, claimAfterSkip, createGarminSync, firstActivity, initialDailyState, initialSyncState, rollCalendar, scheduledRetryDue, SyncFailure,
   syncLimits, type Candidate, type DailySyncState, type HealthWindow, type SyncState,
 } from "../scheduledSync.server";
 
@@ -9,7 +9,7 @@ const start = Date.parse("2026-12-23T17:00:00Z");
 const candidate: Candidate = { id: "25474794652", startMs: start + 60_000, type: "running" };
 const signal = new AbortController().signal;
 
-function harness(ready = true) {
+function harness(ready = true, addedKindsFrom?: () => Promise<number | undefined>) {
   let now = start;
   const state = initialSyncState(now);
   if (ready) Object.assign(state, { firstArmed: true, firstStarted: true, firstSettled: true, routineFromMs: start,
@@ -25,7 +25,7 @@ function harness(ready = true) {
     return { state: "imported" } as const;
   });
   const pullHealth = vi.fn(async (windows: HealthWindow[]) => windows.map(window => window.endDate));
-  const run = createGarminSync({ store, now: () => now, discover, settle, pullHealth });
+  const run = createGarminSync({ store, now: () => now, discover, settle, pullHealth, addedKindsFrom });
   const scheduled = async () => {
     const result = await run("scheduled", signal);
     return { result, retry: scheduledRetryDue(state, daily, result, now) };
@@ -286,5 +286,107 @@ describe("daily health pulls", () => {
     expect(windows).toHaveLength(syncLimits.healthWindows);
     expect(windows[1].startDate).toBe("2026-12-31");
     expect(daily.newestStored).toBe(windows[3].endDate);
+  });
+});
+
+describe("the treadmill, strength and Pilates switch", () => {
+  const rows = (): Candidate[] => [
+    { id: "501", startMs: start + 1_000, type: "treadmill_running" }, { id: "502", startMs: start + 2_000, type: "strength_training" },
+    { id: "503", startMs: start + 3_000, type: "pilates" }, { id: "504", startMs: start + 4_000, type: "yoga" },
+    { id: "505", startMs: start + 5_000, type: "running" },
+  ];
+  const on = async () => start;
+
+  it("reads only on as on and refuses anything unclear", () => {
+    expect([undefined, "", "off", "on"].map(addedKindsEnabled)).toEqual([false, false, false, true]);
+    expect(() => addedKindsEnabled("true")).toThrow();
+  });
+
+  it.each([["without the switch", undefined], ["with the switch off", async () => undefined]])(
+    "matches today's result %s", async (_name, port) => {
+      const { run, state, discover, settle } = harness(true, port);
+      discover.mockResolvedValueOnce(rows());
+      expect(await run("scheduled", signal)).toEqual({
+        status: "imported", importedActivityIds: ["505"], ranAt: new Date(start).toISOString(),
+        issues: rows().slice(0, 4).map(({ id, startMs }) => ({ id, startMs, state: "skipped", reason: "other_activity_type" })),
+      });
+      // settle is the only place that stores a claim, so nothing was refused for good.
+      expect(settle.mock.calls.map(([row]) => row.id)).toEqual(["505"]);
+      expect(state.dayAcquisitions).toBe(1);
+    });
+
+  it("imports the three kinds after outdoor runs and keeps other types skipped", async () => {
+    const { run, discover, settle } = harness(true, on);
+    discover.mockResolvedValueOnce(rows());
+    const result = await run("scheduled", signal);
+    expect(settle.mock.calls.map(([row]) => row.id)).toEqual(["505", "501", "502", "503"]);
+    expect(result.importedActivityIds).toEqual(["505", "501", "502", "503"]);
+    expect(result.issues).toMatchObject([{ id: "504", state: "skipped", reason: "other_activity_type" }]);
+  });
+
+  it("does not import what started before the switch was first turned on", async () => {
+    const { run, discover, settle } = harness(true, async () => start + 2_500);
+    discover.mockResolvedValueOnce(rows());
+    const { issues } = await run("scheduled", signal);
+    expect(settle.mock.calls.map(([row]) => row.id)).toEqual(["505", "503"]);
+    expect(issues.filter(issue => issue.reason === "before_activation").map(issue => issue.id)).toEqual(["501", "502"]);
+  });
+
+  it("reports one failing activity and still imports the others and pulls daily health", async () => {
+    const { run, state, daily, discover, settle, pullHealth } = harness(true, on);
+    discover.mockResolvedValueOnce(rows());
+    const settled = settle.getMockImplementation()!;
+    settle.mockImplementation(async (row, reserve) => {
+      if (row.id === "501") throw Error("invented failure");
+      return settled(row, reserve);
+    });
+    const result = await run("scheduled", signal);
+    expect(result).toMatchObject({ status: "imported", importedActivityIds: ["505", "502", "503"] });
+    expect(result.issues).toContainEqual({ id: "501", startMs: start + 1_000, state: "deferred", reason: "pending_settlement" });
+    expect(pullHealth).toHaveBeenCalledOnce();
+    expect(daily).toMatchObject({ healthDone: true, workoutsDone: false });
+    // Held for a retry, because the failure is recent.
+    expect(state.scanDate).toBe("2026-12-23");
+  });
+
+  it("stops holding the checkpoint for an activity that keeps failing", async () => {
+    const { run, state, discover, settle, advance } = harness(true, on);
+    const failing = [rows()[1]];
+    settle.mockResolvedValue({ state: "deferred", reason: "provider_unavailable" } as never);
+    discover.mockResolvedValue(failing);
+    advance(2 * 86_400_000);
+    await run("scheduled", signal);
+    expect(state.scanDate).toBe("2026-12-23");
+    advance(2 * 86_400_000);
+    const result = await run("scheduled", signal);
+    expect(state.scanDate).toBe("2026-12-26");
+    expect(result.issues).toMatchObject([{ id: "502", state: "deferred" }]);
+    // An outdoor run still holds it, as before.
+    discover.mockResolvedValue([{ ...failing[0], type: "running" }]);
+    advance(86_400_000);
+    await run("scheduled", signal);
+    expect(state.scanDate).toBe("2026-12-26");
+  });
+
+  it("keeps holding for an import limit, however old the activity is", async () => {
+    const { run, state, discover, settle, advance } = harness(true, on);
+    settle.mockResolvedValue({ state: "deferred", reason: "acquisition_limit" } as never);
+    discover.mockResolvedValue([rows()[1]]);
+    advance(5 * 86_400_000);
+    await run("scheduled", signal);
+    expect(state.scanDate).toBe("2026-12-23");
+  });
+
+  it("imports outdoor runs when the switch start time cannot be read", async () => {
+    const { run, discover, settle } = harness(true, async () => { throw Error("invented outage"); });
+    discover.mockResolvedValueOnce(rows());
+    const result = await run("scheduled", signal);
+    expect(settle.mock.calls.map(([row]) => row.id)).toEqual(["505"]);
+    expect(result.issues.filter(issue => issue.state === "deferred").map(issue => issue.id)).toEqual(["501", "502", "503"]);
+  });
+
+  it("keeps a refused added kind open and an outdoor refusal final", () => {
+    expect(claimAfterSkip(rows()[1], "recording_unverified")).toEqual({ state: "retryable" });
+    expect(claimAfterSkip(rows()[4], "outdoor_unverified")).toEqual({ state: "skipped", reason: "outdoor_unverified" });
   });
 });

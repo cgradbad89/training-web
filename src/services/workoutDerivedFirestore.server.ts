@@ -4,6 +4,7 @@ import { workoutTarget } from "./workoutTarget.server";
 import type { Context } from "@/lib/garmin/routineContracts.server";
 import type { createRoutineRead } from "@/lib/garmin/routineRead.server";
 import { workoutModelSummary } from "@/utils/workoutModelSummary";
+import { garminParentWorkout } from "@/utils/garminWorkout";
 import { joinRuns, qualifyRun, type QualifiedRun } from "@/utils/effectiveRunHistory";
 import type { HealthWorkout } from "@/types/healthWorkout";
 import type { WorkoutOverride } from "@/types/workoutOverride";
@@ -109,6 +110,10 @@ export function derivedStorage(
             if (raw.publicationStatus === "withdrawn") continue;
             requireR1((!raw.sourceProvider || (standing && raw.sourceProvider === "garmin")) &&
               (!raw.workoutId || raw.workoutId === doc.id));
+            if (raw.sourceProvider === "garmin") {
+              rows.push(garminParentWorkout(doc.id, raw));
+              continue;
+            }
             rows.push({
               ...workoutModelSummary(doc.id, raw),
               avgSpeedMPS: null,

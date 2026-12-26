@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { zonedWeekFor } from "@/lib/hubWeek";
+import { addedKinds, addedWires, kindStart, outdoorWire, storedParent } from "@/lib/garmin/__tests__/addedKindFixtures";
+import { firestoreTraining265Reader } from "@/lib/training265/firestoreReader";
+import { deriveTrainingWeek } from "@/lib/hubTrainingWeek";
 
 /**
  * A recording fake of the Admin Firestore surface the reader may touch. Any
@@ -13,6 +16,7 @@ const h = vi.hoisted(() => {
     planDocs: [] as { id: string; data: Record<string, unknown> }[],
     raceDocs: [] as { id: string; data: Record<string, unknown> }[],
     raceSelect: [] as unknown[],
+    workoutSelect: [] as unknown[],
     overrideDocs: {} as Record<string, Record<string, unknown>>,
     failWith: null as unknown,
     workoutWhere: [] as unknown[][],
@@ -33,7 +37,7 @@ const h = vi.hoisted(() => {
       ...writeGuards,
       where: (...args: unknown[]) => { calls.push(`${kind}.where`); if (kind === "workouts") state.workoutWhere.push(args); return q; },
       orderBy: () => { calls.push(`${kind}.orderBy`); return q; },
-      select: (...fields: unknown[]) => { calls.push(`${kind}.select`); if (kind === "races") state.raceSelect = fields; return q; },
+      select: (...fields: unknown[]) => { calls.push(`${kind}.select`); if (kind === "races") state.raceSelect = fields; if (kind === "workouts") state.workoutSelect = fields; return q; },
       limit: () => { calls.push(`${kind}.limit`); return q; },
       get: async () => {
         calls.push(`${kind}.get`);
@@ -174,5 +178,43 @@ describe("readHubWeek", () => {
   it("refuses to silently truncate: an over-limit week is 'upstream'", async () => {
     h.state.workoutDocs = Array.from({ length: HUB_WORKOUT_LIMIT + 1 }, (_, i) => workoutDoc(`w${i}`));
     await expect(readHubWeek("u", week)).rejects.toMatchObject({ reason: "upstream" });
+  });
+});
+
+describe("published Garmin records", () => {
+  const wires = [outdoorWire, ...addedKinds.map(kind => addedWires[kind])];
+  // Firestore returns only the selected fields, so a field left out of the query is missing here too.
+  const selected = (fields: readonly unknown[]) => wires.map(wire => ({
+    id: wire.workoutId, data: Object.fromEntries(Object.entries(storedParent(wire)).filter(([key]) => fields.includes(key))),
+  }));
+
+  it("reads every kind into the Hub week and counts only runs as miles", async () => {
+    await readHubWeek("the-uid", week);
+    h.state.workoutDocs = selected(h.state.workoutSelect);
+    const read = await readHubWeek("the-uid", zonedWeekFor(new Date(kindStart)));
+    expect(read.workouts.map(row => [row.activityType, row.isRunLike])).toEqual([
+      ["running", true], ["treadmill_running", true], ["traditional_strength_training", false], ["pilates", false],
+    ]);
+    const { data } = deriveTrainingWeek({ ...read, now: new Date(kindStart), timeZone: "America/New_York" });
+    expect(data.totals).toMatchObject({ miles: 6, workouts: 2 });
+  });
+
+  it("gives Training 265 the outdoor and treadmill runs only", async () => {
+    let fields: unknown[] = [];
+    const query = {
+      orderBy: () => query, limit: () => query, select: (...names: unknown[]) => { fields = names; return query; },
+    };
+    const tx = {
+      get: async () => ({ docs: selected(fields).map(({ id, data }) => ({ id, data: () => data })) }),
+      getAll: async (...refs: unknown[]) => refs.slice(0, -1).map(() => ({ exists: false })),
+    };
+    const db = {
+      collection: () => ({ doc: () => ({ collection: () => ({ ...query, doc: (id: string) => ({ id }) }) }) }),
+      runTransaction: (run: (t: typeof tx) => unknown) => run(tx),
+    };
+    const reader = firestoreTraining265Reader(db as unknown as Parameters<typeof firestoreTraining265Reader>[0]);
+    const { workouts } = await reader.readMatchingInputs("the-uid", new AbortController().signal);
+    expect(workouts.map(row => row.workoutId)).toEqual([outdoorWire.workoutId, addedWires.treadmill_run.workoutId]);
+    for (const row of workouts) expect(row).toMatchObject({ distanceMiles: 3, durationSeconds: 1800, avgPaceSecPerMile: 600 });
   });
 });
