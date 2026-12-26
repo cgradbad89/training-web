@@ -1,3 +1,5 @@
+import type { GarminRunKind } from "@/lib/garmin/activityKinds";
+import type { DistanceSource, RouteEvidence, SourceLocalStart } from "@/utils/garminWorkout";
 import type { BestEffortsMap } from "@/utils/bestEfforts";
 import type { WeatherSnapshot } from "@/types/weather";
 import type { MileSplit } from "@/utils/mileSplits";
@@ -67,7 +69,11 @@ export interface ProviderWorkoutSummary extends WorkoutSourceFields {
   availability: Record<WorkoutMeasurementChannel | "durationSeconds" | "elapsedSeconds" | "calories", MeasurementAvailability>;
 }
 
-export interface HealthWorkout extends WorkoutSourceFields {
+export interface HealthWorkout extends WorkoutSourceFields, Partial<SourceLocalStart> {
+  garminRunKind?: GarminRunKind;
+  structured?: boolean;
+  routeEvidence?: RouteEvidence;
+  distanceSource?: DistanceSource;
   workoutId: string;
   /** Provenance marker: "manual" = entered by the owner in the web app. Absent
    *  on every Apple Health record, which is the only other source. This, never

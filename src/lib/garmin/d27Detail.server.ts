@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import type { NormalizedDetail } from "@/types/workoutDetail";
 import { recordIssue, structureIssue } from "@/utils/normalizedWorkoutDetail";
-import type { GarminWire } from "@/utils/garminWorkout";
-import { garminAddedKinds, isAddedKind, type GarminAddedKind } from "./activityKinds";
+import { readRunMetadata, type GarminWire, type DistanceSource, type RouteEvidence, type SourceLocalStart } from "@/utils/garminWorkout";
+import { runLimits } from "./runLimits";
+import { garminAddedKinds, garminRunKinds, isAddedKind, type GarminAddedKind, type GarminRunKind } from "./activityKinds";
 import { decodeCompactWorkout } from "./compactWorkoutEnvelope.server";
 import { serializeNormalizedFitDetail } from "./fitNormalization";
 import { binary, readBounded, type Google } from "./ownerCloud.server";
@@ -89,8 +90,39 @@ function parseAddedDetail(envelope: { kind: unknown; normalized: unknown }, cand
   return { kind, detail };
 }
 
+export interface StoredRunEnvelope extends SourceLocalStart {
+  v: 3;
+  kind: GarminRunKind;
+  structured: boolean;
+  route: RouteEvidence;
+  distanceSource: DistanceSource;
+  normalized: string;
+}
+
+export function encodeRunDetail(input: Omit<StoredRunEnvelope, "v" | "normalized">, detail: NormalizedDetail): Buffer {
+  const metadata = readRunMetadata(input, detail.sessions[0].startMs);
+  return Buffer.from(JSON.stringify({ v: 3, ...metadata, normalized: serializeNormalizedFitDetail(detail) }));
+}
+
+function parseRunDetail(envelope: StoredRunEnvelope, candidate: Pick<Candidate, "startMs">) {
+  exact(envelope, "v kind structured route distanceSource sourceDate sourceTime normalized" +
+    (envelope.sourceTimeZone === undefined ? "" : " sourceTimeZone"));
+  const metadata = readRunMetadata(envelope, candidate.startMs);
+  requireR1(typeof envelope.normalized === "string");
+  const detail: NormalizedDetail = JSON.parse(envelope.normalized);
+  const session = detail.sessions[0];
+  requireR1(detail.schemaVersion === 1 && detail.sessions.length === 1 && session.sport === "running" &&
+    session.startMs === candidate.startMs && session.timerSeconds > 0 && session.elapsedSeconds <= runLimits.elapsedSeconds &&
+    session.recordedDistanceM !== undefined && session.recordedDistanceM > 0 && session.recordedDistanceM <= runLimits.distanceMeters &&
+    (garminRunKinds[metadata.kind].route !== "never" ||
+      detail.records.every(row => row.latDeg === undefined && row.lonDeg === undefined)) &&
+    !recordIssue(detail.records) && !structureIssue(detail) && serializeNormalizedFitDetail(detail) === envelope.normalized);
+  return { v: 3 as const, ...metadata, detail };
+}
+
 export function parseStoredDetail(raw: string, candidate: Pick<Candidate, "id" | "startMs">) {
   const envelope = JSON.parse(raw);
+  if (envelope?.v === 3) return parseRunDetail(envelope, candidate);
   if (envelope?.v === 2) return parseAddedDetail(envelope, candidate);
   exact(envelope, "v compact normalized");
   requireR1(envelope.v === 1 && typeof envelope.normalized === "string");
@@ -106,6 +138,8 @@ export function parseStoredDetail(raw: string, candidate: Pick<Candidate, "id" |
 
 export function workoutSummary(raw: ReturnType<typeof parseStoredDetail>, workoutId: string,
   activeGeneration: string, publicationRevision: number, importedMs: number): GarminWire {
+  // The current publisher only creates v1/v2 summaries. A v3 file cannot supply a Connect correction.
+  requireR1(!("v" in raw));
   if (raw.kind !== "outdoor_run") {
     const { startMs, timerSeconds, elapsedSeconds, recordedDistanceM, avgHeartRate, cadenceSPM } = raw.detail.sessions[0];
     const treadmill = raw.kind === "treadmill_run";

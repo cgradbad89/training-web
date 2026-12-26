@@ -54,9 +54,10 @@ export const syncLimits = Object.freeze({
 export type Trigger = "manual" | "scheduled" | "one_time";
 export type Candidate = { id: string; startMs: number; type: string };
 export type SkipReason = "excluded" | "before_cutoff" | "before_activation" | "other_activity_type" | "manual_or_structured" |
-  "outdoor_unverified" | "recording_unverified" | "identity_changed" | "overlaps_workout" | "already_imported";
+  "outdoor_unverified" | "recording_unverified" | "identity_changed" | "overlaps_workout" | "already_imported" |
+  "manual_entry" | "not_original" | "file_mismatch" | "file_unsupported" | "over_limit" | "already_recorded";
 export type DelayReason = "credential_expired" | "access_token_expired" | "provider_unavailable" | "provider_rate_limited" |
-  "pending_settlement" | "acquisition_limit" | "budget_limit" | "storage_limit" | "incomplete_discovery";
+  "pending_settlement" | "acquisition_limit" | "budget_limit" | "storage_limit" | "incomplete_discovery" | "decoder_unavailable";
 export type SyncIssue = { id: string; startMs: number; state: "skipped" | "deferred"; reason: SkipReason | DelayReason };
 export type SyncResult = {
   status: "imported" | "nothing_new" | "paused" | "deferred" | "failed";

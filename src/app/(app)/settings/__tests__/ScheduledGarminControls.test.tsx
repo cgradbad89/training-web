@@ -45,6 +45,22 @@ const click = (name: string) => act(async () => button(name)!.click());
 const actions = () => h.sync.mock.calls.map(call => call[1]);
 
 describe("Scheduled Garmin controls", () => {
+  it("explains every new run skip and delay reason in plain text", async () => {
+    const reasons = ["manual_entry", "not_original", "file_mismatch", "file_unsupported", "over_limit",
+      "already_recorded", "decoder_unavailable"] as const;
+    await show({ issues: reasons.map((reason, i) => ({
+      id: String(i + 1), startMs: 1798000000000, reason,
+      state: reason === "decoder_unavailable" ? "deferred" : "skipped",
+    })) });
+    const messages = [...container.querySelectorAll("li p")].map(node => node.textContent);
+    expect(messages).toEqual([
+      expect.stringMatching(/entered manually/), expect.stringMatching(/original recording/),
+      expect.stringMatching(/does not match/), expect.stringMatching(/recording format/),
+      expect.stringMatching(/6-hour or 150 km/), expect.stringMatching(/already covers/),
+      expect.stringMatching(/temporarily unavailable/),
+    ]);
+  });
+
   it("reads the status once on mount without starting a sync", async () => {
     await show();
     expect(h.sync).toHaveBeenCalledExactlyOnceWith(user, "status", expect.any(AbortSignal));

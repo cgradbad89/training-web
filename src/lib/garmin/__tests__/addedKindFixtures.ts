@@ -1,4 +1,4 @@
-import type { AddedWire } from "@/utils/garminWorkout";
+import type { AddedWire, GarminWire, RunKindWire } from "@/utils/garminWorkout";
 import type { RunWire } from "@/utils/effectiveRunHistory";
 import type { GarminAddedKind } from "../activityKinds";
 
@@ -20,10 +20,16 @@ export const addedWires = {
   pilates: { ...base(4), kind: "pilates", avgHeartRate: 98 },
 } satisfies Record<GarminAddedKind, AddedWire>;
 
+export const virtualWire: RunKindWire = {
+  ...base(5), schema: 3, kind: "virtual_run", route: "none", structured: true,
+  sourceDate: "2027-01-05", sourceTime: "12:00:00", sourceTimeZone: "Asia/Tokyo",
+  distanceMeters: 4828.032, distanceSource: "corrected",
+};
+
 /** The parent document `publishGarmin` stores for a summary. */
-export function storedParent(wire: AddedWire | RunWire) {
+export function storedParent(wire: GarminWire) {
   const kind = "kind" in wire ? wire.kind : undefined;
-  const labels = kind === "treadmill_run" ? ["treadmill_running", "Treadmill Run", true]
+  const labels = kind === "treadmill_run" || kind === "virtual_run" || kind === "indoor_run" ? ["treadmill_running", "Treadmill Run", true]
     : kind === "strength" ? ["traditional_strength_training", "Workout", false]
     : kind === "pilates" ? ["pilates", "Pilates", false] : ["running", "Run", true];
   return {
@@ -31,7 +37,7 @@ export function storedParent(wire: AddedWire | RunWire) {
     publicationStatus: "published", activeGeneration: wire.activeGeneration, publicationRevision: 1,
     startDate: new Date(wire.startMs), endDate: new Date(wire.startMs + wire.elapsedSeconds * 1000),
     syncedAt: new Date(wire.importedMs), activityType: labels[0], displayType: labels[1], isRunLike: labels[2],
-    hasRoute: false, durationSeconds: wire.timerSeconds,
+    hasRoute: "schema" in wire && wire.route === "verified", durationSeconds: wire.timerSeconds,
     ...(wire.distanceMeters === undefined ? {}
       : { distanceMeters: wire.distanceMeters, distanceMiles: wire.distanceMeters / 1609.344 }),
     ...(kind && wire.avgHeartRate !== undefined ? { avgHeartRate: wire.avgHeartRate } : {}),

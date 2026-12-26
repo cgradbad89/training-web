@@ -1,13 +1,12 @@
 /** Detached private data format only; no decoder, provider, cloud, visibility or publication wiring. */
 import { createHash } from "node:crypto";
+import { runLimits } from "./runLimits.ts";
 import type { FitDecodeResult } from "./fitIntake";
 import type { FitSourceEvidence } from "./fitNormalization";
 
 const version = 1;
 const type = "outdoor-running";
 const cap = 512;
-const capSeconds = 6 * 3600;
-const capMeters = 150_000;
 const from = Date.UTC(2000, 0, 1);
 const until = Date.UTC(2100, 0, 1);
 const keys = ["version", "type", "workoutRef", "startUtc", "elapsedSeconds", "timerSeconds", "recordedDistanceM"] as const;
@@ -38,8 +37,8 @@ function measure(value: unknown, max: number): value is number {
 
 function envelope(pin: Pin, elapsedSeconds: unknown, timerSeconds: unknown, recordedDistanceM: unknown): Envelope {
   const { workoutRef, startUtc } = expected(pin);
-  if (!measure(elapsedSeconds, capSeconds) || !measure(timerSeconds, elapsedSeconds) ||
-      !measure(recordedDistanceM, capMeters)) throw invalid();
+  if (!measure(elapsedSeconds, runLimits.elapsedSeconds) || !measure(timerSeconds, elapsedSeconds) ||
+      !measure(recordedDistanceM, runLimits.distanceMeters)) throw invalid();
   return Object.freeze({ version, type, workoutRef, startUtc, elapsedSeconds, timerSeconds, recordedDistanceM });
 }
 

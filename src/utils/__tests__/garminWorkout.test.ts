@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { HealthWorkout } from "@/types/healthWorkout";
-import { classifyGarminActivity } from "@/lib/garmin/activityKinds";
-import { addedKinds, addedWires, kindStart, outdoorWire, storedParent } from "@/lib/garmin/__tests__/addedKindFixtures";
+import { classifyGarminActivity, classifyGarminRunKind, garminAddedKinds, garminRunKinds, isAddedKind, isRunKind } from "@/lib/garmin/activityKinds";
+import { addedKinds, addedWires, kindStart, outdoorWire, storedParent, virtualWire } from "@/lib/garmin/__tests__/addedKindFixtures";
 import { qualifyRun } from "../effectiveRunHistory";
-import { garminParentWorkout, qualifyGarminWorkout, type AddedWire } from "../garminWorkout";
+import { garminParentWorkout, qualifyGarminWorkout, qualifyRunKind, type AddedWire, type GarminWire } from "../garminWorkout";
 import { computeGoalProgress } from "../goalProgress";
 import { computeAllPRs } from "../prComputation";
 import { annualWorkoutRecords, observedRunningStats } from "../reporting/annualActivity";
@@ -21,6 +21,71 @@ describe("Garmin activity kinds", () => {
   ])("classifies %s", (key, kind) => expect(classifyGarminActivity(key)).toBe(kind));
   it.each(["yoga", "trail_running", "track_running", "indoor_cycling", "", "Running", "constructor"])(
     "keeps %j skipped", key => expect(classifyGarminActivity(key)).toBeNull());
+});
+
+describe("schema 3 runs", () => {
+  it.each([
+    ["running", "outdoor_run", "expected"], ["street_running", "outdoor_run", "expected"],
+    ["trail_running", "trail_run", "expected"], ["track_running", "track_run", "expected"],
+    ["ultra_run", "ultra_run", "expected"], ["obstacle_run", "other_run", "expected"],
+    ["virtual_run", "virtual_run", "never"], ["treadmill_running", "treadmill_run", "never"],
+    ["indoor_running", "indoor_run", "never"],
+  ] as const)("classifies and reads %s", (key, kind, policy) => {
+    expect(classifyGarminRunKind(key)).toBe(kind);
+    expect(isRunKind(kind)).toBe(true);
+    expect(garminRunKinds[kind].route).toBe(policy);
+    const route = policy === "never" ? "none" : "verified";
+    const run = qualifyGarminWorkout({ ...virtualWire, kind, route });
+    expect(run).toMatchObject({
+      garminRunKind: kind, structured: true, routeEvidence: route, hasRoute: route === "verified",
+      activityType: policy === "never" ? "treadmill_running" : "running",
+      displayType: policy === "never" ? "Treadmill Run" : "Run", isRunLike: true,
+    });
+  });
+
+  it("recognizes only run suffixes and keeps the existing worker map closed", () => {
+    for (const key of ["new_run", "new_running"]) expect(classifyGarminRunKind(key)).toBe("other_run");
+    for (const key of ["walking", "cycling", "overrun"]) expect(classifyGarminRunKind(key)).toBeNull();
+    for (const key of ["trail_running", "virtual_run"]) expect(classifyGarminActivity(key)).toBeNull();
+    expect(Object.keys(garminAddedKinds).sort()).toEqual([...addedKinds].sort());
+    expect(isAddedKind("trail_run")).toBe(false);
+    expect(isRunKind("constructor")).toBe(false);
+  });
+
+  it("counts corrected virtual miles, preserving the source clock and absent measurements", () => {
+    const run = garminParentWorkout(virtualWire.workoutId, storedParent(virtualWire));
+    expect(run).toMatchObject({
+      sourceDate: "2027-01-05", sourceTime: "12:00:00", sourceTimeZone: "Asia/Tokyo",
+      distanceSource: "corrected", distanceMiles: 3, avgPaceSecPerMile: 600, distanceMeters: 4828.032,
+      avgHeartRate: null, cadenceSPM: null, elevationGainM: null, availability: { avgHeartRate: "unavailable" },
+    });
+    expect(sumRunMiles(selectRuns([run]))).toBeCloseTo(3);
+    expect(annualWorkoutRecords([run], {}).records).toEqual([run]);
+  });
+
+  it("keeps local fields without guessing a conflicting or missing time zone", () => {
+    for (const sourceTimeZone of ["America/New_York", "Unknown/City", undefined]) {
+      const run = qualifyRunKind({ ...virtualWire, sourceTimeZone });
+      expect(run).toMatchObject({ sourceDate: "2027-01-05", sourceTime: "12:00:00" });
+      expect(run).not.toHaveProperty("sourceTimeZone");
+    }
+  });
+
+  it("never downgrades a bad schema or kind to a legacy run", () => {
+    for (const change of [
+      { schema: 4, kind: "treadmill_run" }, { schema: 2, kind: undefined }, { kind: undefined },
+      { kind: "constructor" }, { kind: "strength" }, { route: "verified" }, { route: "maybe" },
+      { structured: 1 }, { distanceSource: "estimated" }, { sourceDate: "2027-02-29" }, { sourceTime: "24:00:00" },
+      { projection: {} }, { laps: [] }, { distanceMeters: undefined },
+    ]) expect(() => qualifyGarminWorkout({ ...virtualWire, ...change } as GarminWire)).toThrow();
+  });
+
+  it("still caps runs at six hours and 150 km", () => {
+    const limit = { ...virtualWire, elapsedSeconds: 21600, distanceMeters: 150000, importedMs: virtualWire.startMs + 21601000 };
+    expect(qualifyRunKind(limit).distanceMeters).toBe(150000);
+    expect(() => qualifyRunKind({ ...limit, distanceMeters: 150001 })).toThrow();
+    expect(() => qualifyRunKind({ ...limit, elapsedSeconds: 21601 })).toThrow();
+  });
 });
 
 describe("stored Garmin summaries", () => {

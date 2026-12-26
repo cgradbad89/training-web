@@ -1,3 +1,4 @@
+import { runLimits } from "@/lib/garmin/runLimits";
 import type { HealthWorkout, ProviderWorkoutSummary } from "@/types/healthWorkout";
 import { withProviderWorkoutSummary } from "./providerWorkoutSummary";
 import { selectEffectiveWorkouts } from "./selectActiveWorkouts";
@@ -68,8 +69,8 @@ export function qualifyRun(row: RunWire): QualifiedRun {
     !Number.isSafeInteger(startMs) ||
     ![elapsedSeconds, timerSeconds, distanceMeters].every((n) => Number.isFinite(n) && n > 0) ||
     timerSeconds > elapsedSeconds ||
-    elapsedSeconds > 21600 ||
-    distanceMeters > 150000
+    elapsedSeconds > runLimits.elapsedSeconds ||
+    distanceMeters > runLimits.distanceMeters
   )
     throw Error("Incomplete run");
   const measurement = { workoutId, activeGeneration, publicationRevision };

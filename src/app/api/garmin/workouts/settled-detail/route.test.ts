@@ -1,0 +1,97 @@
+// @vitest-environment node
+import { expect, it, vi } from "vitest";
+import { decoded, id, startMs, sourceDate, sourceTimeZone } from "@/lib/garmin/__tests__/publicationFixtures";
+import { encodeCompactWorkout } from "@/lib/garmin/compactWorkoutEnvelope.server";
+import { serializeNormalizedFitDetail } from "@/lib/garmin/fitNormalization";
+import { encodeRunDetail, parseStoredDetail, workoutSummary } from "@/lib/garmin/d27Detail.server";
+import { qualifyRunKind, type RouteEvidence, type RunKindWire } from "@/utils/garminWorkout";
+import { GET } from "./route";
+
+const h = vi.hoisted(() => ({ read: vi.fn(), getAll: vi.fn() }));
+vi.mock("@/lib/hubOwnerAuth", () => ({ verifyHubOwner: async () => ({ ok: true, uid: "owner" }) }));
+vi.mock("@/lib/garmin/ownerWebIdentity.server", () => ({ webIdentity: () => ({}) }));
+vi.mock("@/services/workoutAuthority.server", () => ({
+  workoutWebIdentity: {},
+  workoutAuthority: () => ({
+    uid: "owner", origin: "https://app.invalid",
+    inventory: { db: { doc: () => ({ collection: () => ({ doc: vi.fn() }) }), getAll: h.getAll } },
+  }),
+}));
+vi.mock("@/lib/garmin/d27Detail.server", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/garmin/d27Detail.server")>(),
+  detailObjects: () => ({ read: h.read }),
+}));
+
+const candidate = { id, startMs };
+const workoutId = "230b44e4-1fbc-4785-9603-85ae0df3b501", activeGeneration = "a".repeat(64);
+const lap = { lapIndex: 0, startMs, distanceM: 1609.344, timerSeconds: 600, elapsedSeconds: 600, avgHeartRate: 130 };
+const fit = decoded();
+const detail = { ...fit.detail, laps: [lap], records: fit.detail.records.map(row => ({ ...row, altitudeM: 10 })) };
+const wire: RunKindWire = {
+  workoutId, startMs, activeGeneration, publicationRevision: 1, importedMs: startMs + 900000,
+  timerSeconds: 600, elapsedSeconds: 600, distanceMeters: 3218.688, distanceSource: "corrected",
+  kind: "trail_run", schema: 3, structured: true, route: "verified", sourceDate, sourceTime: "10:00:00", sourceTimeZone,
+};
+
+async function request(raw: string, summary: object, parentSummary = summary) {
+  const parent = { publicationStatus: "published", sourceProvider: "garmin", activeGeneration,
+    publicationRevision: 1, d27Summary: parentSummary };
+  const receipt = { ...candidate, outcome: "published", object: { sha256: activeGeneration }, summary };
+  const updateTime = { isEqual: () => true };
+  h.getAll.mockResolvedValue([{ get: (key: keyof typeof parent) => parent[key], updateTime }, { data: () => receipt, updateTime }]);
+  h.read.mockResolvedValue(raw);
+  const response = await GET(new Request("https://app.invalid/api/garmin/workouts/settled-detail?id=" + workoutId));
+  expect(response.status).toBe(200);
+  return response.json();
+}
+
+it("keeps v1 geometry without requiring v3 metadata", async () => {
+  const compact = encodeCompactWorkout({ workoutId: id, startMs },
+    { workoutId: id, environment: "outdoor", manual: false, structured: false }, fit);
+  const raw = JSON.stringify({ v: 1, compact: compact.toString("base64"), normalized: serializeNormalizedFitDetail(detail) });
+  const response = await request(raw, { publicationRevision: 1 });
+  expect(response.projection.geometry.status).toBe("available");
+});
+
+it("reads v3 as a run without making it publishable by the current worker", () => {
+  const raw = encodeRunDetail(wire, detail).toString();
+  const parsed = parseStoredDetail(raw, candidate);
+  expect(parsed).toMatchObject({ v: 3, kind: wire.kind, structured: true, route: "verified",
+    distanceSource: "corrected", sourceDate, sourceTimeZone, detail: { laps: [lap] } });
+  expect(() => workoutSummary(parsed, workoutId, activeGeneration, 1, wire.importedMs)).toThrow();
+  for (const change of [{ kind: "strength" }, { v: 4 }, { normalized: "{}" }, { extra: true }]) {
+    expect(() => parseStoredDetail(JSON.stringify({ ...JSON.parse(raw), ...change }), candidate)).toThrow();
+  }
+});
+
+it.each(["treadmill_run", "indoor_run", "virtual_run"] as const)("refuses positions on %s", kind => {
+  const metadata = { ...wire, kind, route: "none" as const };
+  const raw = encodeRunDetail(metadata, detail).toString();
+  expect(() => parseStoredDetail(raw, candidate)).toThrow();
+  const withoutPositions = { ...detail, records: detail.records.map(({ ordinal, tMs, hrBpm }) => ({ ordinal, tMs, hrBpm })),
+    coverage: { ...detail.coverage, gps: { availability: "missing" as const, validCount: 0, eligibleRecordCount: 3 } } };
+  expect(parseStoredDetail(encodeRunDetail(metadata, withoutPositions).toString(), candidate).kind).toBe(kind);
+});
+
+it.each<RouteEvidence>(["verified", "unverified", "none"])("serves only approved coordinates for %s evidence", async route => {
+  const row = { ...wire, route };
+  const run = qualifyRunKind(row);
+  expect(run).toMatchObject({ distanceMiles: 2, avgPaceSecPerMile: 300, hasRoute: route === "verified" });
+  const { projection, laps } = await request(encodeRunDetail(row, detail).toString(), row);
+  expect(laps).toEqual([{ lapIndex: 0, distanceM: 1609.344, timerSeconds: 600, elapsedSeconds: 600, avgHeartRate: 130 }]);
+  expect(projection.hrStream.status).toBe("available");
+  if (route === "verified") {
+    expect(projection.geometry.values).toHaveLength(3);
+    expect(projection.altitudeRoute.values).toHaveLength(3);
+  } else {
+    expect(projection.geometry).toEqual({ status: "unavailable" });
+    expect(projection.altitudeRoute).toEqual({ status: "unavailable" });
+    expect(JSON.stringify(projection)).not.toMatch(/"lat"|"lng"/);
+  }
+});
+
+it("withholds both routes if the parent no longer agrees with the detail", async () => {
+  const { projection } = await request(encodeRunDetail(wire, detail).toString(), wire, { ...wire, route: "unverified" });
+  expect(projection.geometry).toEqual({ status: "unavailable" });
+  expect(projection.altitudeRoute).toEqual({ status: "unavailable" });
+});

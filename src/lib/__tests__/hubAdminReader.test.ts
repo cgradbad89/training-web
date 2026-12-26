@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { zonedWeekFor } from "@/lib/hubWeek";
-import { addedKinds, addedWires, kindStart, outdoorWire, storedParent } from "@/lib/garmin/__tests__/addedKindFixtures";
+import { addedKinds, addedWires, kindStart, outdoorWire, storedParent, virtualWire } from "@/lib/garmin/__tests__/addedKindFixtures";
 import { firestoreTraining265Reader } from "@/lib/training265/firestoreReader";
 import { deriveTrainingWeek } from "@/lib/hubTrainingWeek";
 
@@ -182,7 +182,7 @@ describe("readHubWeek", () => {
 });
 
 describe("published Garmin records", () => {
-  const wires = [outdoorWire, ...addedKinds.map(kind => addedWires[kind])];
+  const wires = [outdoorWire, virtualWire, ...addedKinds.map(kind => addedWires[kind])];
   // Firestore returns only the selected fields, so a field left out of the query is missing here too.
   const selected = (fields: readonly unknown[]) => wires.map(wire => ({
     id: wire.workoutId, data: Object.fromEntries(Object.entries(storedParent(wire)).filter(([key]) => fields.includes(key))),
@@ -193,13 +193,13 @@ describe("published Garmin records", () => {
     h.state.workoutDocs = selected(h.state.workoutSelect);
     const read = await readHubWeek("the-uid", zonedWeekFor(new Date(kindStart)));
     expect(read.workouts.map(row => [row.activityType, row.isRunLike])).toEqual([
-      ["running", true], ["treadmill_running", true], ["traditional_strength_training", false], ["pilates", false],
+      ["running", true], ["treadmill_running", true], ["treadmill_running", true], ["traditional_strength_training", false], ["pilates", false],
     ]);
     const { data } = deriveTrainingWeek({ ...read, now: new Date(kindStart), timeZone: "America/New_York" });
-    expect(data.totals).toMatchObject({ miles: 6, workouts: 2 });
+    expect(data.totals).toMatchObject({ miles: 9, workouts: 2 });
   });
 
-  it("gives Training 265 the outdoor and treadmill runs only", async () => {
+  it("gives Training 265 the outdoor, virtual and treadmill runs only", async () => {
     let fields: unknown[] = [];
     const query = {
       orderBy: () => query, limit: () => query, select: (...names: unknown[]) => { fields = names; return query; },
@@ -214,7 +214,7 @@ describe("published Garmin records", () => {
     };
     const reader = firestoreTraining265Reader(db as unknown as Parameters<typeof firestoreTraining265Reader>[0]);
     const { workouts } = await reader.readMatchingInputs("the-uid", new AbortController().signal);
-    expect(workouts.map(row => row.workoutId)).toEqual([outdoorWire.workoutId, addedWires.treadmill_run.workoutId]);
+    expect(workouts.map(row => row.workoutId)).toEqual([outdoorWire.workoutId, virtualWire.workoutId, addedWires.treadmill_run.workoutId]);
     for (const row of workouts) expect(row).toMatchObject({ distanceMiles: 3, durationSeconds: 1800, avgPaceSecPerMile: 600 });
   });
 });

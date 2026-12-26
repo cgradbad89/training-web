@@ -1,10 +1,11 @@
 // @vitest-environment node
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import * as firestore from "@google-cloud/firestore";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeAddedDetail, parseStoredDetail, workoutSummary } from "@/lib/garmin/d27Detail.server";
 import type { GarminTransportRequest } from "@/lib/garmin/client";
-import type { FitActivityProjection } from "@/lib/garmin/fitNormalization";
+import { decoded } from "@/lib/garmin/__tests__/publicationFixtures";
+import { normalizeFitProjection, type FitActivityProjection } from "@/lib/garmin/fitNormalization";
 import type { FitIntakeEvidence } from "@/lib/garmin/fitIntake";
 import { assessAddedKind, type AddedObservation, type AddedOutcome } from "@/lib/garmin/outdoorPolicy";
 import type { Candidate } from "@/lib/garmin/scheduledSync.server";
@@ -67,6 +68,7 @@ async function acquire(type: string, detail = detailReply(type), addedFromMs: nu
       const { pathname } = new URL(request.url);
       paths.push(pathname);
       if (request.method === "POST") return reply("text/plain", token);
+      if (pathname.endsWith("/workouts")) return reply("application/json", "[]");
       return pathname.startsWith("/download-service/") ? reply("application/x-zip-compressed", "invented file") : reply("application/json", detail);
     },
   }, row(type), new AbortController().signal, async () => {}, addedFromMs));
@@ -171,6 +173,36 @@ describe("treadmill, strength and Pilates import", () => {
     expect(screenOrdinaryActivity(activity, start, data("treadmill_running"))).toEqual({ state: "uncertain", reason: "conflict" });
     expect(screenOrdinaryActivity(activity, start, data("running"))).toBe("associated");
   });
+});
+
+// SHA-256 of these synthetic envelopes on origin/main 4a532ed1, before introducing v3.
+it("keeps the exact v1 outdoor bytes and reads the original summary", async () => {
+  const normalized = normalizeFitProjection({
+    environment: "outdoor", manual: false,
+    sessions: [{ sport: 1, startTime: fitStart, elapsedSeconds: elapsed, timerSeconds: timer, distanceM: meters }],
+    events: [], laps: [], records: [0, 1, 2].map(ordinal => ({
+      ordinal, timestamp: fitStart + ordinal, heartRate: 130, positionLat: ordinal, positionLong: -ordinal,
+    })),
+  });
+  if (normalized.status !== "normalized") throw Error("fixture normalization failed");
+  const fixture = decoded();
+  const fit = { ...normalized, evidence: { ...fixture.evidence, ...normalized.evidence } };
+  vi.spyOn(decoder, "decodeOwnerOriginal").mockResolvedValue({ state: "eligible", fit });
+  const { result } = await acquire("running", detailReply("running", { summary: { distance: meters } }));
+  if (result.state !== "normalized") throw Error("not acquired");
+  expect(createHash("sha256").update(result.bytes).digest("hex"))
+    .toBe("0d68ca4983eaafef5b0f0cfab48908b9fdcdd1ce590236f59f2f167a89d8e3c6");
+  const parsed = parseStoredDetail(result.bytes.toString(), { id: activity, startMs: start });
+  expect(workoutSummary(parsed, "w", result.sha256, 1, now)).toMatchObject({ startMs: start, distanceMeters: meters });
+});
+
+it("keeps the exact v2 treadmill bytes", async () => {
+  decodes(assess("treadmill_run"));
+  const { result } = await acquire("treadmill_running");
+  if (result.state !== "normalized") throw Error("not acquired");
+  expect(createHash("sha256").update(result.bytes).digest("hex"))
+    .toBe("c10d6947a168373415dac75cb751d53cc5104ebfaf85d029f200c4385609d037");
+  expect(parseStoredDetail(result.bytes.toString(), { id: activity, startMs: start }).kind).toBe("treadmill_run");
 });
 
 describe("stored detail v2", () => {
