@@ -1,6 +1,7 @@
 import { createHash, verify, type KeyObject } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
+import { runLimits } from "./runLimits";
 import { activityId } from "./providerResponses";
 import { qualifiedWorkoutMetrics, type QualifiedWorkoutMetric, type QualifiedWorkoutSummary, type QualifiedWorkoutSummaryResponse } from "./qualifiedWorkoutSummary";
 import type { createQualifiedPrivateWorkoutSummary } from "../../../tools/garmin-private-worker/qualifiedPrivateWorkoutSummary.mts";
@@ -79,7 +80,7 @@ function copySummary(summary: QualifiedWorkoutSummary, record: QualifiedWorkoutD
     else if (name === "sport") { if (value !== "outdoor-running") return; }
     else if (name === "startUtc") { if (value !== new Date(record.startMs).toISOString()) return; }
     else {
-      const max = name === "recordedDistanceM" ? 150_000 : 21_600;
+      const max = name === "recordedDistanceM" ? runLimits.distanceMeters : runLimits.elapsedSeconds;
       if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > max) return;
     }
     output[name] = value as string | number;

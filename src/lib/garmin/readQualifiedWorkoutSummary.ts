@@ -1,4 +1,5 @@
 import { qualifiedWorkoutMetrics, type QualifiedWorkoutSummary } from "./qualifiedWorkoutSummary";
+import { runLimits } from "./runLimits";
 
 const route = "/api/garmin/workouts/qualified-summary";
 const reference = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -34,9 +35,9 @@ export function decodeQualifiedWorkoutSummary(input: unknown): QualifiedWorkoutS
   if (source !== "Garmin" || sport !== "outdoor-running" || keys.length < 3 ||
       keys.some(k => k !== "source" && k !== "sport" && !qualifiedWorkoutMetrics.some(metric => metric === k))) return null;
   if ((Object.hasOwn(values, "startUtc") && !hasCanonicalStart(startUtc)) ||
-      (Object.hasOwn(values, "recordedDistanceM") && !positive(recordedDistanceM, 150_000)) ||
-      (Object.hasOwn(values, "elapsedSeconds") && !positive(elapsedSeconds, 21600)) ||
-      (Object.hasOwn(values, "timerSeconds") && !positive(timerSeconds, 21600)) ||
+      (Object.hasOwn(values, "recordedDistanceM") && !positive(recordedDistanceM, runLimits.distanceMeters)) ||
+      (Object.hasOwn(values, "elapsedSeconds") && !positive(elapsedSeconds, runLimits.elapsedSeconds)) ||
+      (Object.hasOwn(values, "timerSeconds") && !positive(timerSeconds, runLimits.elapsedSeconds)) ||
       (typeof elapsedSeconds === "number" && typeof timerSeconds === "number" && timerSeconds > elapsedSeconds)) return null;
   return Object.freeze({
     source, sport,

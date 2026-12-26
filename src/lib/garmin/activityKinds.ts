@@ -32,3 +32,38 @@ export const garminAddedKinds = Object.freeze({
 export function isAddedKind(value: unknown): value is GarminAddedKind {
   return typeof value === "string" && Object.hasOwn(garminAddedKinds, value);
 }
+
+/** Schema 3 reader vocabulary. This does not extend worker eligibility. */
+export type GarminRunKind = "outdoor_run" | "trail_run" | "track_run" | "ultra_run"
+  | "virtual_run" | "treadmill_run" | "indoor_run" | "other_run";
+
+export interface GarminRunLabel {
+  activityType: "running" | "treadmill_running";
+  displayType: "Run" | "Treadmill Run";
+  route: "expected" | "never";
+}
+
+const outdoor = Object.freeze({ activityType: "running", displayType: "Run", route: "expected" } as const);
+const indoor = Object.freeze({ activityType: "treadmill_running", displayType: "Treadmill Run", route: "never" } as const);
+export const garminRunKinds: Readonly<Record<GarminRunKind, GarminRunLabel>> = Object.freeze({
+  outdoor_run: outdoor, trail_run: outdoor, track_run: outdoor, ultra_run: outdoor, other_run: outdoor,
+  virtual_run: indoor, treadmill_run: indoor, indoor_run: indoor,
+});
+
+export function isRunKind(value: unknown): value is GarminRunKind {
+  return typeof value === "string" && Object.hasOwn(garminRunKinds, value);
+}
+
+export function classifyGarminRunKind(typeKey: string): GarminRunKind | null {
+  switch (typeKey) {
+    case "running":
+    case "street_running": return "outdoor_run";
+    case "trail_running": return "trail_run";
+    case "track_running": return "track_run";
+    case "ultra_run": return "ultra_run";
+    case "virtual_run": return "virtual_run";
+    case "treadmill_running": return "treadmill_run";
+    case "indoor_running": return "indoor_run";
+    default: return typeKey.endsWith("_run") || typeKey.endsWith("_running") ? "other_run" : null;
+  }
+}

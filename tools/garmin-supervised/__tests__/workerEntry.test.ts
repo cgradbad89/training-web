@@ -641,7 +641,7 @@ describe("workerEntry boot gates, secrets, and Option A dormant mode", () => {
     expect(verified.registrationHash).toBe(fx.registrationHash);
   });
 
-  it("keeps Dockerfile.routine and 45-file archive closure self-contained with zero owner-side files", () => {
+  it("keeps Dockerfile.routine and 49-file archive closure self-contained with zero owner-side files", () => {
     const dockerfile = readFileSync(
       join(REPO_ROOT, "tools/garmin-private-worker/Dockerfile.routine"),
       "utf8",
@@ -662,7 +662,7 @@ describe("workerEntry boot gates, secrets, and Option A dormant mode", () => {
     )
       .trim()
       .split("\n");
-    expect(files).toHaveLength(48);
+    expect(files).toHaveLength(49);
     expect(files).toContain("tools/garmin-supervised/workerEntry.mts");
     for (const forbidden of [
       "tools/garmin-supervised/authority.mts",
@@ -676,7 +676,7 @@ describe("workerEntry boot gates, secrets, and Option A dormant mode", () => {
       expect(files).not.toContain(forbidden);
     }
 
-    // Copy ONLY the 48 archive files into an isolated temp directory and import workerEntry.mts
+    // Copy ONLY the 49 archive files into an isolated temp directory and import workerEntry.mts
     const stage = mkdtempSync(join(tmpdir(), "gar-r1-archive-closure-"));
     try {
       for (const rel of files) {
