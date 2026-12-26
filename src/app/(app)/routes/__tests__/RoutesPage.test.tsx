@@ -263,6 +263,21 @@ describe("Routes canonical metadata and geographic parity", () => {
     expect(h.gps).not.toHaveBeenCalled();
   });
 
+  it("offers New Route on the Recorded tab and shows Created after saving", async () => {
+    await mount();
+    const pressed = () => container.querySelector('button[aria-pressed="true"]')?.textContent;
+    expect(pressed()).toBe("Recorded");
+    const created = { id: "new", name: "New loop", waypoints: [], distanceMiles: 3, createdAt: new Date(), updatedAt: new Date() } as CreatedRoute;
+    h.created.mockResolvedValue([created]);
+    await click("New Route");
+    expect(pressed()).toBe("Recorded");
+    await click("Save fixture route");
+    expect(h.save).toHaveBeenCalledOnce();
+    expect(pressed()).toBe("Created");
+    expect(container.textContent).toContain("New loop");
+    expect(Array.from(container.querySelectorAll("button")).some(b => b.textContent === "New Route")).toBe(true);
+  });
+
   it("filters by month within the selected year and labels the inclusive period (TW-03B-10)", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 6, 15, 12));

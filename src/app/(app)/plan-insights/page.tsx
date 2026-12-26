@@ -521,6 +521,8 @@ export default function PlanInsightsPage() {
   const planStartDate = useMemo<Date | null>(() => {
     const start = resolvePlanStartDate(activePlan);
     if (start) return start;
+    // Nothing to resolve until a plan has loaded.
+    if (!activePlan) return null;
     console.warn("Plan Insights: could not resolve plan start date, falling back to 30-day window");
     return null;
   }, [activePlan]);

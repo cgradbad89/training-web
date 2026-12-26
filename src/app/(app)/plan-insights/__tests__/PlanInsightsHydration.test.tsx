@@ -316,6 +316,34 @@ describe("Plan Insights demand-gated fast-finish hydration", () => {
   });
 });
 
+describe("Plan Insights plan start warning", () => {
+  const WARNING = "Plan Insights: could not resolve plan start date, falling back to 30-day window";
+  const linked = (startDate: string): RunningPlan => ({
+    id: "linked", name: "Linked plan", planType: "running", status: "active", isActive: true,
+    startDate, createdAt: "", updatedAt: "", weeks: [],
+  });
+
+  it("stays quiet while the plan is loading and once it loads with a start date", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const plans = deferred<RunningPlan[]>();
+    h.plans.mockReturnValue(plans.promise);
+    h.races.mockResolvedValue([race({ linkedPlanId: "linked" })]);
+    await mount();
+    expect(warn).not.toHaveBeenCalledWith(WARNING);
+    plans.resolve([linked("2026-10-12")]);
+    await flush();
+    expect(warn).not.toHaveBeenCalledWith(WARNING);
+  });
+
+  it("still warns for a loaded plan whose start date cannot be resolved", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    h.plans.mockResolvedValue([linked("")]);
+    h.races.mockResolvedValue([race({ linkedPlanId: "linked" })]);
+    await mount();
+    expect(warn).toHaveBeenCalledWith(WARNING);
+  });
+});
+
 describe("Plan Insights session review entry point", () => {
   function fixtures() {
     const entry = (id: string, weekIndex: number, weekday: number, extra: Partial<PlannedRunEntry> = {}): PlannedRunEntry => ({
