@@ -474,3 +474,54 @@ describe("Run Detail unsaved-changes guard", () => {
     expect(window.history.pushState).toBe(original);
   });
 });
+
+// TW-03B-FIX-1, A-05: a read that throws is not a missing run.
+describe("Run Detail load states", () => {
+  const alert = () => container.querySelector('[role="alert"]')?.textContent ?? "";
+
+  it("says a failed read could not be loaded, not that the run is missing, and retries", async () => {
+    h.readRun.mockRejectedValueOnce(new Error("offline"));
+    await renderPage();
+    expect(alert()).toContain("This workout could not be loaded.");
+    expect(container.textContent).not.toContain("Workout not found");
+
+    await click(button("Retry"));
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    expect(h.readRun).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain("could not be loaded");
+    expect(button("Correct")).toBeTruthy();
+  });
+
+  it("keeps the real not-found view for a run that does not exist", async () => {
+    appData.value = { ...(appData.value as object), workouts: [h.workouts[1]] };
+    h.readRun.mockResolvedValue(null);
+    await renderPage();
+    expect(container.textContent).toContain("Workout not found");
+    expect(container.textContent).not.toContain("could not be loaded");
+  });
+
+  it("shows neither while the read is still pending", async () => {
+    h.readRun.mockReturnValue(new Promise(() => {}));
+    await renderPage();
+    expect(container.textContent).not.toContain("Workout not found");
+    expect(container.textContent).not.toContain("could not be loaded");
+  });
+
+  it("still asks from the failed view", async () => {
+    // The routine path drops the on-screen copy when its re-read throws.
+    vi.stubEnv("NEXT_PUBLIC_GARMIN_R1_FIXTURE", "true");
+    vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "demo-training");
+    try {
+      await expectGuardInView(async () => {
+        h.readRun.mockRejectedValue(new Error("offline"));
+        await shareRevision(2);
+        expect(alert()).toContain("This workout could not be loaded.");
+      }, async () => {
+        h.readRun.mockImplementation(async () => h.workouts[0]);
+        await shareRevision(1);
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});

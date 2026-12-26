@@ -510,7 +510,7 @@ export function GoalsTab({ uid, goals, loading, runs, ready = true, loadError = 
       onChanged();
     } catch (e) {
       console.error("[GoalsTab] soft delete failed", e);
-      setDeleteError("Could not delete this goal. Nothing was changed; try again.");
+      setDeleteError("Deleting this goal wasn't confirmed. Check your goals before trying again.");
     } finally {
       setDeleting(false);
     }

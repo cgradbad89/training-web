@@ -53,9 +53,10 @@ export function RingKpiCard({
     <>
       <div className="flex flex-wrap items-center justify-between w-full">
         <ActivityRings rings={ring} size={52} />
+        {/* The raw ring color is too light for small text (TW-03B-FIX-1). */}
         <span
           className="text-sm font-bold tabular-nums"
-          style={{ color }}
+          style={{ color: `color-mix(in srgb, ${color} 65%, var(--color-textPrimary-raw))` }}
         >
           {measured && "Historical "}{pct}%
         </span>

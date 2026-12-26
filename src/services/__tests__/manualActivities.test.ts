@@ -311,7 +311,7 @@ describe("updateManualActivity", () => {
   it("surfaces a failed write and changes nothing", async () => {
     const before = h.records.get(WORKOUT_PATH);
     h.failNextCommit = { code: "unavailable" };
-    await expect(updateManualActivity(UID, ID, input({ distanceMiles: 4 }))).rejects.toThrow(/Nothing was saved/);
+    await expect(updateManualActivity(UID, ID, input({ distanceMiles: 4 }))).rejects.toThrow(/save wasn't confirmed\. Once you're connected, check your activities before trying again/);
     expect(h.records.get(WORKOUT_PATH)).toBe(before);
   });
 });
