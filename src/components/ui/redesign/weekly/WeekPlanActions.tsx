@@ -17,8 +17,9 @@ function isScheduled(event: CalendarEvent): event is ScheduledEvent {
   return event.kind === "planned-running" || event.kind === "planned-workout";
 }
 
-function reviewStatus(event: ScheduledEvent, today: string) {
+function reviewStatus(event: ScheduledEvent, today: string, actualsUnavailable: boolean) {
   if (event.kind === "planned-running") {
+    if (actualsUnavailable) return null;
     if (event.status === "partial") return "Partial";
     if (event.status === "missed") return "Missed";
   } else if (!event.completed && toLocalIsoDate(event.date) < today) {
@@ -62,13 +63,15 @@ function Prescription({ event, plan }: { event: ScheduledEvent; plan: RunningPla
 }
 
 /** The calendar supplies the same events and detail opener used by its pills. */
-export function WeekPlanActions({ events, plans, week, today, onOpen, recovery }: {
+export function WeekPlanActions({ events, plans, week, today, onOpen, recovery, actualsUnavailable = false }: {
   events: CalendarEvent[];
   plans: (RunningPlan | WorkoutPlan)[];
   week: Date;
   today: string;
   onOpen: (event: CalendarEvent) => void;
   recovery?: ReactNode;
+  /** Recorded runs did not load: no run is called missed or counted as incomplete. */
+  actualsUnavailable?: boolean;
 }) {
   const from = toLocalIsoDate(week);
   const to = toLocalIsoDate(weekEnd(week));
@@ -82,7 +85,7 @@ export function WeekPlanActions({ events, plans, week, today, onOpen, recovery }
   const nextDate = next && toLocalIsoDate(next.date);
   const nextDay = nextDate ? schedule.filter((event) => toLocalIsoDate(event.date) === nextDate) : [];
   const exceptions = schedule.flatMap((event) => {
-    const status = reviewStatus(event, today);
+    const status = reviewStatus(event, today, actualsUnavailable);
     return status ? [{ event, status }] : [];
   });
   const past = to < today;
@@ -125,7 +128,8 @@ export function WeekPlanActions({ events, plans, week, today, onOpen, recovery }
           </ul>
         ) : (
           <p className="mt-2 text-sm text-textSecondary">
-            {schedule.length === 0 ? "No sessions planned this week." : past
+            {schedule.length === 0 ? "No sessions planned this week." : past && actualsUnavailable && schedule.some((event) => event.kind === "planned-running")
+              ? "Completion is not shown because recorded runs could not be loaded." : past
               ? `${formatWeekRange(week)} · ${schedule.filter((event) => event.completed).length} of ${schedule.length} sessions completed.`
               : "No remaining sessions this week."}
           </p>

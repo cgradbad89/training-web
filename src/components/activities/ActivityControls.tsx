@@ -28,6 +28,9 @@ export function PeriodControls({
   const [draft, setDraft] = useState<Range | null>(null);
   const custom = draft ?? range;
   const invalid = !custom.start || !custom.end || custom.start > custom.end;
+  const hasToday = range.start <= localDay && localDay <= range.end;
+  // Label only: a year or month selection still runs to its calendar end.
+  const labelEnd = period.mode === "year" && hasToday ? localDay : range.end;
   return (
     <div className={s.period}>
       <div className={s.line}>
@@ -99,8 +102,8 @@ export function PeriodControls({
       )}
       {!week && (
         <p className="mt-1 text-xs text-textSecondary">
-          Selected · {intervalLabel(range.start, range.end)}
-          {range.start <= localDay && localDay <= range.end ? " · Today partial" : range.start > localDay ? " · Future" : ""}
+          Selected · {intervalLabel(range.start, labelEnd)}
+          {hasToday ? " · Today partial" : range.start > localDay ? " · Future" : ""}
         </p>
       )}
     </div>

@@ -35,6 +35,11 @@ import {
 } from "lucide-react";
 import { usePlanNavigation } from "@/contexts/PlanNavigationContext";
 import { usePlanDraftEdit } from "@/hooks/usePlanDraftEdit";
+import {
+  DIRECT_WRITE_LIMIT_MS,
+  SAVE_UNCONFIRMED,
+  useSaveWithFeedback,
+} from "@/hooks/useSaveWithFeedback";
 
 import {
   type WorkoutPlan,
@@ -431,7 +436,7 @@ function EntryEditor({ entry, isNew, onSave, onCancel }: EntryEditorProps) {
             </button>
             <button
               onClick={addSection}
-              className="text-xs text-purple-600 hover:text-purple-500 flex items-center gap-1"
+              className="text-xs text-chart-secondary hover:underline flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
               Add section
@@ -530,7 +535,7 @@ function DayCard({
           {allItems.length > 0 && (
             <ChevronDown aria-hidden className={`w-4 h-4 shrink-0 text-textSecondary transition-transform ${expanded ? "rotate-180" : ""}`} />
           )}
-          <span className="text-xs font-bold uppercase tracking-wide text-purple-600">
+          <span className="text-xs font-bold uppercase tracking-wide text-chart-secondary">
             {isDurationOnly ? "Session" : "Workout"}
           </span>
           {entry.label && (
@@ -615,7 +620,7 @@ function DayCard({
             isSectionItem(item) ? (
               <li
                 key={item.id}
-                className="text-xs font-bold text-purple-600 pt-1.5 pb-0.5 border-t border-border/40 mt-1 first:mt-0 first:border-0"
+                className="text-xs font-bold text-chart-secondary pt-1.5 pb-0.5 border-t border-border/40 mt-1 first:mt-0 first:border-0"
               >
                 {item.title}
               </li>
@@ -718,6 +723,8 @@ interface CrossTrainingPlanDetailProps {
   onUpdate: (plan: WorkoutPlan) => void | Promise<void>;
   onDelete: () => void;
   onSetActive: () => void;
+  /** Complete the plan outside edit mode. Rejects when the write is not confirmed. */
+  onComplete?: () => Promise<void>;
   onCopyPlan: (newName: string, startIso: string) => Promise<void>;
   saving: boolean;
   /** Linked race date (ISO) for the in-place editor's race-alignment note. */
@@ -740,6 +747,7 @@ export function CrossTrainingPlanDetail({
   onUpdate,
   onDelete,
   onSetActive,
+  onComplete,
   onCopyPlan,
   saving,
   linkedRaceDate,
@@ -777,6 +785,12 @@ export function CrossTrainingPlanDetail({
     saveAndFinish,
   } = usePlanDraftEdit({ plan, onSave: onUpdate, onEditSessionChange });
 
+  const completion = useSaveWithFeedback<void>(async () => { await onComplete?.(); }, {
+    onSaved: () => {},
+    message: SAVE_UNCONFIRMED,
+    timeLimitMs: DIRECT_WRITE_LIMIT_MS,
+  });
+
   const { showNavWarning, confirmNav, cancelNav } =
     usePlanNavigation(isDirty, isSavingDraft);
   // ── Draft editing + view-mode completion writes ──────────────────────────
@@ -811,7 +825,10 @@ export function CrossTrainingPlanDetail({
   }
 
   async function handleEditButton() {
+    // A completion in flight replaces the plan, which would drop a new draft.
+    if (completion.saving) return;
     if (!isEditMode) {
+      completion.clearError();
       setSaveNotice(null);
       setActionError(null);
       beginEdit();
@@ -1050,9 +1067,9 @@ export function CrossTrainingPlanDetail({
             />
           )}
           <div aria-live="polite" aria-atomic="true" className="mt-1">
-            {saveError || actionError ? (
+            {saveError || actionError || completion.error ? (
               <p className="text-xs text-danger" role="alert">
-                {saveError ?? actionError}
+                {saveError ?? actionError ?? completion.error}
               </p>
             ) : isEditMode ? (
               <p className="text-xs text-textSecondary">
@@ -1077,7 +1094,7 @@ export function CrossTrainingPlanDetail({
           {!isEditMode && editablePlan.status !== "active" && (
             <button
               onClick={onSetActive}
-              disabled={saving}
+              disabled={saving || completion.saving}
               className="text-sm px-3 py-1.5 rounded-lg bg-primary text-white font-medium hover:bg-primary/90 disabled:opacity-50"
             >
               Set Active
@@ -1097,7 +1114,7 @@ export function CrossTrainingPlanDetail({
           <button
             ref={editButtonRef}
             onClick={() => void handleEditButton()}
-            disabled={isSavingDraft || (isEditMode && awaitingPriorSave) || entryEditorOpen}
+            disabled={isSavingDraft || completion.saving || (isEditMode && awaitingPriorSave) || entryEditorOpen}
             title={
               entryEditorOpen
                 ? "Apply or cancel the open session before saving the plan"
@@ -1134,9 +1151,18 @@ export function CrossTrainingPlanDetail({
             <Copy className="w-3.5 h-3.5" />
             Copy plan
           </button>
+          {!isEditMode && onComplete && editablePlan.status !== "completed" && (
+            <button
+              onClick={() => setConfirmComplete(true)}
+              disabled={saving || completion.saving || awaitingPriorSave}
+              className="text-sm px-2.5 py-1.5 rounded-lg border border-border text-textSecondary hover:text-textPrimary hover:bg-surface disabled:opacity-50"
+            >
+              {completion.saving ? "Completing…" : "Complete Plan"}
+            </button>
+          )}
           <button
             onClick={() => setConfirmDelete(true)}
-            disabled={saving}
+            disabled={saving || completion.saving}
             title="Delete plan"
             className={`${
               isEditMode ? "hidden" : "inline-flex"
@@ -1196,6 +1222,10 @@ export function CrossTrainingPlanDetail({
         confirmVariant="primary"
         onConfirm={() => {
           setConfirmComplete(false);
+          if (!isEditMode) {
+            void completion.run();
+            return;
+          }
           updateDraft((current) => ({
             ...current,
             status: "completed",

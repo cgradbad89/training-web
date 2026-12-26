@@ -559,6 +559,7 @@ export default function RoutesPage() {
     const updated = await fetchCreatedRoutes(uid);
     setCreatedRoutes(updated);
     setShowDrawModal(false);
+    setTab("created");
   };
 
   const handleEditRoute = (route: CreatedRoute) => {
@@ -647,21 +648,19 @@ export default function RoutesPage() {
     router.push(`/runs/${encodeURIComponent(runId)}`);
   }
 
-  if (loading && tab === "recorded") return <RoutesSkeleton />;
+  if (loading && tab === "recorded" && !showDrawModal) return <RoutesSkeleton />;
 
   return (
-    <div className="mx-auto flex min-w-0 max-w-6xl flex-col gap-4">
+    <div className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4">
       <header className="flex min-w-0 flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 basis-60">
           <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Routes</h1>
           <p className="mt-1 text-sm text-textSecondary">Recorded route groups and routes you created. Maps load only when you open one.</p>
         </div>
-        {tab === "created" && (
-          <button type="button" onClick={() => setShowDrawModal(true)} className={primaryButtonClass}>
-            <Plus size={16} aria-hidden="true" />
-            New Route
-          </button>
-        )}
+        <button type="button" onClick={() => setShowDrawModal(true)} className={primaryButtonClass}>
+          <Plus size={16} aria-hidden="true" />
+          New Route
+        </button>
       </header>
       <div role="group" className={`${segmentGroupClass} sm:self-start`} aria-label="Route views">
         {(["recorded", "created"] as const).map((view) => (

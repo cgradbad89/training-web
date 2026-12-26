@@ -18,6 +18,11 @@ import Link from "next/link";
 import { usePlanNavigation } from "@/contexts/PlanNavigationContext";
 import { usePlanDraftEdit } from "@/hooks/usePlanDraftEdit";
 import {
+  DIRECT_WRITE_LIMIT_MS,
+  SAVE_UNCONFIRMED,
+  useSaveWithFeedback,
+} from "@/hooks/useSaveWithFeedback";
+import {
   Pencil,
   Trash2,
   Copy,
@@ -323,6 +328,8 @@ interface RunningPlanDetailProps {
   onUpdate: (updated: RunningPlan) => void | Promise<void>;
   onDelete: () => void;
   onSetActive: () => void;
+  /** Complete the plan outside edit mode. Rejects when the write is not confirmed. */
+  onComplete?: () => Promise<void>;
   onCopyPlan: (newName: string, startIso: string) => void | Promise<void>;
   /** Open the calendar (.ics) export modal — state owned by the Plans page. */
   onExport: () => void;
@@ -347,6 +354,7 @@ export function RunningPlanDetail({
   onUpdate,
   onDelete,
   onSetActive,
+  onComplete,
   onCopyPlan,
   onExport,
   initialWeekIndex,
@@ -383,6 +391,12 @@ export function RunningPlanDetail({
     saveAndFinish,
   } = usePlanDraftEdit({ plan, onSave: onUpdate, onEditSessionChange });
 
+  const completion = useSaveWithFeedback<void>(async () => { await onComplete?.(); }, {
+    onSaved: () => {},
+    message: SAVE_UNCONFIRMED,
+    timeLimitMs: DIRECT_WRITE_LIMIT_MS,
+  });
+
   const { showNavWarning, confirmNav, cancelNav } =
     usePlanNavigation(isDirty, isSaving);
 
@@ -412,7 +426,10 @@ export function RunningPlanDetail({
   }
 
   async function handleEditButton() {
+    // A completion in flight replaces the plan, which would drop a new draft.
+    if (completion.saving) return;
     if (!isEditMode) {
+      completion.clearError();
       setSaveNotice(null);
       beginEdit();
       return;
@@ -769,9 +786,9 @@ export function RunningPlanDetail({
             />
           )}
           <div aria-live="polite" aria-atomic="true" className="mt-1">
-            {saveError ? (
+            {saveError || completion.error ? (
               <p className="text-xs text-danger" role="alert">
-                {saveError}
+                {saveError ?? completion.error}
               </p>
             ) : isEditMode ? (
               <p className="text-xs text-textSecondary">
@@ -797,7 +814,8 @@ export function RunningPlanDetail({
           {!isEditMode && editablePlan.status !== "active" && (
             <button
               onClick={onSetActive}
-              className="text-sm px-3 py-1.5 rounded-lg bg-primary text-white font-medium hover:bg-primary/90"
+              disabled={completion.saving}
+              className="text-sm px-3 py-1.5 rounded-lg bg-primary text-white font-medium hover:bg-primary/90 disabled:opacity-50"
             >
               Set Active
             </button>
@@ -816,7 +834,7 @@ export function RunningPlanDetail({
           <button
             ref={editButtonRef}
             onClick={() => void handleEditButton()}
-            disabled={isSaving || (isEditMode && awaitingPriorSave) || entryEditorOpen}
+            disabled={isSaving || completion.saving || (isEditMode && awaitingPriorSave) || entryEditorOpen}
             title={
               entryEditorOpen
                 ? "Apply or cancel the open entry before saving the plan"
@@ -852,13 +870,23 @@ export function RunningPlanDetail({
             <CalendarPlus className="w-3.5 h-3.5" />
             Export
           </button>
+          {!isEditMode && onComplete && editablePlan.status !== "completed" && (
+            <button
+              onClick={() => setConfirmComplete(true)}
+              disabled={completion.saving || awaitingPriorSave}
+              className="text-sm px-2.5 py-1.5 rounded-lg border border-border text-textSecondary hover:text-textPrimary hover:bg-surface disabled:opacity-50"
+            >
+              {completion.saving ? "Completing…" : "Complete Plan"}
+            </button>
+          )}
           {/* Delete */}
           <button
             onClick={() => setConfirmDelete(true)}
+            disabled={completion.saving}
             title="Delete plan"
             className={`${
               isEditMode ? "hidden" : "inline-flex"
-            } p-1.5 rounded-lg hover:bg-red-50 text-textSecondary hover:text-danger`}
+            } p-1.5 rounded-lg hover:bg-red-50 text-textSecondary hover:text-danger disabled:opacity-50`}
           >
             <Trash2 className="w-4 h-4" />
           </button>
@@ -914,6 +942,10 @@ export function RunningPlanDetail({
         confirmVariant="primary"
         onConfirm={() => {
           setConfirmComplete(false);
+          if (!isEditMode) {
+            void completion.run();
+            return;
+          }
           updateDraft((current) => ({
             ...current,
             status: "completed",

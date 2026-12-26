@@ -17,6 +17,8 @@ import {
   updatePlan,
   deletePlan,
   setActivePlan,
+  fetchPlan,
+  setPlanCompletion,
 } from "@/services/plans";
 import { deepCopyRunningPlan } from "@/utils/planCopy";
 import { planWeekIndexFor } from "@/utils/planMatching";
@@ -291,6 +293,7 @@ function PlansContent() {
   const [showCopyRunningPlanModal, setShowCopyRunningPlanModal] = useState(false);
   const [copyRunningPlanName, setCopyRunningPlanName] = useState("");
   const [copyPlanFlash, setCopyPlanFlash] = useState<string | null>(null);
+  const [deletedPlanNotice, setDeletedPlanNotice] = useState<string | null>(null);
 
   // Calendar (.ics) export modal — lifted here since `plans` lives on the page.
   const [showExportModal, setShowExportModal] = useState(false);
@@ -326,6 +329,9 @@ function PlansContent() {
     selectionOrigin.current = window.scrollY;
     const panel = detail.current;
     panel?.focus({ preventScroll: true });
+    // From md up the plan sits beside the list and the page scrolls, so move
+    // only when the plan's top has been scrolled past.
+    if (panel && window.matchMedia?.("(min-width: 48rem)").matches && panel.getBoundingClientRect().top >= 0) return;
     panel?.scrollIntoView?.({ block: "start" });
   }
 
@@ -581,6 +587,38 @@ function PlansContent() {
     }
   }
 
+  /**
+   * Complete Plan outside edit mode. Writes the latest stored copy, never the
+   * one loaded with the page, under the same pending-save guard as Done.
+   */
+  async function handlePlanComplete(planId: string): Promise<void> {
+    if (!user) throw new Error("Sign in before saving a plan.");
+    const shown = plans.find((p) => p.id === planId);
+    if (!shown) throw new Error("Plan selection changed.");
+    const slot = saving || memory.pendingFor(planId) ? null : memory.claim(shown);
+    if (!slot) throw new Error("An earlier plan save is still pending.");
+    setDeletedPlanNotice(null);
+    try {
+      const latest = await fetchPlan(user.uid, planId);
+      if (!latest) {
+        // Writing would recreate a plan that was deleted elsewhere.
+        setDeletedPlanNotice(`"${shown.name}" no longer exists, so it was not completed.`);
+        const next = plans.find((p) => p.id !== planId)?.id ?? null;
+        setSelectedPlanId((current) => (current === planId ? next : current));
+        await refreshPlans({ afterMutation: true });
+        return;
+      }
+      // Already completed elsewhere: keep its original completion date.
+      const done = latest.status === "completed"
+        ? latest
+        : await setPlanCompletion(user.uid, latest, "complete");
+      patchPlan(done, shown);
+      void refreshPlans({ afterMutation: true });
+    } finally {
+      memory.releaseAction(planId, slot);
+    }
+  }
+
   /** Copy the selected running plan under a given name (RunningPlanDetail modal). */
   async function handleCopyRunningPlanNamed(newName: string, startIso: string) {
     if (!user || !selectedPlan || !isRunningPlan(selectedPlan)) return;
@@ -669,7 +707,7 @@ function PlansContent() {
   }
 
   return (
-    <div className={`flex flex-col gap-4 ${pageView === "plans" ? "md:h-[calc(100dvh-8rem)] md:min-h-[38rem]" : "h-[calc(100vh-4rem)] overflow-hidden"}`}>
+    <div className={`flex flex-col gap-4 ${pageView === "plans" ? "md:min-h-[38rem]" : "h-[calc(100vh-4rem)] overflow-hidden"}`}>
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Plans &amp; Goals</h1>
         {pageView === "plans" && (
@@ -720,6 +758,12 @@ function PlansContent() {
           {plans.length > 0
             ? "Plans could not be refreshed. Your last loaded plans are still shown."
             : "Planned sessions could not be loaded."}
+        </div>
+      )}
+
+      {deletedPlanNotice && (
+        <div className="px-4 py-2 border-b border-danger/20 bg-danger/5 text-xs text-danger" role="alert">
+          {deletedPlanNotice}
         </div>
       )}
 
@@ -785,6 +829,7 @@ function PlansContent() {
             key={selectedPlan.id}
             plan={selectedPlan}
             onUpdate={handlePlanUpdate}
+            onComplete={() => handlePlanComplete(selectedPlan.id)}
             onDelete={async () => {
               if (!user) return;
               setSaving(true);
@@ -868,6 +913,7 @@ function PlansContent() {
             recordingsReady={recordings === "ready"}
             initialWeekIndex={selectedWeekIndex}
             onUpdate={handlePlanUpdate}
+            onComplete={() => handlePlanComplete(selectedRunningPlan.id)}
             onDelete={async () => {
               if (!user) return;
               setSaving(true);
@@ -958,7 +1004,7 @@ function PlansContent() {
               onClick={() => openCreateModalForType("workout")}
               className="flex items-center gap-3 p-3 rounded-xl border border-border hover:border-purple-400 hover:bg-purple-50 transition-colors text-left"
             >
-              <Dumbbell className="w-5 h-5 text-purple-600 shrink-0" />
+              <Dumbbell className="w-5 h-5 text-chart-secondary shrink-0" />
               <div>
                 <div className="text-sm font-semibold text-textPrimary">
                   Workout Plan

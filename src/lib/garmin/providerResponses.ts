@@ -43,7 +43,9 @@ export function readToken(bytes: Uint8Array, now: number): { text: string; expir
 // JSON.parse by itself rounds int64 IDs and silently accepts duplicate keys.
 // This parser decodes JSON tokens with native primitives and keeps the exact
 // numeric lexeme for activityId. All containers are depth- and byte-bounded.
-export function parseProviderJson(text: string): unknown {
+// nullableActivityId names the one place an activityId may be null, as keys from
+// the root with "[]" for a list item. Without it every activityId must be an ID.
+export function parseProviderJson(text: string, nullableActivityId?: readonly string[]): unknown {
   const token = /[ \t\r\n]*("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|[\[\]{},:])/y;
   let position = 0;
   let current = "";
@@ -61,7 +63,9 @@ export function parseProviderJson(text: string): unknown {
   const expect = (value: string) => {
     if (take() !== value) throw new GarminFailure("response");
   };
-  const valueAt = (depth: number, key?: string): unknown => {
+  // rest is what remains of nullableActivityId below this value, if it lies on it.
+  const step = (rest: readonly string[] | undefined, key: string) => rest?.[0] === key ? rest.slice(1) : undefined;
+  const valueAt = (depth: number, key?: string, rest?: readonly string[]): unknown => {
     if (depth > 48 || !current) throw new GarminFailure("response");
     if (current === "{") {
       const result: Record<string, unknown> = Object.create(null);
@@ -72,7 +76,7 @@ export function parseProviderJson(text: string): unknown {
           const name: string = JSON.parse(take());
           if (Object.hasOwn(result, name)) throw new GarminFailure("response");
           expect(":");
-          result[name] = valueAt(depth + 1, name);
+          result[name] = valueAt(depth + 1, name, step(rest, name));
         } while (comma());
       }
       expect("}");
@@ -82,13 +86,14 @@ export function parseProviderJson(text: string): unknown {
       const result: unknown[] = [];
       advance();
       if (currentAt() !== "]") {
-        do { result.push(valueAt(depth + 1)); } while (comma());
+        do { result.push(valueAt(depth + 1, undefined, step(rest, "[]"))); } while (comma());
       }
       expect("]");
       return result;
     }
     const raw = take();
     if (key === "activityId") {
+      if (raw === "null" && rest?.length === 0) return null;
       try {
         return activityId(raw);
       } catch {
@@ -111,7 +116,7 @@ export function parseProviderJson(text: string): unknown {
   };
 
   advance();
-  const result = valueAt(0);
+  const result = valueAt(0, undefined, nullableActivityId);
   if (current || /[^ \t\r\n]/.test(text.slice(position))) throw new GarminFailure("response");
   return result;
 }

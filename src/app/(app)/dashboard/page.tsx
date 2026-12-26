@@ -24,6 +24,7 @@ import { reportingDateCount } from "@/utils/reporting/presentation";
 import { WeekNavigator } from "@/components/layout/WeekNavigator";
 import { DashboardSkeleton } from "./DashboardSkeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { LoadErrorNotice } from "@/components/ui/LoadErrorNotice";
 import { WeekCalendar } from "@/components/WeekCalendar";
 import { WeeklyRecovery, appleRecoveryWeek } from "@/components/ui/redesign/weekly/WeeklyRecovery";
 import { RingControls, type Period, type Display } from "@/components/ui/redesign/weekly/RingControls";
@@ -177,6 +178,13 @@ function StatItem({ label, value }: StatItemProps) {
   );
 }
 
+/** Only "ready" may show empty-state text. Records already loaded stay on screen. */
+type SourceState = "loading" | "failed" | "ready";
+
+function SourceGap({ state, children }: { state: "loading" | "failed"; children: string }) {
+  return <p className="py-4 text-sm text-textSecondary" role="status">{state === "failed" ? `${children} could not be loaded.` : `Loading ${children.toLowerCase()}…`}</p>;
+}
+
 // ─── Weekly Stats Sections ────────────────────────────────────────────────────
 
 interface SectionStatsProps {
@@ -254,7 +262,7 @@ function WeeklyTarget({ title, value, target, unit, footnote, purple = false }: 
   );
 }
 
-function GoalRace({ race, today, pending }: { race?: Race; today: string; pending: boolean }) {
+function GoalRace({ race, today, pending, failed }: { race?: Race; today: string; pending: boolean; failed: boolean }) {
   const days = race ? reportingDateCount({ start: today, end: race.raceDate }) : null;
   return (
     <Link href={race ? "/races#race-" + encodeURIComponent(race.id) : "/races"}
@@ -272,7 +280,7 @@ function GoalRace({ race, today, pending }: { race?: Race; today: string; pendin
         <Flag className="h-4 w-4 shrink-0" aria-hidden /> Goal race <ArrowUpRight className="ml-auto h-4 w-4 shrink-0" aria-hidden />
       </span>
       <strong className="mt-1 wrap-break-word text-base leading-tight sm:text-xl">
-        {race?.name ?? (pending ? "Loading race goals" : "View race goals")}
+        {race?.name ?? (failed ? "Race goals not loaded" : pending ? "Loading race goals" : "View race goals")}
       </strong>
       {race && days !== null && <>
         <span className="text-sm"><strong className="tabular-nums text-2xl sm:text-3xl">{days - 1}</strong> days to go</span>
@@ -350,6 +358,7 @@ interface ThisWeekRunsCardProps {
   workouts: HealthWorkout[];
   weekStart: Date;
   onRunDetailNavigate: (focusKey?: string) => void;
+  failed: boolean;
 }
 
 function ThisWeekRunsCard({
@@ -357,6 +366,7 @@ function ThisWeekRunsCard({
   workouts,
   weekStart,
   onRunDetailNavigate,
+  failed,
 }: ThisWeekRunsCardProps) {
   const runs = selectWeekRuns(workouts, weekStart, getWeekEnd(weekStart));
 
@@ -371,7 +381,7 @@ function ThisWeekRunsCard({
       </div>
       {children}
       {runs.length === 0 ? (
-        <DashboardEmptyState title="No runs this week" />
+        failed ? <SourceGap state="failed">Runs</SourceGap> : <DashboardEmptyState title="No runs this week" />
       ) : (
         <div className="divide-y divide-border">
           {runs.map((run) => {
@@ -421,6 +431,7 @@ interface WorkoutSummaryCardProps {
   weekEnd: Date;
   onSelect: (w: HealthWorkout) => void;
   onListNavigate: () => void;
+  failed: boolean;
 }
 
 function WorkoutSummaryCard({
@@ -430,6 +441,7 @@ function WorkoutSummaryCard({
   weekEnd,
   onSelect,
   onListNavigate,
+  failed,
 }: WorkoutSummaryCardProps) {
   const weekWorkouts = selectWeekNonRuns(workouts, weekStart, weekEnd);
 
@@ -444,7 +456,7 @@ function WorkoutSummaryCard({
       </div>
       {children}
       {weekWorkouts.length === 0 ? (
-        <DashboardEmptyState title="No workouts this week" />
+        failed ? <SourceGap state="failed">Workouts</SourceGap> : <DashboardEmptyState title="No workouts this week" />
       ) : (
         <div className="divide-y divide-border">
           {weekWorkouts.map((w) => {
@@ -493,11 +505,14 @@ interface PlanProgressCardProps {
   weekStart: Date;
   weekEnd: Date;
   onRunDetailNavigate: (focusKey: string) => void;
+  plansState: SourceState;
+  /** Recorded runs never arrived, so no planned session has a known result. */
+  actualsUnavailable: boolean;
 }
 
 type RunStatus = "met" | "partial" | "missed" | "upcoming";
 
-function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd, onRunDetailNavigate }: PlanProgressCardProps) {
+function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd, onRunDetailNavigate, plansState, actualsUnavailable }: PlanProgressCardProps) {
   // matchPlanToActual filters isRunLike internally and locks each run to at
   // most one planned entry via its usedGlobal Set. The Plans page and the
   // dashboard's WeekCalendar tile already call it with the same {plan,
@@ -521,6 +536,7 @@ function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd,
   } | null>(null);
 
   if (!activePlan) {
+    if (plansState !== "ready") return <div className="my-3 border-y border-border"><SourceGap state={plansState}>Running plan</SourceGap></div>;
     return (
       <p className="my-3 border-y border-border py-3 text-sm text-textSecondary">
         No active running plan · <Link href="/plans" className="text-primary hover:underline">Go to Plans →</Link>
@@ -569,6 +585,7 @@ function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd,
         <p className="text-xs text-textSecondary mb-4">
           {planWeek && `Week ${planWeek.weekNumber} of ${activePlan.weeks.length}`}
         </p>
+        {actualsUnavailable && <p className="mb-2 text-xs text-textSecondary">Completion is not shown because recorded runs could not be loaded.</p>}
 
         {!planWeek ? (
           <p className="text-sm text-textSecondary">This week is outside the plan range.</p>
@@ -583,7 +600,7 @@ function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd,
 
               const rowContent = (
                 <>
-                  <RunStatusIcon status={status} />
+                  {!actualsUnavailable && <RunStatusIcon status={status} />}
                   <span className="text-xs text-textSecondary w-7 shrink-0">{dayLabel}</span>
                   <span className="text-sm text-textPrimary flex-[1_1_7rem]">
                     {entry.description ?? (entry.workoutType
@@ -655,6 +672,7 @@ function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd,
         plannedEntry={selectedSession.entry}
         matchedRun={selectedSession.matchedRun}
         status={selectedSession.status}
+        statusUnavailable={actualsUnavailable}
         sessionDate={selectedSession.date}
         onRunDetailNavigate={() => onRunDetailNavigate(`plan-run:${selectedSession.entry.id}`)}
       />
@@ -669,14 +687,17 @@ interface WorkoutPlanProgressCardProps {
   activeWorkoutPlan: WorkoutPlan | null;
   weekStart: Date;
   onSessionNavigate: (focusKey: string) => void;
+  plansState: SourceState;
 }
 
 function WorkoutPlanProgressCard({
   activeWorkoutPlan,
   weekStart,
   onSessionNavigate,
+  plansState,
 }: WorkoutPlanProgressCardProps) {
   if (!activeWorkoutPlan) {
+    if (plansState !== "ready") return <div className="my-3 border-y border-border"><SourceGap state={plansState}>Workout plan</SourceGap></div>;
     return (
       <p className="my-3 border-y border-border py-3 text-sm text-textSecondary">
         No active workout plan · <Link href="/plans" className="text-primary hover:underline">Go to Plans →</Link>
@@ -1295,6 +1316,10 @@ export default function DashboardPage() {
     settingsResolution,
     patchOverrides,
     refreshWorkouts,
+    refreshPlans,
+    refreshRaces,
+    refreshOverrides,
+    refreshSettings,
   } = useAppData();
 
   // AppData stays raw; every Dashboard card + Week Score consumes the canonical
@@ -1312,6 +1337,7 @@ export default function DashboardPage() {
   } | null>(null);
   const [goalResult, setGoalResult] = useState<{ epoch: number; goals: HealthGoalDoc[] } | null>(null);
   const ringGoals = goalResult?.epoch === sessionEpoch ? goalResult.goals : null;
+  const [goalFailureEpoch, setGoalFailureEpoch] = useState<number | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const router = useRouter();
 
@@ -1435,7 +1461,10 @@ export default function DashboardPage() {
       .then((goals) => {
         if (!cancelled && isSessionCurrent(sessionEpoch)) setGoalResult({ epoch: sessionEpoch, goals });
       })
-      .catch((err) => console.error("[fetchRingGoalVersions]", err));
+      .catch((err) => {
+        console.error("[fetchRingGoalVersions]", err);
+        if (!cancelled && isSessionCurrent(sessionEpoch)) setGoalFailureEpoch(sessionEpoch);
+      });
     return () => { cancelled = true; };
   }, [uid, sessionEpoch, isSessionCurrent]);
 
@@ -1652,6 +1681,20 @@ export default function DashboardPage() {
     ? `Distance on ${recorded}/${weekRuns.length} runs`
     : `${weekRuns.length} run${weekRuns.length === 1 ? "" : "s"} recorded`;
   const weekStatus = weekHealthResult?.scope === weekFromIso && weekHealthResult.epoch === sessionEpoch ? weekHealthResult.status : "loading";
+  const plansFailed = plansResolution === "error";
+  const plansState: SourceState = plansFailed ? "failed" : plansLoading ? "loading" : "ready";
+  const workoutsFailed = workoutsResolution === "error";
+  const actualsUnavailable = workoutsFailed && workouts.length === 0;
+  const emptyDayLabel = workoutsFailed || plansFailed ? "Not loaded" : plansLoading ? "Loading…" : undefined;
+  const failedSources = [
+    { failed: workoutsFailed, name: "recorded activities", reload: refreshWorkouts },
+    { failed: plansFailed, name: "training plans", reload: refreshPlans },
+    { failed: racesResolution === "error", name: "race goals", reload: refreshRaces },
+    { failed: overridesResolution === "error", name: "activity edits", reload: refreshOverrides },
+    { failed: settingsResolution === "error", name: "athlete settings", reload: refreshSettings },
+  ].filter((source) => source.failed);
+  const ringGoalsFailed = goalFailureEpoch === sessionEpoch && ringGoals === null;
+  const failedNames = [...failedSources.map((source) => source.name), ...(ringGoalsFailed ? ["ring goals"] : [])];
   const recovery = (
     <WeekRecovery records={weekMetrics} from={weekFromIso} through={today < weekToIso ? today : weekToIso}
       future={weekFromIso > today} status={weekStatus} />
@@ -1675,6 +1718,10 @@ export default function DashboardPage() {
       </div>
 
 
+      {failedNames.length > 0 && <LoadErrorNotice
+        message={`Could not load: ${failedNames.join(", ")}. This page is incomplete.${ringGoalsFailed && weekStatus !== "error" ? " Activity Rings use the default goals." : ""}`}
+        onRetry={failedSources.length ? () => failedSources.forEach((source) => void source.reload()) : undefined} />}
+
       {/* Columns follow the summary row's own width in rem (TW-03B-10), so 200 % text
           at the 1024 px desktop breakpoint uses two columns instead of splitting words. */}
       <div className="@container min-w-0">
@@ -1682,7 +1729,7 @@ export default function DashboardPage() {
         <section aria-label="Week Score" aria-live="polite">
           <WeekScoreCard score={weekScore} />
         </section>
-        <GoalRace race={goalRace} today={today} pending={racesResolution === "loading"} />
+        <GoalRace race={goalRace} today={today} pending={racesResolution === "loading"} failed={racesResolution === "error"} />
         <WeeklyTarget title="Run distance" value={activityReady && recorded ? actualMiles : null} target={plansLoaded ? plannedMiles : null} unit="mi"
           footnote={activityReady ? runCoverage : "Unavailable"} />
         <WeeklyTarget title="Workouts" value={activityReady && plansLoaded && sessionsPlanned ? sessionsCompleted : null}
@@ -1696,6 +1743,8 @@ export default function DashboardPage() {
         actualRuns={activeWorkouts}
         overrides={overrides}
         includeActualOnly
+        emptyDayLabel={emptyDayLabel}
+        actualsUnavailable={actualsUnavailable}
         onActualWorkoutClick={setSelectedWorkout}
         onRunDetailNavigate={rememberWeekReturn}
         onSessionNavigate={rememberWeekReturn}
@@ -1703,7 +1752,7 @@ export default function DashboardPage() {
         planContext={activePlan && planWeek ? `${activePlan.name} · Week ${planWeek.weekNumber} of ${activePlan.weeks.length}` : undefined}
         renderWeekActions={(events, onOpen) => plansLoaded ? (
           <WeekPlanActions events={events} plans={calendarPlans} week={selectedWeekStart}
-            today={today} onOpen={onOpen} recovery={recovery} />
+            today={today} onOpen={onOpen} recovery={recovery} actualsUnavailable={actualsUnavailable} />
         ) : recovery}
       />
 
@@ -1714,18 +1763,19 @@ export default function DashboardPage() {
 
       <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-2">
         <Card>
-          <ThisWeekRunsCard workouts={activeWorkouts} weekStart={selectedWeekStart} onRunDetailNavigate={rememberWeekReturn}>
+          <ThisWeekRunsCard workouts={activeWorkouts} weekStart={selectedWeekStart} onRunDetailNavigate={rememberWeekReturn} failed={workoutsFailed}>
             {activityReady && <RunningStatsCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} />}
             <PlanProgressCard key={weekFromIso} activePlan={activePlan} workouts={activeWorkouts} overrides={overrides}
-              weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} onRunDetailNavigate={rememberWeekReturn} />
+              weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} onRunDetailNavigate={rememberWeekReturn}
+              plansState={plansState} actualsUnavailable={actualsUnavailable} />
           </ThisWeekRunsCard>
         </Card>
         <Card>
           <WorkoutSummaryCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd}
-            onSelect={setSelectedWorkout} onListNavigate={() => rememberWeekReturn("week-workouts")}>
+            onSelect={setSelectedWorkout} onListNavigate={() => rememberWeekReturn("week-workouts")} failed={workoutsFailed}>
             {activityReady && <WorkoutsStatsCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} />}
             <WorkoutPlanProgressCard key={weekFromIso} activeWorkoutPlan={activeWorkoutPlan} weekStart={selectedWeekStart}
-              onSessionNavigate={rememberWeekReturn} />
+              onSessionNavigate={rememberWeekReturn} plansState={plansState} />
           </WorkoutSummaryCard>
         </Card>
       </div>

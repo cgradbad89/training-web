@@ -163,6 +163,10 @@ function AnnualInsights() {
   const calendar = annualCalendarRange(year, month);
   const completed = completedAnnualRange(calendar, now);
   const reportRaces = racesWithinAnnualRange(raceHistory, calendar);
+  // Header text only: calculations and charts keep using `calendar` and `completed`.
+  const shownCalendar =
+    calendar.start <= today && today < calendar.end ? { start: calendar.start, end: today } : calendar;
+  const shownDays = reportingDateCount(shownCalendar);
   const [initial] = useState(() => readActivityReportReturn<ReturnState>(PATH, uid));
   const restored = initial?.scope.period === scope ? initial.scope : undefined;
   const [settings, setSettings] = useState<Options>(restored?.options ?? defaults);
@@ -215,11 +219,7 @@ function AnnualInsights() {
           !metric.conflicted &&
           !selected.conflicted &&
           metric.value !== null &&
-          selected.value !== null &&
-          metric.providers.length === 1 &&
-          selected.providers.length === 1 &&
-          selected.providers[0] === metric.providers[0] &&
-          metric.providers[0] !== "Unknown"
+          selected.value !== null
         );
       })
     : [];
@@ -320,8 +320,8 @@ function AnnualInsights() {
           onChange={(value) => selectPeriod(year, value)}
         />
         <span className="text-xs text-textSecondary">
-          Calendar · <time>{calendar.start}</time> to <time>{calendar.end}</time> · {reportingDateCount(calendar)}{" "}
-          days
+          Calendar · <time>{shownCalendar.start}</time> to <time>{shownCalendar.end}</time> · {shownDays}{" "}
+          {shownDays === 1 ? "day" : "days"}
         </span>
       </div>
 

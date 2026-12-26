@@ -22,6 +22,7 @@ import {
 } from "@/services/races";
 import { type RunningPlan, isRunningPlan } from "@/types/plan";
 import { useAppData } from "@/contexts/AppDataContext";
+import { LoadErrorNotice } from "@/components/ui/LoadErrorNotice";
 import { CardHeading, Chip, SurfaceHeader, Tile, TileGrid, cardClass, iconButtonClass, primaryButtonClass, secondaryButtonClass, segmentButtonClass, segmentGroupClass } from "@/components/secondary/SurfacePrimitives";
 import {
   type Race,
@@ -328,13 +329,46 @@ function parseResultSeconds(result: string): number | null {
 function ResultsByDistance({ races }: { races: Race[] }) {
   const rows = resultsByDistance(races);
   if (!rows.length) return null;
+  // One set of cell contents, shared by the phone blocks and the table.
+  const summaries = rows.map(({ distance, results }) => {
+    const { latest, best, tier, rankedCount, counts, mixed } = summarizeDistanceResults(results);
+    return {
+      distance,
+      latest: <>
+        {formatDuration(latest.seconds)}
+        <span className="block text-xs text-textSecondary">{SOURCE_LABEL[latest.source]} · {latest.race.name}</span>
+      </>,
+      best: <>
+        {formatDuration(best.seconds)}
+        <span className="block text-xs text-textSecondary">
+          {SOURCE_LABEL[tier]}{rankedCount > 1 ? ` · best of ${rankedCount}` : ""}{mixed ? " · other sources not compared" : ""}
+        </span>
+      </>,
+      count: counts.map(({ source, count }) => `${count} ${SOURCE_COUNT_LABEL[source]}`).join(" · "),
+    };
+  });
   return (
     <section aria-label="Results by distance" className={cardClass}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold text-textPrimary">Results by distance</h2>
         <p className="text-xs text-textSecondary">One result per race: official finish, else recorded run, else entered result. Best compares only the most-verified source.</p>
       </div>
-      <div className="mt-3 overflow-x-auto">
+      <ul className="mt-3 text-sm sm:hidden">
+        {summaries.map(({ distance, latest, best, count }) => (
+          <li key={distance} className="border-t border-border py-2">
+            <h3 className="font-semibold text-textPrimary">{RACE_DISTANCE_LABELS[distance]}</h3>
+            <dl className="mt-1 grid grid-cols-[4rem_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5">
+              <dt className="text-xs font-medium text-textSecondary">Latest</dt>
+              <dd className="break-words tabular-nums text-textPrimary">{latest}</dd>
+              <dt className="text-xs font-medium text-textSecondary">Best</dt>
+              <dd className="break-words tabular-nums text-textPrimary">{best}</dd>
+              <dt className="text-xs font-medium text-textSecondary">Results</dt>
+              <dd className="tabular-nums text-textSecondary">{count}</dd>
+            </dl>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 hidden overflow-x-auto sm:block">
         <table className="w-full min-w-[30rem] text-sm">
           <thead>
             <tr className="text-left text-xs text-textSecondary">
@@ -345,27 +379,14 @@ function ResultsByDistance({ races }: { races: Race[] }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ distance, results }) => {
-              const { latest, best, tier, rankedCount, counts, mixed } = summarizeDistanceResults(results);
-              return (
-                <tr key={distance} className="border-t border-border align-top">
-                  <th scope="row" className="py-2 pr-3 text-left font-semibold text-textPrimary">{RACE_DISTANCE_LABELS[distance]}</th>
-                  <td className="py-2 pr-3 tabular-nums text-textPrimary">
-                    {formatDuration(latest.seconds)}
-                    <span className="block text-xs text-textSecondary">{SOURCE_LABEL[latest.source]} · {latest.race.name}</span>
-                  </td>
-                  <td className="py-2 pr-3 tabular-nums text-textPrimary">
-                    {formatDuration(best.seconds)}
-                    <span className="block text-xs text-textSecondary">
-                      {SOURCE_LABEL[tier]}{rankedCount > 1 ? ` · best of ${rankedCount}` : ""}{mixed ? " · other sources not compared" : ""}
-                    </span>
-                  </td>
-                  <td className="py-2 tabular-nums text-textSecondary">
-                    {counts.map(({ source, count }) => `${count} ${SOURCE_COUNT_LABEL[source]}`).join(" · ")}
-                  </td>
-                </tr>
-              );
-            })}
+            {summaries.map(({ distance, latest, best, count }) => (
+              <tr key={distance} className="border-t border-border align-top">
+                <th scope="row" className="py-2 pr-3 text-left font-semibold text-textPrimary">{RACE_DISTANCE_LABELS[distance]}</th>
+                <td className="py-2 pr-3 tabular-nums text-textPrimary">{latest}</td>
+                <td className="py-2 pr-3 tabular-nums text-textPrimary">{best}</td>
+                <td className="py-2 tabular-nums text-textSecondary">{count}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
@@ -973,6 +994,8 @@ function Field({
 interface RunPickerModalProps {
   race: Race;
   activities: HealthWorkout[];
+  /** Recorded runs did not load, so an empty list means nothing. */
+  activitiesFailed: boolean;
   onSelect: (run: HealthWorkout) => void;
   onClose: () => void;
 }
@@ -980,6 +1003,7 @@ interface RunPickerModalProps {
 function RunPickerModal({
   race,
   activities,
+  activitiesFailed,
   onSelect,
   onClose,
 }: RunPickerModalProps) {
@@ -1010,7 +1034,7 @@ function RunPickerModal({
         <div className="overflow-y-auto flex-1 px-2 py-1">
           {nearby.length === 0 ? (
             <p className="text-sm text-textSecondary text-center py-10 px-4">
-              No runs found within 30 days of this race
+              {activitiesFailed ? "Recorded runs could not be loaded." : "No runs found within 30 days of this race"}
             </p>
           ) : (
             <ul className="flex flex-col gap-1">
@@ -1091,6 +1115,12 @@ export default function RacesPage() {
     overrides,
     overridesLoading,
     overridesResolution,
+    racesResolution,
+    workoutsResolution,
+    plansResolution,
+    refreshRaces,
+    refreshWorkouts,
+    refreshPlans,
   } = useAppData();
   // Production exposure is owner-only in the UI as well (defence in depth: the save path independently requires the verified owner session).
   const ownerProduction = isOwnerRaceConfirmationProductionEnabled();
@@ -1183,6 +1213,14 @@ export default function RacesPage() {
       (a, b) =>
         parseLocalDate(b.raceDate).getTime() - parseLocalDate(a.raceDate).getTime()
     );
+
+  const racesFailed = racesResolution === "error";
+  const activitiesFailed = workoutsResolution === "error" && activities.length === 0;
+  const failedSources = [
+    { failed: racesFailed, name: "races", reload: refreshRaces },
+    { failed: workoutsResolution === "error", name: "recorded runs", reload: refreshWorkouts },
+    { failed: plansResolution === "error", name: "training plans", reload: refreshPlans },
+  ].filter((source) => source.failed);
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
@@ -1358,12 +1396,15 @@ export default function RacesPage() {
         }
       />
       {error ? <p role="alert" className="text-sm font-medium text-danger">{error}</p> : null}
+      {failedSources.length > 0 && <LoadErrorNotice
+        message={`Could not load: ${failedSources.map((source) => source.name).join(", ")}. ${racesFailed && races.length === 0 ? "Your races are not shown." : "Some information may be missing or out of date."}`}
+        onRetry={() => failedSources.forEach((source) => void source.reload())} />}
 
       <div className={`${segmentGroupClass} sm:self-start`} role="group" aria-label="Race dates">
         {["Upcoming", "Past"].map((label, i) => (
           <button key={label} type="button" className={`${segmentButtonClass} sm:min-w-36`}
             aria-pressed={showPast === Boolean(i)} onClick={() => { setPendingAnchor(""); setShowPast(Boolean(i)); }}>
-            {label} · {i ? pastRaces.length : upcomingRaces.length}
+            {label}{racesFailed && !(i ? pastRaces : upcomingRaces).length ? "" : ` · ${(i ? pastRaces : upcomingRaces).length}`}
           </button>
         ))}
       </div>
@@ -1371,7 +1412,7 @@ export default function RacesPage() {
         {/* Upcoming */}
         <section hidden={showPast} aria-label="Upcoming races">
           {upcomingRaces.length === 0 ? (
-            <EmptyState message="No upcoming races. Add one to start tracking your goal." />
+            !racesFailed && <EmptyState message="No upcoming races. Add one to start tracking your goal." />
           ) : (
             <div className="flex flex-col gap-3">
               {upcomingRaces.map((race) => card(race, false))}
@@ -1382,7 +1423,7 @@ export default function RacesPage() {
         {/* Past */}
         <section hidden={!showPast} aria-label="Past races" className="flex flex-col gap-3">
           {pastRaces.length === 0 ? (
-            <EmptyState message="Past races will appear here." />
+            !racesFailed && <EmptyState message="Past races will appear here." />
           ) : (
             <>
               <ResultsByDistance races={pastRaces} />
@@ -1415,6 +1456,7 @@ export default function RacesPage() {
           <RunPickerModal
             race={pickerRace}
             activities={activities}
+            activitiesFailed={activitiesFailed}
             onSelect={handleAssociate}
             onClose={() => setPickerRaceId(null)}
           />

@@ -44,10 +44,12 @@ export function annualRaceRecords(races: Race[]) {
 }
 
 export function observedAnnualYears(now: Date, workouts: HealthWorkout[], races: Race[]) {
+  const currentYear = toLocalIsoDate(now).slice(0, 4);
   return [...new Set([
-    toLocalIsoDate(now).slice(0, 4),
+    currentYear,
     ...workouts.map((record) => activityDayKey(record.startDate).slice(0, 4)),
-    ...races.map((race) => race.raceDate.slice(0, 4)),
+    // A race scheduled in a later year does not offer that year yet.
+    ...races.map((race) => race.raceDate.slice(0, 4)).filter((year) => year <= currentYear),
   ])].sort((a, b) => b.localeCompare(a));
 }
 
