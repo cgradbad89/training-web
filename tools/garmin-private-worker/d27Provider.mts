@@ -14,6 +14,8 @@ import { screenOrdinaryActivity } from "./ownerAssessment.mts";
 import { trace } from "./d27Trace.mts";
 
 type ProviderContext = Parameters<typeof importPort>[0];
+// A Body Battery event in the daily summary may carry no activity. Nothing reads its ID.
+const summaryNullableId = ["data", "[]", "bodyBattery", "activityEvents", "[]", "activityId"];
 function providerFailure(error: unknown, exchangingKey: boolean) {
   if (error instanceof SyncFailure) return error;
   if (error instanceof GarminFailure) {
@@ -98,7 +100,8 @@ export async function pullDailyHealth(context: ProviderContext, provider: Provid
         if (response.status === 204 && !length) return [];
         throw error;
       }
-      return query.endpoint === "token" ? undefined : parseProviderJson(utf8(Buffer.concat(parts)));
+      return query.endpoint === "token" ? undefined : parseProviderJson(utf8(Buffer.concat(parts)),
+        query.endpoint === "wellnessV2" ? summaryNullableId : undefined);
     }
     await read({ endpoint: "token" }, 8 * 1024);
     exchangingKey = false;
