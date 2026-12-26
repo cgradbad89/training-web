@@ -17,6 +17,9 @@ const ShoeDataContext = createContext({
   assignments: emptyAssignments as Record<string, string | null>,
   loading: false,
   error: null as string | null,
+  /** A source that failed before its first value. Its empty fallback is not data. */
+  shoesFailed: false,
+  assignmentsFailed: false,
 });
 
 export function ShoeDataProvider({ uid, active, sessionEpoch, isSessionCurrent, children }: {
@@ -93,10 +96,12 @@ export function ShoeDataProvider({ uid, active, sessionEpoch, isSessionCurrent, 
   );
   const loading = (!shoes || !data) && !loadError;
   const error = loadError ?? (shouldProcess ? writeError : null);
+  const shoesFailed = !!loadError && !shoes;
+  const assignmentsFailed = !!loadError && !data;
   const value = useMemo(() => ({
     shoes: shoes ?? emptyShoes, automatic, assignments,
-    manual: data?.manual ?? emptyAssignments, loading, error,
-  }), [shoes, automatic, assignments, data, loading, error]);
+    manual: data?.manual ?? emptyAssignments, loading, error, shoesFailed, assignmentsFailed,
+  }), [shoes, automatic, assignments, data, loading, error, shoesFailed, assignmentsFailed]);
   return <ShoeDataContext.Provider value={value}>{children}</ShoeDataContext.Provider>;
 }
 

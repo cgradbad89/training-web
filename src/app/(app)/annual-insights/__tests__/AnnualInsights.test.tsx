@@ -229,9 +229,9 @@ describe("Annual Insights entry point", () => {
   it("keeps scheduled races independent of completed days and preserves the month when selecting a race-only year", async () => {
     service.races.mockResolvedValue([
       race("future-race", "2028-03-20"),
-      race("year/end", "2029-03-30"),
-      race("wrong-month", "2029-04-01"),
-      race("bad civil date", "2029-02-29"),
+      race("year/end", "2027-03-30"),
+      race("wrong-month", "2027-04-01"),
+      race("bad civil date", "2027-02-29"),
     ]);
     window.history.replaceState(null, "", `${route}?year=2028&month=03`);
     await render();
@@ -239,11 +239,11 @@ describe("Annual Insights entry point", () => {
     expect(text()).toContain("No completed workout days in this selection yet");
     expect(metric("Observed runs")).toBeUndefined();
     await act(async () => {
-      select("Year").value = "2029";
+      select("Year").value = "2027";
       select("Year").dispatchEvent(new Event("change", { bubbles: true }));
     });
     await render();
-    expect(window.location.search).toBe("?year=2029&month=03");
+    expect(window.location.search).toBe("?year=2027&month=03");
     expect(select("Month").value).toBe("03");
     expect(link("/races#race-year%2Fend")).toBeTruthy();
     expect(text()).not.toContain("wrong-month");
@@ -467,6 +467,60 @@ describe("Annual presentation over bounded evidence", () => {
     expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(buttons[1]);
   });
+});
+
+it.each(["2028", "2027"])("draws the prior-year line with one manual run in %s", async (manualYear) => {
+  service.workouts.mockResolvedValue([
+    activity("a", "2028-02-14T12:00:00"),
+    activity("b", "2027-02-10T12:00:00"),
+    activity("typed", manualYear + "-01-20T12:00:00", {
+      entrySource: "manual",
+      sourceName: "Manual Entry",
+      distanceMiles: 3,
+      durationSeconds: 1500,
+    }),
+  ]);
+  await render();
+  expect(text()).toContain("Compare 2027 · equivalent dates");
+  expect([...chart(0).querySelectorAll('[data-series="1"]')].length).toBeGreaterThan(0);
+  expect(container.querySelector("tbody tr")?.lastElementChild?.textContent).toBe(
+    manualYear === "2028" ? "+3.00 mi" : "−3.00 mi",
+  );
+  expect(text()).not.toContain("Change withheld");
+});
+
+it("compares mixed-source workouts and shows why heart rate is withheld without hover", async () => {
+  const session = (id: string, date: string, sourceName: string) =>
+    activity(id, date, { isRunLike: false, activityType: "cycling", sourceName });
+  service.workouts.mockResolvedValue([
+    activity("a", "2028-02-14T12:00:00", { avgHeartRate: 150 }),
+    activity("typed", "2028-01-20T12:00:00", {
+      entrySource: "manual",
+      sourceName: "Manual Entry",
+      avgHeartRate: 148,
+    }),
+    activity("b", "2027-02-10T12:00:00"),
+    session("ride", "2028-02-02T12:00:00", "Synthetic Apple Watch"),
+    session("class", "2028-02-03T12:00:00", "Synthetic Studio App"),
+    activity("lift", "2028-02-04T12:00:00", { isRunLike: false, activityType: "traditionalStrengthTraining" }),
+    session("old ride", "2027-02-02T12:00:00", "Synthetic Apple Watch"),
+  ]);
+  await render();
+  const sources = container.querySelector("details")!;
+  expect(sources.open).toBe(false);
+  const reasons = [...container.querySelectorAll("p")]
+    .filter((p) => !p.closest("details"))
+    .map((p) => p.textContent);
+  expect(reasons).toContain("Change withheld · Different or unverified sources: Average run HR");
+  const change = (name: string) =>
+    [...container.querySelectorAll("tbody tr")].find((row) => row.firstElementChild?.textContent === name)
+      ?.lastElementChild?.textContent;
+  expect([change("Workouts"), change("Workout time")]).toEqual(["+2", "+1:40:00"]);
+  expect(sources.textContent).toContain("Manual Entry");
+  expect(sources.textContent).toContain("Comparisons combine Apple, Garmin and manual recordings.");
+  expect(text()).not.toContain("workout comparisons need");
+  await choose("Change", "percent");
+  expect(text()).toContain("Zero baseline: Strength sessions");
 });
 
 it("switches full and alternative years without mutating the primary period or adding reads", async () => {

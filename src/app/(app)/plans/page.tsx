@@ -1004,7 +1004,7 @@ function PlansContent() {
               onClick={() => openCreateModalForType("workout")}
               className="flex items-center gap-3 p-3 rounded-xl border border-border hover:border-purple-400 hover:bg-purple-50 transition-colors text-left"
             >
-              <Dumbbell className="w-5 h-5 text-purple-600 shrink-0" />
+              <Dumbbell className="w-5 h-5 text-chart-secondary shrink-0" />
               <div>
                 <div className="text-sm font-semibold text-textPrimary">
                   Workout Plan

@@ -11,6 +11,7 @@ import { MileSplitsTable } from "@/components/MileSplitsTable";
 import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
 import { ZoneBreakdown } from "@/components/ZoneBreakdown";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { LoadErrorNotice } from "@/components/ui/LoadErrorNotice";
 import { ManualActivityModal } from "@/components/manualActivity/ManualActivityModal";
 import { ManualSourceBadge } from "@/components/manualActivity/ManualSourceBadge";
 import {hrTimedSamplesFromStream} from "@/utils/hrTarget";
@@ -281,6 +282,7 @@ export default function RunDetailPage() {
     workoutsHistoryComplete,
     sourceHasLoaded,
     patchOverrides,
+    refreshWorkouts,
   } = useAppData();
   const sharedParent = sharedWorkouts.find((candidate) => candidate.workoutId === workoutId);
   const sharedPublicationBasis = sharedParent && workoutPublicationBasis(sharedParent);
@@ -295,6 +297,9 @@ export default function RunDetailPage() {
   const [deletingManual, setDeletingManual] = useState(false);
   const [manualDeleteError, setManualDeleteError] = useState<string | null>(null);
   const [workout, setWorkout] = useState<HealthWorkout | null>(null);
+  // The run whose last read threw. A failed read is not a missing run.
+  const [failedLoadId, setFailedLoadId] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [mapOpenFor, setMapOpenFor] = useState<string | null>(null);
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
   const { shoes, assignments } = useShoeData();
@@ -583,6 +588,7 @@ export default function RunDetailPage() {
     let cancelled = false;
     const isCurrent = () => !cancelled && isCurrentPage();
     setLoading(true);
+    setFailedLoadId(null);
     setRouteLoading(true);
     setRouteError(null);
     setRoutePoints([]);
@@ -618,6 +624,7 @@ export default function RunDetailPage() {
         core = { w, o, settings };
       } catch (err) {
         if(routineEnabled() && isCurrent())setWorkout(null);
+        if (isCurrent()) setFailedLoadId(workoutId);
         console.error(err);
       } finally {
         if (isCurrent()) setLoading(false);
@@ -968,7 +975,7 @@ export default function RunDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [uid, workoutId, isCurrentPage, sharedPublicationBasis]);
+  }, [uid, workoutId, isCurrentPage, sharedPublicationBasis, loadAttempt]);
 
   // ── Route Performance + Run Impact data (deferred, non-blocking) ──────────
   // Two narrow, purpose-specific reads replace the old unconditional 500-doc
@@ -1369,12 +1376,31 @@ export default function RunDetailPage() {
     );
   }
 
-  if (!workout || (routineEnabled() && workout.sourceProvider==="garmin" && (!sharedParent || !workoutsHistoryComplete || workoutsResolution==="error"))) {
+  const goBack = () => { if (!editSaving) leave.guardNavigation(() => router.back()); };
+  // A copy of this run already on screen stays there when a re-read fails.
+  const sharedReadFailed = routineEnabled() && workout?.sourceProvider === "garmin" && workoutsResolution === "error";
+  if (sharedReadFailed || (failedLoadId === workoutId && workout?.workoutId !== workoutId)) {
+    return (
+      <div className="mx-auto flex max-w-xl flex-col items-center justify-center min-h-64 gap-3">
+        <LoadErrorNotice message="This workout could not be loaded. Check your connection and try again."
+          onRetry={() => {
+            if (sharedReadFailed) void refreshWorkouts();
+            setLoadAttempt((attempt) => attempt + 1);
+          }} />
+        <button onClick={goBack} className="min-h-11 text-primary text-sm font-medium">
+          Go back
+        </button>
+        {leaveDialog}
+      </div>
+    );
+  }
+
+  if (!workout || (routineEnabled() && workout.sourceProvider==="garmin" && (!sharedParent || !workoutsHistoryComplete))) {
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-3">
         <p className="text-textSecondary">Workout not found</p>
         <button
-          onClick={() => router.back()}
+          onClick={goBack}
           className="text-primary text-sm font-medium"
         >
           Go back

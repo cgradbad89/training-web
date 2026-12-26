@@ -182,12 +182,12 @@ describe("ManualActivityModal", () => {
   });
 
   it("keeps the form and shows the error on failure, and retries with the same ID", async () => {
-    h.create.mockRejectedValueOnce(new Error("Couldn't save this activity. Nothing was saved."));
+    h.create.mockRejectedValueOnce(new Error("The save wasn't confirmed. Check your activities before trying again."));
     await render({ type: "create", defaultKind: "outdoor_run" });
     await fillValidRun();
     await submit();
     expect(onSaved).not.toHaveBeenCalled();
-    expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/Nothing was saved/);
+    expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/wasn't confirmed\. Check your activities before trying again/);
     expect((container.querySelector(byLabel("Distance")) as HTMLInputElement).value).toBe("3");
     await submit();
     expect(h.create).toHaveBeenCalledTimes(2);
