@@ -43,13 +43,14 @@ function addDays(date: Date, n: number): Date {
 
 const DAY_HEADERS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-export function EventPill({ event, onClick, returnKey, statusLabel, compactLabel, roomyOnPhone = false }: {
+export function EventPill({ event, onClick, returnKey, statusLabel, compactLabel, roomyOnPhone = false, statusUnavailable = false }: {
   event: CalendarEvent;
   onClick: () => void;
   returnKey?: string;
   statusLabel?: string;
   compactLabel?: string;
   roomyOnPhone?: boolean;
+  statusUnavailable?: boolean;
 }) {
   const actual = event.kind === "actual-run" || event.kind === "actual-workout";
   const time = actual ? event.activity.startDate.toLocaleTimeString("en-US", {
@@ -67,7 +68,7 @@ export function EventPill({ event, onClick, returnKey, statusLabel, compactLabel
     : statusLabel === "Partial match" ? "Part"
     : statusLabel === "Upcoming" ? "Plan" : statusLabel?.split(" · ")[0];
   const running = event.kind === "planned-running" || event.kind === "actual-run";
-  const status = event.kind === "planned-running" ? event.status : workoutStatus;
+  const status = event.kind === "planned-running" ? (statusUnavailable ? null : event.status) : workoutStatus;
   const Icon = running ? Footprints : Dumbbell;
   // Compact pills switch on the calendar grid's own width (TW-03B-10), so 200 %
   // text on a tablet uses the compact codes instead of splitting words.
@@ -135,12 +136,17 @@ interface WeekCalendarProps {
   renderWeekActions?: (events: CalendarEvent[], openEvent: (event: CalendarEvent) => void) => React.ReactNode;
   weekStart?: Date;
   onEventClick?: (event: CalendarEvent) => void;
+  /** Text for a day with no events. Change it when a source did not load. */
+  emptyDayLabel?: string;
+  /** Recorded runs did not load, so planned runs have no known result. */
+  actualsUnavailable?: boolean;
 }
 
 /** Local event construction stays planned-only unless explicitly opted in. */
 export function WeekCalendar({
   plans, actualRuns, overrides, planContext, prebuiltEvents, includeActualOnly = false,
   onActualWorkoutClick, onRunDetailNavigate, onSessionNavigate, renderWeekActions, weekStart, onEventClick,
+  emptyDayLabel = "No sessions", actualsUnavailable = false,
 }: WeekCalendarProps) {
   const router = useRouter();
   const [selected, setSelected] = useState<{
@@ -217,9 +223,9 @@ export function WeekCalendar({
                 <div className="flex min-w-0 flex-col gap-1 @min-[46rem]:w-full">
                   {dayEvents.map((event) => (
                     <EventPill key={calendarEventKey(event)} event={event}
-                      onClick={() => handleClick(event)} roomyOnPhone />
+                      onClick={() => handleClick(event)} roomyOnPhone statusUnavailable={actualsUnavailable} />
                   ))}
-                  {dayEvents.length === 0 && <span className="py-2 text-xs text-textSecondary @min-[46rem]:text-center">No sessions</span>}
+                  {dayEvents.length === 0 && <span className="py-2 text-xs text-textSecondary @min-[46rem]:text-center">{emptyDayLabel}</span>}
                 </div>
               </div>
             );
@@ -230,7 +236,7 @@ export function WeekCalendar({
       </section>
       {selected && (
         <RunActivityModal isOpen onClose={() => setSelected(null)} plannedEntry={selected.entry}
-          matchedRun={selected.activity} status={selected.status} sessionDate={selected.date}
+          matchedRun={selected.activity} status={selected.status} statusUnavailable={actualsUnavailable} sessionDate={selected.date}
           onRunDetailNavigate={() => onRunDetailNavigate?.(selected.focusKey)} />
       )}
     </>

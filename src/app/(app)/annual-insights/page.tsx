@@ -219,11 +219,7 @@ function AnnualInsights() {
           !metric.conflicted &&
           !selected.conflicted &&
           metric.value !== null &&
-          selected.value !== null &&
-          metric.providers.length === 1 &&
-          selected.providers.length === 1 &&
-          selected.providers[0] === metric.providers[0] &&
-          metric.providers[0] !== "Unknown"
+          selected.value !== null
         );
       })
     : [];

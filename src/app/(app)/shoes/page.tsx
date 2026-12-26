@@ -18,6 +18,7 @@ import {routineEnabled} from "@/services/routineRuns";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { useShoeData } from "@/contexts/ShoeDataContext";
+import { LoadErrorNotice } from "@/components/ui/LoadErrorNotice";
 import { fetchHealthWorkouts } from "@/services/healthWorkouts";
 import { DIRECT_WRITE_LIMIT_MS, SAVE_UNCONFIRMED, useSaveWithFeedback } from "@/hooks/useSaveWithFeedback";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
@@ -148,12 +149,14 @@ interface ShoeCardProps {
   usageReady: boolean;
   showUsage: boolean;
   toggleUsage: () => void;
+  /** Assignments or runs did not load: mileage and run count are unknown. */
+  unavailable: boolean;
   children?: React.ReactNode;
 }
 
-function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns, year, usageRuns, usageReady, showUsage, toggleUsage, children }: ShoeCardProps) {
+function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns, year, usageRuns, usageReady, showUsage, toggleUsage, unavailable, children }: ShoeCardProps) {
   const assigned = shoeAssignedRuns(shoe, activities, assignments);
-  const miles = displayMileage(shoe, activities, assignments);
+  const miles = unavailable ? null : displayMileage(shoe, activities, assignments);
 
   const totalTime = assigned.reduce((s, r) => s + r.durationSeconds, 0);
   const totalDist = assigned.reduce((s, r) => s + r.distanceMiles, 0);
@@ -240,7 +243,7 @@ function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns, year, u
       </div>
 
       <TileGrid columns={3}>
-        <Tile label="Runs" value={assigned.length} />
+        <Tile label="Runs" value={unavailable ? "—" : assigned.length} />
         <Tile label="Avg Pace" value={avgPaceSec > 0 ? `${formatPace(avgPaceSec)} /mi` : "—"} />
         <Tile label="Purchased" value={purchaseDateDisplay} />
       </TileGrid>
@@ -248,18 +251,18 @@ function ShoeCard({ shoe, activities, assignments, onEdit, onManageRuns, year, u
         <p className="-mt-1 text-xs text-textSecondary">Includes {shoe.startMileageOffset.toFixed(1)} mi starting offset.</p>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+      {(usageReady || !unavailable) && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
         {usageReady && (
           <button type="button" aria-expanded={showUsage} aria-label={`Usage history for ${shoe.name}`}
             onClick={toggleUsage} className="min-h-11 rounded-lg px-1 text-left text-sm font-semibold text-primary hover:underline">
             {year} usage · {usageRuns.reduce((sum, run) => sum + run.distanceMiles, 0).toFixed(1)} mi · {usageRuns.length} {usageRuns.length === 1 ? "run" : "runs"}
           </button>
         )}
-        <button type="button" onClick={() => onManageRuns(shoe)}
+        {!unavailable && <button type="button" onClick={() => onManageRuns(shoe)}
           className="ml-auto min-h-11 rounded-lg px-1 text-left text-sm font-semibold text-primary hover:underline">
           Manage Runs →
-        </button>
-      </div>
+        </button>}
+      </div>}
       {showUsage && children}
     </div>
   );
@@ -799,6 +802,7 @@ interface AutoAssignRulesSectionProps {
   onDeleteRule: (r: AggregatedRule) => void;
   onToggleRule: (r: AggregatedRule) => void;
   onApplyRule: (r: AggregatedRule) => void;
+  failed: boolean;
 }
 
 function AutoAssignRulesSection({
@@ -808,6 +812,7 @@ function AutoAssignRulesSection({
   onDeleteRule,
   onToggleRule,
   onApplyRule,
+  failed,
 }: AutoAssignRulesSectionProps) {
   const allRules: AggregatedRule[] = shoes.flatMap((shoe) =>
     (shoe.autoAssignRules ?? []).map((rule) => ({ rule, shoe }))
@@ -821,14 +826,14 @@ function AutoAssignRulesSection({
         <h2 className="text-base font-semibold text-textPrimary">
           Auto-Assignment Rules
         </h2>
-        <button
+        {!failed && <button
           type="button"
           onClick={onAddRule}
           className={secondaryButtonClass}
         >
           <Plus size={16} aria-hidden="true" />
           Add Rule
-        </button>
+        </button>}
       </div>
 
       <p className="mt-1 mb-3 text-sm text-textSecondary">
@@ -836,7 +841,9 @@ function AutoAssignRulesSection({
         More specific rules take priority. The first match wins among equally specific rules.
       </p>
 
-      {allRules.length === 0 ? (
+      {failed ? (
+        <p className="py-3 text-sm text-textSecondary">Rules could not be loaded.</p>
+      ) : allRules.length === 0 ? (
         <EmptyState
           title="No rules yet"
           description="Add a rule to automatically assign shoes to runs."
@@ -920,7 +927,7 @@ type PendingRuleAction = AggregatedRule & { mode: "disable" | "enable" | "apply"
 
 function RuleActionModal({ pending, count, miles, onConfirm, onClose }: {
   pending: PendingRuleAction;
-  count: number;
+  count: number | null;
   miles: number | null;
   onConfirm: (action: ShoeRuleAction) => Promise<void>;
   onClose: () => void;
@@ -964,7 +971,8 @@ function RuleActionModal({ pending, count, miles, onConfirm, onClose }: {
             Disabling this rule stops automatic assignments from this rule. Choose what to do with the assignments it already made.
           </p>
           <p className="text-sm text-textSecondary">
-            {count} {count === 1 ? "activity" : "activities"} assigned by this rule{miles != null ? ` · ${miles.toFixed(1)} mi` : ""}
+            {count === null ? "Assigned activities could not be loaded."
+              : <>{count} {count === 1 ? "activity" : "activities"} assigned by this rule{miles != null ? ` · ${miles.toFixed(1)} mi` : ""}</>}
           </p>
         </> : <p className="text-sm text-textSecondary">
           Applying the rule to past runs preserves existing assignments and reports conflicts for review.
@@ -1271,8 +1279,8 @@ export default function ShoesPage() {
   const [usageSource, setUsageSource] = useState<string | null>(saved?.scope.source ?? null);
   const returnFallback = useRef<HTMLSelectElement>(null);
   const restored = useRef(false);
-  const { workouts, overrides, plans, workoutsLoading, workoutsHistoryComplete, workoutsResolution, overridesResolution } = useAppData();
-  const { shoes, assignments, manual, automatic, loading: shoesLoading, error } = useShoeData();
+  const { workouts, overrides, plans, workoutsLoading, workoutsHistoryComplete, workoutsResolution, overridesResolution, refreshWorkouts, refreshOverrides } = useAppData();
+  const { shoes, assignments, manual, automatic, loading: shoesLoading, error, shoesFailed, assignmentsFailed } = useShoeData();
   const [older, setOlder] = useState<{ uid: string; workouts: HealthWorkout[] } | null>(null);
   const [historyError, setHistoryError] = useState(false);
 
@@ -1298,6 +1306,8 @@ export default function ShoesPage() {
     return selectEffectiveWorkouts([...complete.values()].sort((a, b) => b.startDate.getTime() - a.startDate.getTime()), overrides);
   }, [workouts, older, uid, overrides]);
   const activeRunningPlan = useMemo(() => findActiveRunningPlan(plans), [plans]);
+  // Without assignments or runs, a shoe's mileage and run count are unknown, not zero.
+  const activityUnavailable = assignmentsFailed || (workoutsResolution === "error" && activities.length === 0);
   const loading = shoesLoading || workoutsLoading ||
     (workoutsHistoryComplete === false && older?.uid !== uid && !historyError);
   const [editingShoe, setEditingShoe] = useState<RunningShoe | null | "new">(null);
@@ -1352,7 +1362,7 @@ export default function ShoesPage() {
     return (
       <ShoeCard key={shoe.id} shoe={shoe} activities={activities} assignments={assignments}
         onEdit={setEditingShoe} onManageRuns={setRunsPanel} year={year} usageRuns={usageRuns} usageReady={usageReady}
-        showUsage={showUsage} toggleUsage={() => toggleUsage(shoe.id)}>
+        showUsage={showUsage} toggleUsage={() => toggleUsage(shoe.id)} unavailable={activityUnavailable}>
         {showUsage && <ShoeUsage runs={usageRuns} assignments={assignments} source={usageSource} onSource={setUsageSource} onNavigate={openUsageRun} />}
       </ShoeCard>
     );
@@ -1429,7 +1439,14 @@ export default function ShoesPage() {
         }
       />
 
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      {shoesFailed ? <LoadErrorNotice message="Shoes and rules could not be loaded. Refresh the page to try again." />
+        : error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      {(workoutsResolution === "error" || overridesResolution === "error") && <LoadErrorNotice
+        message="Activities could not be loaded. Shoe mileage and run counts may be incomplete."
+        onRetry={() => {
+          if (workoutsResolution === "error") void refreshWorkouts();
+          if (overridesResolution === "error") void refreshOverrides();
+        }} />}
       {historyError && <p role="alert" className="text-sm text-danger">Older activities could not be loaded. Displayed mileage may be incomplete.</p>}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div role="group" className={segmentGroupClass} aria-label="Shoe inventory">
@@ -1466,7 +1483,7 @@ export default function ShoesPage() {
       </section>}
 
       {/* Shoe inventory */}
-      {shoes.length === 0 ? (
+      {shoesFailed ? null : shoes.length === 0 ? (
         <EmptyState
           title="No shoes yet"
           description="Add your running shoes to start tracking mileage."
@@ -1506,6 +1523,7 @@ export default function ShoesPage() {
 
       {/* Auto-assignment rules */}
       <AutoAssignRulesSection
+        failed={shoesFailed}
         shoes={shoes}
         onAddRule={() => setEditingRule({ rule: null, shoe: null })}
         onEditRule={({ rule, shoe }) => setEditingRule({ rule, shoe })}
@@ -1534,7 +1552,7 @@ export default function ShoesPage() {
 
       {pending && <RuleActionModal
         pending={pending}
-        count={ruleRuns.size}
+        count={activityUnavailable ? null : ruleRuns.size}
         miles={historyError ? null : ruleMiles}
         onConfirm={(action) => handleRuleAction(pending, action)}
         onClose={() => setPending(null)}

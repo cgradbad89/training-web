@@ -131,8 +131,10 @@ describe("recorded observations", () => {
     expect(comparison(a.runs, single(4).runs)).toEqual({ delta: 2, percent: 200 });
   });
   it("withholds incompatible providers and method versions", () => {
-    const value = single(10).miles;
-    expect(comparison(value, { ...value, providers: ["different"] })).toMatch(/sources/);
+    const value = single(10).time,
+      heart = period(run("2026-01-01", 5, 3000, { avgHeartRate: 150 })).metrics.hr;
+    expect(comparison(heart, { ...heart, providers: ["different"] })).toMatch(/sources/);
+    expect(comparison(value, { ...value, providers: ["different"] })).toEqual({ delta: 0, percent: 0 });
     expect(comparison(value, { ...value, method: "other-v2" })).toBe("Different methods");
   });
   it("counts distinct Monday weeks, partial edges, calendar gaps and recorded streaks", () => {
@@ -177,15 +179,165 @@ describe("recorded observations", () => {
   });
 });
 
-it("allows session counts alongside manual entries without pooling timed methods", () => {
-  const a = run("2026-01-01"),
-    b = run("2026-01-02", 3, 1200, { entrySource: "manual" });
+it("counts manual and synced sessions together, including timed totals", () => {
+  const session = (date: string, patch: Partial<HealthWorkout> = {}) =>
+    run(date, 0, 1200, { isRunLike: false, activityType: "cycling", ...patch });
+  const a = session("2026-01-01"),
+    b = session("2026-01-02", { entrySource: "manual" });
   const both = period(a, b).metrics,
     prior = period(a).metrics;
-  expect(comparison(both.runs, prior.runs)).toEqual({ delta: 1, percent: 100 });
-  expect(comparison(both.time, prior.time)).toMatch(/sources/);
-  expect(comparison(both.runs, { ...prior.runs, providers: ["other"] })).toMatch(/sources/);
-  expect(comparison(prior.miles, { ...prior.miles, value: Number.MIN_VALUE })).toMatchObject({ percent: null });
+  expect(comparison(both.workouts, prior.workouts)).toEqual({ delta: 1, percent: 100 });
+  expect(comparison(both.workoutTime, prior.workoutTime)).toEqual({ delta: 1200, percent: 100 });
+  expect(comparison(both.workouts, { ...prior.workouts, providers: ["other"] })).toEqual({ delta: 1, percent: 100 });
+  const miles = single(5).miles;
+  expect(comparison(miles, { ...miles, value: Number.MIN_VALUE })).toMatchObject({ percent: null });
+});
+
+describe("comparison source rule", () => {
+  const running = ["miles", "time", "pace", "longest", "weekly", "runs", "active", "frequency"] as const;
+  const training = ["workouts", "workoutTime", "strength", "strengthRate", "cross"] as const;
+  const anySource = [...running, ...training];
+  const apple = (date: string, patch: Partial<HealthWorkout> = {}) => run(date, 5, 3000, patch);
+  const manual = (date: string) => run(date, 3, 1500, { entrySource: "manual", sourceName: "Manual Entry" });
+  // Shaped to pass the published Garmin run filter in annualWorkoutRecords.
+  const garmin = (date: string, patch: Partial<HealthWorkout> = {}) =>
+    run(date, 4, 2200, {
+      workoutId: "00000000-0000-4000-8000-0000" + date.replaceAll("-", ""),
+      sourceProvider: "garmin",
+      sourceName: "Garmin",
+      publicationStatus: "published",
+      activeGeneration: "a".repeat(64),
+      publicationRevision: 1,
+      availability: {},
+      ...patch,
+    } as Partial<HealthWorkout>);
+  const prior = annualCalendarRange("2025", "");
+
+  it.each([
+    ["Apple and manual", [apple("2026-01-05"), manual("2026-02-02")], [8, 2, 4500, 5]],
+    ["Apple and Garmin", [apple("2026-01-05"), garmin("2026-02-02")], [9, 2, 5200, 5]],
+    ["Apple, Garmin and manual", [apple("2026-01-05"), garmin("2026-02-02"), manual("2026-03-02")], [12, 3, 6700, 5]],
+  ])("returns every running change for %s", (_, rows, [miles, runs, seconds, longest]) => {
+    const h = history(apple("2025-01-06"), ...rows);
+    const current = summarize(h, year).metrics,
+      base = summarize(h, prior).metrics;
+    expect(current.miles.providers).toHaveLength(rows.length);
+    for (const [a, b] of [
+      [current, base],
+      [base, current],
+    ])
+      for (const key of running)
+        expect(comparison(a[key], b[key]), key).toEqual({ delta: a[key].value! - b[key].value!, percent: expect.any(Number) });
+    expect([current.miles.value, current.runs.value, current.time.value, current.longest.value]).toEqual([
+      miles,
+      runs,
+      seconds,
+      longest,
+    ]);
+    expect(current.pace.value).toBe(seconds / miles);
+  });
+
+  // Direct Garmin records reach this page only as runs. Other Garmin workouts
+  // arrive through Apple Health, under Garmin Connect's source identity.
+  const session = (id: string, activityType: string, patch: Partial<HealthWorkout> = {}) =>
+    run(id.slice(0, 10), 0, 1200, { workoutId: id, isRunLike: false, activityType, ...patch });
+  const pair = (day: string, source: string, patch: Partial<HealthWorkout> = {}) => [
+    session(day + "-lift-" + source, "traditionalStrengthTraining", patch),
+    session(day + "-ride-" + source, "cycling", patch),
+  ];
+  const appleSessions = pair("2026-01-05", "apple", { sourceBundle: "com.apple.health.synthetic" });
+  const garminSessions = pair("2026-02-02", "garmin", {
+    sourceName: "Connect",
+    sourceBundle: "com.garmin.connect.mobile",
+  });
+  const manualSessions = pair("2026-03-02", "manual", { entrySource: "manual", sourceName: "Manual Entry" });
+
+  it.each([
+    ["Apple and manual", [appleSessions, manualSessions]],
+    ["Apple and Garmin", [appleSessions, garminSessions]],
+    ["Apple, Garmin and manual", [appleSessions, garminSessions, manualSessions]],
+  ])("returns every workout change for %s", (_, groups) => {
+    const h = history(
+      ...pair("2025-01-06", "apple", { sourceBundle: "com.apple.health.synthetic" }),
+      ...groups.flat(),
+    );
+    const current = summarize(h, year).metrics,
+      base = summarize(h, prior).metrics,
+      sources = groups.length;
+    expect(current.workoutTime.providers).toHaveLength(sources);
+    for (const [a, b] of [
+      [current, base],
+      [base, current],
+    ])
+      for (const key of training)
+        expect(comparison(a[key], b[key]), key).toEqual({ delta: a[key].value! - b[key].value!, percent: expect.any(Number) });
+    expect([current.workouts.value, current.strength.value, current.workoutTime.value, current.cross.value]).toEqual([
+      2 * sources,
+      sources,
+      2400 * sources,
+      1200 * sources,
+    ]);
+  });
+
+  it("still withholds partial workout durations with mixed sources", () => {
+    const h = history(
+      ...pair("2025-01-06", "apple"),
+      ...appleSessions,
+      ...garminSessions,
+      session("2026-04-06-untimed", "cycling", { durationSeconds: 0, entrySource: "manual" }),
+    );
+    const current = summarize(h, year).metrics,
+      base = summarize(h, prior).metrics;
+    for (const key of ["workoutTime", "cross"] as const)
+      expect(comparison(current[key], base[key]), key).toBe("Partial coverage");
+    expect(comparison(current.workouts, base.workouts)).toEqual({ delta: 3, percent: 150 });
+  });
+
+  it("withholds only heart rate across sources", () => {
+    const rows = (y: string, name: string) => [
+      apple(y + "-01-05", { avgHeartRate: 150, sourceName: name }),
+      run(y + "-01-06", 0, 1500, { isRunLike: false, activityType: "coreTraining", sourceName: name }),
+      run(y + "-01-07", 0, 2400, { isRunLike: false, activityType: "cycling", sourceName: name }),
+    ];
+    const h = history(
+      ...rows("2025", "Test Watch"),
+      ...rows("2026", "Test Watch"),
+      ...rows("2026", "Other App").map((r) => ({ ...r, workoutId: r.workoutId + "-other" })),
+    );
+    const current = summarize(h, year).metrics,
+      base = summarize(h, prior).metrics;
+    expect(current.hr.sourceRule).toBe("same-source");
+    expect(comparison(current.hr, base.hr)).toBe("Different or unverified sources");
+    for (const key of anySource) {
+      expect(current[key].sourceRule, key).toBe("any-source");
+      expect(comparison(current[key], base[key]), key).toEqual(expect.objectContaining({ delta: expect.any(Number) }));
+    }
+  });
+
+  it("skips the source check only when both observations allow any source", () => {
+    const mixed = period(apple("2026-01-05"), manual("2026-02-02")).metrics.miles,
+      one = single(5).miles;
+    expect(comparison(mixed, one)).toEqual({ delta: 3, percent: 60 });
+    expect(comparison(mixed, { ...one, sourceRule: "same-source" })).toMatch(/sources/);
+    expect(comparison({ ...mixed, sourceRule: "same-source" }, one)).toMatch(/sources/);
+  });
+
+  const mixed = [apple("2026-01-05"), garmin("2026-02-02"), manual("2026-03-02")];
+  const base = () => summarize(history(apple("2025-01-06")), prior).metrics;
+  it("still withholds partial coverage with mixed sources", () => {
+    const current = period(...mixed, apple("2026-04-06", { durationSeconds: 0 })).metrics;
+    expect(comparison(current.pace, base().pace)).toBe("Partial coverage");
+    expect(comparison(current.time, base().time)).toBe("Partial coverage");
+  });
+  it("still withholds capped history with mixed sources", () => {
+    const h = history(apple("2025-01-06"), ...mixed);
+    const current = summarize({ ...h, boundary: "2026-01-05" }, year).metrics;
+    for (const key of anySource) expect(comparison(current[key], base()[key]), key).toBe("History limit");
+  });
+  it("still withholds conflicting IDs with mixed sources", () => {
+    const current = period(...mixed, apple("2026-04-06"), apple("2026-04-06")).metrics;
+    for (const key of anySource) expect(comparison(current[key], base()[key]), key).toBe("Conflicting IDs");
+  });
 });
 
 it("uses the shared conversion from speed to per-mile time for the same run", () => {

@@ -290,7 +290,7 @@ export function ManualActivityModal({ mode, onClose, onSaved, isDetailCurrent }:
     } catch (err) {
       if (reviewedEdit) setReview(undefined);
       setDuplicates(null);
-      setSaveError(err instanceof Error ? err.message : "Nothing was saved. Please try again.");
+      setSaveError(err instanceof Error ? err.message : "This change wasn't confirmed. Check your activities before trying again.");
     } finally {
       savingRef.current = false;
       setSaving(false);
