@@ -95,13 +95,14 @@ function assertManualId(workoutId: string): void {
 function asFailure(cause: unknown, action: string): ManualActivityError {
   if (cause instanceof ManualActivityError) return cause;
   const code = (cause as { code?: string } | null)?.code;
-  const detail =
+  // A failed response can follow a completed write, so only a refusal is certain.
+  const message =
     code === "permission-denied"
-      ? "Your account doesn't have permission to make this change."
+      ? `Couldn't ${action} this activity. Your account doesn't have permission to make this change.`
       : code === "unavailable"
-        ? "You appear to be offline. Nothing was saved — try again when you're connected."
-        : "Nothing was saved. Please try again.";
-  return new ManualActivityError("write_failed", `Couldn't ${action} this activity. ${detail}`, { cause });
+        ? `You appear to be offline. The ${action} wasn't confirmed. Once you're connected, check your activities before trying again.`
+        : `The ${action} wasn't confirmed. Check your activities before trying again.`;
+  return new ManualActivityError("write_failed", message, { cause });
 }
 
 const workoutRef = (uid: string, id: string) => doc(db, "users", uid, "healthWorkouts", id);

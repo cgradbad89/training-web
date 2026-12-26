@@ -27,6 +27,8 @@ interface RunActivityModalProps {
   matchedRun?: HealthWorkout | null;
   /** Four-state completion status (met/partial/missed/upcoming) — drives the header badge. */
   status: RunEntryStatus;
+  /** Recorded runs did not load: show no completion status. */
+  statusUnavailable?: boolean;
   /** Calendar date of this planned session. */
   sessionDate: Date;
 }
@@ -114,6 +116,7 @@ export function RunActivityModal({
   plannedEntry,
   matchedRun,
   status,
+  statusUnavailable = false,
   sessionDate,
 }: RunActivityModalProps): React.JSX.Element | null {
   const { user } = useAuth();
@@ -254,11 +257,11 @@ export function RunActivityModal({
               >
                 {typeLabel}
               </h2>
-              <span
+              {!statusUnavailable && <span
                 className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${STATUS_BADGE[status].className}`}
               >
                 {STATUS_BADGE[status].label}
-              </span>
+              </span>}
             </div>
             <p className="text-xs text-textSecondary mt-0.5">{dateLabel}</p>
           </div>
@@ -328,6 +331,8 @@ export function RunActivityModal({
               </div>
             )}
           </div>
+
+          {statusUnavailable && <p className="text-sm text-textSecondary">Recorded runs could not be loaded.</p>}
 
           {/* Planned notes (if any) */}
           {notes && (

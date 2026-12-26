@@ -22,6 +22,7 @@ import {
 } from "@/services/races";
 import { type RunningPlan, isRunningPlan } from "@/types/plan";
 import { useAppData } from "@/contexts/AppDataContext";
+import { LoadErrorNotice } from "@/components/ui/LoadErrorNotice";
 import { CardHeading, Chip, SurfaceHeader, Tile, TileGrid, cardClass, iconButtonClass, primaryButtonClass, secondaryButtonClass, segmentButtonClass, segmentGroupClass } from "@/components/secondary/SurfacePrimitives";
 import {
   type Race,
@@ -973,6 +974,8 @@ function Field({
 interface RunPickerModalProps {
   race: Race;
   activities: HealthWorkout[];
+  /** Recorded runs did not load, so an empty list means nothing. */
+  activitiesFailed: boolean;
   onSelect: (run: HealthWorkout) => void;
   onClose: () => void;
 }
@@ -980,6 +983,7 @@ interface RunPickerModalProps {
 function RunPickerModal({
   race,
   activities,
+  activitiesFailed,
   onSelect,
   onClose,
 }: RunPickerModalProps) {
@@ -1010,7 +1014,7 @@ function RunPickerModal({
         <div className="overflow-y-auto flex-1 px-2 py-1">
           {nearby.length === 0 ? (
             <p className="text-sm text-textSecondary text-center py-10 px-4">
-              No runs found within 30 days of this race
+              {activitiesFailed ? "Recorded runs could not be loaded." : "No runs found within 30 days of this race"}
             </p>
           ) : (
             <ul className="flex flex-col gap-1">
@@ -1091,6 +1095,12 @@ export default function RacesPage() {
     overrides,
     overridesLoading,
     overridesResolution,
+    racesResolution,
+    workoutsResolution,
+    plansResolution,
+    refreshRaces,
+    refreshWorkouts,
+    refreshPlans,
   } = useAppData();
   // Production exposure is owner-only in the UI as well (defence in depth: the save path independently requires the verified owner session).
   const ownerProduction = isOwnerRaceConfirmationProductionEnabled();
@@ -1183,6 +1193,14 @@ export default function RacesPage() {
       (a, b) =>
         parseLocalDate(b.raceDate).getTime() - parseLocalDate(a.raceDate).getTime()
     );
+
+  const racesFailed = racesResolution === "error";
+  const activitiesFailed = workoutsResolution === "error" && activities.length === 0;
+  const failedSources = [
+    { failed: racesFailed, name: "races", reload: refreshRaces },
+    { failed: workoutsResolution === "error", name: "recorded runs", reload: refreshWorkouts },
+    { failed: plansResolution === "error", name: "training plans", reload: refreshPlans },
+  ].filter((source) => source.failed);
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
@@ -1358,12 +1376,15 @@ export default function RacesPage() {
         }
       />
       {error ? <p role="alert" className="text-sm font-medium text-danger">{error}</p> : null}
+      {failedSources.length > 0 && <LoadErrorNotice
+        message={`Could not load: ${failedSources.map((source) => source.name).join(", ")}. ${racesFailed && races.length === 0 ? "Your races are not shown." : "Some information may be missing or out of date."}`}
+        onRetry={() => failedSources.forEach((source) => void source.reload())} />}
 
       <div className={`${segmentGroupClass} sm:self-start`} role="group" aria-label="Race dates">
         {["Upcoming", "Past"].map((label, i) => (
           <button key={label} type="button" className={`${segmentButtonClass} sm:min-w-36`}
             aria-pressed={showPast === Boolean(i)} onClick={() => { setPendingAnchor(""); setShowPast(Boolean(i)); }}>
-            {label} · {i ? pastRaces.length : upcomingRaces.length}
+            {label}{racesFailed && !(i ? pastRaces : upcomingRaces).length ? "" : ` · ${(i ? pastRaces : upcomingRaces).length}`}
           </button>
         ))}
       </div>
@@ -1371,7 +1392,7 @@ export default function RacesPage() {
         {/* Upcoming */}
         <section hidden={showPast} aria-label="Upcoming races">
           {upcomingRaces.length === 0 ? (
-            <EmptyState message="No upcoming races. Add one to start tracking your goal." />
+            !racesFailed && <EmptyState message="No upcoming races. Add one to start tracking your goal." />
           ) : (
             <div className="flex flex-col gap-3">
               {upcomingRaces.map((race) => card(race, false))}
@@ -1382,7 +1403,7 @@ export default function RacesPage() {
         {/* Past */}
         <section hidden={!showPast} aria-label="Past races" className="flex flex-col gap-3">
           {pastRaces.length === 0 ? (
-            <EmptyState message="Past races will appear here." />
+            !racesFailed && <EmptyState message="Past races will appear here." />
           ) : (
             <>
               <ResultsByDistance races={pastRaces} />
@@ -1415,6 +1436,7 @@ export default function RacesPage() {
           <RunPickerModal
             race={pickerRace}
             activities={activities}
+            activitiesFailed={activitiesFailed}
             onSelect={handleAssociate}
             onClose={() => setPickerRaceId(null)}
           />
