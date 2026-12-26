@@ -39,6 +39,9 @@ export const labels = {
   cross: "Cross-training time",
 };
 export type Metric = keyof typeof labels;
+// Apple, Garmin and manual recordings count together. Only heart rate, which
+// depends on the measuring device, is compared within one source.
+export type SourceRule = "any-source" | "same-source";
 export type WindowSize = "28" | "90" | "quarters";
 export type History = { records: HealthWorkout[]; duplicates: HealthWorkout[]; boundary?: string };
 export const days = (range: DateRange) => reportingDateCount(range)!;
@@ -127,7 +130,7 @@ export function summarize(history: History, range: DateRange, normalized = false
     value: number | null,
     eligible: HealthWorkout[],
     samples = eligible,
-    membership = false,
+    sourceRule: SourceRule = "any-source",
   ) => {
     const providers = [...new Set(samples.map(source))].sort();
     return {
@@ -135,7 +138,7 @@ export function summarize(history: History, range: DateRange, normalized = false
       samples,
       eligible: eligible.length,
       providers,
-      membership,
+      sourceRule,
       range,
       limited,
       conflicted,
@@ -159,7 +162,7 @@ export function summarize(history: History, range: DateRange, normalized = false
   }
   const metrics = {
     miles: observation(miles, runs, measured),
-    runs: observation(count(runs), runs, runs, true),
+    runs: observation(count(runs), runs),
     time: duration(runs),
     pace: observation(
       running.pace,
@@ -167,18 +170,19 @@ export function summarize(history: History, range: DateRange, normalized = false
       runs.filter((r) => positive(r.distanceMiles) && positive(r.durationSeconds)),
     ),
     longest: observation(running.longestMiles ?? miles, runs, measured),
-    active: observation(records.length ? active : null, runs, runs, true),
+    active: observation(records.length ? active : null, runs),
     weekly: observation(miles === null ? null : miles / divisor, runs, measured),
-    frequency: observation(records.length ? runs.length / divisor : null, runs, runs, true),
+    frequency: observation(records.length ? runs.length / divisor : null, runs),
     hr: observation(
       heart.length ? heart.reduce((sum, r) => sum + r.avgHeartRate!, 0) / heart.length : null,
       runs,
       heart,
+      "same-source",
     ),
-    workouts: observation(count(workouts), workouts, workouts, true),
+    workouts: observation(count(workouts), workouts),
     workoutTime: duration(workouts),
-    strength: observation(count(strength), strength, strength, true),
-    strengthRate: observation(records.length ? strength.length / divisor : null, strength, strength, true),
+    strength: observation(count(strength), strength),
+    strengthRate: observation(records.length ? strength.length / divisor : null, strength),
     cross: duration(cross),
   };
   return { range, records, runs, workouts, metrics, weeks, limited, conflicted, longest };
@@ -196,15 +200,9 @@ export function comparison(current: Observation, base: Observation, aligned = tr
   if (current.method !== base.method) return "Different methods";
   // Empty category counts are observations of the loaded list only. Never
   // interpret a period with no records as zero or use a zero divisor.
-  // Counting sessions does not depend on a device's measurement method.
-  // A manual addition is compatible only alongside the same single device source.
-  const basis = (o: Observation) =>
-    o.membership && o.providers.length > 1 ? o.providers.filter((p) => p !== "Manual") : o.providers;
-  const a = basis(current),
-    b = basis(base);
+  const [a, b] = [current.providers, base.providers];
   if (
-    current.samples.length &&
-    base.samples.length &&
+    (current.sourceRule === "same-source" || base.sourceRule === "same-source") &&
     (a.length !== 1 || b.length !== 1 || a[0] !== b[0] || b[0] === "Unknown")
   )
     return "Different or unverified sources";
