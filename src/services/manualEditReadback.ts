@@ -42,3 +42,16 @@ export async function readConfirmedManualEdit(
   signal.throwIfAborted();
   return { workout: docToHealthWorkout(id, row), override: (override ?? null) as WorkoutOverride | null };
 }
+
+
+// Only a confirmed, server-side absence permits another guarded create.
+// A 404 from the review endpoint alone can also mean unavailable or invalid.
+export async function manualCreateExists(uid: string, id: string, caller: AbortSignal) {
+  const signal = AbortSignal.any([caller, AbortSignal.timeout(5000)]);
+  const snapshot = await whileGuardedClientOpen(signal, () =>
+    getDocFromServer(doc(db, "users", uid, "healthWorkouts", id)));
+  signal.throwIfAborted();
+  if (snapshot.id !== id || snapshot.metadata.fromCache !== false || snapshot.metadata.hasPendingWrites !== false)
+    throw Error("Current activity unavailable.");
+  return snapshot.exists();
+}

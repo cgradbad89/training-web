@@ -27,6 +27,18 @@ vi.mock("firebase/firestore", () => ({
     return { id: path.split("/").pop(), exists: () => data !== undefined, data: () => data };
   },
   setDoc: h.setDoc,
+  runTransaction: async (_db: unknown, run: (tx: unknown) => Promise<unknown>) => {
+    const writes: Promise<void>[] = [];
+    const result = await run({
+      get: async ({path}: {path: string}) => {
+        const data = h.store.get(path);
+        return {id:path.split("/").pop(), exists:()=>data !== undefined, data:()=>data};
+      },
+      set: (ref: unknown, value: unknown) => writes.push(h.setDoc(ref,value)),
+    });
+    await Promise.all(writes);
+    return result;
+  },
   getDocs: vi.fn(), deleteDoc: vi.fn(), writeBatch: vi.fn(),
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: h.user, loading: false }) }));

@@ -88,10 +88,11 @@ export async function autoMatchCrossTrainingSessions(
       })),
     };
     try {
-      await updatePlan(uid, updated);
+      await updatePlan(uid, updated, plan);
       result.updatedPlanIds.push(plan.id);
       nextPlans.push(updated);
     } catch (error) {
+      result.matched -= matches.size;
       console.error("[AutoMatch] failed to persist workout plan", plan.id, error);
       nextPlans.push(plan);
     }

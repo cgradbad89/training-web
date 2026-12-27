@@ -17,8 +17,8 @@ import {
   updatePlan,
   deletePlan,
   setActivePlan,
-  fetchPlan,
-  setPlanCompletion,
+  mutatePlanInTransaction,
+  planCompletionPatch,
 } from "@/services/plans";
 import { deepCopyRunningPlan } from "@/utils/planCopy";
 import { planWeekIndexFor } from "@/utils/planMatching";
@@ -599,8 +599,11 @@ function PlansContent() {
     if (!slot) throw new Error("An earlier plan save is still pending.");
     setDeletedPlanNotice(null);
     try {
-      const latest = await fetchPlan(user.uid, planId);
-      if (!latest) {
+      const patch = planCompletionPatch("complete");
+      const result = await mutatePlanInTransaction(user.uid, planId, latest =>
+        latest.planType !== shown.planType ? null :
+        latest.status === "completed" ? latest : { ...latest, ...patch });
+      if (result.status === "missing") {
         // Writing would recreate a plan that was deleted elsewhere.
         setDeletedPlanNotice(`"${shown.name}" no longer exists, so it was not completed.`);
         const next = plans.find((p) => p.id !== planId)?.id ?? null;
@@ -608,12 +611,11 @@ function PlansContent() {
         await refreshPlans({ afterMutation: true });
         return;
       }
-      // Already completed elsewhere: keep its original completion date.
-      const done = latest.status === "completed"
-        ? latest
-        : await setPlanCompletion(user.uid, latest, "complete");
-      patchPlan(done, shown);
+      if (result.status === "rejected") throw Error(result.reason);
+      patchPlan(result.plan, shown);
       void refreshPlans({ afterMutation: true });
+    } catch {
+      throw Error("Plan completion was not saved. Check your connection and try again.");
     } finally {
       memory.releaseAction(planId, slot);
     }
