@@ -542,3 +542,21 @@ describe("Plan Insights verified mileage", () => {
     expect(currentProgress()).toContain("actual unavailable");
   });
 });
+
+it("defaults to Plan and switches to quality without extra reads or race cutoff", async () => {
+  h.races.mockResolvedValue([race({raceDate:"2020-01-01"})]);
+  await mount();
+  const group = container.querySelector('[aria-label="Plan Insights view"]')!;
+  const [plan,quality] = group.querySelectorAll("button");
+  expect(plan.getAttribute("aria-pressed")).toBe("true");
+  const reads = () => [h.workouts,h.overrides,h.settings,h.rawRoute,h.mileSplits,h.hydrate].map(fn=>fn.mock.calls.length);
+  const before = reads();
+  await act(async () => quality.click());
+  expect(quality.getAttribute("aria-pressed")).toBe("true");
+  expect(container.textContent).toContain("0 of 1 runs");
+  expect(container.textContent).toContain("in progress");
+  expect(container.textContent).toContain("Zone coverage");
+  expect(reads()).toEqual(before);
+  await act(async () => plan.click());
+  expect(container.querySelector('[aria-label="Training quality"]')).toBeNull();
+});

@@ -5,6 +5,7 @@ import { Shield, BotMessageSquare } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
+import { TrainingQualityReport } from "./TrainingQualityReport";
 import { SessionsToReview } from "./SessionsToReview";
 import { PlanInsightsSkeleton } from "./PlanInsightsSkeleton";
 import { PlanPerformanceActions } from "./PlanPerformanceActions";
@@ -82,7 +83,8 @@ function SectionHeader({
 export default function PlanInsightsPage() {
   const racePerformanceEnabled = isRacePerformanceDisplayEnabled();
   const { user, sessionEpoch, isSessionCurrent } = useAuth();
-  const pageActive = usePathname() === "/plan-insights";
+  const [quality, setQuality] = useState(false);
+  const pageActive = usePathname() === "/plan-insights" && !quality;
   const uid = user?.uid ?? null;
   const router = useRouter();
 
@@ -1046,11 +1048,28 @@ export default function PlanInsightsPage() {
           id="plan-top"
           ref={heading}
           tabIndex={-1}
-          className="text-2xl font-bold tracking-tight sm:text-[1.8125rem]"
+          className="shrink-0 text-2xl font-bold tracking-tight sm:text-[1.8125rem]"
         >
           Plan Insights
         </h1>
-        <div className={styles.controls}>
+        <div role="group" aria-label="Plan Insights view" className="inline-flex max-w-full rounded-xl border border-border bg-surface p-1">
+          {["Plan", "Training quality"].map((name, i) => {
+            const selected = quality === (i === 1);
+            return <button key={name} type="button" aria-pressed={selected}
+              onClick={() => setQuality(i === 1)}
+              className={"rounded-lg px-3 py-2.5 text-sm font-semibold " +
+                (selected ? "bg-card text-primary shadow-sm" : "text-textSecondary")}>
+              {name}
+            </button>;
+          })}
+        </div>
+      </header>
+      {quality ? (
+        activityReady && settingsResolution === "success"
+          ? <TrainingQualityReport workouts={workouts} maxHr={maxHr} restingHr={restingHr} complete={completeHistory} />
+          : <p role="status">Training quality needs workout history, corrections and heart rate settings. Check the connection and reload.</p>
+      ) : (<>
+        <div className={styles.controls + " mb-4"}>
           <button
             onClick={() =>
               askCoach(
@@ -1096,7 +1115,6 @@ export default function PlanInsightsPage() {
           )}
           {sections.length > 1 && <JumpToSection sections={sections} />}
         </div>
-      </header>
       {!sourceHasLoaded.races ? (
         <p role={racesResolution === "error" ? "alert" : "status"}>
           {racesResolution === "error"
@@ -1140,6 +1158,7 @@ export default function PlanInsightsPage() {
           Back to top ↑
         </button>
       )}
+      </>)}
     </div>
   );
 }
