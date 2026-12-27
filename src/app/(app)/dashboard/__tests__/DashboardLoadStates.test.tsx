@@ -125,3 +125,63 @@ describe("Dashboard load states", () => {
     expect(alerts()).toEqual([]);
   });
 });
+
+describe("Week Score context", () => {
+  const activity = (workoutId: string, startDate: Date, distanceMiles: number) =>
+    ({ ...run, workoutId, startDate, distanceMiles });
+  const original = () => window.history.replaceState(null, "", "/dashboard");
+  beforeEach(original);
+  afterEach(original);
+
+  it("shows the selected run count and no invented mileage with no prior runs", async () => {
+    h.app = appData({ workouts: [run] });
+    await render();
+    expect(weekScore()).toContain("1 run · — mi/wk prior 30d");
+  });
+
+  it("includes the first local midnight and last millisecond before Monday, excluding the current week", async () => {
+    h.app = appData({ workouts: [
+      activity("too-old", new Date(2026, 8, 4, 23, 59, 59, 999), 60),
+      activity("first", new Date(2026, 8, 5), 10),
+      activity("last", new Date(2026, 9, 4, 23, 59, 59, 999), 15),
+      activity("monday", new Date(2026, 9, 5), 12), run,
+    ] });
+    await render();
+    expect(weekScore()).toContain("2 runs · 5.8 mi/wk prior 30d");
+  });
+
+  it("applies corrections and exclusions to the same history and skips cycling", async () => {
+    h.app = appData({ workouts: [run, activity("hidden", new Date(2026, 9, 7), 4),
+      activity("prior", new Date(2026, 8, 28), 12), activity("excluded", new Date(2026, 8, 25), 8),
+      { ...activity("ride", new Date(2026, 8, 18), 40), activityType: "cycling", displayType: "Cycling", isRunLike: false }],
+      overrides: { excluded: { isExcluded: true }, hidden: { isExcluded: true }, prior: { distanceMilesOverride: 30 } },
+    });
+    await render();
+    expect(weekScore()).toContain("1 run · 7.0 mi/wk prior 30d");
+  });
+
+  it("uses the selected past week across the spring daylight-saving change", async () => {
+    window.history.replaceState(null, "", "/dashboard?week=2026-03-16");
+    h.app = appData({ workouts: [
+      activity("before", new Date(2026, 1, 13, 23, 30), 30),
+      activity("first", new Date(2026, 1, 14), 15),
+      activity("in-week", new Date(2026, 2, 17), 4), run,
+    ] });
+    await render();
+    expect(weekScore()).toContain("1 run · 3.5 mi/wk prior 30d");
+  });
+
+  it("counts zero runs for a scored plan week and treats missing prior mileage as unknown", async () => {
+    h.app = appData({ plans: [plan], workouts: [{ ...activity("unknown", new Date(2026, 8, 20), 0),
+      distanceMeters: null, distanceMilesRecorded: false }] });
+    await render();
+    expect(weekScore()).toContain("0 runs · — mi/wk prior 30d");
+  });
+
+  it.each([{}, { plansResolution: "error" }, { workoutsLoading: true, workoutsResolution: "loading" }])(
+    "hides context without a score (%j)", async input => {
+      h.app = appData(input);
+      await render();
+      expect(weekScore()).not.toContain("mi/wk prior 30d");
+    });
+});
