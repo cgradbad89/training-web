@@ -1,17 +1,18 @@
 "use client";
 
 import { ActivityRings, type RingDatum } from "@/components/ActivityRings";
-import type { RingMetric } from "@/types/healthGoal";
+import type { DisplayRingMetric } from "@/lib/ringSet";
 
 export interface RingKpiCardProps {
-  metric: RingMetric;
+  metric: DisplayRingMetric;
   label: string;
   coverage?: string;
   measured?: boolean;
   /** Period actual (today's value, or the summed actual for 7d/30d/YTD). */
-  value: number;
+  value: number | null;
+  failed?: boolean;
   /** Resolved goal for the same period (daily goal, or summed daily goals). */
-  goal: number;
+  goal: number | null;
   /** Uncapped; 1.0 = 100%. Must equal the hero ring's progress. */
   progress: number;
   color: string;
@@ -32,19 +33,24 @@ export function RingKpiCard({
   coverage,
   measured,
   value,
+  failed,
   goal,
   progress,
   color,
   valueFormatter,
   onClick,
 }: RingKpiCardProps) {
-  const ring: RingDatum[] = [
+  const actual = failed ? "Couldn't load" : value === null ? "No data" : valueFormatter(value);
+  const target = goal === null ? "Goal unavailable" : (measured ? "avg goal " : "goal ") + valueFormatter(goal);
+  const hidePercent = value === null || goal === null || failed;
+  const ring: RingDatum<DisplayRingMetric>[] = [
     {
       metric,
       label,
       progress,
       color,
-      valueLabel: `${valueFormatter(value)} / ${valueFormatter(goal)}`,
+      hidePercent,
+      valueLabel: actual + " · " + target,
     },
   ];
   const pct = Number.isFinite(progress) ? Math.round(progress * 100) : 0;
@@ -58,15 +64,15 @@ export function RingKpiCard({
           className="text-sm font-bold tabular-nums"
           style={{ color: `color-mix(in srgb, ${color} 65%, var(--color-textPrimary-raw))` }}
         >
-          {measured && "Historical "}{pct}%
+          {!hidePercent && <>{measured && "Historical "}{pct}%</>}
         </span>
       </div>
       <div className="min-w-0">
         <p className="text-base font-bold text-textPrimary tabular-nums break-words">
-          {valueFormatter(value)}
+          {actual}
         </p>
         <p className="text-xs text-textSecondary break-words">
-          {label} · {measured && "avg "}goal {valueFormatter(goal)}
+          {label} · {target}
           {coverage && <span className="block">{coverage}</span>}
         </p>
       </div>
@@ -75,7 +81,7 @@ export function RingKpiCard({
 
   if (!onClick) {
     return (
-      <div className="bg-card rounded-2xl border border-border p-3 flex flex-col gap-2">
+      <div className="min-w-0 bg-card rounded-2xl border border-border p-3 flex flex-col gap-2 max-[641px]:p-[.6rem] max-[641px]:[&_svg]:size-8">
         {content}
       </div>
     );
@@ -87,10 +93,10 @@ export function RingKpiCard({
       onClick={onClick}
       aria-label={`${label} — open trends`}
       aria-describedby={"ring-info-" + metric}
-      className="bg-card rounded-2xl border border-border p-3 flex flex-col gap-2 text-left hover:bg-surface transition-colors cursor-pointer"
+      className="min-w-0 bg-card rounded-2xl border border-border p-3 flex flex-col gap-2 text-left hover:bg-surface transition-colors cursor-pointer"
     >
       <span className="sr-only" id={"ring-info-" + metric}>
-        {valueFormatter(value)} of {valueFormatter(goal)}. {coverage}. Historical progress {pct}%.
+        {actual}. {target}. {coverage}. {!hidePercent && "Historical progress " + pct + "%."}
       </span>
       {content}
     </button>

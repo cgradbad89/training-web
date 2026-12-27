@@ -4,18 +4,11 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
   ActivityRings,
-  RING_COLORS,
-  RING_LABELS,
-  RING_UNITS,
-  fmtRingNumber,
-  type RingDatum,
+  displayRings,
 } from "@/components/ActivityRings";
+import { garminMergeEnabled, healthSourceLabel, intensityStart, ringMetricsFor } from "@/lib/ringSet";
 import {
-  RING_METRICS,
-  dailyRingProgress,
   eachDate,
-  periodRingProgress,
-  resolveGoalForDate,
   shiftDate,
   toIsoDate,
 } from "@/lib/ringMath";
@@ -44,6 +37,7 @@ export interface RingCalendarProps {
   metricsByDate: Map<string, HealthMetric>;
   goals: HealthGoalDoc[];
   goalsLoaded?: boolean;
+  garminFailed?: (start: string, end: string) => boolean;
   /**
    * Fired whenever the visible date range changes (view switch / month nav)
    * so the parent can fetch+cache just that range.
@@ -54,27 +48,6 @@ export interface RingCalendarProps {
   initialDate?: string;
   initialView?: CalendarView;
   onWakeDateClick?: (date: string) => void;
-}
-
-/** Daily rings (with value labels) for one calendar day. */
-function ringsForDate(
-  date: string,
-  metricsByDate: Map<string, HealthMetric>,
-  goals: HealthGoalDoc[],
-  todayIso: string
-): RingDatum[] {
-  const doc = date <= todayIso ? metricsByDate.get(date) : undefined;
-  return RING_METRICS.map((metric) => {
-    const value = recordedHealthValue(doc?.[metric]);
-    const goal = resolveGoalForDate(goals, metric, date);
-    return {
-      metric,
-      label: RING_LABELS[metric],
-      progress: dailyRingProgress(value, goal),
-      color: RING_COLORS[metric],
-      valueLabel: value === undefined ? "Unavailable" : `${fmtRingNumber(metric, value)} / ${fmtRingNumber(metric, goal)}${RING_UNITS[metric]}`,
-    };
-  });
 }
 
 /** "Mon, Jun 8" header for the day detail panel. */
@@ -94,17 +67,6 @@ function measure(row: HealthMetric | undefined, metric: string) {
   if (metric === "hr") return recordedHealthValue(row?.resting_hr) || undefined;
 }
 
-function cell(date: string, todayIso: string, metricsByDate: Map<string, HealthMetric>, metric: string, goalsLoaded: boolean) {
-  const row = metricsByDate.get(date);
-  const values = RING_METRICS.flatMap(key => recordedHealthValue(row?.[key]) ?? []);
-  const value = measure(row, metric);
-  const future = date > todayIso;
-  const text = future ? "Future" : metric === "rings" ? !goalsLoaded || !values.length ? "—" :
-    values.every(n => n === 0) ? "0" : undefined :
-    value === undefined ? "—" : value.toFixed(metric === "sleep" ? 1 : 0);
-  return { text, future, value };
-}
-
 function sleepTime(hours: number) {
   const minutes = Math.round(hours * 60);
   return Math.floor(minutes / 60) + "h " + String(minutes % 60).padStart(2, "0") + "m";
@@ -119,6 +81,7 @@ export function RingCalendar({
   metricsByDate,
   goals,
   goalsLoaded = true,
+  garminFailed = () => false,
   onVisibleRangeChange,
   onMetricClick,
   onWakeDateClick,
@@ -161,8 +124,28 @@ export function RingCalendar({
   })();
 
   useEffect(() => {
-    onVisibleRangeChange?.(visibleRange.start, visibleRange.end);
-  }, [visibleRange.start, visibleRange.end, onVisibleRangeChange]);
+    onVisibleRangeChange?.(view === "month" ? intensityStart(visibleRange.start) : visibleRange.start, visibleRange.end);
+  }, [view, visibleRange.start, visibleRange.end, onVisibleRangeChange]);
+
+  const records = [...metricsByDate.values()];
+  function dayRings(date: string) {
+    const from = intensityStart(date);
+    const rows = eachDate(from, date).flatMap(day => metricsByDate.get(day) ?? []);
+    return displayRings(rows, goals, date, date, {
+      weekly: true, failed: garminFailed(date, date), intensityFailed: garminFailed(from, date),
+    });
+  }
+
+  function cell(date: string) {
+    const future = date > todayIso;
+    const rings = dayRings(date);
+    const values = rings.flatMap(ring => ring.value ?? []);
+    const value = measure(metricsByDate.get(date), metric);
+    const text = future ? "Future" : garminFailed(date, date) ? "!" :
+      metric === "rings" ? !goalsLoaded || !values.length ? "—" : values.every(n => n === 0) ? "0" : undefined :
+      value === undefined ? "—" : value.toFixed(metric === "sleep" ? 1 : 0);
+    return { rings, text, future, value };
+  }
 
   const selectedDay = selection === undefined && todayIso >= visibleRange.start && todayIso <= visibleRange.end ? todayIso : selection;
   const selected = selectedDay ? metricsByDate.get(selectedDay) : undefined;
@@ -199,33 +182,29 @@ export function RingCalendar({
       const start = toIsoDate(new Date(currentYear, monthIdx, 1));
       const endOfMonth = toIsoDate(new Date(currentYear, monthIdx + 1, 0));
       const end = endOfMonth > todayIso ? todayIso : endOfMonth; // to-date
-      const rings: RingDatum[] = RING_METRICS.map((metric) => {
-        const days = eachDate(start, end).map((date) => ({
-          date,
-          value: (metricsByDate.get(date)?.[metric] as number | undefined) ?? null,
-        }));
-        const progress = periodRingProgress(days, goals, metric, start, end);
-        return {
-          metric,
-          label: RING_LABELS[metric],
-          progress,
-          color: RING_COLORS[metric],
-          valueLabel: goalsLoaded && days.some(day => recordedHealthValue(day.value ?? undefined) !== undefined) ? `${Math.round(progress * 100)}%` : "—",
-        };
-      });
+      const failed = garminFailed(start, end);
+      const rings = displayRings(records, goals, start, end, { weekly: false, failed }).map(ring => ({
+        ...ring,
+        valueLabel: !goalsLoaded ? "—" : ring.hidePercent ? ring.valueLabel : Math.round(ring.progress * 100) + "%",
+      }));
       const dates = eachDate(start, end);
       const values = dates.flatMap(date => measure(metricsByDate.get(date), metric) ?? []);
-      const count = metric === "rings" ? dates.filter(date =>
-        RING_METRICS.some(key => recordedHealthValue(metricsByDate.get(date)?.[key]) !== undefined)).length : values.length;
-      const mean = values.length ? values.reduce((a,b) => a+b) / values.length : undefined;
-      return { monthIdx, rings, count, days: dates.length, mean };
+      const count = metric === "rings" ? dates.filter(date => {
+        const row = metricsByDate.get(date);
+        return row && ringMetricsFor(date, garminMergeEnabled()).some(key =>
+          key === "intensity_minutes"
+            ? recordedHealthValue(row.intensity_moderate_mins) !== undefined && recordedHealthValue(row.intensity_vigorous_mins) !== undefined
+            : recordedHealthValue(row[key]) !== undefined);
+      }).length : values.length;
+      const mean = !failed && values.length ? values.reduce((a,b) => a+b) / values.length : undefined;
+      return { monthIdx, rings, count, days: dates.length, mean, failed };
     });
   })();
 
   const maximum = Math.max(0, ...(view === "month" ? monthGrid.days : weekDays)
     .filter(date => date <= todayIso).map(date => measure(metricsByDate.get(date), metric) ?? 0));
   const selectedDayRings = selectedDay
-    ? ringsForDate(selectedDay, metricsByDate, goals, todayIso)
+    ? dayRings(selectedDay)
     : null;
 
   return (
@@ -309,9 +288,10 @@ export function RingCalendar({
       </div>
 
       <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-textSecondary">
-        {(metric === "rings" || view === "ytd") && RING_METRICS.map(key =>
-          <span key={key}><i aria-hidden className="mr-1 inline-block size-2.5 rounded-full" style={{background:RING_COLORS[key]}} />{RING_LABELS[key]}</span>)}
-        <span>Apple Health · — unavailable · Today is partial · Future dates disabled</span>
+        {(metric === "rings" || view === "ytd") && dayRings(visibleRange.end).map(ring =>
+          <span key={ring.metric}><i aria-hidden className="mr-1 inline-block size-2.5 rounded-full" style={{background:ring.color}} />{ring.label}</span>)}
+        <span>{healthSourceLabel(visibleRange.start, visibleRange.end, garminMergeEnabled())} · — unavailable · Today is partial · Future dates disabled</span>
+        {garminFailed(visibleRange.start, visibleRange.end) && <span>! Couldn&apos;t load Garmin health</span>}
         {metric !== "rings" && view !== "ytd" && <span>Stronger color indicates a higher reading in this view.</span>}
       </div>
       <div data-calendar={view}>
@@ -327,9 +307,8 @@ export function RingCalendar({
               dayNumber={Number(date.slice(8, 10))}
               isToday={date === todayIso}
               selected={selectedDay === date}
-              rings={ringsForDate(date, metricsByDate, goals, todayIso)}
               size={44}
-              maximum={maximum} {...cell(date, todayIso, metricsByDate, metric, goalsLoaded)} onSelect={() => toggleDay(date)}
+              maximum={maximum} {...cell(date)} onSelect={() => toggleDay(date)}
             />
           ))}
         </div>
@@ -359,9 +338,8 @@ export function RingCalendar({
                 dayNumber={Number(date.slice(8, 10))}
                 isToday={date === todayIso}
                 selected={selectedDay === date}
-                rings={ringsForDate(date, metricsByDate, goals, todayIso)}
                 size={44}
-                maximum={maximum} {...cell(date, todayIso, metricsByDate, metric, goalsLoaded)} onSelect={() => toggleDay(date)}
+                maximum={maximum} {...cell(date)} onSelect={() => toggleDay(date)}
               />
             ))}
           </div>
@@ -372,7 +350,7 @@ export function RingCalendar({
       {/* ── YTD view ───────────────────────────────────────────────── */}
       {view === "ytd" && (
         <div className="flex flex-col">
-          {ytdMonths.map(({ monthIdx, rings, count, days, mean }) => (
+          {ytdMonths.map(({ monthIdx, rings, count, days, mean, failed }) => (
             <button
               key={monthIdx}
               type="button"
@@ -386,7 +364,7 @@ export function RingCalendar({
               <span className="text-sm text-textPrimary w-24 text-left">
                 {MONTH_NAMES[monthIdx]}
               </span>
-              <span className="text-xs text-textSecondary">{count}/{days} days</span>
+              <span className="text-xs text-textSecondary">{failed ? "Couldn't load" : count + "/" + days + " days"}</span>
               {mean !== undefined && <strong className="text-sm">Avg {metric === "sleep" ? sleepTime(mean) : Math.round(mean) + (metric === "hr" ? " bpm" : " min")}</strong>}
               <span className="flex flex-1 flex-wrap justify-end gap-2">
                 {rings.filter(r => r.valueLabel !== "—").map(r => (
@@ -427,20 +405,25 @@ export function RingCalendar({
               Inspect wake date
             </button>
           )}
-          {selected?.sleep_total_hours != null && <p className="mb-2 text-sm">Main sleep · {sleepTime(selected.sleep_total_hours)}</p>}
-          <p className="mb-3 text-sm">Resting HR · {selected?.resting_hr ? selected.resting_hr + " bpm" : "—"} · Awake · {selected?.sleep_awake_mins != null ? selected.sleep_awake_mins + " min" : "—"}</p>
+          <p className="mb-2 text-xs text-textSecondary">{healthSourceLabel(selectedDay, selectedDay, garminMergeEnabled())}</p>
+          {garminFailed(selectedDay, selectedDay) ? <p>Couldn&apos;t load sleep and resting HR.</p> : <>
+            {selected?.sleep_total_hours != null && <p className="mb-2 text-sm">Main sleep · {sleepTime(selected.sleep_total_hours)}</p>}
+            <p className="mb-3 text-sm">Resting HR · {selected?.resting_hr ? selected.resting_hr + " bpm" : "—"} · Awake · {selected?.sleep_awake_mins != null ? selected.sleep_awake_mins + " min" : "—"}</p>
+          </>}
           <div className="flex flex-wrap items-center justify-center gap-4">
-            {goalsLoaded && RING_METRICS.some(key => selected?.[key] != null) && <ActivityRings rings={selectedDayRings} size={124} />}
+            {goalsLoaded && selectedDayRings.some(ring => ring.value !== null) && <ActivityRings rings={selectedDayRings} size={124} />}
             <div className="grid min-w-0 flex-1 gap-1">
-              {RING_METRICS.map((key, i) => <button key={key} type="button" onClick={() => onMetricClick?.(key)}
-                className="flex flex-wrap justify-between gap-1 rounded-xl bg-surface px-3 py-2 text-sm">
-                <strong>{RING_LABELS[key]} ↗</strong>
-                <span>{selected?.[key] == null ? "—" : key === "sleep_total_hours" ? sleepTime(selected[key]) : fmtRingNumber(key, selected[key])}
-                  {" / "}{!goalsLoaded ? "—" : key === "sleep_total_hours"
-                    ? sleepTime(resolveGoalForDate(goals,key,selectedDay))
-                    : fmtRingNumber(key, resolveGoalForDate(goals,key,selectedDay)) + RING_UNITS[key]}
-                  {selected?.[key] != null && goalsLoaded && " · " + Math.round(selectedDayRings[i].progress * 100) + "%"}</span>
-              </button>)}
+              {selectedDayRings.map(ring => {
+                const key = ring.metric;
+                const classes = "flex flex-wrap justify-between gap-1 rounded-xl bg-surface px-3 py-2 text-sm";
+                const text = <span>{!goalsLoaded && ring.value !== null ? "Scoring unavailable" : ring.valueLabel}
+                  {goalsLoaded && !ring.hidePercent && " · " + Math.round(ring.progress * 100) + "%"}</span>;
+                return key === "intensity_minutes"
+                  ? <div key={key} className={classes}><strong>{ring.label} · Week to date</strong>{text}</div>
+                  : <button key={key} type="button" onClick={() => onMetricClick?.(key)} className={classes}>
+                    <strong>{ring.label} ↗</strong>{text}
+                  </button>;
+              })}
             </div>
           </div>
         </div>
@@ -458,7 +441,7 @@ interface DayCellProps {
   dayNumber: number;
   isToday: boolean;
   selected: boolean;
-  rings: RingDatum[];
+  rings: ReturnType<typeof displayRings>;
   size: number;
   onSelect: () => void;
 }
@@ -481,7 +464,7 @@ function DayCell({
       aria-current={isToday ? "date" : undefined}
       title={value !== undefined && !future ? formatDayTitle(date) + " · " + text : undefined}
       id={"health-day-" + date} disabled={future}
-      aria-label={formatDayTitle(date) + (text === "—" ? " unavailable" : " " + (text ?? "rings"))}
+      aria-label={formatDayTitle(date) + (text === "!" ? " Couldn't load" : text === "—" ? " unavailable" : " " + (text ?? "rings"))}
       aria-pressed={selected}
       className={`flex flex-col items-center gap-0.5 py-1.5 px-0.5 rounded-xl transition-colors ${
         selected ? "bg-surface ring-2 ring-primary" : "hover:bg-surface"

@@ -1,5 +1,6 @@
 import { useState, type RefObject } from "react";
 import { eachDate, resolveGoalForDate, shiftDate, weekdayKey, type HealthGoalDoc } from "@/lib/ringMath";
+import { garminMergeEnabled, healthSourceLabel } from "@/lib/ringSet";
 import { recordedHealthValue } from "@/utils/reporting/healthEvidence";
 import { attainment, previousDates, sleepDifference, change, duration, fields, meanClock, measurements, reading, series, sleepClock, stats, type Field, type Ledger, type WeightUnit } from "./analysis";
 import { HealthPlot } from "./HealthPlot";
@@ -10,9 +11,9 @@ function quantity(value: number | undefined, units: string, digits = 0) {
 }
 
 type Evidence = { records: Ledger; goals: HealthGoalDoc[] | null; today: string };
-type Period = Evidence & { retained: boolean; start: string; end: string };
+type Period = Evidence & { failed?: boolean; retained: boolean; start: string; end: string };
 
-export function HealthOverviewEvidence({ records, start, end, today, goals, retained, onRecovery }: Period & {
+export function HealthOverviewEvidence({ failed, records, start, end, today, goals, retained, onRecovery }: Period & {
   onRecovery: (date: string) => void;
 }) {
   const dates = eachDate(start, end);
@@ -37,10 +38,11 @@ export function HealthOverviewEvidence({ records, start, end, today, goals, reta
   ] as const;
   return <section aria-label="Health overview" className={styles.stack}>
     <div className={styles.panel}>
-      <div className={styles.row}><h2>Health summary</h2><span>Apple Health · {start}{!single && " – " + end}</span></div>
+      <div className={styles.row}><h2>Health summary</h2><span>{healthSourceLabel(start, end, garminMergeEnabled())} · {start}{!single && " – " + end}</span></div>
       <dl className={styles.stats} aria-label="Health measurements" data-summary="">
         {cards.map(card => {
           const {label, points, field} = card;
+          if (failed) return <div key={label}><dt>{label}</dt><dd>Couldn&apos;t load</dd></div>;
           const {count, average} = stats(points);
           const goal = "goal" in card;
           const isSleep = field === "sleep_total_hours";
@@ -63,10 +65,10 @@ export function HealthOverviewEvidence({ records, start, end, today, goals, reta
           </div>;
         })}
       </dl>
-      <p>Averages include measured zeros. Goal met uses each night’s target. Changes compare complete adjacent periods (pp = percentage points).</p>
+      {!failed && <p>Averages include measured zeros. Goal met uses each night’s target. Changes compare complete adjacent periods (pp = percentage points).</p>}
       <p>Nightly HRV, Fitness Age and activity load are unavailable in this history.</p>
     </div>
-    {!single && (night || resting) && <div className={styles.panel}>
+    {!failed && !single && (night || resting) && <div className={styles.panel}>
       <h2>Health trends</h2>
       <HealthPlot {...{ records, goals, dates, today }} fields={["sleep_total_hours", "resting_hr"]} onInspect={onRecovery} />
     </div>}
@@ -75,8 +77,8 @@ export function HealthOverviewEvidence({ records, start, end, today, goals, reta
         <button type="button" onClick={() => onRecovery(night?.date ?? end)}>{single || (!night && !resting) ? "Inspect wake date" : "Open recovery →"}</button>
       </div>
       <div className={styles.row}>
-        <span>Main sleep · {night?.value !== undefined ? duration(night.value) + " · " + night.date : "Unavailable"}</span>
-        <span>Resting HR · {resting ? quantity(resting.value, "bpm") + " · " + resting.date : "Unavailable"}</span>
+        <span>Main sleep · {failed ? "Couldn't load" : night?.value !== undefined ? duration(night.value) + " · " + night.date : "Unavailable"}</span>
+        <span>Resting HR · {failed ? "Couldn't load" : resting ? quantity(resting.value, "bpm") + " · " + resting.date : "Unavailable"}</span>
       </div>
       {(weight || vo2) && <div className={styles.row}>
         {weight && <span>Weight · {quantity(weight.value, "lb", 1)}{bmi !== undefined && " · BMI " + bmi.toFixed(1)} · {weight.date}</span>}
@@ -117,7 +119,8 @@ function Consistency({ dates, records }: { dates: string[]; records: Ledger }) {
   </div>;
 }
 
-export function HealthRecovery({ date, interval, controls, earliest, latest, records, readStatus, dateInputRef, goals, onDate, onTrends }: Omit<Evidence, "today"> & {
+export function HealthRecovery({ dayFailed, analysisFailed, date, interval, controls, earliest, latest, records, readStatus, dateInputRef, goals, onDate, onTrends }: Omit<Evidence, "today"> & {
+  dayFailed?: boolean; analysisFailed?: boolean;
   interval: { start: string; end: string } | null;
   controls: React.ReactNode;
   date: string; earliest: string; latest: string;
@@ -143,7 +146,8 @@ export function HealthRecovery({ date, interval, controls, earliest, latest, rec
           <button type="button" disabled={date >= latest} onClick={() => onDate(shiftDate(date,1))} aria-label="Next wake date">→</button>
         </div>
       </div>
-      <p>Apple Health · {date}{date === latest && " · Partial day, sleep shown by wake date"}</p>
+      <p>{healthSourceLabel(date, date, garminMergeEnabled())} · {date}{date === latest && " · Partial day, sleep shown by wake date"}</p>
+      {dayFailed ? <p>Couldn&apos;t load sleep and resting HR.</p> : <>
       {(readStatus !== "loaded" || !record) && <p role="status">{readStatus === "pending" ? "Loading health records for this date."
         : readStatus === "error" ? "The health records for this date could not be refreshed."
         : readStatus === "unloaded" ? "This date is outside the health history currently loaded." : "No health record for this wake date."}</p>}
@@ -157,6 +161,7 @@ export function HealthRecovery({ date, interval, controls, earliest, latest, rec
         <span>{goal === undefined ? "Sleep goal unavailable" : "Sleep goal for this wake date · " + duration(goal)}</span>
         <span>Resting HR · {quantity(reading(record, "resting_hr"), "bpm")}</span>
       </div>
+      </>}
       <nav aria-label="Jump to recovery section" className={styles.controls}>
         <a href="#sleep-analysis">Sleep</a><a href="#consistency">Consistency</a><a href="#heart">Heart</a><a href="#nights">Wake dates</a>
       </nav>
@@ -165,8 +170,8 @@ export function HealthRecovery({ date, interval, controls, earliest, latest, rec
       <div className={styles.row}><h2>Sleep analysis</h2>
         {controls}
       </div>
-      {interval && <>
-      <p>Analysis · {interval.start} – {interval.end} · {result.count}/{dates.length} measured nights</p>
+      {analysisFailed ? <p>Couldn&apos;t load Garmin health for these dates.</p> : interval && <>
+      <p>Analysis · {healthSourceLabel(interval.start, interval.end, garminMergeEnabled())} · {interval.start} – {interval.end} · {result.count}/{dates.length} measured nights</p>
       <dl className={styles.stats}>
         <div><dt>Average sleep</dt><dd>{result.average === undefined ? "—" : duration(result.average)}</dd></div>
         <div><dt>Goal met</dt><dd>{result.goalCount ? Math.round(100 * result.met / result.goalCount) + "%" : "—"}</dd>
@@ -176,7 +181,7 @@ export function HealthRecovery({ date, interval, controls, earliest, latest, rec
       </dl>
       <HealthPlot {...plot} fields={["sleep_total_hours","sleep_awake_mins"]} onInspect={onDate} /></>}
     </div>
-    {interval && <>
+    {!analysisFailed && interval && <>
     <Consistency {...{dates,records}} />
     <div className={styles.panel} id="heart" tabIndex={-1}>
       <h2>Resting heart rate</h2>
@@ -201,11 +206,13 @@ export function HealthRecovery({ date, interval, controls, earliest, latest, rec
   </section>;
 }
 
-export function Explorer({ retained, field, choose, start, end, records, goals, today, onInspect }: Period & {
+export function Explorer({ showLegacy = true, failed, retained, field, choose, start, end, records, goals, today, onInspect }: Period & {
+  showLegacy?: boolean;
   field: Field; choose: (key: Field) => void; onInspect: (date: string) => void;
 }) {
   const [unit, setUnit] = useState<WeightUnit>("lb");
   const dates = eachDate(start, end);
+  const garminField = ["sleep_total_hours", "sleep_awake_mins", "resting_hr", "steps", "move_calories"].includes(field);
   const vo2 = field === "vo2_max";
   return <section aria-label="Metric explorer" className={styles.panel} tabIndex={-1} id="metric-explorer">
     <div className={styles.row}>
@@ -213,7 +220,7 @@ export function Explorer({ retained, field, choose, start, end, records, goals, 
       <div className={styles.controls}>
         <select aria-label="Health measurement" value={field} onChange={event => choose(event.target.value as Field)}>
           {Array.from(new Set(fields.map(key => measurements[key][2]))).map(group =>
-            <optgroup label={group} key={group}>{fields.filter(key => measurements[key][2] === group).map(key =>
+            <optgroup label={group} key={group}>{fields.filter(key => measurements[key][2] === group && (showLegacy || key === field || (key !== "stand_hours" && key !== "exercise_mins"))).map(key =>
               <option key={key} value={key}>{measurements[key][0]}</option>)}</optgroup>)}
         </select>
         {field === "weight_lbs" && <select aria-label="Weight unit" value={unit} onChange={e => setUnit(e.target.value as WeightUnit)}>
@@ -221,9 +228,9 @@ export function Explorer({ retained, field, choose, start, end, records, goals, 
         </select>}
       </div>
     </div>
-    <p>Apple Health · {start} – {end}{end === today && " · Today is partial"}</p>
+    <p>{healthSourceLabel(start, end, garminField && garminMergeEnabled())} · {start} – {end}{end === today && " · Today is partial"}</p>
     {vo2 && <p>Sport and precision method unavailable. Running VO₂ max and Fitness Age require qualified estimates.</p>}
     {(field === "weight_lbs" || field === "bmi") && <p>Recorded observations only. BMI requires a weight on the same date. No verified height for recalculation.</p>}
-    <HealthPlot {...{ records, dates, goals, today, unit, retained }} fields={[field]} detailed onInspect={measurements[field][2] === "Sleep" ? onInspect : undefined} />
+    {failed && garminField ? <p>Couldn&apos;t load Garmin health.</p> : <HealthPlot {...{ records, dates, goals, today, unit, retained }} fields={[field]} detailed onInspect={measurements[field][2] === "Sleep" ? onInspect : undefined} />}
   </section>;
 }
