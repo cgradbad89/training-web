@@ -90,6 +90,7 @@ describe("computeWeekScore — pro-rated against plan through today", () => {
     // Through Wed: 10 mi scheduled & done, 1 session scheduled & done, load at
     // 120% of the pro-rated baseline (350 × 3/7 = 150 → 180).
     const input: WeekScoreInput = {
+      weekHasPlan: true,
       actualMiles: 10,
       plannedMiles: 10,
       thisWeekTotalLoad: 180,
@@ -109,6 +110,7 @@ describe("computeWeekScore — pro-rated against plan through today", () => {
 
   it("mid-week BEHIND → low score from each component", () => {
     const input: WeekScoreInput = {
+      weekHasPlan: true,
       actualMiles: 3, // of 10 scheduled through today
       plannedMiles: 10,
       thisWeekTotalLoad: 30, // of 150 pro-rated target
@@ -127,6 +129,7 @@ describe("computeWeekScore — pro-rated against plan through today", () => {
 
   it("Monday rest day with nothing scheduled → all components 100% (no baseline)", () => {
     const input: WeekScoreInput = {
+      weekHasPlan: true,
       actualMiles: 0,
       plannedMiles: 0, // rest day: nothing scheduled through today
       thisWeekTotalLoad: 0,
@@ -145,6 +148,7 @@ describe("computeWeekScore — pro-rated against plan through today", () => {
 
   it("rest day with a baseline present still gives run/workout full credit", () => {
     const input: WeekScoreInput = {
+      weekHasPlan: true,
       actualMiles: 0,
       plannedMiles: 0, // nothing scheduled → 100%
       thisWeekTotalLoad: 0,
@@ -161,6 +165,7 @@ describe("computeWeekScore — pro-rated against plan through today", () => {
 
   it("load fallback: scores load-to-date against weeklyBaseline × daysElapsed/7", () => {
     const input: WeekScoreInput = {
+      weekHasPlan: true,
       actualMiles: 0,
       plannedMiles: 0,
       thisWeekTotalLoad: 75, // of 350 × 3/7 = 150 → 50% → 0.5/1.2
@@ -175,6 +180,7 @@ describe("computeWeekScore — pro-rated against plan through today", () => {
 
   it("full week complete: pro-rated (daysElapsed=7) equals the full-week result", () => {
     const base = {
+      weekHasPlan: true,
       actualMiles: 30,
       plannedMiles: 40,
       thisWeekTotalLoad: 320,
@@ -198,6 +204,7 @@ describe("computeWeekScore — pro-rated against plan through today", () => {
     // Same actuals; pro-rating (smaller denominators) scores higher than the
     // old full-week denominators would — the core fix.
     const actuals = {
+      weekHasPlan: true,
       actualMiles: 12,
       thisWeekTotalLoad: 150,
       avgWeeklyLoad: 350,
@@ -216,5 +223,25 @@ describe("computeWeekScore — pro-rated against plan through today", () => {
       daysElapsed: 7,
     });
     expect(proRated.total).toBeGreaterThan(fullWeek.total);
+  });
+});
+
+describe("Week Score basis", () => {
+  const input: WeekScoreInput = {
+    weekHasPlan: false, daysElapsed: 3, plannedMiles: 0, actualMiles: 0,
+    sessionsCompleted: 0, sessionsPlanned: 0, thisWeekTotalLoad: 75, avgWeeklyLoad: 350,
+  };
+  it("names the baseline with no active prescriptions", () => {
+    expect(computeWeekScore(input)).toMatchObject({ basisLine: "vs 28-day load baseline", descriptionLine: "No plan this week" });
+  });
+  it("distinguishes an upcoming prescription from an absent plan", () => {
+    expect(computeWeekScore({ ...input, weekHasPlan: true }))
+      .toMatchObject({ basisLine: "vs plan through Wed", descriptionLine: "Nothing scheduled through today" });
+  });
+  it("keeps the future basis", () => {
+    expect(computeWeekScore({ ...input, daysElapsed: 0 }).basisLine).toBe("Upcoming week");
+  });
+  it.each([true, false])("preserves the pro-rated score with plan=%s", weekHasPlan => {
+    expect(computeWeekScore({ ...input, weekHasPlan })).toMatchObject({ runScore: 40, workoutScore: 25, loadScore: 15, total: 80 });
   });
 });

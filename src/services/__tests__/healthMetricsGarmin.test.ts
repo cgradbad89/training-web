@@ -21,7 +21,9 @@ vi.mock("firebase/firestore", () => ({
   },
 }));
 
-import { fetchAllHealthMetrics, fetchHealthMetrics, fetchHealthMetricsRange } from "../healthMetrics";
+import { fetchAllHealthMetrics, fetchHealthMetrics, fetchHealthMetricsRange, fetchHealthMetricsRangeWithStatus, fetchAllHealthMetricsWithStatus } from "../healthMetrics";
+import { HealthMetricsStore } from "@/utils/healthMetricsStore";
+import { getUncoveredGaps, healthDateStatus } from "@/utils/healthMetricsCache";
 import { mergeDailyHealth } from "@/utils/garminDailyHealthMerge";
 
 const cutover = "2026-11-30";
@@ -91,5 +93,45 @@ describe("daily readers", () => {
     vi.stubEnv("NEXT_PUBLIC_GARMIN_DAILY_HEALTH", "off");
     expect(await fetchHealthMetricsRange("owner", "2026-11-30", "2026-12-03")).toEqual([apple("2026-11-30"), apple("2026-12-01")]);
     expect(h.reads).toEqual(["healthMetrics"]);
+  });
+});
+
+describe("Garmin read status", () => {
+  it("distinguishes an empty successful read", async () => {
+    expect(await fetchHealthMetricsRangeWithStatus("owner", "2026-12-03", "2026-12-03"))
+      .toEqual({ metrics: [], garminStatus: "ok" });
+  });
+  it("marks earlier days not applicable", async () => {
+    expect((await fetchHealthMetricsRangeWithStatus("owner", "2026-11-01", "2026-11-29")).garminStatus).toBe("not_applicable");
+  });
+  it("marks disabled reads not applicable", async () => {
+    vi.stubEnv("NEXT_PUBLIC_GARMIN_DAILY_HEALTH", "off");
+    expect((await fetchHealthMetricsRangeWithStatus("owner", cutover, cutover)).garminStatus).toBe("not_applicable");
+  });
+  it("reports denial on all-time history while keeping Apple fields", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    h.denied = true;
+    const read = await fetchAllHealthMetricsWithStatus("owner");
+    expect(read.garminStatus).toBe("failed");
+    expect(read.metrics[1]).toEqual({ date: cutover, ...passThrough });
+  });
+  it.each([true, false])("retries failed Garmin dates only, warm cache=%s", async warm => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const loader = vi.fn(fetchHealthMetricsRangeWithStatus);
+    const store = new HealthMetricsStore("owner", loader, () => true);
+    store.activate(true);
+    const range = { start: "2026-11-29", end: "2026-12-03" };
+    if (warm) await store.ensureRange(range);
+    h.denied = true;
+    await store.ensureRange(range, true);
+    const cache = store.getSnapshot().cache!;
+    expect(cache.entries.get(cutover)?.metrics).toEqual({ date: cutover, ...passThrough });
+    expect(healthDateStatus(cache, cutover, Date.now())).toBe("error");
+    expect(getUncoveredGaps(cache, range)).toEqual([{ start: cutover, end: range.end }]);
+    h.denied = false;
+    await store.ensureRange(range);
+    expect(loader).toHaveBeenLastCalledWith("owner", cutover, range.end);
+    expect(store.getSnapshot().cache?.entries.get(cutover)?.metrics.steps).toBe(9000);
+    expect(getUncoveredGaps(store.getSnapshot().cache!, range)).toEqual([]);
   });
 });

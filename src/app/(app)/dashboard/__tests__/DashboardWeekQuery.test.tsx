@@ -17,7 +17,7 @@ vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({
   workoutsLoading: false, plansLoading: false, plansResolution: "success", settingsLoading: false,
   patchOverrides: vi.fn(), refreshWorkouts: h.refresh,
 }) }));
-vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRange: h.range }));
+vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRangeWithStatus: async (...args: string[]) => ({ metrics: await h.range(...args), garminStatus: "ok" }) }));
 vi.mock("@/services/healthGoals", () => ({ fetchHealthGoals: h.goals }));
 vi.mock("@/components/WeekCalendar", () => ({ WeekCalendar: () => null }));
 vi.mock("@/components/WorkoutDetailModal", () => ({ WorkoutDetailModal: () => null }));

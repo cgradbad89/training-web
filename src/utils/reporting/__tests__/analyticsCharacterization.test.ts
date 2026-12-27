@@ -21,7 +21,7 @@ import { measuredSleepAttainment } from "../sleepAttainment";
 import { activity } from "./fixtures";
 
 describe("existing Week Score and settings behavior", () => {
-  const input = { actualMiles: 10, plannedMiles: 10, thisWeekTotalLoad: 120, avgWeeklyLoad: 100,
+  const input = { weekHasPlan: true, actualMiles: 10, plannedMiles: 10, thisWeekTotalLoad: 120, avgWeeklyLoad: 100,
     sessionsCompleted: 2, sessionsPlanned: 2, daysElapsed: 7 };
 
   it.each([[100, 35, 100], [140, 25, 90]])(
@@ -35,13 +35,13 @@ describe("existing Week Score and settings behavior", () => {
   );
 
   it("prorates effort, independently rounds small component credits, and keeps empty separate", () => {
-    const small = { actualMiles: 1, plannedMiles: 79, thisWeekTotalLoad: 0.052, avgWeeklyLoad: 21,
+    const small = { weekHasPlan: true, actualMiles: 1, plannedMiles: 79, thisWeekTotalLoad: 0.052, avgWeeklyLoad: 21,
       sessionsCompleted: 1, sessionsPlanned: 49, daysElapsed: 1 };
     const breakdown = buildWeekScoreBreakdown(small);
     expect(breakdown.components.map(({ earnedPoints }) => earnedPoints)).toEqual([1, 1, 1]);
     expect(breakdown.components[1].target).toBe(3);
     expect(breakdown.total).toBe(3);
-    const empty = { ...small, actualMiles: 0, plannedMiles: 0, thisWeekTotalLoad: 0, avgWeeklyLoad: 0,
+    const empty = { ...small, weekHasPlan: false, actualMiles: 0, plannedMiles: 0, thisWeekTotalLoad: 0, avgWeeklyLoad: 0,
       sessionsCompleted: 0, sessionsPlanned: 0 };
     expect(isWeekEmpty(empty)).toBe(true);
     expect(computeWeekScore(empty).total).toBe(100);

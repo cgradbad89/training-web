@@ -36,7 +36,7 @@ vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({
   plansResolution: mocks.plansResolution, settingsLoading: false,
   patchOverrides: vi.fn(), refreshWorkouts: vi.fn(),
 }) }));
-vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRange: mocks.fetchHealth }));
+vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRangeWithStatus: async (...args: string[]) => ({ metrics: await mocks.fetchHealth(...args), garminStatus: "ok" }) }));
 vi.mock("@/services/healthGoals", () => ({ fetchHealthGoals: async () => [] }));
 vi.mock("@/utils/routeCache", () => ({ getRoutePoints: async () => [] }));
 vi.mock("@/utils/mileSplitsCache", () => ({ getMileSplits: async () => [] }));

@@ -1,5 +1,6 @@
 "use client";
 
+import type { HealthSourceLabel } from "@/lib/ringSet";
 import { useState } from "react";
 import { shiftDate, type HealthGoalDoc } from "@/lib/ringMath";
 import type { HealthMetric } from "@/services/healthMetrics";
@@ -13,7 +14,7 @@ export interface RecoveryDay {
   nightlyHrv?: number;
 }
 
-// As in Health, the Apple document key is the wake date. No nap or sample fallback.
+// As in Health, the daily document key is the wake date. No nap or sample fallback.
 export function appleRecoveryWeek(records: HealthMetric[], monday: string, through: string, goals: HealthGoalDoc[] | null): RecoveryDay[] {
   const end = shiftDate(monday, 6);
   const observed = records.filter(row => row.date <= through);
@@ -30,7 +31,7 @@ const metrics = [
 ] as const;
 const labelDate = (date: string) => new Date(date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
-type Week = { rows: RecoveryDay[]; source: "Apple Health" | "Garmin"; through: string };
+type Week = { rows: RecoveryDay[]; source: HealthSourceLabel; through: string };
 
 function Trend({ rows, source, through, metric }: Week & { metric: typeof metrics[number] }) {
   const [selected, select] = useState<number | null>(null);

@@ -9,8 +9,8 @@ import {
   useClientPerformanceMark,
 } from "@/hooks/useClientPerformanceMark";
 import {
-  fetchAllHealthMetrics,
-  fetchHealthMetricsRange,
+  fetchAllHealthMetricsWithStatus,
+  fetchHealthMetricsRangeWithStatus,
   fetchHourlyHeartRate,
   fetchHealthGoals,
   type HealthGoals,
@@ -27,7 +27,7 @@ import {
   healthRollingRange,
   intersectRanges,
   metricsInCacheRange,
-  mergeCoveredRange,
+  mergeHealthRead, GARMIN_READ_ERROR, failedGarminRanges,
   type CoveredRange,
   type HealthMetricsCache,
 } from "@/utils/healthMetricsCache";
@@ -36,7 +36,7 @@ import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
 import { HealthSkeleton } from "./HealthSkeleton";
 import { ReportingPeriodSelector } from "@/components/ui/redesign/ReportingPrimitives";
 import styles from "./health.module.css";
-import { duration, fields, previousDates, reportingPeriod, stats, reading, validWeight as isValidWeight, type Field } from "./analysis";
+import { duration, fields, previousDates, reportingPeriod, reading, validWeight as isValidWeight, type Field } from "./analysis";
 import { Explorer, HealthOverviewEvidence, HealthRecovery } from "./HealthRecovery";
 import { averageRecordedSleep, isHealthDate, recordedHealthValue, sleepEvidence, uniformSleepGoal } from "@/utils/reporting/healthEvidence";
 import {
@@ -60,27 +60,23 @@ import { useSearchParams } from "next/navigation";
 import { HealthGoalsModal } from "@/components/HealthGoalsModal";
 import {
   ActivityRings,
-  RING_COLORS,
-  RING_LABELS,
+  displayRings,
   RING_UNITS,
   fmtRingNumber,
-  type RingDatum,
 } from "@/components/ActivityRings";
 import { RingGoalEditorModal } from "@/components/health/RingGoalEditorModal";
 import { RingCalendar } from "@/components/health/RingCalendar";
 import { RingKpiCard } from "@/components/health/RingKpiCard";
 import { fetchHealthGoals as fetchRingGoalVersions } from "@/services/healthGoals";
 import {
-  RING_METRICS,
-  dailyRingProgress,
   eachDate,
   onPaceFraction,
-  periodRingProgress,
   resolveGoalForDate,
   shiftDate as shiftISODate,
   type HealthGoalDoc,
   type RingMetric,
 } from "@/lib/ringMath";
+import { garminMergeEnabled, healthSourceLabel, intensityStart } from "@/lib/ringSet";
 import { weekToDateWindow } from "@/utils/dates";
 import {
   evaluateMetricGoal,
@@ -288,6 +284,7 @@ function formatTimeOfDay(hm: { hours: number; minutes: number } | null): string 
 // ── KPI Card ──────────────────────────────────────────────────────────────────
 
 function KpiCard({
+  failed,
   icon: Icon,
   label,
   today,
@@ -301,6 +298,7 @@ function KpiCard({
   selected = false,
   onToggle,
 }: {
+  failed?: boolean;
   icon: React.ComponentType<{
     className?: string;
     style?: React.CSSProperties;
@@ -323,6 +321,9 @@ function KpiCard({
    * tile is non-interactive (back-compat for any callers not opting in). */
   onToggle?: () => void;
 }) {
+  if (failed) return <div className="rounded-2xl border border-border bg-card p-4 text-sm">
+    <strong>{label}</strong><p>Couldn&apos;t load</p>
+  </div>;
   const sc = statusColor(status);
   const sb = statusBg(status);
   const iconColor = status !== "neutral" ? sc : color;
@@ -616,20 +617,6 @@ const RING_KPI_ORDER: readonly RingMetric[] = [
   "steps",
   "sleep_total_hours",
 ];
-
-/** Raw per-metric ring stats — one computation feeds the hero rings AND the
- * per-ring KPI cards so the two surfaces can never disagree. */
-interface RingStat {
-  metric: RingMetric;
-  label: string;
-  color: string;
-  progress: number;
-  actual: number;
-  goalTotal: number;
-  measured: ReturnType<typeof stats>;
-  /** Expected-progress tick position for period rings (undefined on Today). */
-  onPaceFraction?: number;
-}
 
 /** Segmented pill-group for the Today / Calendar / Trends tabs. */
 function HealthTabsBar({
@@ -1115,7 +1102,7 @@ function HealthPageContent() {
   const [localDay, setLocalDay] = useState(todayISO);
   const metrics = useMemo(() => metricsInCacheRange(metricsCache, healthRollingRange(localDay)).reverse(), [metricsCache, localDay]);
   const ytdMetrics = useMemo(() => metricsInCacheRange(metricsCache, { start: `${localDay.slice(0, 4)}-01-01`, end: localDay }), [metricsCache, localDay]);
-  const hasResidentData = hasLoadedRolling;
+  const hasResidentData = hasLoadedRolling || [...(metricsCache?.coverage.values() ?? [])].some(day => day.error === GARMIN_READ_ERROR);
   const [enteredWithResidentData] = useState(hasLoadedRolling);
   const rollingRange = healthRollingRange(localDay);
   const rollingError = [...(metricsCache?.coverage ?? [])].find(([date, coverage]) =>
@@ -1167,6 +1154,7 @@ function HealthPageContent() {
   }
   const [custom, setCustom] = useState<CoveredRange>(() => ({ start: shiftISODate(localDay,-29), end: localDay }));
   const [explored, setExplored] = useState<Field>("sleep_total_hours");
+  const [archiveGarminFailed, setArchiveGarminFailed] = useState(false);
   const [archiveState, setArchiveState] = useState<LazyRangeFetchStatus>("idle");
   const [retry, setRetry] = useState(0);
   const [origin, setOrigin] = useState<{ tab: HealthTab; index: number; scroll: number; open: boolean[] } | null>(null);
@@ -1319,10 +1307,10 @@ function HealthPageContent() {
           const request = { range: missing, generation };
           calendarPendingRef.current.set(key, request);
           setCalendarBusy(n => n+1);
-          work.push(fetchHealthMetricsRange(userId, missing.start, missing.end)
+          work.push(fetchHealthMetricsRangeWithStatus(userId, missing.start, missing.end)
             .then(docs => {
               if (!isPageCurrent(generation)) return;
-              const next = mergeCoveredRange(calendarCacheRef.current, missing, docs.map(metrics => ({ date: metrics.date, metrics })));
+              const next = mergeHealthRead(calendarCacheRef.current, missing, docs);
               calendarCacheRef.current = next;
               setCalendarCache(next);
             })
@@ -1500,12 +1488,13 @@ function HealthPageContent() {
     const generation = pageGenerationRef.current;
     allFetchStatusRef.current = "loading";
     void Promise.resolve().then(() => { if (isPageCurrent(generation)) setArchiveState("loading"); });
-    fetchAllHealthMetrics(userId)
+    fetchAllHealthMetricsWithStatus(userId)
       .then((data) => {
         if (!isPageCurrent(generation)) return;
-        setAllMetrics(data);
+        setAllMetrics(data.metrics);
+        setArchiveGarminFailed(data.garminStatus === "failed");
         setArchiveState("success");
-        allFetchStatusRef.current = "success";
+        allFetchStatusRef.current = data.garminStatus === "failed" ? "error" : "success";
       })
       .catch((err) => {
         if (!isPageCurrent(generation)) return;
@@ -1627,63 +1616,42 @@ function HealthPageContent() {
     [dayRings, overviewRange]);
   const isTodayTimeframe = ringRange.start === ringRange.end;
 
-  // Per-metric ring stats (outer → inner = RING_METRICS). The SINGLE source
-  // for value/goal/progress per timeframe — the hero rings and the per-ring
-  // KPI cards are both derived from this; never add a second math path.
-  const ringStats: RingStat[] = useMemo(() => {
-    // Full-period end for the on-pace tick: "This Week" (7d) runs to its
-    // Sunday so the tick sits at elapsed/7 mid-week; the trailing 30d window
-    // already ends at the range end (fully elapsed → fraction 1 → tick
-    // hidden); YTD's full period runs to Dec 31 while actuals stay capped at
-    // the anchor.
-    const tickEnd =
-      ringTimeframe === "ytd"
-        ? `${anchorDate.slice(0, 4)}-12-31`
-        : ringTimeframe === "week"
-          ? // Full Mon–Sun week so the on-pace tick sits at elapsed/7 mid-week
-            // (week-to-date actuals stay capped at the anchor via ringRange.end).
-            weekToDateWindow(anchorDate).weekEnd
-          : ringRange.end;
-    const onPace =
-      ringTimeframe === "today"
-        ? undefined
-        : onPaceFraction(ringRange.start, tickEnd, todayISO());
-    return RING_METRICS.map((metric) => {
-      const points = eachDate(ringRange.start, ringRange.end).map(date => ({
-        date, value: reading(recoveryRecords.get(date), metric), goal: resolveGoalForDate(ringGoals, metric, date),
-      }));
-      const measured = stats(points);
-      const progress = points.length === 1 ? dailyRingProgress(points[0].value, points[0].goal)
-        : periodRingProgress(points.map(p => ({date: p.date, value: p.value ?? null})),
-          ringGoals, metric, ringRange.start, ringRange.end);
-      return {
-        metric,
-        label: RING_LABELS[metric],
-        color: RING_COLORS[metric],
-        progress,
-        actual: measured.total,
-        goalTotal: points.reduce((sum, p) => sum + p.goal, 0),
-        measured,
-        onPaceFraction: onPace,
-      };
-    });
-  }, [ringTimeframe, ringGoals, anchorDate, recoveryRecords, ringRange]);
-
-  // Hero ring data, derived from ringStats.
-  // Avg mode only applies to multi-day timeframes; Today always shows totals.
+  const garminGaps = useMemo(() => failedGarminRanges(metricsCache, calendarCache), [metricsCache, calendarCache]);
+  const garminFailed = useCallback((start: string, end: string) => {
+    if (archiveGarminFailed && needsTrendAll && healthSourceLabel(start, end, garminMergeEnabled()) !== "Apple Health") return true;
+    return garminGaps.some(range => intersectRanges(range, { start, end }));
+  }, [garminGaps, archiveGarminFailed, needsTrendAll]);
   const showAvg = ringMode === "avg" && !isTodayTimeframe;
-  const ringData: RingDatum[] = useMemo(
-    () =>
-      ringStats.map((s) => ({
-        metric: s.metric,
-        label: s.label,
-        progress: s.progress,
-        color: s.color,
-        valueLabel: s.measured.count ? `${fmtRingNumber(s.metric, s.actual)} / ${fmtRingNumber(s.metric, s.goalTotal)}${RING_UNITS[s.metric]}` : "Unavailable",
-        onPaceFraction: s.onPaceFraction,
-      })),
-    [ringStats]
-  );
+  const weekly = ringTimeframe === "today" || ringTimeframe === "week";
+  const ringFailure = garminFailed(ringRange.start, ringRange.end);
+  const tickEnd = ringTimeframe === "ytd" ? anchorDate.slice(0,4) + "-12-31"
+    : ringTimeframe === "week" ? weekToDateWindow(anchorDate).weekEnd : ringRange.end;
+  const pace = isTodayTimeframe ? undefined : onPaceFraction(ringRange.start, tickEnd, localDay);
+  const intensityFailed = weekly ? garminFailed(intensityStart(ringRange.end), ringRange.end) : ringFailure;
+  const ringData = displayRings(history, ringGoals, ringRange.start, ringRange.end, {
+    weekly, failed: ringFailure, intensityFailed,
+  })
+    .map(row => ({ ...row, onPaceFraction: row.hidePercent ? undefined : pace }));
+  const ringCards = ringData.length === 4 ? ringData :
+    RING_KPI_ORDER.flatMap(metric => ringData.find(row => row.metric === metric) ?? []);
+  const showLegacy = (range: CoveredRange | null) => !range ||
+    healthSourceLabel(range.start, range.end, garminMergeEnabled()) !== "Garmin";
+  const dailyFailure = garminFailed(windowStart30, anchorDate);
+  function trendFailure(key: string) {
+    const range = reportingPeriod(rangeFor(key), localDay, history);
+    return range && garminFailed(range.start, range.end);
+  }
+  const legacyTiles = showLegacy(trendPeriod);
+  const hash = typeof window === "undefined" ? "" : window.location.hash;
+  const legacyLink = searchParams.get("metric") ?? (hash.startsWith("#trend-") ? hash.slice(7) : null);
+  function showActivityChart(key: string) {
+    return key !== "stand_hours" && key !== "exercise_mins" || legacyLink === key ||
+      showLegacy(reportingPeriod(rangeFor(key), localDay, history));
+  }
+  const explorerField = !legacyTiles && (explored === "stand_hours" || explored === "exercise_mins") && legacyLink !== explored
+    ? "steps" : explored;
+  const activityCharts = ACTIVITY_KPIS.filter(showActivityChart);
+  const visibleActivity = ACTIVITY_KPIS.filter(key => legacyTiles || (key !== "stand_hours" && key !== "exercise_mins"));
 
   // Per-chart data slice: given the effective range + an accessor, build
   // the Recharts {date, value}[] series + tight Y-axis domain.
@@ -1954,12 +1922,18 @@ function HealthPageContent() {
   }
 
   const archiveWaiting = needsTrendAll && archiveState !== "success";
-  const overviewLoaded = archiveState === "success" || eachDate(overviewRange.start, overviewRange.end)
+  const overviewLoaded = ringFailure || (archiveState === "success" && !archiveGarminFailed) || eachDate(overviewRange.start, overviewRange.end)
     .every(day => (metricsCache?.coverage.get(day) ?? calendarCache.coverage.get(day))?.lastSuccessAt != null);
   const failed = [...(metricsCache?.coverage ?? []), ...calendarCache.coverage].some(([date, day]) =>
-    day.error && (activeTab === "calendar" || activeTab === "recovery" && (date === inspectedDate || (analysisRange && date >= analysisRange.start && date <= analysisRange.end)) ||
+    day.error && day.error !== GARMIN_READ_ERROR && (activeTab === "calendar" || activeTab === "recovery" && (date === inspectedDate || (analysisRange && date >= analysisRange.start && date <= analysisRange.end)) ||
       activeTab === "trends" && trendPeriod && date >= trendPeriod.start ||
       activeTab === "today" && date >= overviewRange.start && date <= overviewRange.end));
+  const overviewFailed = garminFailed(overviewRange.start, overviewRange.end);
+  const failedGarmin = (needsTrendAll && archiveGarminFailed) || garminGaps.length > 0;
+  function retryGarmin() {
+    for (const gap of garminGaps) void loadCalendarRange(gap.start, gap.end);
+    if (archiveGarminFailed && needsTrendAll) setRetry(n => n + 1);
+  }
   const hasReadings = history.some(row => row.date >= overviewRange.start && row.date <= overviewRange.end &&
     fields.some(key => reading(row, key) !== undefined));
   const comparisonRange = activeTab === "today" ? overviewRange : activeTab === "trends" ? trendPeriod : null;
@@ -2066,8 +2040,12 @@ function HealthPageContent() {
       {origin && origin.tab !== activeTab && <button type="button" className="mb-2 text-primary" onClick={returnToOrigin}>
         ← Back to {HEALTH_TABS.find(item => item.value === origin.tab)?.label}</button>}
       {metricsRefreshing && <p role="status" className={styles.notice}>Refreshing measurements · showing retained data.</p>}
-      {retained && !failed && !metricsRefreshing && <p role="status" className={styles.notice}>
+      {retained && !failed && !failedGarmin && !metricsRefreshing && <p role="status" className={styles.notice}>
         Retained measurements may be stale. Comparisons are paused.
+      </p>}
+      {failedGarmin && <p role="alert" className={styles.notice}>
+        <span>Couldn&apos;t load Garmin health.</span>
+        <button type="button" onClick={retryGarmin}>Retry</button>
       </p>}
       {failed && !metricsRefreshing && <p role="alert" className={styles.notice}><span>Some dates could not refresh. Retained measurements may be stale.</span>
         <button type="button" onClick={() => void refreshMetrics()}>Retry</button></p>}
@@ -2083,7 +2061,7 @@ function HealthPageContent() {
         {overviewPeriod === "custom" && <CustomDates earliest={wakeDateMin} latest={localDay} value={custom} onChange={setCustom} />}
         {!archiveWaiting && <>
           {!overviewLoaded && <p role="status">{pendingRanges.length ? "Loading dates…" : "Partial history · select All to include earlier dates."}</p>}
-          {hasReadings ? <HealthOverviewEvidence {...evidence} {...overviewRange} onRecovery={openWakeDate} />
+          {hasReadings || overviewFailed ? <HealthOverviewEvidence failed={overviewFailed} {...evidence} {...overviewRange} onRecovery={openWakeDate} />
             : overviewLoaded && <p role="status" className={styles.notice}>{history.length
               ? "No observations in these dates. Choose another period."
               : "No health data yet in the loaded history. Select All to check earlier dates."}</p>}
@@ -2112,39 +2090,29 @@ function HealthPageContent() {
               </button>
             </div>
             <p className="mb-2 text-xs text-textSecondary">
-              Apple Health · {ringRange.start} – {ringRange.end} · Historical scoring includes goals for every elapsed day.
+              {healthSourceLabel(ringRange.start, ringRange.end, garminMergeEnabled())} · {ringRange.start} – {ringRange.end} · Historical scoring includes goals for every elapsed day.
+              {ringData.length === 4 && (weekly ? " Intensity shows week-to-date minutes." : " Intensity totals start on or after Nov 30, 2026.")}
               {showAvg && " Daily averages use only measured dates and their goals. Percentages show historical progress."}
             </p>
-            {!ringStats.some(s => s.measured.count) ? (hasReadings && <p>No ring measurements for these dates.</p>) :
-            !ringGoalsLoaded || !overviewLoaded ? <p>Scoring unavailable until dates and goals are loaded.</p> :
+            {!ringFailure && !hasReadings && !ringData.some(row => row.value !== null) ? <p>No data</p> :
+            (!ringGoalsLoaded || !overviewLoaded) && !ringFailure ? <p>Scoring unavailable until dates and goals are loaded.</p> :
             <div className="flex flex-col items-center justify-center gap-3 lg:flex-row">
               <div aria-hidden="true" className="hidden lg:block"><ActivityRings rings={ringData} size={112} /></div>
-              <div className="grid w-full min-w-0 flex-1 grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-2">
-            {RING_KPI_ORDER.map((metric) => {
-              const stat = ringStats.find((s) => s.metric === metric);
-              if (!stat) return null;
-              const { count, average, averageGoal, met } = stat.measured;
-              if (!count || average === undefined || averageGoal === undefined) return <button key={metric} type="button" onClick={() => goToTrend(metric)}
-                className="rounded-xl bg-surface p-3 text-sm">{stat.label} · No measurement</button>;
-              return (
-                <RingKpiCard
-                  key={metric}
-                  metric={metric}
-                  label={stat.label}
-                  measured={showAvg}
-                  coverage={count + "/" + eachDate(ringRange.start,ringRange.end).length + (metric === "sleep_total_hours" ? " nights" : " days")
-                    + (showAvg ? " · Goal met " + met + "/" + count : "")}
-                  value={showAvg ? average : stat.actual}
-                  goal={showAvg ? averageGoal : stat.goalTotal}
-                  progress={stat.progress}
-                  color={stat.color}
-                  valueFormatter={(v) => metric === "sleep_total_hours" ? duration(v) :
-                    `${fmtRingNumber(metric, v)}${RING_UNITS[metric]}${showAvg ? "/day" : ""}`
-                  }
-                  onClick={() => goToTrend(metric)}
-                />
-              );
-            })}
+              <div className={ringData.length === 4 ? "grid w-full min-w-0 flex-1 grid-cols-[repeat(2,minmax(0,1fr))] gap-2 md:grid-cols-4"
+                : "grid w-full min-w-0 flex-1 grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-2"}>
+                {ringCards.map(row => {
+                  const { metric, measuredDays: count, expectedDays, value, goal, met } = row;
+                  const average = showAvg && metric !== "intensity_minutes" && count > 0 && value !== null;
+                  return <RingKpiCard key={metric} {...row} measured={average}
+                    coverage={row.failed ? undefined : count + "/" + expectedDays + (metric === "sleep_total_hours" ? " nights" : " days")
+                      + (average ? " · Goal met " + met + "/" + count : "")}
+                    value={average ? value / count : value}
+                    goal={average ? row.pairedGoal / count : goal}
+                    valueFormatter={v => metric === "sleep_total_hours" ? duration(v) :
+                      fmtRingNumber(metric, v) + RING_UNITS[metric] + (average ? "/day" : "")}
+                    onClick={metric === "intensity_minutes" ? undefined : () => goToTrend(metric)}
+                  />;
+                })}
               </div>
             </div>}
           </div>
@@ -2152,7 +2120,8 @@ function HealthPageContent() {
       </div>}
 
       {activeTab === "recovery" && (
-        <HealthRecovery interval={archiveWaiting ? null : analysisRange}
+        <HealthRecovery dayFailed={garminFailed(inspectedDate, inspectedDate)}
+          analysisFailed={!!analysisRange && garminFailed(analysisRange.start, analysisRange.end)} interval={archiveWaiting ? null : analysisRange}
           controls={<div className={styles.stack}>
             <div className={styles.controls}>
               <select aria-label="Analysis period" value={analysisPeriod}
@@ -2179,7 +2148,7 @@ function HealthPageContent() {
       {(activeTab === "calendar" || origin?.tab === "calendar") && (
         <div hidden={activeTab !== "calendar"}>
           {(calendarBusy > 0 || pendingRanges.length > 0) && <p role="status">Loading calendar measurements…</p>}
-          <RingCalendar
+          <RingCalendar garminFailed={garminFailed}
           initialDate={searchParams.get("tab") === "calendar" && calendarDate && isHealthDate(calendarDate) && calendarDate <= localDay ? calendarDate : undefined}
           initialView={searchParams.get("view") === "week" ? "week" : searchParams.get("view") === "ytd" ? "ytd" : "month"}
           goalsLoaded={ringGoalsLoaded}
@@ -2197,7 +2166,8 @@ function HealthPageContent() {
       {hourlyFailed && <p role="alert">Hourly heart rate could not load.</p>}
       {needsTrendYtd && pendingRanges.length > 0 && <p role="status">Loading historical dates…</p>}
       {!archiveWaiting && !trendPeriod && <p className={styles.notice}>No recorded measurements in this history. Choose another period.</p>}
-      {!archiveWaiting && trendPeriod && <Explorer {...evidence} {...trendPeriod} field={explored} choose={setExplored} onInspect={openWakeDate} />}
+      {!archiveWaiting && trendPeriod && <Explorer {...evidence} {...trendPeriod} failed={garminFailed(trendPeriod.start, trendPeriod.end)}
+        showLegacy={legacyTiles} field={explorerField} choose={setExplored} onInspect={openWakeDate} />}
       <details className="mt-4" id="health-details">
       <summary>Saved charts, hourly heart rate and goal details</summary>
       <p className="mb-3 text-xs text-textSecondary">Daily KPIs at {anchorDate} · Weight and BMI use the latest eligible weight within the reporting period. Each chart has its own range.</p>
@@ -2205,13 +2175,13 @@ function HealthPageContent() {
         title="Activity"
         actions={
           <SectionActions
-            onSelectAll={() => selectAllInSection(ACTIVITY_KPIS)}
+            onSelectAll={() => selectAllInSection(visibleActivity)}
             onClear={() => clearSection(ACTIVITY_KPIS)}
           />
         }
       >
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
-              <KpiCard
+              <KpiCard failed={dailyFailure}
                 icon={Footprints}
                 label="Steps"
                 color={getColor("steps")}
@@ -2224,7 +2194,7 @@ function HealthPageContent() {
                 subtitle={tfSubtitle}
                 onToggle={() => goToTrend("steps")}
               />
-              <KpiCard
+              {legacyTiles && <KpiCard
                 icon={Clock}
                 label="Exercise Mins"
                 color={getColor("exercise")}
@@ -2236,8 +2206,8 @@ function HealthPageContent() {
                 goalText={exerciseGoalText}
                 subtitle={tfSubtitle}
                 onToggle={() => goToTrend("exercise_mins")}
-              />
-              <KpiCard
+              />}
+              <KpiCard failed={dailyFailure}
                 icon={Zap}
                 label="Move Calories"
                 color={getColor("calories")}
@@ -2250,7 +2220,7 @@ function HealthPageContent() {
                 subtitle={tfSubtitle}
                 onToggle={() => goToTrend("move_calories")}
               />
-              <KpiCard
+              {legacyTiles && <KpiCard
                 icon={PersonStanding}
                 label="Stand Hours"
                 color={getColor("stand")}
@@ -2262,16 +2232,17 @@ function HealthPageContent() {
                 goalText={standGoalText}
                 subtitle={tfSubtitle}
                 onToggle={() => goToTrend("stand_hours")}
-              />
+              />}
             </div>
-        {!sectionAnyActive(ACTIVITY_KPIS) && (
+        {!sectionAnyActive(activityCharts) && (
           <p className="text-xs text-textSecondary">
             No charts selected — use “All”, or tap a KPI card above.
           </p>
         )}
-        {sectionAnyActive(ACTIVITY_KPIS) && (
+        {sectionAnyActive(activityCharts) && (
           <div className="flex flex-col gap-4 transition-all duration-200">
             {selectedKpis.has("steps") && (
+              trendFailure("steps") ? <p>Couldn&apos;t load Garmin health.</p> :
               <div id="trend-steps" className="scroll-mt-24">
               <ChartCard
                 title="Daily Steps"
@@ -2300,7 +2271,7 @@ function HealthPageContent() {
               </ChartCard>
               </div>
             )}
-            {selectedKpis.has("exercise_mins") && (
+            {selectedKpis.has("exercise_mins") && showActivityChart("exercise_mins") && (
               <div id="trend-exercise_mins" className="scroll-mt-24">
               <ChartCard
                 title="Exercise Mins"
@@ -2330,6 +2301,7 @@ function HealthPageContent() {
               </div>
             )}
             {selectedKpis.has("move_calories") && (
+              trendFailure("move_calories") ? <p>Couldn&apos;t load Garmin health.</p> :
               <div id="trend-move_calories" className="scroll-mt-24">
               <ChartCard
                 title="Move Calories"
@@ -2358,7 +2330,7 @@ function HealthPageContent() {
               </ChartCard>
               </div>
             )}
-            {selectedKpis.has("stand_hours") && (
+            {selectedKpis.has("stand_hours") && showActivityChart("stand_hours") && (
               <div id="trend-stand_hours" className="scroll-mt-24">
               <ChartCard
                 title="Stand Hours"
@@ -2400,7 +2372,7 @@ function HealthPageContent() {
         }
       >
             <div className="grid grid-cols-2 md:grid-cols-2 gap-4 mb-4">
-              <KpiCard
+              <KpiCard failed={dailyFailure}
                 icon={Moon}
                 label="Total Sleep"
                 color={getColor("sleep")}
@@ -2413,7 +2385,7 @@ function HealthPageContent() {
                 subtitle={tfSubtitle}
                 onToggle={() => goToTrend("sleep_total_hours")}
               />
-              <KpiCard
+              <KpiCard failed={dailyFailure}
                 icon={Moon}
                 label="Awake Time"
                 color="#6b7280"
@@ -2435,6 +2407,7 @@ function HealthPageContent() {
         {sectionAnyActive(RECOVERY_KPIS) && (
           <div className="flex flex-col gap-4 transition-all duration-200">
             {selectedKpis.has("sleep_total_hours") && (
+              trendFailure("sleep_total_hours") || trendFailure("sleep_summary") ? <p>Couldn&apos;t load Garmin health.</p> :
               <div
                 id="trend-sleep_total_hours"
                 className="scroll-mt-24 flex flex-col gap-4"
@@ -2468,7 +2441,7 @@ function HealthPageContent() {
                   />
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-textSecondary">
                     <p>
-                      Apple Health · {sleepDays.filter((day) => day.value !== undefined).length}
+                      {sleepBounds && healthSourceLabel(sleepBounds.start, sleepBounds.end, garminMergeEnabled())} · {sleepDays.filter((day) => day.value !== undefined).length}
                       {sleepCovered ? ` of ${sleepDays.length} wake dates recorded`
                         : sleepSlice.range === "all" ? " recorded wake dates · Archive coverage unavailable"
                           : " recorded wake dates · Full range coverage unavailable"}
@@ -2484,6 +2457,7 @@ function HealthPageContent() {
               </div>
             )}
             {selectedKpis.has("sleep_awake_mins") && (
+              trendFailure("sleep_awake_mins") ? <p>Couldn&apos;t load Garmin health.</p> :
               <div id="trend-sleep_awake_mins" className="scroll-mt-24">
               <ChartCard
                 title="Awake Time"
@@ -2526,7 +2500,7 @@ function HealthPageContent() {
         }
       >
             <div className="grid grid-cols-2 md:grid-cols-2 gap-4 mb-4">
-              <KpiCard
+              <KpiCard failed={dailyFailure}
                 icon={Heart}
                 label="Resting HR"
                 color={getColor("hr")}
@@ -2548,6 +2522,7 @@ function HealthPageContent() {
         {sectionAnyActive(HEART_KPIS) && (
           <div className="flex flex-col gap-4 transition-all duration-200">
             {selectedKpis.has("resting_hr") && (
+              trendFailure("resting_hr") ? <p>Couldn&apos;t load Garmin health.</p> :
               <div
                 id="trend-resting_hr"
                 className="scroll-mt-24 flex flex-col gap-4"

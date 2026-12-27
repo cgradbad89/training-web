@@ -433,10 +433,11 @@ describe("ring percentages and workout headings (TW-03B-FIX-1)", () => {
   it("keeps every ring percentage at 4.5:1 on the card and its hover fill", () => {
     const [percent, inkToken] = capture(read("src/components/health/RingKpiCard.tsx"),
       /color-mix\(in srgb, \$\{color\} (\d+)%, var\((--[\w-]+)\)\)/);
-    // The five ring colors the card receives, read from where they are defined.
+    // All six metric mappings. Stand and Intensity use cyan in separate eras.
     const rings = capture(read("src/components/ActivityRings.tsx"), /RING_COLORS[^=]*= \{([\s\S]*?)\};/)[0];
     const names = [...rings.matchAll(/var\((--[\w-]+)\)/g)].map(([, name]) => `${name}-raw`);
-    expect(names).toHaveLength(5);
+    expect(names).toHaveLength(6);
+    expect(new Set(names).size).toBe(5);
     expect(modes.flatMap((mode) => names.flatMap((name) => [CARD, PAGE].flatMap((surface) => {
       const text = mix(resolveColor(tokens, mode, name), resolveColor(tokens, mode, inkToken), Number(percent) / 100);
       const ratio = contrastRatio(text, resolveColor(tokens, mode, surface));

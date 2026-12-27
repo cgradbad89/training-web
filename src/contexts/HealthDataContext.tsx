@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore } from "react";
-import { fetchHealthMetricsRange } from "@/services/healthMetrics";
+import { fetchHealthMetricsRangeWithStatus } from "@/services/healthMetrics";
 import { HealthMetricsStore } from "@/utils/healthMetricsStore";
 
 const HealthDataContext = createContext<HealthMetricsStore | null>(null);
@@ -22,7 +22,7 @@ export function HealthDataProvider(props: HealthDataProviderProps) {
 function HealthDataOwner({ children, uid, sessionEpoch, isSessionCurrent, healthActive }: HealthDataProviderProps) {
   // The shell contains no metric cache. Only mounted Health consumers subscribe
   // or request data; resident Health updates cannot recompute training pages.
-  const [store] = useState(() => new HealthMetricsStore(uid, fetchHealthMetricsRange, () => isSessionCurrent(sessionEpoch)));
+  const [store] = useState(() => new HealthMetricsStore(uid, fetchHealthMetricsRangeWithStatus, () => isSessionCurrent(sessionEpoch)));
   useLayoutEffect(() => {
     store.activate(false);
     return () => store.retire();

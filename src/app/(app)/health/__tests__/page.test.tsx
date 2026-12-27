@@ -40,6 +40,10 @@ vi.mock("@/services/healthMetrics", async () => {
     fetchHealthGoals: vi.fn(),
     fetchAllHealthMetrics: vi.fn(),
     fetchHealthMetricsRange: vi.fn(),
+    fetchHealthMetricsRangeWithStatus: vi.fn(async (uid: string, start: string, end: string) =>
+      ({ metrics: await healthMetricsService.fetchHealthMetricsRange(uid, start, end), garminStatus: "ok" })),
+    fetchAllHealthMetricsWithStatus: async (uid: string) =>
+      ({ metrics: await healthMetricsService.fetchAllHealthMetrics(uid), garminStatus: "ok" }),
   };
 });
 
@@ -706,5 +710,73 @@ describe("Health Dashboard Page", () => {
     } finally {
       window.location.hash = "";
     }
+  });
+
+  it("shows a Garmin failure without a mixed partial total and retries just the failed dates", async () => {
+    vi.setSystemTime(new Date(2026, 11, 1, 12));
+    vi.mocked(healthMetricsService.fetchHealthMetricsRangeWithStatus).mockResolvedValueOnce({
+      garminStatus: "failed", metrics: [{ date: "2026-11-29", steps: 5000 }, { date: "2026-12-01", weight_lbs: 170 }],
+    });
+    rangeData.extension.mockResolvedValue([{ date: "2026-12-01", steps: 1234 }]);
+    await renderPage(root);
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("Garmin health");
+    expect(container.textContent).toContain("170.0 lb");
+    expect(container.querySelector("[data-rings]")?.textContent).toContain("Couldn't load");
+    expect(container.querySelector("#ring-info-steps")?.textContent).not.toContain("5,000");
+    await clickButton(container, "Retry");
+    expect(rangeData.extension).toHaveBeenCalledWith("test-user-123", "2026-11-30", "2026-12-01");
+    expect(container.querySelector("[data-rings]")?.textContent).toContain("6,234");
+    expect(container.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("uses the previous month’s Monday in today, week, average and calendar views", async () => {
+    vi.setSystemTime(new Date(2026, 11, 1, 12));
+    vi.mocked(fetchRingGoals).mockResolvedValue([{ effectiveFrom: "2026-11-30", createdAt: 1,
+      metrics: {} as HealthGoalDoc["metrics"], intensity_minutes_weekly: 150 }]);
+    rangeData.rolling.mockResolvedValue([
+      { date: "2026-11-30", intensity_moderate_mins: 20, intensity_vigorous_mins: 10 },
+      { date: "2026-12-01", intensity_moderate_mins: 10, intensity_vigorous_mins: 5 },
+    ]);
+    await renderPage(root);
+    for (const option of ["Today", "This Week", "Daily Avg"]) {
+      await clickButton(container, option);
+      const rings = container.querySelector("[data-rings]")!;
+      expect(rings.textContent).toContain("60 min");
+      expect(rings.textContent).toContain("150 min");
+      expect(rings.querySelectorAll("[aria-label$='open trends']")).toHaveLength(3);
+    }
+    await clickButton(container, "Calendar");
+    const detail = container.querySelector("[data-detail]")!;
+    expect(detail.textContent).toContain("60 / 150 min · 40%");
+    expect(detail.querySelectorAll("button[aria-label*=Intensity]")).toHaveLength(0);
+    expect(rangeData.extension).not.toHaveBeenCalled();
+  });
+
+  it.each([["7d", false], ["30d", true]] as const)("applies the trend cutover to %s", async (range, visible) => {
+    vi.setSystemTime(new Date(2026, 11, 12, 12));
+    window.localStorage.setItem("health_time_range", range);
+    rangeData.search = "tab=trends";
+    await renderPage(root);
+    expect(!!container.querySelector('option[value="stand_hours"]')).toBe(visible);
+    expect(!!container.querySelector('option[value="exercise_mins"]')).toBe(visible);
+    expect(container.textContent?.includes("Exercise Mins")).toBe(visible);
+    expect(container.textContent?.includes("Stand Hours")).toBe(visible);
+  });
+
+  it("keeps an explicit legacy trend destination available", async () => {
+    vi.setSystemTime(new Date(2026, 11, 12, 12));
+    window.localStorage.setItem("health_time_range", "7d");
+    rangeData.search = "tab=trends&metric=stand_hours";
+    await renderPage(root);
+    expect(container.querySelector<HTMLSelectElement>("[aria-label='Health measurement']")?.value).toBe("stand_hours");
+    expect(container.querySelector("#trend-stand_hours")).toBeTruthy();
+    expect(container.querySelector("#metric-explorer")?.textContent).toContain("Apple Health");
+  });
+
+  it("keeps the weight history label Apple-only", async () => {
+    vi.setSystemTime(new Date(2026, 11, 12, 12));
+    rangeData.search = "tab=trends&metric=weight_lbs";
+    await renderPage(root);
+    expect(container.querySelector("#metric-explorer")?.textContent).toContain("Apple Health ·");
   });
 });

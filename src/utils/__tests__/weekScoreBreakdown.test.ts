@@ -11,6 +11,7 @@ import {
 // daysElapsed: 7 ⇒ full week elapsed, so these full-week fixtures keep their
 // pre-pro-rating expectations (pro-rated == full-week on the last day).
 const MID: WeekScoreInput = {
+  weekHasPlan: true,
   actualMiles: 24,
   plannedMiles: 40,
   thisWeekTotalLoad: 300,
@@ -21,6 +22,7 @@ const MID: WeekScoreInput = {
 };
 
 const MAXED: WeekScoreInput = {
+  weekHasPlan: true,
   actualMiles: 40,
   plannedMiles: 40,
   thisWeekTotalLoad: 1000, // >> 120% of baseline → capped at full
@@ -31,6 +33,7 @@ const MAXED: WeekScoreInput = {
 };
 
 const NOTHING_DONE: WeekScoreInput = {
+  weekHasPlan: true,
   actualMiles: 0,
   plannedMiles: 40,
   thisWeekTotalLoad: 0,
@@ -41,6 +44,7 @@ const NOTHING_DONE: WeekScoreInput = {
 };
 
 const NO_PLANS: WeekScoreInput = {
+  weekHasPlan: false,
   actualMiles: 12,
   plannedMiles: 0, // no run plan → full credit
   thisWeekTotalLoad: 50,

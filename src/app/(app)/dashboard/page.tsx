@@ -34,27 +34,16 @@ import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 
 import {
-  fetchHealthMetricsRange,
+  fetchHealthMetricsRangeWithStatus,
   type HealthMetric,
 } from "@/services/healthMetrics";
 import { fetchHealthGoals as fetchRingGoalVersions } from "@/services/healthGoals";
 import {
   ActivityRings,
-  RING_COLORS,
-  RING_LABELS,
-  RING_UNITS,
-  fmtRingNumber,
-  type RingDatum,
+  displayRings, RING_UNITS, fmtRingNumber,
 } from "@/components/ActivityRings";
-import {
-  RING_METRICS,
-  dailyRingProgress,
-  eachDate,
-  onPaceFraction,
-  periodRingProgress,
-  resolveGoalForDate,
-  ringDailyAverage,
-} from "@/lib/ringMath";
+import { eachDate, onPaceFraction } from "@/lib/ringMath";
+import { garminMergeEnabled, healthSourceLabel, intensityStart } from "@/lib/ringSet";
 import type { HealthGoalDoc, RingMetric } from "@/types/healthGoal";
 
 import {
@@ -297,7 +286,7 @@ function WeekRecovery({ records, from, through, future, status }: {
   from: string;
   through: string;
   future: boolean;
-  status: "loading" | "ready" | "error";
+  status: ObservationStatus;
 }) {
   const dates = eachDate(from, through);
   const rows = dates.map((date) => {
@@ -321,7 +310,7 @@ function WeekRecovery({ records, from, through, future, status }: {
       </div>
       {future ? <p className="mt-3 text-sm text-textSecondary">Recovery is unavailable for a future week.</p>
         : status !== "ready" ? <p className="mt-3 text-sm text-textSecondary" role="status">
-            {status === "loading" ? "Loading recovery observations…" : "Recovery observations are unavailable."}
+            {status === "loading" ? "Loading recovery observations…" : status === "garmin" ? "Couldn't load sleep and resting HR." : "Recovery observations are unavailable."}
           </p>
         : !sleep.length && !resting.length ? <p className="mt-3 text-sm text-textSecondary">No sleep or resting heart rate observations in this range.</p>
         : <>
@@ -344,7 +333,7 @@ function WeekRecovery({ records, from, through, future, status }: {
           </div>
         </>}
       {!future && <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-xs text-textSecondary">
-        Apple Health
+        {healthSourceLabel(from, through, garminMergeEnabled())}
         <Link href={`/health?tab=recovery&date=${through}`} className="py-1 font-semibold text-primary hover:underline">Health Recovery →</Link>
       </div>}
     </Card>
@@ -841,13 +830,11 @@ function WorkoutPlanProgressCard({
 
 // ─── Health Hero Tile ─────────────────────────────────────────────────────────
 
-type ObservationStatus = "loading" | "ready" | "error";
+type ObservationStatus = "loading" | "ready" | "error" | "garmin";
 interface HealthHeroTileProps {
   weekStatus: ObservationStatus;
   todayStatus: ObservationStatus;
-  /** Today's healthMetrics doc — fetched independently of the selected week so
-   *  "Today" is always the live day, regardless of week navigation. */
-  todayMetric: HealthMetric | null;
+  todayMetrics: HealthMetric[];
   /** healthMetrics docs for the selected week's date range. */
   weekMetrics: HealthMetric[];
   ringGoals: HealthGoalDoc[];
@@ -861,7 +848,7 @@ interface HealthHeroTileProps {
 function HealthHeroTile({
   weekStatus,
   todayStatus,
-  todayMetric,
+  todayMetrics,
   weekMetrics,
   ringGoals,
   weekStart,
@@ -878,133 +865,50 @@ function HealthHeroTile({
   const isCurrentWeek = todayIso >= weekStartIso && todayIso <= weekEndIso;
   const isFutureWeek = weekStartIso > todayIso;
 
-  const todayRings: RingDatum[] = useMemo(
-    () =>
-      RING_METRICS.map((metric) => {
-        const goal = resolveGoalForDate(ringGoals, metric, todayIso);
-        const value = todayMetric?.[metric] as number | undefined;
-        const actual = value != null && value > 0 ? value : 0;
-        return {
-          metric,
-          label: RING_LABELS[metric],
-          progress: dailyRingProgress(value, goal),
-          color: RING_COLORS[metric],
-          valueLabel: `${fmtRingNumber(metric, actual)} / ${fmtRingNumber(metric, goal)}${RING_UNITS[metric]}`,
-        };
-      }),
-    [ringGoals, todayMetric, todayIso]
-  );
-
-  const weekRings: RingDatum[] = useMemo(() => {
-    const periodEnd = isCurrentWeek ? todayIso : weekEndIso;
-    // On-pace tick over the FULL Mon–Sun week — current week only (past weeks
-    // are complete and future weeks are empty; both hide the tick anyway).
-    const weekOnPace = isCurrentWeek
-      ? onPaceFraction(weekStartIso, weekEndIso, todayIso)
-      : undefined;
-    return RING_METRICS.map((metric) => {
-      if (isFutureWeek) {
-        return {
-          metric,
-          label: RING_LABELS[metric],
-          progress: 0,
-          color: RING_COLORS[metric],
-          valueLabel: "—",
-        };
-      }
-      const days = weekMetrics.map((m) => ({
-        date: m.date,
-        value: (m[metric] as number | undefined) ?? null,
-      }));
-      const progress = periodRingProgress(
-        days,
-        ringGoals,
-        metric,
-        weekStartIso,
-        periodEnd
-      );
-      const actual = days.reduce(
-        (s, d) =>
-          s +
-          (d.value != null && d.value > 0 && d.date <= periodEnd ? d.value : 0),
-        0
-      );
-      const dailyGoals = eachDate(weekStartIso, periodEnd).map((date) =>
-        resolveGoalForDate(ringGoals, metric, date)
-      );
-      const goalTotal = dailyGoals.reduce((s, g) => s + g, 0);
-      const valueLabel =
-        valueMode === "avg"
-          ? (() => {
-              const avg = ringDailyAverage({
-                periodTotal: actual,
-                periodStart: weekStart,
-                periodEnd: parseIsoDate(periodEnd),
-                dailyGoals,
-                today: new Date(),
-              });
-              return `avg ${fmtRingNumber(metric, avg.avgValue)} / ${fmtRingNumber(metric, avg.avgGoal)}${RING_UNITS[metric]} per day`;
-            })()
-          : `${fmtRingNumber(metric, actual)} / ${fmtRingNumber(metric, goalTotal)}${RING_UNITS[metric]}`;
-      return {
-        metric,
-        label: RING_LABELS[metric],
-        progress,
-        color: RING_COLORS[metric],
-        valueLabel,
-        onPaceFraction: weekOnPace,
-      };
-    });
-  }, [
-    weekMetrics,
-    ringGoals,
-    weekStart,
-    weekStartIso,
-    weekEndIso,
-    todayIso,
-    isCurrentWeek,
-    isFutureWeek,
-    valueMode,
-  ]);
-
-  const rings = mode === "today" ? todayRings : weekRings;
+  const start = mode === "today" ? todayIso : weekStartIso;
+  const end = mode === "today" || isCurrentWeek ? todayIso : weekEndIso;
   const status = mode === "today" ? todayStatus : weekStatus;
   const future = mode === "week" && isFutureWeek;
-  const dates = mode === "today" ? [todayIso] : future ? [] : eachDate(weekStartIso, isCurrentWeek ? todayIso : weekEndIso);
-  const observations = mode === "today" ? [todayMetric] : weekMetrics;
+  const pace = mode === "week" && isCurrentWeek ? onPaceFraction(start, weekEndIso, todayIso) : undefined;
+  const records = mode === "today" ? todayMetrics : weekMetrics;
+  const rings = displayRings(future || status === "loading" ? [] : records, ringGoals, start, end, { weekly: true, failed: status === "garmin" });
 
   return (
     <Card className="h-full">
       <div className="flex items-center justify-between gap-2 flex-wrap mb-4">
         <div>
           <h2 className="text-base font-semibold tracking-tight text-textPrimary">Activity Rings</h2>
-          <p className="mt-0.5 text-xs text-textSecondary">Apple Health · {mode === "today" ? todayIso : `${weekStartIso} – ${isCurrentWeek ? todayIso : weekEndIso}`}</p>
+          <p className="mt-0.5 text-xs text-textSecondary">{healthSourceLabel(start, end, garminMergeEnabled())} · {mode === "today" ? todayIso : `${weekStartIso} – ${isCurrentWeek ? todayIso : weekEndIso}`}</p>
         </div>
         <RingControls period={mode} setPeriod={setMode} display={valueMode} setDisplay={setValueMode} future={isFutureWeek} />
       </div>
-      <div className="flex flex-wrap justify-center gap-y-4">
-        {rings.map((ring) => {
-          const measured = dates.filter((date) => observations.some((record) => {
-            return record?.date === date && recordedHealthValue(record[ring.metric]) != null;
-          })).length;
-          const available = status === "ready" && measured > 0;
-          return (
-            <button type="button" key={ring.metric} onClick={() => onMetricClick(ring.metric)}
-              className="flex w-1/2 min-w-[min(100%,7rem)] flex-col items-center gap-1 rounded-xl p-1 text-sm hover:bg-surface sm:w-1/3 lg:w-1/5">
-              <span className="relative grid place-items-center text-xs font-semibold tabular-nums [&_svg]:size-20" aria-hidden>
-                <ActivityRings size={72} rings={[available ? ring : { ...ring, progress: 0, onPaceFraction: undefined }]} />
-                <span className="absolute">{available ? Math.round(ring.progress * 100) + "%" : "—"}</span>
-              </span>
-              <strong>{ring.label}</strong>
-              <span className="text-xs text-textSecondary">
-                {future ? "Upcoming week" : <MeasurementValue
-                  measurement={available ? { status: "measured", value: <>
-                    <span className="sr-only">{Math.round(ring.progress * 100)}% · </span>{ring.valueLabel}
-                  </> } : { status: status === "loading" ? "pending" : status === "error" ? "failed" : "missing" }}
-                  coverage={available && measured < dates.length ? { measured, expected: dates.length } : undefined} />}
-              </span>
-            </button>
-          );
+      <div className={rings.length === 4 ? "grid grid-cols-2 gap-y-4 sm:grid-cols-4" : "flex flex-wrap justify-center gap-y-4"}>
+        {rings.map(ring => {
+          const { metric, measuredDays, expectedDays, value, goal } = ring;
+          const average = mode === "week" && valueMode === "avg" && metric !== "intensity_minutes";
+          const label = average && value !== null && goal !== null
+            ? "avg " + fmtRingNumber(metric, value / expectedDays) + " / " + fmtRingNumber(metric, goal / expectedDays) + RING_UNITS[metric] + " per day"
+            : ring.valueLabel;
+          const content = <>
+            <span className="relative grid place-items-center text-xs font-semibold tabular-nums [&_svg]:size-20" aria-hidden>
+              <ActivityRings size={72} rings={[{ ...ring, onPaceFraction: ring.hidePercent ? undefined : pace }]} />
+              <span className="absolute">{ring.hidePercent ? "—" : Math.round(ring.progress * 100) + "%"}</span>
+            </span>
+            <strong>{ring.label}</strong>
+            <span className="text-xs text-textSecondary">
+              {future ? "Upcoming week" : status === "loading" ? "Loading…" : status === "error" ? "Unable to load"
+                : value === null ? label : <MeasurementValue
+                  measurement={{ status: "measured", value: <>
+                    {!ring.hidePercent && <span className="sr-only">{Math.round(ring.progress * 100)}% · </span>}{label}
+                  </> }}
+                  coverage={measuredDays < expectedDays ? { measured: measuredDays, expected: expectedDays } : undefined} />}
+            </span>
+            {metric === "intensity_minutes" && !future && <span className="text-xs text-textSecondary">Week to date</span>}
+          </>;
+          const classes = "flex min-w-0 flex-col items-center gap-1 rounded-xl p-1 text-center text-sm " +
+            (rings.length === 5 ? "w-1/2 sm:w-1/3 lg:w-1/5" : "");
+          return metric === "intensity_minutes" ? <div key={metric} className={classes}>{content}</div>
+            : <button type="button" key={metric} onClick={() => onMetricClick(metric)} className={classes + " hover:bg-surface"}>{content}</button>;
         })}
       </div>
       {mode === "week" && !future && <p className="mt-4 text-xs text-textSecondary">
@@ -1330,10 +1234,12 @@ export default function DashboardPage() {
     [workouts, overrides]
   );
 
+  const [weekRetry, retryWeek] = useState(0);
+  const [todayRetry, retryToday] = useState(0);
   const [weekMetrics, setWeekMetrics] = useState<HealthMetric[]>([]);
-  const [weekHealthResult, setWeekHealthResult] = useState<{ scope: string; epoch: number; status: "ready" | "error" } | null>(null);
+  const [weekHealthResult, setWeekHealthResult] = useState<{ scope: string; epoch: number; status: ObservationStatus } | null>(null);
   const [todayResult, setTodayResult] = useState<{
-    epoch: number; status: "ready" | "error"; metric: HealthMetric | null;
+    epoch: number; status: ObservationStatus; metrics: HealthMetric[];
   } | null>(null);
   const [goalResult, setGoalResult] = useState<{ epoch: number; goals: HealthGoalDoc[] } | null>(null);
   const ringGoals = goalResult?.epoch === sessionEpoch ? goalResult.goals : null;
@@ -1430,27 +1336,24 @@ export default function DashboardPage() {
 
 
 
-  // One-time fetch for today's healthMetrics doc — powers the hero tile's
-  // "Today" mode independently of week navigation, so toggling to Today always
-  // shows the live day even when a past/future week is selected.
+  // Reuse the selected week when it already contains today's Garmin window.
+  const today = toIsoDate(new Date());
+  const reuseWeek = weekFromIso <= today && today <= weekToIso && healthSourceLabel(today, today, garminMergeEnabled()) === "Garmin";
   useEffect(() => {
-    if (!uid) return;
-    const iso = toIsoDate(new Date());
+    if (!uid || reuseWeek) return;
     let cancelled = false;
-    fetchHealthMetricsRange(uid, iso, iso)
-      .then((m) => {
+    fetchHealthMetricsRangeWithStatus(uid, intensityStart(today), today)
+      .then(({ metrics, garminStatus }) => {
         if (!cancelled && isSessionCurrent(sessionEpoch)) setTodayResult({
-          epoch: sessionEpoch, status: "ready", metric: m.find((d) => d.date === iso) ?? null,
+          epoch: sessionEpoch, status: garminStatus === "failed" ? "garmin" : "ready", metrics,
         });
       })
       .catch((err) => {
         console.error("[fetchTodayMetric]", err);
-        if (!cancelled && isSessionCurrent(sessionEpoch)) setTodayResult({ epoch: sessionEpoch, status: "error", metric: null });
+        if (!cancelled && isSessionCurrent(sessionEpoch)) setTodayResult({ epoch: sessionEpoch, status: "error", metrics: [] });
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [uid, sessionEpoch, isSessionCurrent]);
+    return () => { cancelled = true; };
+  }, [uid, sessionEpoch, isSessionCurrent, today, todayRetry, reuseWeek]);
 
   // One-time fetch for the effective-dated ring goal versions
   // (users/{uid}/healthGoals) powering the activity rings.
@@ -1483,15 +1386,15 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!uid) return;
     let cancelled = false;
-    fetchHealthMetricsRange(uid, weekFromIso, weekToIso)
-      .then((m) => {
+    fetchHealthMetricsRangeWithStatus(uid, weekFromIso, weekToIso)
+      .then(({ metrics, garminStatus }) => {
         if (!cancelled && isSessionCurrent(sessionEpoch)) {
-          setWeekMetrics(m);
-          setWeekHealthResult({ scope: weekFromIso, epoch: sessionEpoch, status: "ready" });
+          setWeekMetrics(metrics);
+          setWeekHealthResult({ scope: weekFromIso, epoch: sessionEpoch, status: garminStatus === "failed" ? "garmin" : "ready" });
         }
       })
       .catch((err) => {
-        console.error("[fetchHealthMetricsRange]", err);
+        console.error("[fetchHealthMetricsRangeWithStatus]", err);
         if (!cancelled && isSessionCurrent(sessionEpoch)) {
           setWeekMetrics([]);
           setWeekHealthResult({ scope: weekFromIso, epoch: sessionEpoch, status: "error" });
@@ -1500,10 +1403,10 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [uid, sessionEpoch, isSessionCurrent, weekFromIso, weekToIso]);
+  }, [uid, sessionEpoch, isSessionCurrent, weekFromIso, weekToIso, weekRetry]);
 
-  const plannedMiles = useMemo(
-    () => plannedRunningWeek(activePlan, selectedWeekStart).miles,
+  const { miles: plannedMiles, runs: plannedRuns } = useMemo(
+    () => plannedRunningWeek(activePlan, selectedWeekStart),
     [activePlan, selectedWeekStart]
   );
 
@@ -1623,6 +1526,7 @@ export default function DashboardPage() {
   }, [activeWorkoutPlan, selectedWeekStart, daysElapsed]);
 
   const weekScoreInput: WeekScoreInput = {
+    weekHasPlan: plannedRuns > 0 || sessionsPlanned > 0,
     actualMiles,
     plannedMiles: plannedMilesThroughToday,
     thisWeekTotalLoad,
@@ -1668,7 +1572,6 @@ export default function DashboardPage() {
     pageTitle = `${formatStr(selectedWeekStart)} - ${formatStr(endOfWeek)}`;
   }
 
-  const today = toIsoDate(new Date());
   const goalRace = racesResolution === "success" ? races?.filter((race) => race.isActive &&
     reportingDateCount({ start: today, end: race.raceDate }) !== null)
     .sort((left, right) => left.raceDate.localeCompare(right.raceDate))[0] : undefined;
@@ -1686,7 +1589,12 @@ export default function DashboardPage() {
   const workoutsFailed = workoutsResolution === "error";
   const actualsUnavailable = workoutsFailed && workouts.length === 0;
   const emptyDayLabel = workoutsFailed || plansFailed ? "Not loaded" : plansLoading ? "Loading…" : undefined;
+  const todayStatus = reuseWeek ? weekStatus : todayResult?.epoch === sessionEpoch ? todayResult.status : "loading";
   const failedSources = [
+    { failed: weekStatus === "garmin" || todayStatus === "garmin", name: "Garmin health", reload: () => {
+      if (weekStatus === "garmin") retryWeek(n => n + 1);
+      if (!reuseWeek && todayStatus === "garmin") retryToday(n => n + 1);
+    } },
     { failed: workoutsFailed, name: "recorded activities", reload: refreshWorkouts },
     { failed: plansFailed, name: "training plans", reload: refreshPlans },
     { failed: racesResolution === "error", name: "race goals", reload: refreshRaces },
@@ -1719,7 +1627,7 @@ export default function DashboardPage() {
 
 
       {failedNames.length > 0 && <LoadErrorNotice
-        message={`Could not load: ${failedNames.join(", ")}. This page is incomplete.${ringGoalsFailed && weekStatus !== "error" ? " Activity Rings use the default goals." : ""}`}
+        message={`Could not load: ${failedNames.join(", ")}. This page is incomplete.${ringGoalsFailed && weekStatus !== "error" ? " Daily rings use the default goals." : ""}`}
         onRetry={failedSources.length ? () => failedSources.forEach((source) => void source.reload()) : undefined} />}
 
       {/* Columns follow the summary row's own width in rem (TW-03B-10), so 200 % text
@@ -1757,7 +1665,7 @@ export default function DashboardPage() {
       />
 
       {weekFromIso <= today && weekStatus === "ready" ? (
-        <WeeklyRecovery key={weekFromIso} source="Apple Health" through={today}
+        <WeeklyRecovery key={weekFromIso} source={healthSourceLabel(weekFromIso, weekToIso, garminMergeEnabled())} through={today}
           rows={appleRecoveryWeek(weekMetrics, weekFromIso, today, ringGoals)} />
       ) : weekFromIso <= today && <p className="text-xs text-textSecondary">Garmin Exercise Load unavailable this week</p>}
 
@@ -1781,8 +1689,8 @@ export default function DashboardPage() {
       </div>
 
       <HealthHeroTile weekStatus={weekStatus}
-        todayStatus={todayResult?.epoch === sessionEpoch ? todayResult.status : "loading"}
-        todayMetric={todayResult?.epoch === sessionEpoch ? todayResult.metric : null} weekMetrics={weekMetrics} ringGoals={ringGoals ?? []}
+        todayStatus={todayStatus}
+        todayMetrics={reuseWeek ? weekMetrics : todayResult?.metrics ?? []} weekMetrics={weekMetrics} ringGoals={ringGoals ?? []}
         weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} onMetricClick={goToHealthTrend} />
 
       {selectedWorkout && uid && (

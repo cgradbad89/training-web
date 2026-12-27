@@ -59,6 +59,7 @@ describe("readiness vs genuinely zero-scheduled week", () => {
   // on-track result shows) — readiness is about "fetch resolved", not "has
   // data". The gate must not swallow this legitimate case.
   const zeroScheduled: WeekScoreInput = {
+    weekHasPlan: false,
     actualMiles: 0,
     plannedMiles: 0,
     thisWeekTotalLoad: 0,
@@ -88,6 +89,7 @@ describe("loading→loaded transition never exposes a false perfect score", () =
   // still 0. Without the gate, computeWeekScore would read a near-perfect
   // score because the unloaded plan zeroes the run/workout denominators.
   const midFlashInput: WeekScoreInput = {
+    weekHasPlan: true,
     actualMiles: 4, // real, modest mileage already logged
     plannedMiles: 0, // plan not loaded yet → zero denominator
     thisWeekTotalLoad: 120,
