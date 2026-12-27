@@ -229,3 +229,32 @@ it("shows a daily gap even without an armed range", async () => {
   expect(container.textContent).toContain("Still checking older dates from 2026-12-05.");
   expect(container.textContent).not.toContain("Search complete.");
 });
+
+it.each([1,2])("labels %i pending imports with agreement", async waiting => {
+  await show({backfill:{waiting, throughDate:"2026-12-12", nextDate:null}});
+  expect(container.textContent).toContain(waiting === 1 ? "1 activity still waiting" : "2 activities still waiting");
+  expect(container.textContent).toContain("Pending imports");
+});
+it("does not treat a schedule as a successful import", async () => {
+  await show({last:result({status:"failed",errorCode:"provider_unavailable"})});
+  expect(container.textContent).toContain("9:07 AM Eastern");
+  expect(container.textContent).toContain("Failed check");
+  expect(container.textContent).not.toContain("Last successful import");
+});
+it("shows a known successful import separately", async () => {
+  await show({last:result({status:"imported"})});
+  expect(container.textContent).toContain("Last successful import");
+});
+it("refreshes health once without a workout refresh", async () => {
+  const {watchHealthStored} = await import("@/utils/healthSyncEvents");
+  const signal = vi.fn(), stop = watchHealthStored(user.uid,signal);
+  try {
+    await show();
+    h.sync.mockResolvedValue({...ready, result:result(), health:{last:{status:"stored",days:1,ranAt:"2026-12-26T14:07:00.000Z"}, newestStored:"2026-12-22"}});
+    await click("Sync Now");
+    await click("Check status");
+    expect(signal).toHaveBeenCalledOnce();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Health coverage through");
+  } finally { stop(); }
+});

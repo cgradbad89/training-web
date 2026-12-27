@@ -297,7 +297,8 @@ describe("delayed workout full-reconciliation AutoMatch integration", () => {
     expect(h.updatePlan).toHaveBeenCalledTimes(1);
     expect(h.updatePlan).toHaveBeenCalledWith(
       uid,
-      expect.objectContaining({ id: "workout-plan" })
+      expect.objectContaining({ id: "workout-plan" }),
+      expect.objectContaining({ id: "workout-plan", status: "active" })
     );
     const persistedEntry = (h.planStore[0] as WorkoutPlan).weeks[0].entries[0];
     expect(persistedEntry).toMatchObject({

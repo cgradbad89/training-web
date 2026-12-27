@@ -13,7 +13,15 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { uid: "u1" } }) }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({ refreshPlans: h.refreshPlans }) }));
-vi.mock("@/services/plans", () => ({ fetchPlan: h.fetchPlan, updatePlan: h.updatePlan }));
+vi.mock("@/services/plans", () => ({ fetchPlan: h.fetchPlan, updatePlan: h.updatePlan,
+  mutatePlanInTransaction: async (uid: string, id: string, mutate: (latest: WorkoutPlan) => WorkoutPlan | null) => {
+    const latest = await h.fetchPlan(uid, id);
+    if (!latest) return { status: "missing" };
+    const plan = mutate(latest);
+    if (!plan) return { status: "rejected" };
+    if (plan !== latest) await h.updatePlan(uid, plan);
+    return { status: "saved", plan };
+  } }));
 import WorkoutDetailPage from "../page";
 
 const plan: WorkoutPlan = {

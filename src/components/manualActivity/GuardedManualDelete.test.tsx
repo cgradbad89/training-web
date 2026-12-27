@@ -48,3 +48,28 @@ it("dismissal cancels the review and a late response never dispatches", async ()
   await Promise.resolve();
   expect(h.dispatch).not.toHaveBeenCalled();
 });
+
+it("cancel after an uncertain delete never sends another write", async () => {
+  h.read.mockResolvedValue(review);
+  h.dispatch.mockRejectedValue(Error("offline"));
+  const host = document.createElement("div"), root = createRoot(host), cancel = vi.fn();
+  await act(async () => root.render(<GuardedManualDelete workoutId={workoutId} onCancel={cancel} onDeleted={vi.fn()} />));
+  await act(async () => host.querySelector("button")!.click());
+  await act(async () => host.querySelector("button")!.click());
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(h.dispatch).toHaveBeenCalledOnce();
+  await act(async () => root.unmount());
+});
+it("requires another confirmation after refreshing a stale delete review", async () => {
+  h.read.mockResolvedValueOnce(review).mockResolvedValueOnce({...review,revision:"new"});
+  h.dispatch.mockRejectedValueOnce(Error("stale"));
+  const host = document.createElement("div"), root = createRoot(host);
+  await act(async () => root.render(<GuardedManualDelete workoutId={workoutId} onCancel={vi.fn()} onDeleted={vi.fn()} />));
+  await act(async () => host.querySelector("button")!.click());
+  await act(async () => host.querySelectorAll("button")[1].click());
+  expect(h.read).toHaveBeenCalledTimes(2);
+  expect(h.dispatch).toHaveBeenCalledOnce();
+  await act(async () => host.querySelector("button")!.click());
+  expect(h.dispatch.mock.lastCall?.[0].command.expectedRevision).toBe("new");
+  await act(async () => root.unmount());
+});

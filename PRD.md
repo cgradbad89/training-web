@@ -53,6 +53,8 @@
 
 ## Section 2 — Page Inventory
 
+**Settings · Garmin Sync (C10).** A schedule is separate from the latest check, reported imports, pending activities, health coverage and failures. A newly reported health publication refreshes open Dashboard and Health views, including other tabs for the same owner.
+
 **[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Existing Settings Sync Now, choice and guarded manual routes resolve a fresh server host in each bundle. Settings distinguishes rejected (allowance consumed) from pending and review. No new browser endpoint. The D20 native submit/lookup code stays dormant and receives no automatic binding.
 
 **[GAR-R1-03-D19 disabled foundation](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — The existing Settings card uses an explicit action and choice. When the training shell withholds incomplete history it offers the same status, review and pause controls without starting a search. No background imports or resubmission.
@@ -586,6 +588,8 @@ Each enabled routine check rereads seven dates and stages eligible runs before a
 
 ## Section 6 — Known Sharp Edges
 
+**C07 and C08.** Manual drafts keep the same ID until confirmed. Guarded retries verify the server before resubmitting. Plan and session completion and AutoMatch use transactions. Offline completion cannot queue. Keep the screen open and retry after reconnecting.
+
 **One server Firestore copy (D27):** Next keeps `firebase-admin` external by default but would compile a direct `@google-cloud/firestore` import into each route. The client then rejects a `FieldValue` or `FieldPath` from `firebase-admin/firestore` before sending the commit, while reads and plain writes still work and single-copy emulator tests pass. `serverExternalPackages` in `next.config.ts` keeps both on the installed copy. `src/services/workoutFirestoreCopy.test.ts` covers it.
 
 **[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Inactivity cannot fence obsolete clients. Require reviewed client denial, privileged writer restrictions, committed-write drain, signed exclusion and live drift checks. Keep the guarded manual path and historical reads working. An expired policy or authority disagreement holds guarded operations and totals.
@@ -874,6 +878,8 @@ A night Garmin has not confirmed is left out until a later pull.
 
 ## Section 7 — Feature Backlog
 
+**C01 and C02 completed.** Race pickers, Route Performance and Settings use effective history before limiting or ranking. Excluded race links stay visible. HR suggestions belong to the current selection. The performance display gate still withholds threshold suggestions.
+
 **[GAR-R1-03-D25A](docs/garmin/GAR-R1-02.md#d25a-closed-worker-startup)** — The private worker can start on a correctly pinned, signed closed deployment. Every execution request still requires fresh signed admission bound to the startup identity. The Web release remains disabled under D7 HOLD. D25B covers separately approved infrastructure and closed hosted rehearsal.
 
 **[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Host and issuer software is local. D22 eliminates the per-activity fact source and producer. Remaining work includes owner review of the quantitative thresholds and privacy policy, independent writer and deployment qualification, real licensed decoder, target provisioning, release checks, rollback and explicit authorization. No MEA dependency. No scheduling, history import or additional classes.
@@ -883,6 +889,8 @@ A night Garmin has not confirmed is left out until a later pull.
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Qualification still requires generated hosted and browser evidence, effective permissions, retention, backup and native drain decisions. Keep Garmin Sync disabled.
 
 **Automated prospective Hybrid validation (2026-11-10):** implemented behind `PREDICTION_VALIDATION_ENABLED`; pending production activation/first-write verification. Reuses the existing capture route, keyless readers, private GCS writer/verifier and race-outcome qualification. Weekly Sundays and automatic saved-active-race day-before checkpoints target 09 Eastern; one added 14 UTC invocation complements existing 13 UTC across DST. Four distances, Plan Insights capability/forecast/v2/HR estimates, private reports and bounded two-attempt claims; formulas/UI/uploader unchanged. Exact-minute timing on Hobby, invalid historical confirmation observations and owner-hosted activation are outstanding.
+
+**Plan edits, Run Detail and Shoes.** Reject stale plan edits and renames against the full saved basis. Run Detail warns about a changed source or failed reload. Shoes can restart failed subscriptions, older history and automatic assignment saves.
 
 | Feature | Priority | Status | Notes |
 |---|---|---|---|
