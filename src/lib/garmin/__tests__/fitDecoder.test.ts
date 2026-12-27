@@ -47,7 +47,18 @@ it.each(["CI", "GITHUB_ACTIONS", "VERCEL", "NODE_ENV", "P08B_LOCAL_FIT_SDK"])(
 );
 
 describe.runIf(optedIn)("P08b local SDK end-to-end", () => {
+  async function checkRunProfile() {
+    const { decodeRunOriginal } = await import("../../../../tools/garmin-private-worker/ordinaryFitDecode.mts");
+    const input = acquisition({ structured: true, profile: 21210, subtype: 45 });
+    expect(await inspectGarminOriginal(input)).toMatchObject({ code: "unsupported-fit" });
+    const result = await decodeRunOriginal(input.bytes, Date.now() + 5000, new AbortController().signal,
+      { kind: "virtual_run", start: utc, elapsed: 10.25, timer: 8.25, meters: 24 });
+    expect(result).toMatchObject({ state: "verified", structured: true, route: "none", distanceSource: "corrected",
+      detail: { laps: [{ distanceM: 22.21, lapIndex: 1 }] } });
+  }
+
   it("binds the exact FIT to the canonical v1 digest and preserves units, ordinals, missingness and independent clocks", async () => {
+    await checkRunProfile();
     const fit = syntheticFit();
     const zip = makeZip(fit, { method: 8 });
     const result = await decodeGarminOriginal(original(zip), source);

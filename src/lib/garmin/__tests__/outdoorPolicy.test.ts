@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { assessProjection, distinctPosition, plausibleLeg, routeSupported } from "../outdoorPolicy";
+import { supportsFitProfile } from "../fitLimits.mjs";
+import type { FitIntakeEvidence } from "../fitIntake";
+import { assessRun, type RunObservation, assessProjection, distinctPosition, plausibleLeg, routeSupported } from "../outdoorPolicy";
 import { digest } from "../routineContracts.server";
 import { decodeOwnerOriginal } from "../../../../tools/garmin-private-worker/ordinaryFitDecode.mts";
 import type { FitActivityProjection } from "../fitNormalization";
@@ -172,5 +174,57 @@ describe("owner-outdoor-v2", () => {
       );
       expect(outcome).toEqual({ state: "uncertain", reason: "original" });
     }
+  });
+});
+
+describe("all runs", () => {
+  function run(part: Partial<Projection> = {}, change: Partial<RunObservation> = {}) {
+    const input = { manual: false, reportedSessions: 1, sessions: [{ ...session, subSport: 99 }],
+      records, events: [], laps: [], ...part };
+    return assessRun(input, true, { ...observed, kind: "trail_run", ...change },
+      { counts: { sessions: input.sessions.length, records: input.records.length } } as FitIntakeEvidence);
+  }
+  it("preserves structured device laps and leaves missing measurements absent", () => {
+    const lap = { index: 7, startTime, elapsedSeconds: 300, timerSeconds: 300, distanceM: 900 };
+    const result = run({ laps: [lap] }, { meters: 920 });
+    expect(result).toMatchObject({ state: "verified", structured: true, route: "verified", distanceSource: "corrected",
+      detail: { laps: [{ lapIndex: 7, startMs: start, timerSeconds: 300, elapsedSeconds: 300, distanceM: 900 }] } });
+    if (result.state !== "verified") throw Error();
+    expect(result.detail.records[0]).not.toHaveProperty("altitudeM");
+    expect(result.detail.laps[0]).not.toHaveProperty("avgHeartRate");
+    expect(result.detail.laps[0]).not.toHaveProperty("cadenceSPM");
+    expect(result.detail).not.toHaveProperty("workoutSteps");
+  });
+  const gap = {
+    sessions: [{ ...session, elapsedSeconds: 600 }],
+    records: records.map((r, i) => ({ ...r, timestamp: r.timestamp + (i > 15 ? 300 : 0) })),
+  };
+  it("keeps a verified route across a recorded five-minute stop", () => {
+    const events = [0, 150, 450, 600].map((t, i) => ({
+      timestamp: startTime + t, ordinal: 1000 + i, event: 0, eventType: i % 2,
+    }));
+    expect(run({ ...gap, events }, { elapsed: 600 })).toMatchObject({ state: "verified", route: "verified" });
+  });
+  it("imports a run but hides an unexplained gap", () => {
+    expect(run(gap, { elapsed: 600 })).toMatchObject({ state: "verified", route: "unverified" });
+  });
+  it.each(["treadmill_run", "virtual_run", "indoor_run"] as const)("drops positions for %s", kind => {
+    const result = run({}, { kind });
+    expect(result).toMatchObject({ state: "verified", route: "none" });
+    expect(JSON.stringify(result)).not.toMatch(/latDeg|lonDeg/);
+  });
+  it.each([
+    [{ startTime: startTime + 1 }, "identity"], [{ elapsedSeconds: 301 }, "clock"],
+    [{ timerSeconds: 299 }, "clock"], [{ sport: 2 }, "not_running"], [{ distanceM: 150001 }, "limit"],
+  ] as const)("refuses session change %j", (change, reason) => {
+    expect(run({ sessions: [{ ...session, ...change }] })).toEqual({ state: "refused", reason });
+  });
+  it("refuses a second session", () => {
+    expect(run({ sessions: [session, session] })).toEqual({ state: "refused", reason: "multisport" });
+  });
+  it("widens only the run profile allowlist up to the pinned SDK", () => {
+    const versions = [20999, 21000, 21184, 21221, 21222, 21223, 22000];
+    expect(versions.filter(v => supportsFitProfile(v))).toEqual([21184, 21222]);
+    expect(versions.filter(v => supportsFitProfile(v, true))).toEqual([21000, 21184, 21221, 21222]);
   });
 });

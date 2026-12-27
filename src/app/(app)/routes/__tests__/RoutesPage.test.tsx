@@ -318,3 +318,15 @@ describe("Routes canonical metadata and geographic parity", () => {
     }
   });
 });
+
+it("lists a published v1 Garmin run and requests its exact map without changing hasRoute", async () => {
+  const run = fixture("direct", { sourceProvider: "garmin", publicationStatus: "published",
+    activeGeneration: "a".repeat(64), publicationRevision: 1, displayType: "Run", hasRoute: false });
+  h.workouts.mockResolvedValue([run]);
+  await mount();
+  expect(container.querySelector('[data-route-group="direct"]')).toBeTruthy();
+  expect(h.start).toHaveBeenCalledWith("u1", "direct", { workout: run });
+  await click("View Map");
+  expect(h.gps).toHaveBeenCalledWith("u1", "direct", { workout: expect.objectContaining(run), geometryOnly: true });
+  expect(run.hasRoute).toBe(false);
+});

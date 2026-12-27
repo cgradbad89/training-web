@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import {
-  addedKindsEnabled, claimAfterSkip, createGarminSync, firstActivity, initialDailyState, initialSyncState, rollCalendar, scheduledRetryDue, SyncFailure,
+  allRunsEnabled, ineligible, type BackfillState, addedKindsEnabled, claimAfterSkip, createGarminSync, firstActivity, initialDailyState, initialSyncState, rollCalendar, scheduledRetryDue, SyncFailure,
   syncLimits, type Candidate, type DailySyncState, type HealthWindow, type SyncState,
 } from "../scheduledSync.server";
 
@@ -388,5 +388,82 @@ describe("the treadmill, strength and Pilates switch", () => {
   it("keeps a refused added kind open and an outdoor refusal final", () => {
     expect(claimAfterSkip(rows()[1], "recording_unverified")).toEqual({ state: "retryable" });
     expect(claimAfterSkip(rows()[4], "outdoor_unverified")).toEqual({ state: "skipped", reason: "outdoor_unverified" });
+  });
+});
+
+describe("run queue", () => {
+  function setup(rows: Candidate[] = [candidate]) {
+    const { state, daily } = harness();
+    state.scanDate = "2026-12-10";
+    const backfill: BackfillState = { schema: "garmin-d27-backfill/v1", fromDate: "2026-11-30",
+      throughDate: "2026-12-10", nextDate: "2026-11-30", armedMs: start };
+    const past = { ...candidate, type: "virtual_run", id: "33", startMs: Date.parse("2026-12-01T16:00:00Z") };
+    const discover = vi.fn(async (from: string) => from === backfill.fromDate ? [past] : rows);
+    const staged: string[] = [];
+    const attempted: string[] = [];
+    const queue = {
+      stage: async (items: Candidate[]) => items.map(r => {
+        staged.push(r.id);
+        return { state: "new" as const };
+      }),
+      unfinishedClaims: async () => [{ ...past, id: "22" }],
+      retryableSkips: async () => [],
+      readBackfill: async () => backfill,
+      updateBackfill: async (fn: (s: BackfillState) => void) => fn(backfill),
+    };
+    const run = createGarminSync({ now: () => start, runQueue: queue, discover,
+      store: { update: async fn => fn(state, daily) }, pullHealth: async () => [],
+      settle: async (row, reserve) => {
+        expect(staged).toContain(row.id);
+        attempted.push(row.id);
+        if (row.id === "11") throw new SyncFailure("decoder_unavailable");
+        if (row.id === "12") return { state: "skipped", reason: "already_imported" };
+        const reason = await reserve();
+        return reason ? { state: "deferred", reason } : { state: "imported" };
+      } });
+    return { state, backfill, attempted, staged, discover, run: () => run("scheduled", signal) };
+  }
+  it("defaults off and honors the floor and exclusions for runs alone", () => {
+    expect([undefined, "off", "on"].map(allRunsEnabled)).toEqual([false, false, true]);
+    expect(() => allRunsEnabled("yes")).toThrow();
+    const row = { ...candidate, type: "ultra_run", startMs: Date.parse("2026-11-30T05:00:00Z") };
+    expect(ineligible(row)).toBe("before_cutoff");
+    expect(ineligible(row, { allRuns: true })).toBeUndefined();
+    expect(ineligible({ ...row, startMs: row.startMs - 1 }, { allRuns: true })).toBe("before_cutoff");
+    expect(ineligible({ ...row, id: "25443734995" }, { allRuns: true })).toBe("excluded");
+    expect(ineligible({ ...row, type: "strength_training" }, { allRuns: true })).toBe("before_cutoff");
+  });
+  it("finds a five-day late upload before queued work and one bounded backfill window", async () => {
+    const row = { ...candidate, startMs: start - 5 * 86400000, type: "track_running" };
+    const h = setup([row]);
+    await h.run();
+    expect(h.discover.mock.calls.map(call => call.slice(0, 2))).toEqual([
+      ["2026-12-17", "2026-12-23"], ["2026-11-30", "2026-12-06"],
+    ]);
+    expect(h.attempted).toEqual([row.id, "22", "33"]);
+    expect(h.backfill.nextDate).toBe("2026-12-07");
+  });
+  it("advances past unfinished runs and clears issues for recorded imports", async () => {
+    const h = setup([{ ...candidate, id: "11" }, { ...candidate, id: "12" }]);
+    h.state.issues = [{ id: "12", state: "deferred", startMs: start, reason: "pending_settlement" }];
+    expect((await h.run()).issues).toMatchObject([{ id: "11", reason: "decoder_unavailable" }]);
+    expect(h.state.scanDate).toBe("2026-12-22");
+    expect(h.state.issues.map(issue => issue.id)).toEqual(["11"]);
+  });
+  it.each([{ dayAcquisitions: 6 }, { monthAcquisitions: 100 }, { storageBytes: syncLimits.storageCeiling },
+    { estimatedMicros: syncLimits.stop - 15_000 }])("stages every eligible run despite %j", async cap => {
+    const h = setup();
+    Object.assign(h.state, cap);
+    const result = await h.run();
+    expect(h.staged).toEqual([candidate.id, "22", "33"]);
+    expect(result.importedActivityIds).toEqual([]);
+    expect(result.issues).toHaveLength(3);
+    expect(h.state).toMatchObject("estimatedMicros" in cap ? {} : cap);
+  });
+  it("shares six imports across discovery, queue and backfill", async () => {
+    const h = setup(Array.from({ length: 7 }, (_, i) => ({ ...candidate, id: String(100 + i) })));
+    expect((await h.run()).importedActivityIds).toHaveLength(6);
+    expect(h.staged).toHaveLength(9);
+    expect(h.state.dayAcquisitions).toBe(6);
   });
 });

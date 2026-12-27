@@ -5,11 +5,12 @@ import { clusterRoutesGeographic } from "@/utils/routeClustering";
 
 const h = vi.hoisted(() => ({ fetch: vi.fn(), getDocs: vi.fn() }));
 vi.mock("@/services/routes", () => ({ fetchRoutePoints: h.fetch }));
-vi.mock("@/lib/firebase", () => ({ db: {} }));
+vi.mock("@/lib/firestore", () => ({ COLLECTIONS: {} }));
+vi.mock("@/lib/firebase", () => ({ db: {}, auth: { currentUser: { uid: "owner", getIdToken: async () => "fixture" } } }));
 vi.mock("firebase/firestore", () => ({
   collection: (_db: unknown, path: string) => path,
   query: (ref: unknown) => ref,
-  orderBy: vi.fn(), limit: vi.fn(), getDocs: h.getDocs,
+  where: vi.fn(), orderBy: vi.fn(), limit: vi.fn(), getDocs: h.getDocs,
 }));
 
 import {
@@ -33,7 +34,7 @@ beforeEach(() => {
   h.fetch.mockReset();
   h.getDocs.mockReset().mockResolvedValue({ empty: true });
 });
-afterEach(() => { clearRouteCache(); vi.useRealTimers(); });
+afterEach(() => { vi.unstubAllGlobals(); clearRouteCache(); vi.useRealTimers(); });
 
 describe("stale in-memory route (iOS still uploading when it was cached)", () => {
   const route = (n: number): RoutePoint[] =>
@@ -348,4 +349,43 @@ describe("bounded session route-start cache", () => {
     await getRouteStartPoint("A", "0"); expect(h.getDocs).toHaveBeenCalledTimes(501);
     await getRouteStartPoint("A", "1"); expect(h.getDocs).toHaveBeenCalledTimes(502);
   });
+});
+
+it.each([undefined, "trail_run"] as const)("reads exact Garmin starts and geometry for %s without native data", async garminRunKind => {
+  setRouteCacheSession("owner");
+  const identity = { activeGeneration: "a".repeat(64), publicationRevision: 1 };
+  const workout = { ...identity, sourceProvider: "garmin", publicationStatus: "published" as const,
+    garminRunKind, routeEvidence: garminRunKind ? "verified" : undefined };
+  const values = [{ lat: 38, lng: -77 }, { lat: 39, lng: -78 }];
+  const projection = { geometry: { status: "available", values }, altitudeRoute: { status: "unavailable" } };
+  const reply = vi.fn(async () => Response.json({ ...identity, projection }));
+  vi.stubGlobal("fetch", reply);
+  expect(await getRouteStartPoint("owner", "id", { workout })).toEqual(values[0]);
+  expect(reply).toHaveBeenCalledWith("/api/garmin/workouts/settled-detail?id=id&start=1", expect.anything());
+  expect(await getRoutePoints("owner", "id", { workout, geometryOnly: true })).toEqual(values);
+  expect(await getRoutePoints("owner", "id", { workout })).toEqual([]);
+  reply.mockResolvedValueOnce(Response.json({ ...identity, publicationRevision: 2, projection }));
+  await expect(getRoutePoints("owner", "id", { workout })).rejects.toThrow(/changed/);
+  expect(h.fetch).not.toHaveBeenCalled();
+  expect(h.getDocs).not.toHaveBeenCalled();
+});
+
+it("uses published geometry for Garmin HR gathering and CSV splits without querying native subcollections", async () => {
+  setRouteCacheSession("owner");
+  const identity = { activeGeneration: "b".repeat(64), publicationRevision: 1 };
+  const workout = { ...identity, workoutId: "id", sourceProvider: "garmin", publicationStatus: "published",
+    hasRoute: true, isRunLike: true, distanceMiles: 1, routeEvidence: "verified", garminRunKind: "track_run" } as HealthWorkout;
+  const values = [
+    { lat: 38, lng: -77, timestamp: "2026-12-10T16:00:00Z", hr: 137, speed: 3 },
+    { lat: 38.015, lng: -77, timestamp: "2026-12-10T16:09:00Z", hr: 143, speed: 3 },
+  ];
+  const projection = { geometry: { status: "available", values } };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...identity, projection })));
+  const { gatherRecentRunHr } = await import("@/services/userSettings");
+  const { fetchSplitsForRuns } = await import("@/services/bulkExport");
+  h.getDocs.mockResolvedValueOnce({ docs: [{ id: "id", data: () => workout }] });
+  expect(await gatherRecentRunHr("owner")).toEqual([137, 143]);
+  expect((await fetchSplitsForRuns([workout], "owner")).id).toHaveLength(1);
+  expect(h.getDocs).toHaveBeenCalledOnce();
+  expect(h.fetch).not.toHaveBeenCalled();
 });

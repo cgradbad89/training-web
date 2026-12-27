@@ -211,3 +211,9 @@ describe("Scheduled Garmin controls", () => {
     root = createRoot(container);
   });
 });
+
+it.each([["2026-12-07", "running through 2026-12-22"], [null, "finished"]] as const)(
+  "shows the owner backfill cursor %s", async (nextDate, label) => {
+    await show({ backfill: { throughDate: "2026-12-22", nextDate } });
+    expect(container.textContent).toContain("Run backfill " + label + ".");
+  });
