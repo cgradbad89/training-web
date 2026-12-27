@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { dailyHealthRange, shiftCalendarDate, splitDateRange } from "./dailyHealthSync";
-import { classifyGarminActivity } from "./activityKinds";
+import { runBackfillFloor } from "./runLimits";
+import { classifyGarminActivity, classifyGarminRunKind } from "./activityKinds";
 import { routineEasternDay } from "./routineManualAdmission.server";
 
 export const firstActivity = Object.freeze({
@@ -55,7 +56,7 @@ export type Trigger = "manual" | "scheduled" | "one_time";
 export type Candidate = { id: string; startMs: number; type: string };
 export type SkipReason = "excluded" | "before_cutoff" | "before_activation" | "other_activity_type" | "manual_or_structured" |
   "outdoor_unverified" | "recording_unverified" | "identity_changed" | "overlaps_workout" | "already_imported" |
-  "manual_entry" | "not_original" | "file_mismatch" | "file_unsupported" | "over_limit" | "already_recorded";
+  "manual_entry" | "not_original" | "file_mismatch" | "file_unsupported" | "over_limit" | "already_recorded" | "attempts_exhausted";
 export type DelayReason = "credential_expired" | "access_token_expired" | "provider_unavailable" | "provider_rate_limited" |
   "pending_settlement" | "acquisition_limit" | "budget_limit" | "storage_limit" | "incomplete_discovery" | "decoder_unavailable";
 export type SyncIssue = { id: string; startMs: number; state: "skipped" | "deferred"; reason: SkipReason | DelayReason };
@@ -66,6 +67,9 @@ export type SyncResult = {
   errorCode?: DelayReason | "already_running" | "manual_limit" | "first_import_required";
   ranAt: string;
 };
+export type Acquisition =
+  | { state: "skipped"; reason: SkipReason }
+  | { state: "normalized"; bytes: Buffer; sha256: string };
 export type SyncOutcome =
   | { state: "imported" }
   | { state: "skipped"; reason: SkipReason }
@@ -92,7 +96,7 @@ export type SyncState = {
   lastManual: number;
   lastScheduledHour: number;
   // An inclusive local-date checkpoint. Move this only after a complete
-  // scan and when all returned candidates have durable decisions.
+  // scan. With the queue enabled, a durable claim suffices for each run.
   scanDate: string;
   routineFromMs: number;
   last: SyncResult | null;
@@ -159,14 +163,33 @@ export function addedKindsEnabled(value: string | undefined) {
     throw Error("GARMIN_D27_ADDED_KINDS must be on or off");
   return value === "on";
 }
+export const runImportPolicy = 2;
+export const maxClaimAttempts = 3;
+export interface EligibilityWindow { addedFromMs?: number; allRuns: boolean; backfillFromMs?: number }
+export interface BackfillState {
+  schema: "garmin-d27-backfill/v1";
+  fromDate: string;
+  throughDate: string;
+  nextDate: string | null;
+  armedMs: number;
+}
+export function allRunsEnabled(value: string | undefined): boolean {
+  if (value !== undefined && value !== "off" && value !== "on") throw Error("GARMIN_D27_ALL_RUNS must be on or off");
+  return value === "on";
+}
 function isAdded(row: Candidate) {
   const kind = classifyGarminActivity(row.type);
   return kind !== null && kind !== "outdoor_run";
 }
 
 /** `addedFromMs` is when the added kinds were first turned on. Absent means they are off. */
-export function ineligible(row: Candidate, addedFromMs?: number): SkipReason | undefined {
+export function ineligible(row: Candidate, window?: number | EligibilityWindow): SkipReason | undefined {
   if (excluded.has(row.id)) return "excluded";
+  if (typeof window === "object" && window.allRuns && classifyGarminRunKind(row.type)) {
+    if (row.startMs < Math.max(runBackfillFloor, window.backfillFromMs ?? runBackfillFloor)) return "before_cutoff";
+    return;
+  }
+  const addedFromMs = typeof window === "object" ? window.addedFromMs : window;
   if (row.startMs < cutoff) return "before_cutoff";
   if (row.type === "running") return;
   if (addedFromMs === undefined || !isAdded(row)) return "other_activity_type";
@@ -179,11 +202,20 @@ export function claimAfterSkip(row: Candidate, reason: SkipReason) {
   return isAdded(row) ? { state: "retryable" as const } : { state: "skipped" as const, reason };
 }
 
+type Staged = { state: "new" | "queued" } | { state: "skipped"; reason: SkipReason };
+export interface RunQueue {
+  stage(rows: Candidate[], signal: AbortSignal, check: () => Promise<void>): Promise<Staged[]>;
+  unfinishedClaims(limit: number): Promise<Candidate[]>;
+  retryableSkips(policy: number, limit: number): Promise<Candidate[]>;
+  readBackfill(): Promise<BackfillState | null>;
+  updateBackfill(mutate: (state: BackfillState) => void): Promise<void>;
+}
 type Ports = {
+  runQueue?: RunQueue;
   store: SyncStore;
   now?: () => number;
   discover(date: string, endDate: string, signal: AbortSignal, check: () => Promise<void>): Promise<Candidate[]>;
-  settle(row: Candidate, reserve: () => Promise<DelayReason | undefined>, signal: AbortSignal, check: () => Promise<void>): Promise<SyncOutcome>;
+  settle(row: Candidate, reserve: () => Promise<DelayReason | undefined>, signal: AbortSignal, check: () => Promise<void>, queuedRun?: boolean): Promise<SyncOutcome>;
   /** Stores every window and returns the dates it stored. */
   pullHealth(windows: HealthWindow[], signal: AbortSignal, check: () => Promise<void>): Promise<string[]>;
   /** When the added kinds were first turned on. Absent or undefined means they are off. */
@@ -208,7 +240,7 @@ export function scheduledRetryDue(state: SyncState, daily: DailySyncState, resul
   return !(daily.workoutsDone && daily.healthDone) && daily.scheduledAttempts < syncLimits.scheduledAttempts;
 }
 
-export function createGarminSync({ store, discover, settle, pullHealth, addedKindsFrom, now = Date.now }: Ports) {
+export function createGarminSync({ store, discover, settle, pullHealth, addedKindsFrom, runQueue, now = Date.now }: Ports) {
   return async function runGarminSync(trigger: Trigger, parent: AbortSignal): Promise<SyncResult> {
     const start = now();
     const id = randomUUID();
@@ -268,15 +300,36 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
     const check = () => store.update(current);
     let acquisitions = 0;
     const { from, through, routineFromMs } = admission;
-    // Every check rereads from the checkpoint through today, so a delayed upload
-    // is found for two more days. A longer backlog takes several checks.
+    // The legacy path reads from the checkpoint. Policy 2 always scans the most recent seven dates.
     const dayBehind = shiftCalendarDate(through, -1);
     const scanEnd = shiftCalendarDate(from, syncLimits.scanDays - 1);
     const endDate = scanEnd < through ? scanEnd : through;
+    const queue = trigger === "one_time" ? undefined : runQueue;
+    const resolvedImports = new Set<string>();
+    const reserve = () => store.update(s => {
+      current(s);
+      rollCalendar(s, now());
+      if (now() + syncLimits.acquisitionStartMargin > start + syncLimits.elapsed) return "acquisition_limit";
+      if (acquisitions >= syncLimits.acquisitionsPerSync || s.dayAcquisitions >= syncLimits.dailyAcquisitions ||
+        s.monthAcquisitions >= syncLimits.monthlyAcquisitions) return "acquisition_limit";
+      if (s.estimatedMicros >= syncLimits.stop ||
+        s.estimatedMicros + syncLimits.acquisitionReserve > syncLimits.stop) return "budget_limit";
+      if (s.storageBytes + syncLimits.bytesPerAcquisition > syncLimits.storageCeiling) return "storage_limit";
+      addBudgetReserve(s, syncLimits.acquisitionReserve);
+      s.storageBytes += syncLimits.bytesPerAcquisition;
+      s.dayAcquisitions++;
+      s.monthAcquisitions++;
+      return undefined;
+    }).then(reason => {
+      if (!reason) acquisitions++;
+      return reason;
+    });
     let advance = false;
+    let complete = false;
     if (admission.workouts) try {
       const candidates = trigger === "one_time"
         ? [{ ...firstActivity, type: "running" }]
+        : queue ? await discover(shiftCalendarDate(through, 1 - syncLimits.scanDays), through, signal, check)
         : await discover(from, endDate, signal, check);
       if (candidates.length > 80) throw new SyncFailure("incomplete_discovery");
       // An unreadable start time holds the added kinds back. It never stops outdoor runs.
@@ -284,47 +337,112 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
       if (trigger !== "one_time" && addedKindsFrom) try {
         addedFromMs = await addedKindsFrom();
       } catch { addedFromMs = 0; unreadable = true; }
-      // Outdoor runs go first, so the added kinds cannot use up their time or limits.
-      const last = (row: Candidate) => Number(addedFromMs !== undefined && isAdded(row));
-      let holding = false;
-      for (const candidate of candidates.sort((a, b) => last(a) - last(b) || a.startMs - b.startMs || a.id.localeCompare(b.id))) {
-        await check();
-        const reason = ineligible(candidate, addedFromMs) ?? (trigger !== "one_time" && candidate.id !== firstActivity.id &&
-          candidate.startMs < routineFromMs ? "before_activation" : undefined);
-        const attempt = (): Promise<SyncOutcome> => settle(candidate, () => store.update(s => {
+      if (queue) {
+        const { stage: stageClaims } = queue;
+        const seen = new Set<string>();
+        const window = { allRuns: true, addedFromMs };
+        const later: Candidate[] = [];
+        const other: Candidate[] = [];
+        function note(row: Candidate, outcome: SyncOutcome) {
+          if (outcome.state === "imported") result.importedActivityIds.push(row.id);
+          else if (outcome.reason === "already_imported") resolvedImports.add(row.id);
+          else result.issues.push({ id: row.id, startMs: row.startMs, ...outcome });
+        }
+        async function stage(rows: Candidate[], source: "recent" | "queue" | "backfill") {
+          const runs: Candidate[] = [];
+          for (const row of rows) {
+            if (seen.has(row.id)) continue;
+            seen.add(row.id);
+            const legacy = source === "queue" && !row.type;
+            const run = legacy || !!classifyGarminRunKind(row.type);
+            if (!run && source !== "recent") continue;
+            const reason = ineligible(legacy ? { ...row, type: "running" } : row, window) ??
+              (!run && row.startMs < routineFromMs ? "before_activation" : undefined);
+            if (reason) note(row, { state: "skipped", reason });
+            else if (run) runs.push(row);
+            else other.push(row);
+          }
+          const staged = runs.length ? await stageClaims(runs, signal, check) : [];
+          if (staged.length !== runs.length) throw new SyncFailure("pending_settlement");
+          const ready: Candidate[] = [];
+          staged.forEach((item, index) => {
+            const row = runs[index];
+            if (item.state === "skipped") note(row, item);
+            else if (source === "recent" && item.state === "queued") later.push(row);
+            else ready.push(row);
+          });
+          return ready;
+        }
+        async function processRows(rows: Candidate[]) {
+          for (const row of rows) {
+            await check();
+            try {
+              if (unreadable && row.type && !classifyGarminRunKind(row.type)) throw new SyncFailure("pending_settlement");
+              note(row, await settle(row, reserve, signal, check, !row.type || !!classifyGarminRunKind(row.type)));
+            } catch (error) {
+              note(row, { state: "deferred", reason: error instanceof SyncFailure ? error.reason : "pending_settlement" });
+            }
+          }
+        }
+        // Durability and same-day retry are separate decisions. Once staged,
+        // a timeout cannot strand a listed run behind the date checkpoint.
+        const fresh = await stage(candidates.sort((a, b) => b.startMs - a.startMs), "recent");
+        advance = true;
+        await processRows(fresh);
+        const pending = await queue.unfinishedClaims(80);
+        const retries = await queue.retryableSkips(runImportPolicy, 80);
+        await processRows([...later, ...await stage([...pending, ...retries], "queue")]);
+        await processRows(other);
+
+        const backfill = await queue.readBackfill();
+        if (backfill?.nextDate) {
+          const first = backfill.nextDate;
+          const last = shiftCalendarDate(first, syncLimits.scanDays - 1);
+          const end = last < backfill.throughDate ? last : backfill.throughDate;
+          await store.update(s => {
             current(s);
-            rollCalendar(s, now());
-            if (now() + syncLimits.acquisitionStartMargin > start + syncLimits.elapsed) return "acquisition_limit";
-            if (acquisitions >= syncLimits.acquisitionsPerSync || s.dayAcquisitions >= syncLimits.dailyAcquisitions ||
-              s.monthAcquisitions >= syncLimits.monthlyAcquisitions) return "acquisition_limit";
-            if (s.estimatedMicros >= syncLimits.stop ||
-              s.estimatedMicros + syncLimits.acquisitionReserve > syncLimits.stop) return "budget_limit";
-            if (s.storageBytes + syncLimits.bytesPerAcquisition > syncLimits.storageCeiling) return "storage_limit";
-            addBudgetReserve(s, syncLimits.acquisitionReserve);
-            s.storageBytes += syncLimits.bytesPerAcquisition;
-            s.dayAcquisitions++;
-            s.monthAcquisitions++;
-            return undefined;
-          }).then(reason => {
-            if (!reason) acquisitions++;
-            return reason;
-          }), signal, check);
-        const failed = { state: "deferred", reason: "pending_settlement" } as const;
-        const outcome: SyncOutcome = reason ? { state: "skipped", reason } : !isAdded(candidate) ? await attempt() :
-          // One bad activity is reported. The next check() still stops a lost or paused run.
-          unreadable ? failed : await attempt().catch(() => failed);
-        if (outcome.state === "imported") result.importedActivityIds.push(candidate.id);
-        else result.issues.push({ id: candidate.id, startMs: candidate.startMs, ...outcome });
-        holding ||= outcome.state === "deferred" && !(isAdded(candidate) &&
-          (outcome.reason === "provider_unavailable" || outcome.reason === "pending_settlement") &&
-          start - candidate.startMs > syncLimits.addedKindRetry);
+            if (s.estimatedMicros + syncLimits.discoveryReserve > syncLimits.stop) throw new SyncFailure("budget_limit");
+            addBudgetReserve(s, syncLimits.discoveryReserve);
+          });
+          const rows = await discover(first, end, signal, check);
+          if (rows.length > 80) throw new SyncFailure("incomplete_discovery");
+          const ready = await stage(rows, "backfill");
+          await check();
+          await queue.updateBackfill(state => {
+            if (state.armedMs !== backfill.armedMs || state.nextDate !== first) throw new SyncFailure("pending_settlement");
+            state.nextDate = end === state.throughDate ? null : shiftCalendarDate(end, 1);
+          });
+          await processRows(ready);
+        }
+        complete = !result.issues.some(issue => issue.state === "deferred");
+        result.status = result.importedActivityIds.length ? "imported" : complete ? "nothing_new" : "deferred";
+      } else {
+        // Outdoor runs go first, so the added kinds cannot use up their time or limits.
+        const last = (row: Candidate) => Number(addedFromMs !== undefined && isAdded(row));
+        let holding = false;
+        for (const candidate of candidates.sort((a, b) => last(a) - last(b) || a.startMs - b.startMs || a.id.localeCompare(b.id))) {
+          await check();
+          const reason = ineligible(candidate, addedFromMs) ?? (trigger !== "one_time" && candidate.id !== firstActivity.id &&
+            candidate.startMs < routineFromMs ? "before_activation" : undefined);
+          const attempt = (): Promise<SyncOutcome> => settle(candidate, reserve, signal, check);
+          const failed = { state: "deferred", reason: "pending_settlement" } as const;
+          const outcome: SyncOutcome = reason ? { state: "skipped", reason } : !isAdded(candidate) ? await attempt() :
+            // One bad activity is reported. The next check() still stops a lost or paused run.
+            unreadable ? failed : await attempt().catch(() => failed);
+          if (outcome.state === "imported") result.importedActivityIds.push(candidate.id);
+          else result.issues.push({ id: candidate.id, startMs: candidate.startMs, ...outcome });
+          holding ||= outcome.state === "deferred" && !(isAdded(candidate) &&
+            (outcome.reason === "provider_unavailable" || outcome.reason === "pending_settlement") &&
+            start - candidate.startMs > syncLimits.addedKindRetry);
+        }
+        complete = advance = !holding;
+        result.status = result.importedActivityIds.length ? "imported" : advance ? "nothing_new" : "deferred";
       }
-      advance = !holding;
-      result.status = result.importedActivityIds.length ? "imported" : advance ? "nothing_new" : "deferred";
     } catch (error) {
       result.status = result.importedActivityIds.length ? "imported" : "failed";
       result.errorCode = syncError(error);
     }
+    if (queue) result.issues = result.issues.slice(0, 80);
     // Save the workout outcome before daily health starts, so nothing below can
     // change it. The lock stays held until both are finished.
     if (admission.workouts) await store.update((s, daily) => {
@@ -334,13 +452,13 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
         s.firstSettled = true;
         s.routineFromMs = start;
       }
-      if (advance && trigger !== "one_time") s.scanDate = endDate < dayBehind ? shiftCalendarDate(endDate, 1) : dayBehind;
+      if (advance && trigger !== "one_time") s.scanDate = !queue && endDate < dayBehind ? shiftCalendarDate(endDate, 1) : dayBehind;
       // A manual run finishes the scheduled work only after that was tried.
       if (trigger === "scheduled" || (trigger === "manual" && daily.scheduledAttempts > 0))
-        daily.workoutsDone ||= workoutsSettled(s, result, advance);
+        daily.workoutsDone ||= workoutsSettled(s, result, complete);
       s.last = result;
-      const resolved = new Set([...result.importedActivityIds, ...result.issues.map(issue => issue.id)]);
-      s.issues = [...result.issues, ...s.issues.filter(issue => !resolved.has(issue.id))].slice(0, 80);
+      const resolved = new Set([...resolvedImports, ...result.importedActivityIds, ...result.issues.map(issue => issue.id)]);
+      s.issues = [...result.issues, ...s.issues.filter(issue => !resolved.has(issue.id) && (!queue || issue.reason !== "already_imported"))].slice(0, 80);
     });
     if (admission.health) await runHealth(admission.newestStored);
     return result;

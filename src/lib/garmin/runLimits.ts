@@ -4,5 +4,5 @@ export const runLimits: Readonly<{ elapsedSeconds: number; distanceMeters: numbe
   distanceMeters: 150_000,
 });
 
-/** Only schema 3 runs can precede the original scheduled sync cutoff. */
+/** Earliest approved run start, midnight in New York. */
 export const runBackfillFloor: number = Date.parse("2026-11-30T05:00:00Z");

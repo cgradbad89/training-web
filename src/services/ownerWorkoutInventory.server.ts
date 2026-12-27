@@ -496,8 +496,10 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
   async function publishGarmin(
     record: { claim: string; id: string; startMs: number; object: StoredDetail; summary: GarminWire },
     current: () => boolean,
+    allRuns = false,
   ) {
-    const floor = "schema" in record.summary && record.summary.schema === 3 ? runBackfillFloor : cutoff;
+    const floor = (allRuns && record.summary.kind === undefined) ||
+      ("schema" in record.summary && record.summary.schema === 3) ? runBackfillFloor : cutoff;
     requireR1(useStandingAuthority && hash.test(record.claim) && record.startMs >= floor &&
       /^[1-9][0-9]{0,18}$/.test(record.id));
     const w = qualifyGarminWorkout(record.summary);
