@@ -15,10 +15,10 @@ import {
   type Timestamp,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { GARMIN_DAILY_HEALTH_CUTOVER, type GarminDailyHealth } from "@/types/garminDailyHealth";
+import { GARMIN_DAILY_HEALTH_CUTOVER, type GarminDailyHealth, type GarminDailyFields } from "@/types/garminDailyHealth";
 import { mergeDailyHealth } from "@/utils/garminDailyHealthMerge";
 
-export interface HealthMetric {
+export interface HealthMetric extends GarminDailyFields {
   date: string; // "YYYY-MM-DD"
   weight_lbs?: number;
   bmi?: number;

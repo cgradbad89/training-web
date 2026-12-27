@@ -201,3 +201,27 @@ describe("bounded Health session request ownership", () => {
     expect(loader).not.toHaveBeenCalled();
   });
 });
+
+it.each([true,false])("replaces pending health reads on publication, active = %s", async active => {
+  const pending = deferred();
+  const load = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue([]);
+  const store = new HealthMetricsStore("owner",load,()=>true);
+  store.activate(true);
+  store.healthStored();
+  await Promise.resolve();
+  store.setActive(active);
+  store.healthStored();
+  pending.resolve([]);
+  await Promise.resolve();
+  expect(load).toHaveBeenCalledTimes(active ? 2 : 1);
+  if (!active) expect(store.getSnapshot().cache).toBeNull();
+  store.retire();
+});
+it("logs only a fixed category and safe error class", async () => {
+  const {logSyncFailure} = await import("@/lib/garmin/scheduledSync.server");
+  const log = vi.spyOn(console,"error").mockImplementation(()=>{});
+  try {
+    logSyncFailure("publisher",Object.assign(new Error("payload"),{name:"provider text",code:"private"}));
+    expect(log.mock.calls).toEqual([["publisher","Error"]]);
+  } finally { log.mockRestore(); }
+});

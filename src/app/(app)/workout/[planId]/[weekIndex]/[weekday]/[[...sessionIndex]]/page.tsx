@@ -7,7 +7,7 @@ import { ArrowLeft, CheckCircle, Circle, ChevronLeft, ChevronRight, Play } from 
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
-import { fetchPlan, updatePlan } from "@/services/plans";
+import { fetchPlan, mutatePlanInTransaction } from "@/services/plans";
 import {
   type WorkoutPlan,
   type PlannedWorkoutEntry,
@@ -91,6 +91,7 @@ export default function WorkoutDetailPage() {
   const [indexOpen, setIndexOpen] = useState(false);
   const exerciseIndexId = useId();
   const [logs, setLogs] = useState<ExerciseLog[]>([]);
+  const pendingFinish = React.useRef(false);
   const [finishing, setFinishing] = useState(false);
   const [finished, setFinished] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
@@ -194,31 +195,29 @@ export default function WorkoutDetailPage() {
 
   // Finish workout — mark completed in Firestore
   async function handleFinish() {
-    if (!uid || !plan || !session) return;
+    if (!uid || !plan || !session || pendingFinish.current || finished) return;
+    pendingFinish.current = true;
     setFinishing(true);
     setFinishError(null);
     try {
-      // updatePlan replaces the whole document, so build on what is stored now.
-      // Saving the copy loaded with the page would undo later edits or restore a deleted plan.
-      const latest = await fetchPlan(uid, plan.id);
       const completedAt = new Date().toISOString();
-      const updated = latest && isWorkoutPlan(latest)
-        ? applySessionCompletion(latest, weekIndex, session.id, completedAt)
-        : null;
-      if (!updated) {
+      const result = await mutatePlanInTransaction(uid, plan.id, latest =>
+        isWorkoutPlan(latest) ? applySessionCompletion(latest, weekIndex, session.id, completedAt) : null);
+      if (result.status !== "saved" || !isWorkoutPlan(result.plan)) {
         setFinishError("This session is no longer in your plan, so it was not marked complete.");
         return;
       }
-      await updatePlan(uid, updated);
+      const saved = result.plan.weeks[weekIndex].entries.find(e => e.id === session.id);
       // Only the completion mark goes on screen: a reordered newer plan could swap the session shown.
-      setPlan(applySessionCompletion(plan, weekIndex, session.id, completedAt));
-      await refreshPlans({ afterMutation: true });
+      setPlan(applySessionCompletion(plan, weekIndex, session.id, saved?.completedAt ?? completedAt));
+      void Promise.resolve(refreshPlans({ afterMutation: true })).catch(() => undefined);
       setFinished(true);
       setTimeout(() => router.back(), 2000);
     } catch (err) {
       console.error("[WorkoutDetail] finish failed:", err);
       setFinishError("Could not finish updating this session. Try again.");
     } finally {
+      pendingFinish.current = false;
       setFinishing(false);
     }
   }
@@ -431,6 +430,7 @@ export default function WorkoutDetailPage() {
           </div>
         </div>
 
+        {finishError && <p className="text-sm text-danger">Completion not saved. Retry with Finish Workout.</p>}
         {finishError && <p role="alert" className="text-sm text-danger">{finishError}</p>}
         {/* Navigation (static: a sticky bar would sit under the fixed mobile tab bar) */}
         <div className="flex flex-wrap items-center justify-between gap-3">

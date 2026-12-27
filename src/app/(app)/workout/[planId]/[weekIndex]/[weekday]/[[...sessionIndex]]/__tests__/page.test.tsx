@@ -8,7 +8,15 @@ const h = vi.hoisted(() => ({ fetchPlan: vi.fn(), updatePlan: vi.fn(), refreshPl
 vi.mock("next/navigation", () => ({ useParams: () => ({ planId: "p1", weekIndex: "0", weekday: "1" }), useRouter: () => ({ back: h.back }), useSearchParams: () => new URLSearchParams(h.search) }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { uid: "u1" } }) }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({ refreshPlans: h.refreshPlans }) }));
-vi.mock("@/services/plans", () => ({ fetchPlan: h.fetchPlan, updatePlan: h.updatePlan }));
+vi.mock("@/services/plans", () => ({ fetchPlan: h.fetchPlan, updatePlan: h.updatePlan,
+  mutatePlanInTransaction: async (uid: string, id: string, mutate: (latest: WorkoutPlan) => WorkoutPlan | null) => {
+    const latest = await h.fetchPlan(uid, id);
+    if (!latest) return { status: "missing" };
+    const plan = mutate(latest);
+    if (!plan) return { status: "rejected" };
+    if (plan !== latest) await h.updatePlan(uid, plan);
+    return { status: "saved", plan };
+  } }));
 import WorkoutDetailPage from "../page";
 
 const plan: WorkoutPlan = {

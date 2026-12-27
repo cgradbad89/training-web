@@ -1280,8 +1280,9 @@ export default function ShoesPage() {
   const returnFallback = useRef<HTMLSelectElement>(null);
   const restored = useRef(false);
   const { workouts, overrides, plans, workoutsLoading, workoutsHistoryComplete, workoutsResolution, overridesResolution, refreshWorkouts, refreshOverrides } = useAppData();
-  const { shoes, assignments, manual, automatic, loading: shoesLoading, error, shoesFailed, assignmentsFailed } = useShoeData();
+  const { shoes, assignments, manual, automatic, loading: shoesLoading, retry, error, shoesFailed, assignmentsFailed } = useShoeData();
   const [older, setOlder] = useState<{ uid: string; workouts: HealthWorkout[] } | null>(null);
+  const [historyAttempt, setHistoryAttempt] = useState(0);
   const [historyError, setHistoryError] = useState(false);
 
   // The shared list has a cap. Include older saved assignments in lifetime mileage.
@@ -1296,7 +1297,7 @@ export default function ShoesPage() {
       setHistoryError(true);
     });
     return () => { current = false; };
-  }, [uid, older, workoutsLoading, workoutsHistoryComplete]);
+  }, [uid, older, workoutsLoading, workoutsHistoryComplete, historyAttempt]);
 
   const activities = useMemo(() => {
     const complete = new Map(
@@ -1439,15 +1440,16 @@ export default function ShoesPage() {
         }
       />
 
-      {shoesFailed ? <LoadErrorNotice message="Shoes and rules could not be loaded. Refresh the page to try again." />
-        : error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      {error && <LoadErrorNotice onRetry={retry}
+        message={shoesFailed ? "Shoes and rules could not be loaded." : error} />}
       {(workoutsResolution === "error" || overridesResolution === "error") && <LoadErrorNotice
         message="Activities could not be loaded. Shoe mileage and run counts may be incomplete."
         onRetry={() => {
           if (workoutsResolution === "error") void refreshWorkouts();
           if (overridesResolution === "error") void refreshOverrides();
         }} />}
-      {historyError && <p role="alert" className="text-sm text-danger">Older activities could not be loaded. Displayed mileage may be incomplete.</p>}
+      {historyError && <LoadErrorNotice message="Older activities could not be loaded. Displayed mileage may be incomplete."
+        onRetry={() => { setHistoryError(false); setHistoryAttempt(value => value + 1); }} />}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div role="group" className={segmentGroupClass} aria-label="Shoe inventory">
           {(["active", "retired", "all"] as const).map((value) => (

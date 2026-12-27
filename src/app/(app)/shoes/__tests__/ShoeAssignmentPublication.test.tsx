@@ -438,3 +438,16 @@ describe("shoe assignment save feedback", () => {
     expect(panelRemove()).toBeNull();
   });
 });
+
+it("retries automatic assignment immediately after a failed write",async () => {
+  vi.spyOn(console,"error").mockImplementation(()=>{});
+  h.persisted = {};
+  h.shoes[1].autoAssignRules = [{ id:"rule", shoeId:"B", isEnabled:true, scope:"any" }];
+  h.autoSave.mockRejectedValueOnce(Error("offline"));
+  await render("shoes");
+  expect(h.autoSave).toHaveBeenCalledOnce();
+  const retry = [...container.querySelectorAll("button")].find(b=>b.textContent === "Retry");
+  expect(retry).toBeTruthy();
+  await act(async () => retry!.click());
+  expect(h.autoSave).toHaveBeenCalledTimes(2);
+});

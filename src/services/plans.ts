@@ -6,6 +6,7 @@ import {
   setDoc,
   deleteDoc,
   writeBatch,
+  runTransaction,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import {
@@ -49,10 +50,49 @@ export async function createPlan<T extends Plan>(
   return plan;
 }
 
-export async function updatePlan(uid: string, plan: Plan): Promise<Plan> {
-  const updated = { ...plan, updatedAt: new Date().toISOString() } as Plan;
-  await setDoc(doc(db, plansPath(uid), plan.id), stripUndefined(updated));
-  return updated;
+export type PlanWriteResult =
+  | { status: "saved"; plan: Plan }
+  | { status: "missing" }
+  | { status: "rejected"; reason: string };
+
+// Callbacks may run repeatedly. Returning latest acknowledges an already
+// completed operation without changing the timestamp or writing again.
+export async function mutatePlanInTransaction(
+  uid: string, planId: string, mutate: (latest: Plan) => Plan | null
+): Promise<PlanWriteResult> {
+  const ref = doc(db, plansPath(uid), planId);
+  const updatedAt = new Date().toISOString();
+  return runTransaction<PlanWriteResult>(db, async tx => {
+    const snapshot = await tx.get(ref);
+    if (!snapshot.exists()) return { status: "missing" };
+    const latest = normalizePlanDocument(snapshot.id, snapshot.data());
+    const next = mutate(latest);
+    if (!next || next.id !== planId || next.planType !== latest.planType) {
+      return { status: "rejected", reason: "Plan changed. Your changes were not saved. Review the latest plan and retry." };
+    }
+    if (next === latest) return { status: "saved", plan: latest };
+    const plan = stripUndefined({ ...next, updatedAt });
+    tx.set(ref, plan);
+    return { status: "saved", plan };
+  });
+}
+
+// Firestore can reorder map keys. Compare the full basis including completions,
+// even when an older writer did not advance updatedAt.
+function planRevision(plan: Plan): string {
+  return JSON.stringify(plan, (_, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+      : value);
+}
+
+export async function updatePlan(uid: string, plan: Plan, basis: Plan): Promise<Plan> {
+  const expected = planRevision(basis);
+  const result = await mutatePlanInTransaction(uid, plan.id, latest =>
+    planRevision(latest) === expected ? plan : null);
+  if (result.status !== "saved") throw Error(result.status === "missing"
+    ? "Plan deleted. Changes were not saved." : result.reason);
+  return result.plan;
 }
 
 export async function deletePlan(uid: string, planId: string): Promise<void> {
@@ -90,8 +130,11 @@ export async function setPlanCompletion(
   plan: Plan,
   action: "complete" | "reopen"
 ): Promise<Plan> {
-  const merged = { ...plan, ...planCompletionPatch(action) } as Plan;
-  return updatePlan(uid, merged);
+  const patch = planCompletionPatch(action);
+  const result = await mutatePlanInTransaction(uid, plan.id, latest =>
+    latest.status === patch.status ? latest : { ...latest, ...patch });
+  if (result.status !== "saved") throw Error("Plan change was not saved. Review the plan and retry.");
+  return result.plan;
 }
 
 /**

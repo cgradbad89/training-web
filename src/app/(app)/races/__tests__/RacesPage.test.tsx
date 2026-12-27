@@ -9,6 +9,7 @@ import type { HealthWorkout } from "@/types/healthWorkout";
 const h = vi.hoisted(() => ({
   races: [] as Race[],
   racesLoading: false,
+  overrides: {} as Record<string, {isExcluded: boolean}>,
   workouts: [] as HealthWorkout[],
   plans: [{ id: "p1", name: "Half Plan", planType: "running" }],
   patchRaces: vi.fn(),
@@ -35,7 +36,7 @@ vi.mock("@/contexts/AppDataContext", () => ({
     workoutsLoading: false,
     plansLoading: false,
     patchRaces: h.patchRaces,
-    overrides: {}, overridesLoading: false, overridesResolution: "success",
+    overrides: h.overrides, overridesLoading: false, overridesResolution: "success",
   }),
 }));
 
@@ -139,6 +140,7 @@ async function mount() {
 
 beforeEach(() => {
   window.history.replaceState(null, "", "/races");
+  h.overrides = {};
   h.racesLoading = false;
   vi.stubEnv("NEXT_PUBLIC_ENABLE_RACE_PERFORMANCE", "false");
   vi.stubEnv("NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV", "preview");
@@ -387,10 +389,30 @@ describe("Race calendar drill-through", () => {
     window.history.replaceState(null, "", "/races#race-r%232");
     await mount();
     expect(document.getElementById("race-r#2")).toBeNull();
-    h.racesLoading = false;
+    h.overrides = {};
+  h.racesLoading = false;
     await act(async () => root.render(<RacesPage />));
     expect(document.activeElement).toBe(document.getElementById("race-r#2"));
     expect(document.activeElement?.textContent).toContain("Second race");
     expect(h.patchRaces).not.toHaveBeenCalled();
   });
+});
+
+it("keeps a previously linked excluded workout through an edit", async () => {
+  h.overrides.w1 = { isExcluded: true };
+  h.races = [baseRace({linkedStravaActivityId: "w1", actualRunId: "w1"})];
+  await mount();
+  expect(container.textContent).toContain("Linked run excluded");
+  clickTitle("Edit");
+  expect(container.querySelector<HTMLOptionElement>('option[value="w1"]')?.disabled).toBe(true);
+  clickText("Save"); await flush();
+  expect(h.races[0]).toMatchObject({linkedStravaActivityId: "w1", actualRunId: "w1"});
+});
+
+it.each([true, false])("excludes a hidden run from an unlinked picker (edit %s)", async edit => {
+  h.overrides.w1 = { isExcluded: true };
+  await mount();
+  if (edit) clickTitle("Edit");
+  else { clickText("Add Race"); setInput(container.querySelector<HTMLInputElement>('input[type=date]')!, "2026-08-29"); }
+  expect(container.querySelector('option[value="w1"]')).toBeNull();
 });

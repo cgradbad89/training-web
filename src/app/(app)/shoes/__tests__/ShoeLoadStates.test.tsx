@@ -84,3 +84,15 @@ describe("Shoes load states", () => {
     expect(alerts()).toEqual([]);
   });
 });
+
+it.each([false,true])("restarts a failed shoe subscription (shoes received %s)",async partial => {
+  subscription((onShoes,_,fail)=>{if(partial) onShoes([shoe]); fail(Error("offline"));});
+  await render();
+  subscription((onShoes,onData)=>{ onShoes([shoe]); onData({manual:{},automatic:{assignments:{}}}); });
+  const retry = [...container.querySelectorAll("button")].find(b=>b.textContent === "Retry");
+  expect(retry).toBeTruthy();
+  await act(async () => retry!.click());
+  expect(h.subscribe).toHaveBeenCalledTimes(2);
+  expect(alerts()).toEqual([]);
+  expect(text()).toContain("Shoe A");
+});

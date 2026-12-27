@@ -14,6 +14,7 @@ import { allRunsEnabled, addedKindsEnabled, claimAfterSkip, createGarminSync, fi
 import { account, coverageURL, environment, reply, requestJson, serviceIdentity, verifyCaller } from "./d27Identity.mts";
 import { qualifyOwnerSdk } from "./ownerSdk.mts";
 import { acquireScheduled, discoverScheduled, pullDailyHealth } from "./d27Provider.mts";
+import { publicationBatches } from "../../src/lib/garmin/dailyHealthSync";
 import type { GarminDailyHealth } from "../../src/types/garminDailyHealth";
 import { trace } from "./d27Trace.mts";
 import type { ProviderPort } from "../../src/lib/garmin/routineProvider.server";
@@ -217,16 +218,17 @@ const run = createGarminSync({
       } finally { key.fill(0); }
     },
   } : undefined,
-  async pullHealth(windows: HealthWindow[], signal, check) {
+  async pullHealth(windows: HealthWindow[], signal, check, confirmed) {
     const value = await trace.run("read_key", () => credential("discovery", signal));
     try {
       const batches = await trace.run("garmin_token", () => pullDailyHealth(
         { enabled: () => !signal.aborted, now: Date.now, policy: parts },
         { credential: () => value, sendOnce: garminHttpsTransport }, windows, signal,
         () => trace.run("sync_state", check)));
-      for (const days of batches) {
+      for (const days of publicationBatches(batches.flat())) {
         await check();
         await trace.run("publish_daily_health", () => publishHealth(days, signal));
+        confirmed(days[days.length - 1].date);
       }
       return batches.flat().map(day => day.date);
     } finally { value.continuityKey.fill(0); }

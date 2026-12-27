@@ -13,7 +13,9 @@ export function applySessionCompletion(
 ): WorkoutPlan | null {
   const isTarget = (entry: WorkoutPlan["weeks"][number]["entries"][number]) =>
     entry.id === sessionId && entry.type === "workout";
-  if (!plan.weeks[weekIndex]?.entries.some(isTarget)) return null;
+  const target = plan.weeks[weekIndex]?.entries.find(isTarget);
+  if (!target) return null;
+  if (target.completed) return plan;
   return {
     ...plan,
     weeks: plan.weeks.map((week, index) =>

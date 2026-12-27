@@ -17,8 +17,8 @@ import {
   updatePlan,
   deletePlan,
   setActivePlan,
-  fetchPlan,
-  setPlanCompletion,
+  mutatePlanInTransaction,
+  planCompletionPatch,
 } from "@/services/plans";
 import { deepCopyRunningPlan } from "@/utils/planCopy";
 import { planWeekIndexFor } from "@/utils/planMatching";
@@ -282,6 +282,7 @@ function PlansContent() {
   const [showTypePicker, setShowTypePicker] = useState(false);
   const [pendingPlanType, setPendingPlanType] = useState<PlanType | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [renameError, setRenameError] = useState("");
   const [showRenameModal, setShowRenameModal] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -576,7 +577,7 @@ function PlansContent() {
     const slot = memory.claim(selectedPlan);
     if (!slot) throw new Error("An earlier plan save is still pending.");
     try {
-      const saved = await updatePlan(user.uid, updated);
+      const saved = await updatePlan(user.uid, updated, selectedPlan);
       if (memory.pendingFor(updated.id) !== slot) return;
       const current = memory.read();
       if (slot.edit ? current !== slot.edit : current?.draft.id === updated.id) return;
@@ -599,8 +600,11 @@ function PlansContent() {
     if (!slot) throw new Error("An earlier plan save is still pending.");
     setDeletedPlanNotice(null);
     try {
-      const latest = await fetchPlan(user.uid, planId);
-      if (!latest) {
+      const patch = planCompletionPatch("complete");
+      const result = await mutatePlanInTransaction(user.uid, planId, latest =>
+        latest.planType !== shown.planType ? null :
+        latest.status === "completed" ? latest : { ...latest, ...patch });
+      if (result.status === "missing") {
         // Writing would recreate a plan that was deleted elsewhere.
         setDeletedPlanNotice(`"${shown.name}" no longer exists, so it was not completed.`);
         const next = plans.find((p) => p.id !== planId)?.id ?? null;
@@ -608,12 +612,11 @@ function PlansContent() {
         await refreshPlans({ afterMutation: true });
         return;
       }
-      // Already completed elsewhere: keep its original completion date.
-      const done = latest.status === "completed"
-        ? latest
-        : await setPlanCompletion(user.uid, latest, "complete");
-      patchPlan(done, shown);
+      if (result.status === "rejected") throw Error(result.reason);
+      patchPlan(result.plan, shown);
       void refreshPlans({ afterMutation: true });
+    } catch {
+      throw Error("Plan completion was not saved. Check your connection and try again.");
     } finally {
       memory.releaseAction(planId, slot);
     }
@@ -640,10 +643,13 @@ function PlansContent() {
     setSaving(true);
     try {
       const updated = { ...selectedPlan, name: nameInput.trim() };
-      await updatePlan(user.uid, updated);
+      await updatePlan(user.uid, updated, selectedPlan);
       await refreshPlans({ afterMutation: true });
       setShowRenameModal(false);
       setNameInput("");
+      setRenameError("");
+    } catch {
+      setRenameError("Name not saved. Check the latest plan and try again.");
     } finally {
       setSaving(false);
     }
@@ -1108,6 +1114,7 @@ function PlansContent() {
           busy={saving}
           onSave={handleRename}
         >
+          {renameError && <p role="alert" className="text-danger">{renameError}</p>}
           <input
             type="text"
             value={nameInput}

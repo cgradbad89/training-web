@@ -519,3 +519,34 @@ describe("inclusive daily scan windows", () => {
     });
   });
 });
+
+it("advances the new fields from Sync Now despite a current legacy date", async () => {
+  const {daily,run,pullHealth} = harness();
+  daily.newestStored = "2026-12-23";
+  await run("manual",signal);
+  expect(pullHealth.mock.calls[0][0][0].startDate).toBe("2026-11-30");
+  expect(daily).toMatchObject({fieldsVersion:2,backfilledThrough:"2026-12-23"});
+});
+
+it("restarts after the last confirmed POST when the next reply is lost", async () => {
+  const {daily,scheduled,pullHealth,advance} = harness();
+  const fail = async (_windows: HealthWindow[], _signal?: AbortSignal, _check?: unknown, confirm?: (date:string)=>void) => {
+    confirm!("2026-12-09");
+    throw new SyncFailure("pending_settlement");
+  };
+  pullHealth.mockImplementationOnce(fail);
+  await scheduled();
+  expect(daily).toMatchObject({fieldsVersion:1,backfilledThrough:"2026-12-09"});
+  advance(600000);
+  await scheduled();
+  expect(pullHealth.mock.calls[1][0][0].startDate).toBe("2026-12-10");
+  expect(daily.fieldsVersion).toBe(2);
+});
+
+it("does not advance fields without publication", async () => {
+  const {daily,scheduled,pullHealth} = harness();
+  pullHealth.mockResolvedValueOnce([]);
+  await scheduled();
+  expect(daily.backfilledThrough).toBeUndefined();
+  expect(daily.fieldsVersion).toBeUndefined();
+});

@@ -11,6 +11,7 @@ const emptyAutomatic: RuleShoeAssignments = {};
 const emptyAssignments = {};
 const emptyShoes: RunningShoe[] = [];
 const ShoeDataContext = createContext({
+  retry: () => {},
   shoes: emptyShoes,
   automatic: emptyAutomatic,
   manual: emptyAssignments as Record<string, string | null>,
@@ -36,6 +37,8 @@ export function ShoeDataProvider({ uid, active, sessionEpoch, isSessionCurrent, 
   const { workouts, overrides, workoutsResolution, overridesResolution } = useAppData();
   const [shoes, setShoes] = useState<RunningShoe[] | null>(null);
   const [data, setData] = useState<ShoeAssignmentData | null>(null);
+  const [readAttempt, setReadAttempt] = useState(0);
+  const [writeAttempt, setWriteAttempt] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [writeError, setWriteError] = useState<string | null>(null);
 
@@ -53,7 +56,7 @@ export function ShoeDataProvider({ uid, active, sessionEpoch, isSessionCurrent, 
       },
     );
     return () => { current = false; unsubscribe(); };
-  }, [uid, active, isCurrent]);
+  }, [uid, active, isCurrent, readAttempt]);
 
   const shouldProcess = useMemo(() => {
     if (!active || loadError || !shoes || !data ||
@@ -87,7 +90,20 @@ export function ShoeDataProvider({ uid, active, sessionEpoch, isSessionCurrent, 
     };
     void process();
     return () => { current = false; clearTimeout(retry); };
-  }, [uid, isCurrent, shouldProcess, shoes, workouts, overrides]);
+  }, [uid, isCurrent, shouldProcess, shoes, workouts, overrides, writeAttempt]);
+
+  const retry = useCallback(() => {
+    if (!active || !isCurrent()) return;
+    if (loadError) {
+      setShoes(null);
+      setData(null);
+      setLoadError(null);
+      setReadAttempt(value => value + 1);
+    } else if (writeError) {
+      setWriteError(null);
+      setWriteAttempt(value => value + 1);
+    }
+  }, [active, isCurrent, loadError, writeError]);
 
   const automatic = data?.automatic.assignments ?? emptyAutomatic;
   const assignments = useMemo(
@@ -99,9 +115,9 @@ export function ShoeDataProvider({ uid, active, sessionEpoch, isSessionCurrent, 
   const shoesFailed = !!loadError && !shoes;
   const assignmentsFailed = !!loadError && !data;
   const value = useMemo(() => ({
-    shoes: shoes ?? emptyShoes, automatic, assignments,
+    retry, shoes: shoes ?? emptyShoes, automatic, assignments,
     manual: data?.manual ?? emptyAssignments, loading, error, shoesFailed, assignmentsFailed,
-  }), [shoes, automatic, assignments, data, loading, error, shoesFailed, assignmentsFailed]);
+  }), [retry, shoes, automatic, assignments, data, loading, error, shoesFailed, assignmentsFailed]);
   return <ShoeDataContext.Provider value={value}>{children}</ShoeDataContext.Provider>;
 }
 
