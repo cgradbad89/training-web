@@ -207,6 +207,9 @@ it("stores a day from answers shaped like the public definition", async () => {
   }];
   await expect(pull([tokenReply, dailyJson(summaries), dailyJson(nights)]).result).resolves.toEqual([[{
     date: "2026-12-01", source: "garmin", fetchedAt: new Date(now).toISOString(),
+    stress_avg: 31, stress_max: 88, body_battery_latest: 40, total_kcal: 2440, resting_kcal: 1800,
+    sleep_deep_mins: 90, sleep_light_mins: 270, sleep_rem_mins: 90, sleep_score: 81, sleep_awakenings: 2,
+    sleep_avg_hr: 54.5, nap_total_mins: 0,
     steps: 9876, resting_hr: 52, move_calories: 640, intensity_moderate_mins: 14, intensity_vigorous_mins: 22,
     sleep_total_hours: 7.5, sleep_awake_mins: 30,
     sleep_start: "2026-12-01T04:10:00.000Z", sleep_end: "2026-12-01T12:10:00.000Z",

@@ -50,8 +50,12 @@ export function scheduledSyncStore(db: Firestore, ownerUid: string) {
   // Absent until the first run of a worker that knows it.
   function parseDaily(raw: unknown): DailySyncState {
     if (raw === undefined) return initialDailyState(Date.now());
-    exact(raw, "schema day month scheduledAttempts workoutsDone healthDone dayPulls monthPulls newestStored last");
     const data = raw as DailySyncState;
+    const original = "schema day month scheduledAttempts workoutsDone healthDone dayPulls monthPulls newestStored last";
+    const extended = data?.fieldsVersion !== undefined;
+    exact(raw, extended ? original + " fieldsVersion backfilledThrough" : original);
+    if (extended) requireR1((data.fieldsVersion === 1 || data.fieldsVersion === 2) &&
+      day(data.backfilledThrough) && data.backfilledThrough >= "2026-11-30" && data.backfilledThrough <= data.day);
     requireR1(data.schema === "garmin-d27-daily/v1" && /^\d{4}-\d\d-\d\d$/.test(data.day) && /^\d{4}-\d\d$/.test(data.month) &&
       typeof data.workoutsDone === "boolean" && typeof data.healthDone === "boolean" &&
       [data.scheduledAttempts, data.dayPulls, data.monthPulls].every(v => Number.isSafeInteger(v) && v >= 0) &&

@@ -4,6 +4,12 @@ import type { GarminDailyHealth } from "@/types/garminDailyHealth";
 const garminFields = [
   "steps", "sleep_total_hours", "sleep_awake_mins", "sleep_start", "sleep_end", "resting_hr", "move_calories",
   "intensity_moderate_mins", "intensity_vigorous_mins",
+  "sleep_score", "sleep_deep_mins", "sleep_light_mins", "sleep_rem_mins",
+  "nap_total_mins", "sleep_awakenings", "sleep_avg_hr", "sleep_stress_avg",
+  "sleep_respiration_avg", "stress_avg", "stress_max", "stress_rest_mins",
+  "stress_low_mins", "stress_medium_mins", "stress_high_mins", "body_battery_latest",
+  "body_battery_charged", "body_battery_drained", "resting_kcal", "total_kcal",
+
 ] as const satisfies readonly (keyof GarminDailyHealth & keyof HealthMetric)[];
 
 /**

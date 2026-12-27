@@ -308,3 +308,19 @@ describe("armed strength and Pilates claims", () => {
     expect(await scheduledSyncStore(db, "owner").waitingCount()).toBe(80);
   });
 });
+
+it("accepts original and extended checkpoints while rejecting malformed and unknown keys", async () => {
+  const {db,docs} = memory();
+  const store = scheduledSyncStore(db,"owner");
+  const path = ownerRoot("owner") + "/d27/daily";
+  const prior = {...await store.readDaily(),day:"2026-12-24"};
+  docs.set(path,prior);
+  expect(await store.readDaily()).toEqual(prior);
+  const current = {...prior,fieldsVersion:2,backfilledThrough:"2026-12-23"};
+  docs.set(path,current);
+  expect(await store.readDaily()).toEqual(current);
+  for (const update of [{extra:1},{fieldsVersion:3},{backfilledThrough:"2026-12-35"},{backfilledThrough:"2026-11-29"}]) {
+    docs.set(path,{...current,...update});
+    await expect(store.readDaily()).rejects.toThrow();
+  }
+});

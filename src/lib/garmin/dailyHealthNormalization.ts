@@ -1,3 +1,4 @@
+import type { GarminDailyFields } from "@/types/garminDailyHealth";
 import { garminCivilDayCoverage, localClock, metricNumber, qualifiedGarminValue, sameCoverage, validHealthClocks, validHealthInstant, weightedIntensity } from "../dailyHealthQualification";
 import { garminDailyMetrics, type DailyHealthClocks, type DailyHealthCompleteness, type DailyHealthMetric,
   type DailyHealthWindow } from "@/types/dailyHealth";
@@ -295,4 +296,75 @@ export function normalizeGarminHealthDay(input: {
 
 export function isDailyHealthMetric(value: string): value is DailyHealthMetric {
   return Object.hasOwn(garminDailyMetrics, value);
+}
+
+
+// Numeric limits are shared by the extraction and publication boundaries.
+// Charge and drain are daily point totals, not a sampled 0–100 level.
+const limits = {
+  sleep_score: 100, sleep_deep_mins: 1440, sleep_light_mins: 1440, sleep_rem_mins: 1440,
+  nap_total_mins: 1440, sleep_awakenings: 1440, sleep_avg_hr: 250, sleep_stress_avg: 100,
+  sleep_respiration_avg: 100, stress_avg: 100, stress_max: 100,
+  stress_rest_mins: 1440, stress_low_mins: 1440, stress_medium_mins: 1440, stress_high_mins: 1440,
+  body_battery_latest: 100, body_battery_charged: 1440, body_battery_drained: 1440,
+  resting_kcal: 50000, total_kcal: 50000,
+} satisfies Record<keyof GarminDailyFields, number>;
+
+export function validDailyField(key: string, value: unknown): value is number {
+  if (!Object.hasOwn(limits, key) || typeof value !== "number") return false;
+  return number(value, limits[key as keyof GarminDailyFields], 0,
+    key === "sleep_score" || key === "sleep_awakenings") === value;
+}
+
+function minutes(value: unknown, divisor: number) {
+  const duration = number(value, divisor * 1440);
+  return typeof duration === "number" ? duration / divisor : undefined;
+}
+
+// Preserve the existing qualification and conflict checks for core metrics.
+// No unconfirmed night can contribute even an optional field.
+export function optionalDailyFields(rows: readonly RecordValue[], endpoint: "wellnessV2" | "sleepRange",
+  measured: ReadonlyMap<DailyHealthMetric, number>, date: string): GarminDailyFields {
+  const values: GarminDailyFields = {};
+  const conflicts = new Set<keyof GarminDailyFields>();
+  function add(key: keyof GarminDailyFields, value: unknown) {
+    if (!validDailyField(key, value) || conflicts.has(key)) return;
+    if (values[key] !== undefined && values[key] !== value) {
+      conflicts.add(key);
+      delete values[key];
+    } else values[key] = value;
+  }
+  if (endpoint === "sleepRange") {
+    if (!measured.has("sleepHours")) return {};
+    add("sleep_score", measured.get("sleepScore"));
+    add("sleep_deep_mins", minutes(measured.get("deepSleepSeconds"), 60));
+    add("sleep_light_mins", minutes(measured.get("lightSleepSeconds"), 60));
+    add("sleep_rem_mins", minutes(measured.get("remSleepSeconds"), 60));
+    for (const row of rows) {
+      const night = record(row.dailySleepDTO);
+      if (!night || typeof sleepRow(row, date, Date.now()).sleepHours !== "object") continue;
+      add("sleep_awakenings", night.awakeCount);
+      add("sleep_avg_hr", night.avgHeartRate);
+      add("sleep_stress_avg", night.avgSleepStress);
+      add("sleep_respiration_avg", night.averageRespirationValue);
+      add("nap_total_mins", minutes(night.napTimeSeconds, 60));
+    }
+  } else {
+    add("resting_kcal", measured.get("restingKcal"));
+    add("total_kcal", measured.get("totalKcal"));
+    for (const row of rows) {
+      const stress = record(row.stress);
+      add("stress_avg", stress?.avgLevel);
+      add("stress_max", stress?.maxLevel);
+      add("stress_rest_mins", minutes(stress?.restDurationInMillis, 60000));
+      add("stress_low_mins", minutes(stress?.lowDurationInMillis, 60000));
+      add("stress_medium_mins", minutes(stress?.mediumDurationInMillis, 60000));
+      add("stress_high_mins", minutes(stress?.highDurationInMillis, 60000));
+      const battery = record(row.bodyBattery);
+      add("body_battery_latest", battery?.latestValue);
+      add("body_battery_charged", battery?.chargedValue ?? battery?.charged);
+      add("body_battery_drained", battery?.drainedValue ?? battery?.drained);
+    }
+  }
+  return values;
 }
