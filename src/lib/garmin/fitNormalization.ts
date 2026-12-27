@@ -4,7 +4,7 @@ import {
   coverageIssue, DETAIL_CLOCK_TOLERANCE_MS, isWithinSessionPause, pauseDurationAgrees, recordIssue, structureIssue,
 } from "../../utils/normalizedWorkoutDetail.ts";
 import { garminRunKinds, type GarminRunKind, type GarminAddedKind } from "./activityKinds.ts";
-import { fitLimits } from "./fitLimits.mjs";
+import { fitLimits, fitNonRun } from "./fitLimits.mjs";
 
 type FitClock = {
   /** FIT epoch seconds. UTC-only, with FIT invalid sentinels already removed. */
@@ -70,7 +70,8 @@ export type FitActivityProjection = Readonly<{
 
 export type FitSourceEvidence = Pick<FitActivityProjection, "environment" | "manual"> & { structured: boolean };
 
-export type FitWorkoutClass = "outdoor-running" | "structured-running" | "treadmill" | "strength" | "pilates";
+type NonRun = Exclude<GarminAddedKind, "treadmill_run">;
+export type FitWorkoutClass = "outdoor-running" | "structured-running" | "treadmill" | NonRun;
 export type DeviceWorkoutStep = Readonly<{
   stepIndex: number;
   prescribedDuration?: Readonly<{ unit: "s" | "m"; value: number }>;
@@ -98,7 +99,7 @@ type FitNormalizationEvidence = typeof fitNormalizationPolicy & {
   normalizedBytes: number;
 };
 
-export type FitActivityHoldReason = "strength" | "pilates" | "structured-running" | "treadmill" | "multisession";
+export type FitActivityHoldReason = NonRun | "structured-running" | "treadmill" | "multisession";
 type Failure = { status: "held"; code: "activity"; reason?: FitActivityHoldReason } |
   { status: "held"; code: "clock" | "measurements" | "limit" };
 export type FitNormalizationResult =
@@ -263,7 +264,7 @@ function outdoorSubtype(subSport: number | undefined) {
   return subSport === 2 ? "street" : subSport === 0 ? "generic" : undefined;
 }
 
-function normalizeSingleSession(input: FitActivityProjection, sport: "running" | "strength" | "pilates", subtype?: string):
+function normalizeSingleSession(input: FitActivityProjection, sport: "running" | NonRun, subtype?: string):
   { status: "mapped"; detail: NormalizedDetail } | Failure {
   const source = input.sessions[0];
   const running = sport === "running";
@@ -369,24 +370,50 @@ export function normalizeRunKind(input: Omit<FitActivityProjection, "environment
     kind === "treadmill_run" ? "treadmill" : outdoorSubtype(input.sessions[0].subSport));
 }
 
-/** Production mapping for an imported treadmill, strength or Pilates file. The
+/** Limit the stored v2 detail to clocks, heart rate, and optional ride measurements.
+ * Filter before computing coverage or serializing sessions, laps and samples. */
+function nonRunProjection(input: FitActivityProjection, kind: "hiit" | "cycling"): FitActivityProjection {
+  const ride = kind === "cycling";
+  const summary = (row: FitSummary) => ({
+    startTime: row.startTime, timestamp: row.timestamp, timestampMs: row.timestampMs,
+    elapsedSeconds: row.elapsedSeconds, timerSeconds: row.timerSeconds,
+    avgHeartRate: row.avgHeartRate, maxHeartRate: row.maxHeartRate,
+    distanceM: ride && row.distanceM !== 0 ? row.distanceM : undefined,
+    avgSpeedMps: ride ? row.avgSpeedMps : undefined, enhancedAvgSpeedMps: ride ? row.enhancedAvgSpeedMps : undefined,
+  });
+  return {
+    ...input,
+    sessions: input.sessions.map(row => ({
+      ...summary(row), index: row.index, sport: row.sport, subSport: row.subSport,
+      firstLapIndex: row.firstLapIndex, numLaps: row.numLaps,
+    })),
+    laps: input.laps.map(row => ({ ...summary(row), index: row.index })),
+    records: input.records.map(row => ({
+      ordinal: row.ordinal, timestamp: row.timestamp, timestampMs: row.timestampMs, heartRate: row.heartRate,
+      distanceM: ride ? row.distanceM : undefined, speedMps: ride ? row.speedMps : undefined,
+      enhancedSpeedMps: ride ? row.enhancedSpeedMps : undefined,
+    })),
+  };
+}
+
+/** Production mapping for an added activity. The
  * caller has already matched the file to Garmin's own totals. */
 export function normalizeAddedKind(input: Omit<FitActivityProjection, "environment">, kind: GarminAddedKind) {
   const projection = { ...input, environment: "indoor" } as const;
   if (exceedsSectionLimits(projection)) return held("limit");
+  if (input.manual || input.sessions.length !== 1 || input.reportedSessions !== 1) return held("activity");
   const { sport, subSport } = projection.sessions[0];
-  const matches = kind === "treadmill_run" ? sport === 1 && subSport === 1
-    : kind === "strength" ? sport === 10 && subSport === 20
-    : (sport === 4 || sport === 10) && subSport === 44;
+  const matches = kind === "treadmill_run" ? sport === 1 && subSport === 1 : fitNonRun(sport, subSport) === kind;
   if (!matches) return held("activity");
+  if (kind === "hiit" || kind === "cycling") return normalizeSingleSession(nonRunProjection(projection, kind), kind);
   return normalizeSingleSession(projection, kind === "treadmill_run" ? "running" : kind,
     kind === "treadmill_run" ? "treadmill" : undefined);
 }
 
 function candidateActivityClass(input: FitWorkoutCandidateInput): FitWorkoutClass | undefined {
   const { sport, subSport } = input.sessions[0];
-  if (sport === 10 && subSport === 20) return "strength";
-  if ((sport === 4 || sport === 10) && subSport === 44) return "pilates";
+  const nonRun = fitNonRun(sport, subSport);
+  if (nonRun) return nonRun;
   if (sport !== 1) return;
   if (subSport === 1 && input.environment === "indoor") return "treadmill";
   if (input.environment === "outdoor" && [undefined, 0, 2].includes(subSport)) {
@@ -417,10 +444,12 @@ export function normalizeFitWorkoutCandidate(input: FitWorkoutCandidateInput): N
       workoutSteps.push({ stepIndex });
     }
   }
-  const sport = activityClass === "strength" || activityClass === "pilates" ? activityClass : "running";
+  const sport = activityClass === "outdoor-running" || activityClass === "structured-running" || activityClass === "treadmill"
+    ? "running" : activityClass;
   const subtype = activityClass === "treadmill" ? "treadmill" :
     sport === "running" ? outdoorSubtype(input.sessions[0].subSport) : undefined;
-  const result = normalizeSingleSession(input, sport, subtype);
+  const result = sport === "hiit" || sport === "cycling"
+    ? normalizeAddedKind(input, sport) : normalizeSingleSession(input, sport, subtype);
   if (result.status === "held") return result;
   return { status: "candidate", activityClass, environment: input.environment, sourceProvider: "garmin",
     detail: result.detail, workoutSteps };

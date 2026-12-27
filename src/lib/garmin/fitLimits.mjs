@@ -32,3 +32,12 @@ export function supportsFitProfile(version, allRuns = false) {
   return allRuns ? Number.isInteger(version) && Math.floor(version / 1000) === major && version % 1000 <= minor
     : fitProfileVersions.includes(version);
 }
+
+/** Numeric FIT session codes, independent of the activity list's type key. */
+export function fitNonRun(sport, subSport) {
+  const fitness = sport === 4 || sport === 10;
+  if (sport === 10 && subSport === 20) return "strength";
+  if (fitness && subSport === 44) return "pilates";
+  if (sport === 62 || (fitness && subSport === 70)) return "hiit";
+  if (sport === 2 || sport === 21 || (fitness && (subSport === 5 || subSport === 6))) return "cycling";
+}

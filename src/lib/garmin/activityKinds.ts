@@ -1,5 +1,5 @@
 /** The Garmin activity types the direct import understands. */
-export type GarminImportKind = "outdoor_run" | "treadmill_run" | "strength" | "pilates";
+export type GarminImportKind = "outdoor_run" | "treadmill_run" | "strength" | "pilates" | "hiit" | "cycling";
 /** Kinds added by GAR-D29C. Outdoor runs keep their original stored shape. */
 export type GarminAddedKind = Exclude<GarminImportKind, "outdoor_run">;
 
@@ -10,6 +10,20 @@ export function classifyGarminActivity(typeKey: string): GarminImportKind | null
     case "treadmill_running": return "treadmill_run";
     case "strength_training": return "strength";
     case "pilates": return "pilates";
+    case "hiit": return "hiit";
+    case "cycling":
+    case "road_biking":
+    case "mountain_biking":
+    case "gravel_cycling":
+    case "cyclocross":
+    case "downhill_biking":
+    case "track_cycling":
+    case "recumbent_cycling":
+    case "bmx":
+    case "indoor_cycling":
+    case "virtual_ride":
+    case "e_bike_fitness":
+    case "e_bike_mountain": return "cycling";
     default: return null;
   }
 }
@@ -25,12 +39,23 @@ export const garminAddedKinds = Object.freeze({
   pilates: Object.freeze({
     activityType: "pilates", displayType: "Pilates", isRunLike: false, sport: "pilates",
   }),
+  hiit: Object.freeze({
+    activityType: "high_intensity_interval_training", displayType: "HIIT", isRunLike: false, sport: "hiit",
+  }),
+  cycling: Object.freeze({
+    activityType: "cycling", displayType: "Cycling", isRunLike: false, sport: "cycling",
+  }),
 } as const satisfies Record<GarminAddedKind, {
-  activityType: string; displayType: string; isRunLike: boolean; sport: "running" | "strength" | "pilates";
+  activityType: string; displayType: string; isRunLike: boolean; sport: "running" | Exclude<GarminAddedKind, "treadmill_run">;
 }>);
 
 export function isAddedKind(value: unknown): value is GarminAddedKind {
   return typeof value === "string" && Object.hasOwn(garminAddedKinds, value);
+}
+
+/** Worker and publisher must accept exactly the same historical non-runs. */
+export function isBackfillKind(kind: unknown) {
+  return isAddedKind(kind) && !garminAddedKinds[kind].isRunLike;
 }
 
 /** Schema 3 reader vocabulary. This does not extend worker eligibility. */

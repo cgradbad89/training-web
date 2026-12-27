@@ -18,8 +18,9 @@ const all: HealthWorkout[] = [outdoorWire, ...addedKinds.map(kind => addedWires[
 describe("Garmin activity kinds", () => {
   it.each([
     ["running", "outdoor_run"], ["treadmill_running", "treadmill_run"], ["strength_training", "strength"], ["pilates", "pilates"],
+    ["indoor_cycling", "cycling"], ["hiit", "hiit"],
   ])("classifies %s", (key, kind) => expect(classifyGarminActivity(key)).toBe(kind));
-  it.each(["yoga", "trail_running", "track_running", "indoor_cycling", "", "Running", "constructor"])(
+  it.each(["yoga", "trail_running", "track_running", "motorcycling", "", "Running", "constructor"])(
     "keeps %j skipped", key => expect(classifyGarminActivity(key)).toBeNull());
 });
 
@@ -47,7 +48,7 @@ describe("schema 3 runs", () => {
     for (const key of ["new_run", "new_running"]) expect(classifyGarminRunKind(key)).toBe("other_run");
     for (const key of ["walking", "cycling", "overrun"]) expect(classifyGarminRunKind(key)).toBeNull();
     for (const key of ["trail_running", "virtual_run"]) expect(classifyGarminActivity(key)).toBeNull();
-    expect(Object.keys(garminAddedKinds).sort()).toEqual([...addedKinds].sort());
+    expect(Object.keys(garminAddedKinds).sort()).toEqual([...addedKinds, "hiit", "cycling"].sort());
     expect(isAddedKind("trail_run")).toBe(false);
     expect(isRunKind("constructor")).toBe(false);
   });
@@ -109,7 +110,7 @@ describe("stored Garmin summaries", () => {
       });
     });
 
-  it.each(addedKinds)("keeps a missing heart rate missing for %s", kind => {
+  it.each([...addedKinds, "hiit", "cycling"] as const)("keeps a missing heart rate missing for %s", kind => {
     const { avgHeartRate, ...wire } = addedWires[kind];
     expect(avgHeartRate).toBeGreaterThan(0);
     const workout = qualifyGarminWorkout(wire);

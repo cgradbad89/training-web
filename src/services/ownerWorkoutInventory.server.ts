@@ -2,6 +2,7 @@ import { raceWorkoutIds, type RemovedRun } from "@/utils/appleRunReplacement";
 import { stripUndefined } from "@/utils/stripUndefined";
 import { qualifyGarminWorkout, type GarminWire } from "@/utils/garminWorkout";
 import type { StoredDetail } from "@/lib/garmin/d27Detail.server";
+import { isBackfillKind } from "@/lib/garmin/activityKinds";
 import { runBackfillFloor, runLimits } from "@/lib/garmin/runLimits";
 import { routineEasternDay } from "@/lib/garmin/routineManualAdmission.server";
 import { cutoff } from "@/lib/garmin/scheduledSync.server";
@@ -574,7 +575,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     allRuns = false,
   ) {
     const { backfillDate, summary } = record;
-    if (backfillDate !== undefined) requireR1(allRuns && (summary.kind === "strength" || summary.kind === "pilates") &&
+    if (backfillDate !== undefined) requireR1(allRuns && isBackfillKind(summary.kind) &&
       backfillDate === routineEasternDay(record.startMs));
     const floor = (allRuns && (summary.kind === undefined || backfillDate !== undefined)) ||
       ("schema" in record.summary && record.summary.schema === 3) ? runBackfillFloor : cutoff;
