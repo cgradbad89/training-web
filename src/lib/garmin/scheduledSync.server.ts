@@ -142,6 +142,9 @@ export type DailySyncState = {
   monthPulls: number;
   // The newest calendarDate with stored values. The next pull resumes here.
   newestStored: string | null;
+  /** Absent on legacy state, 1 while filling, 2 after reaching the current window. */
+  fieldsVersion?: 1 | 2;
+  backfilledThrough?: string | null;
   last: { status: "stored" | "nothing_new" | "failed"; days: number; errorCode?: DelayReason; ranAt: string } | null;
 };
 export type HealthWindow = { startDate: string; endDate: string };
@@ -259,7 +262,8 @@ type Ports = {
   discover(date: string, endDate: string, signal: AbortSignal, check: () => Promise<void>): Promise<Candidate[]>;
   settle(row: Candidate, reserve: () => Promise<DelayReason | undefined>, signal: AbortSignal, check: () => Promise<void>, queued?: boolean): Promise<SyncOutcome>;
   /** Stores every window and returns the dates it stored. */
-  pullHealth(windows: HealthWindow[], signal: AbortSignal, check: () => Promise<void>): Promise<string[]>;
+  pullHealth(windows: HealthWindow[], signal: AbortSignal, check: () => Promise<void>,
+    confirmed: (through: string) => void): Promise<string[]>;
   /** When the added kinds were first turned on. Absent or undefined means they are off. */
   addedKindsFrom?(): Promise<number | undefined>;
 };
@@ -328,7 +332,8 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
       }
       if (trigger === "one_time") s.firstStarted = true;
       return { from: s.scanDate, through: s.day, routineFromMs: s.routineFromMs,
-        workouts, health, newestStored: daily.newestStored } as const;
+        workouts, health, newestStored: daily.newestStored,
+        backfillFields: daily.fieldsVersion === 2 ? undefined : { backfilledThrough: daily.backfilledThrough ?? null } } as const;
     });
     if ("paused" in admission) return { ...result, status: "paused" };
     if ("error" in admission) return { ...result, status: "deferred", errorCode: admission.error };
@@ -530,20 +535,27 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
       const resolved = new Set([...resolvedImports, ...result.importedActivityIds, ...result.issues.map(issue => issue.id)]);
       s.issues = [...result.issues, ...s.issues.filter(issue => !resolved.has(issue.id) && (!queue || issue.reason !== "already_imported"))].slice(0, 80);
     });
-    if (admission.health) await runHealth(admission.newestStored);
+    if (admission.health) await runHealth(admission.newestStored, admission.backfillFields);
     return result;
 
-    async function runHealth(newestStored: string | null) {
+    async function runHealth(newestStored: string | null, backfill?: { backfilledThrough: string | null }) {
       const ranAt = new Date(now()).toISOString();
-      const range = dailyHealthRange(newestStored, through);
+      const range = dailyHealthRange(newestStored, through, backfill);
       const all = splitDateRange(range.startDate, range.endDate);
       const windows = all.slice(0, syncLimits.healthWindows);
       let last: NonNullable<DailySyncState["last"]>;
       let newest = newestStored;
+      let confirmedThrough: string | undefined;
+      const confirm = (date: string) => {
+        if (date >= range.startDate && date <= windows[windows.length - 1].endDate &&
+            (!confirmedThrough || date > confirmedThrough)) confirmedThrough = date;
+      };
       try {
         const remaining = Math.min(syncLimits.healthElapsed, start + syncLimits.elapsed - now());
         if (remaining < syncLimits.healthMinimumElapsed) throw new SyncFailure("provider_unavailable");
-        const stored = await pullHealth(windows, AbortSignal.any([signal, AbortSignal.timeout(remaining)]), check);
+        const stored = await pullHealth(windows, AbortSignal.any([signal, AbortSignal.timeout(remaining)]), check, confirm);
+        // A successful return covers all reported dates, even sparse windows.
+        if (stored.length) confirm(windows[windows.length - 1].endDate);
         last = { status: stored.length ? "stored" : "nothing_new", days: stored.length, ranAt };
         // A cut-short range without data must still move forward.
         const reached = [...stored, ...(windows.length < all.length ? [windows[windows.length - 1].endDate] : [])];
@@ -557,6 +569,10 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
           s.active = null;
           daily.last = last;
           daily.newestStored = newest;
+          if (backfill && confirmedThrough) {
+            daily.backfilledThrough = confirmedThrough;
+            daily.fieldsVersion = confirmedThrough === through ? 2 : 1;
+          }
           if (trigger === "scheduled" || daily.scheduledAttempts > 0)
             daily.healthDone ||= last.status !== "failed" || settledForToday.has(last.errorCode ?? "");
         });

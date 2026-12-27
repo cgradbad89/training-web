@@ -1,7 +1,7 @@
 import { GARMIN_DAILY_HEALTH_CUTOVER, type GarminDailyHealth } from "@/types/garminDailyHealth";
 import type { DailyHealthMetric } from "@/types/dailyHealth";
 import { metricNumber, weightedIntensity } from "../dailyHealthQualification";
-import { normalizeGarminHealthDay } from "./dailyHealthNormalization";
+import { normalizeGarminHealthDay, optionalDailyFields, validDailyField } from "./dailyHealthNormalization";
 import { dailyHealthWindowDays } from "./dailyHealthEndpoints";
 import { GarminFailure } from "./execution";
 import { day } from "./providerResponses";
@@ -33,7 +33,14 @@ export function splitDateRange(startDate: string, endDate: string, maxDays = dai
  * The first pull starts at the cutover. Later pulls read the last three days
  * again, reaching further back when the newest stored day is older than that.
  */
-export function dailyHealthRange(newestStored: string | null, today: string) {
+export function dailyHealthRange(newestStored: string | null, today: string,
+  backfill?: Readonly<{ backfilledThrough: string | null }>): { startDate: string; endDate: string } {
+  if (backfill) {
+    const cursor = backfill.backfilledThrough;
+    if (!cursor || cursor < GARMIN_DAILY_HEALTH_CUTOVER)
+      return { startDate: GARMIN_DAILY_HEALTH_CUTOVER, endDate: today };
+    if (cursor < today) return { startDate: shiftCalendarDate(cursor, 1), endDate: today };
+  }
   if (!newestStored) return { startDate: GARMIN_DAILY_HEALTH_CUTOVER, endDate: today };
   const recent = shiftCalendarDate(today, 1 - rereadDays);
   const resume = shiftCalendarDate(newestStored, 2 - rereadDays);
@@ -96,7 +103,10 @@ function readDays(payload: unknown, endpoint: "wellnessV2" | "sleepRange", dateO
     } catch { continue; }
     const values = new Map(measurements.flatMap(item =>
       item.state === "measured" || item.state === "measuredZero" ? [[item.metric, item.value] as const] : []));
-    const result = Object.fromEntries(Object.entries(convert(values)).filter(([, value]) => value !== undefined));
+    const result = {
+      ...Object.fromEntries(Object.entries(convert(values)).filter(([, value]) => value !== undefined)),
+      ...optionalDailyFields(dated, endpoint, values, date),
+    };
     if (Object.keys(result).length) days.set(date, result);
   }
   return days;
@@ -150,9 +160,16 @@ function isInstant(value: unknown) {
   return Number.isFinite(at) && new Date(at).toISOString() === value;
 }
 
+export const publicationDays = 10;
+export function publicationBatches(days: GarminDailyHealth[]) {
+  const batches: GarminDailyHealth[][] = [];
+  for (let i = 0; i < days.length; i += publicationDays) batches.push(days.slice(i, i + publicationDays));
+  return batches;
+}
+
 /** The publisher's own check of what the worker sent. Rejects the whole batch. */
 export function readDailyHealthBatch(value: unknown): GarminDailyHealth[] {
-  if (!Array.isArray(value) || !value.length || value.length > dailyHealthWindowDays) throw new GarminFailure("input");
+  if (!Array.isArray(value) || !value.length || value.length > publicationDays) throw new GarminFailure("input");
   const dates = new Set<string>();
   return value.map(item => {
     const row = object(item);
@@ -164,7 +181,7 @@ export function readDailyHealthBatch(value: unknown): GarminDailyHealth[] {
       if (key === "date" || key === "source") continue;
       const known = Object.hasOwn(numbers, key)
         ? metricNumber(numbers[key as keyof typeof numbers], entry) === entry && entry !== undefined
-        : instants.some(name => name === key) && isInstant(entry);
+        : validDailyField(key, entry) || (instants.some(name => name === key) && isInstant(entry));
       if (!known) throw new GarminFailure("input");
       if (key !== "fetchedAt") measured++;
     }

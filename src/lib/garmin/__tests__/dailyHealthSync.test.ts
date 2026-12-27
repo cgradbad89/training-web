@@ -31,8 +31,8 @@ describe("Garmin daily summary parsing", () => {
   it("maps every in-scope total by calendarDate", () => {
     expect(parseGarminDailySummary(wrapped(summary("2026-12-01"), summary("2026-12-02", { movement: { steps: { value: 1 } } }))))
       .toEqual(new Map([
-        ["2026-12-01", { steps: 8123, resting_hr: 51, move_calories: 612.5, intensity_moderate_mins: 12, intensity_vigorous_mins: 20 }],
-        ["2026-12-02", { steps: 1, resting_hr: 51, move_calories: 612.5, intensity_moderate_mins: 12, intensity_vigorous_mins: 20 }],
+        ["2026-12-01", { steps: 8123, resting_hr: 51, move_calories: 612.5, resting_kcal: 1800, total_kcal: 2412.5, intensity_moderate_mins: 12, intensity_vigorous_mins: 20 }],
+        ["2026-12-02", { steps: 1, resting_hr: 51, move_calories: 612.5, resting_kcal: 1800, total_kcal: 2412.5, intensity_moderate_mins: 12, intensity_vigorous_mins: 20 }],
       ]));
   });
 
@@ -193,5 +193,76 @@ describe("daily health batches", () => {
     expect(() => readDailyHealthBatch([days[0], days[0]])).toThrow();
     expect(() => readDailyHealthBatch(Array(32).fill(days[0]))).toThrow();
     expect(() => readDailyHealthBatch([{ date: "2026-12-01", source: "garmin", fetchedAt }])).toThrow();
+  });
+});
+
+describe("D30C optional health observations", () => {
+  const date = "2026-12-02";
+  const extras = {
+    sleepScores:{overall:{value:88}}, deepSleepSeconds:3600, lightSleepSeconds:18000, remSleepSeconds:5400,
+    awakeCount:0, avgHeartRate:54.2, avgSleepStress:12, averageRespirationValue:14.8, napTimeSeconds:900,
+  };
+  const sleep = (patch = {}) => parseGarminDailySleep([night(date,{...extras,...patch})]).get(date);
+  const stress = {avgLevel:22,maxLevel:100, restDurationInMillis:60000,lowDurationInMillis:90000,
+    mediumDurationInMillis:120000,highDurationInMillis:0};
+  const summaryFields = (patch = {}) => parseGarminDailySummary(wrapped(summary(date,{
+    stress, bodyBattery:{latestValue:19,chargedValue:87,drainedValue:110},...patch}))).get(date);
+  it("accepts confirmed main sleep, fractional averages and zero awakenings",()=>{
+    expect(sleep()).toMatchObject({sleep_score:88,sleep_awakenings:0,sleep_avg_hr:54.2,sleep_stress_avg:12,
+      sleep_respiration_avg:14.8,nap_total_mins:15,sleep_deep_mins:60,sleep_light_mins:300,sleep_rem_mins:90});
+  });
+  it.each(["sleepFromDevice","sleepWindowConfirmed"])("requires %s",key=>{
+    expect(sleep({[key]:false})).toBeUndefined();
+  });
+  it("keeps optional values absent on a bare main night",()=>{
+    expect(parseGarminDailySleep([night(date)]).get(date)).toEqual(sleptDay);
+  });
+  it.each([["avgSleepStress","sleep_stress_avg"],["awakeCount","sleep_awakenings"],
+    ["napTimeSeconds","nap_total_mins"],["avgHeartRate","sleep_avg_hr"],
+    ["averageRespirationValue","sleep_respiration_avg"]])("drops only bad %s", (source,field)=>{
+    const result = sleep({[source]:-1});
+    expect(result).not.toHaveProperty(field);
+    expect(result).toMatchObject({...sleptDay,sleep_score:88});
+  });
+  it("retains explicit zero for scores, nap and stress",()=>{
+    expect(sleep({sleepScores:{overall:{value:0}},napTimeSeconds:0,avgSleepStress:0}))
+      .toMatchObject({sleep_score:0,nap_total_mins:0,sleep_stress_avg:0});
+  });
+  it("converts milliseconds, keeps energy totals and distinguishes latest from point totals",()=>{
+    expect(summaryFields()).toMatchObject({stress_avg:22,stress_max:100,stress_rest_mins:1,stress_low_mins:1.5,
+      stress_medium_mins:2,stress_high_mins:0,body_battery_latest:19,body_battery_charged:87,body_battery_drained:110,
+      resting_kcal:1800,total_kcal:2412.5});
+  });
+  it.each([-1,101,Infinity,"5",null])("omits invalid stress %s separately",avgLevel=>{
+    const result = summaryFields({stress:{...stress,avgLevel}});
+    expect(result).not.toHaveProperty("stress_avg");
+    expect(result).toMatchObject({stress_max:100,stress_high_mins:0,steps:8123});
+  });
+  it("does not use a conflicting duplicate value",()=>{
+    const days = parseGarminDailySummary([summary(date,{stress}),summary(date,{stress:{...stress,avgLevel:33}})]);
+    expect(days.get(date)).not.toHaveProperty("stress_avg");
+    expect(days.get(date)?.stress_max).toBe(100);
+  });
+  it("uses the original cutover even if the core fields are current",()=>{
+    expect(dailyHealthRange(date,date,{backfilledThrough:null}).startDate).toBe("2026-11-30");
+  });
+  it("resumes on the date after the checkpoint",()=>{
+    expect(dailyHealthRange(date,date,{backfilledThrough:"2026-11-30"}).startDate).toBe("2026-12-01");
+  });
+  const complete = { ...sleep(), ...summaryFields(), source:"garmin" as const,date, fetchedAt:"2026-12-02T14:07:00.000Z" };
+  it.each(["sleep_score","sleep_stress_avg","stress_avg","stress_max","body_battery_latest"])("bounds %s in the publisher",field=>{
+    expect(()=>readDailyHealthBatch([{...complete,[field]:101}])).toThrow();
+  });
+  it("holds a conservative ten-date bound below 32 KiB",async ()=>{
+    const {publicationBatches,shiftCalendarDate} = await import("../dailyHealthSync");
+    const days = Array.from({length:31},(_,i)=>({...complete,date:shiftCalendarDate(date,i)}));
+    expect(Object.keys(complete)).toHaveLength(32);
+    expect(publicationBatches(days).map(batch=>batch.length)).toEqual([10,10,10,1]);
+    expect(()=>readDailyHealthBatch(days.slice(0,11))).toThrow();
+    expect(readDailyHealthBatch(days.slice(0,10))).toEqual(days.slice(0,10));
+    const worst = JSON.stringify({days:days.slice(0,10),until:Number.MAX_SAFE_INTEGER},
+      (key,value)=>typeof value === "number" && key !== "until" ? "0".repeat(25) : value);
+    expect(Buffer.byteLength(worst)).toBe(14075);
+    expect(Buffer.byteLength(worst)).toBeLessThanOrEqual(32768);
   });
 });
