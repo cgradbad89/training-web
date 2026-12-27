@@ -26,3 +26,9 @@ export const fitDecoder = Object.freeze({
 });
 export const fitProfileVersions = Object.freeze([21184, 21222]);
 export const fitProtocolVersions = Object.freeze([0x10, 0x20]);
+
+const [major, minor] = fitDecoder.profileVersion.split(".").map(Number);
+export function supportsFitProfile(version, allRuns = false) {
+  return allRuns ? Number.isInteger(version) && Math.floor(version / 1000) === major && version % 1000 <= minor
+    : fitProfileVersions.includes(version);
+}

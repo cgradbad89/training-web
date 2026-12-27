@@ -1,3 +1,4 @@
+import { consistentZone } from "@/lib/garmin/activityIdentity";
 import { runLimits } from "@/lib/garmin/runLimits";
 import type { HealthWorkout, MeasurementAvailability, ProviderWorkoutSummary } from "@/types/healthWorkout";
 import type { DetailProjection } from "@/types/workoutDetail";
@@ -113,17 +114,8 @@ export function readRunMetadata(row: RunMetadata, startMs: number): RunMetadata 
     throw Error("Invalid Garmin run metadata");
 
   const metadata = { kind, structured, route, distanceSource, sourceDate, sourceTime };
-  if (typeof sourceTimeZone === "string" && sourceTimeZone) {
-    try {
-      const clock = new Intl.DateTimeFormat("sv-SE", {
-        timeZone: sourceTimeZone, year: "numeric", month: "2-digit", day: "2-digit",
-        hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-      });
-      if (clock.format(startMs) === sourceDate + " " + sourceTime) return { ...metadata, sourceTimeZone };
-    } catch {
-      // An unknown zone does not invalidate the source date or time.
-    }
-  }
+  const zone = consistentZone({ sourceDate, sourceTime, sourceTimeZone }, startMs);
+  if (zone) return { ...metadata, sourceTimeZone: zone };
   return metadata;
 }
 

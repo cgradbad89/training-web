@@ -3,7 +3,7 @@ import type { DetailChannel, DetailEvent, DetailRecord, DetailSession, DeviceLap
 import {
   coverageIssue, DETAIL_CLOCK_TOLERANCE_MS, isWithinSessionPause, pauseDurationAgrees, recordIssue, structureIssue,
 } from "../../utils/normalizedWorkoutDetail.ts";
-import type { GarminAddedKind } from "./activityKinds";
+import { garminRunKinds, type GarminRunKind, type GarminAddedKind } from "./activityKinds.ts";
 import { fitLimits } from "./fitLimits.mjs";
 
 type FitClock = {
@@ -349,6 +349,24 @@ function normalizeSingleSession(input: FitActivityProjection, sport: "running" |
   const sectionBytes = Buffer.byteLength(JSON.stringify({ ...detail, records: [] }));
   if (sectionBytes + Math.max(0, recordBytes - 1) > fitLimits.normalizedBytes) return held("limit");
   return { status: "mapped", detail };
+}
+
+/** The discovery type supplies the label. Only the FIT sport identifies a run. */
+export function normalizeRunKind(input: Omit<FitActivityProjection, "environment">, kind: GarminRunKind):
+  { status: "mapped"; detail: NormalizedDetail } | Failure {
+  const indoor = garminRunKinds[kind].route === "never";
+  const projection: FitActivityProjection = { ...input, environment: indoor ? "indoor" : "outdoor" };
+  if (exceedsSectionLimits(projection)) return held("limit");
+  if (input.manual || input.sessions.length !== 1 || input.reportedSessions !== 1 || input.sessions[0].sport !== 1)
+    return held("activity");
+  const records = input.records.map(row => {
+    const { positionLat: lat, positionLong: lon } = row;
+    if (!indoor && lat !== undefined && lon !== undefined && Number.isInteger(lat) && Number.isInteger(lon) &&
+        Math.abs(lat) <= 2 ** 30 && lon >= -(2 ** 31) && lon < 0x7fffffff) return row;
+    return { ...row, positionLat: undefined, positionLong: undefined };
+  });
+  return normalizeSingleSession({ ...projection, records }, "running",
+    kind === "treadmill_run" ? "treadmill" : outdoorSubtype(input.sessions[0].subSport));
 }
 
 /** Production mapping for an imported treadmill, strength or Pilates file. The

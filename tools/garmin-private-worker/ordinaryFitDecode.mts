@@ -1,5 +1,5 @@
 // Detached ordinary-outdoor FIT port. No credential, network, storage, or runtime composition.
-import type { AddedObservation, AddedOutcome, Observation, Outcome } from "../../src/lib/garmin/outdoorPolicy";
+import type { AddedObservation, AddedOutcome, Observation, Outcome, RunObservation, RunOutcome } from "../../src/lib/garmin/outdoorPolicy";
 import { Worker } from "node:worker_threads";
 import type { GarminOriginal } from "../../src/lib/garmin/client.ts";
 import type { FitDecodeResult } from "../../src/lib/garmin/fitIntake.ts";
@@ -100,7 +100,7 @@ export async function decodeOwnerOriginal(
   observation: Observation,
 ): Promise<Outcome> {
   const value = await runBounded(original, cutoff, signal, { routine: observation, manual: false });
-  return "state" in value && value.state !== "verified" && value.state !== "unverified"
+  return "state" in value && (value.state === "eligible" || value.state === "ineligible" || value.state === "uncertain")
     ? value : { state: "uncertain", reason: "original" };
 }
 
@@ -112,8 +112,30 @@ export async function decodeAddedOriginal(
   observation: AddedObservation,
 ): Promise<AddedOutcome> {
   const value = await runBounded(original, cutoff, signal, { routine: observation, manual: false });
-  return "state" in value && (value.state === "verified" || value.state === "unverified")
+  return "state" in value && ((value.state === "verified" && !("route" in value)) || value.state === "unverified")
     ? value : { state: "unverified", reason: "original" };
+}
+
+export type RunDecode = RunOutcome | { state: "unavailable" };
+type Road = Extract<Outcome, { state: "eligible" }>;
+type Bounded = FitDecodeResult | Outcome | AddedOutcome | RunOutcome;
+
+export function decodeRunOriginal(original: Uint8Array, cutoff: number, signal: AbortSignal,
+  observation: RunObservation): Promise<RunDecode>;
+export function decodeRunOriginal(original: Uint8Array, cutoff: number, signal: AbortSignal,
+  observation: RunObservation, preferV1: boolean): Promise<RunDecode | Road>;
+export async function decodeRunOriginal(original: Uint8Array, cutoff: number, signal: AbortSignal,
+  observation: RunObservation, preferV1 = false): Promise<RunDecode | Road> {
+  const value = await runBounded(original, cutoff, signal, { manual: false, run: observation, preferV1 });
+  if ("state" in value) {
+    if (value.state === "eligible" && preferV1) return value;
+    if (value.state === "refused" || (value.state === "verified" && "route" in value)) return value;
+  } else if (value.status === "rejected") {
+    if (["busy", "cancelled", "timeout", "worker", "decoder-unavailable"].includes(value.code))
+      return { state: "unavailable" };
+    if (value.code === "limit") return { state: "refused", reason: "limit" };
+  }
+  return { state: "refused", reason: "file" };
 }
 
 async function runBounded(
@@ -121,7 +143,7 @@ async function runBounded(
   cutoff: number,
   signal: AbortSignal,
   source: object,
-): Promise<FitDecodeResult | Outcome | AddedOutcome> {
+): Promise<Bounded> {
   const remaining = cutoff - Date.now();
   if (remaining < 1) return rejected("timeout");
   if (original.byteLength > fitLimits.archiveBytes) return rejected("limit");
@@ -146,8 +168,8 @@ async function runBounded(
         stackSizeMb: fitLimits.stackMb,
       },
     });
-    const result = await new Promise<FitDecodeResult | Outcome | AddedOutcome>((resolve) => {
-      let message: FitDecodeResult | Outcome | AddedOutcome | undefined;
+    const result = await new Promise<Bounded>((resolve) => {
+      let message: Bounded | undefined;
       let stopped: Failure | undefined;
       function stop(code: Failure["code"]) {
         if (stopped) return;
@@ -158,7 +180,7 @@ async function runBounded(
       const timer = setTimeout(() => stop("timeout"), Math.max(0, deadline - performance.now()));
       worker.stdout.resume();
       worker.stderr.resume();
-      worker.on("message", (value: FitDecodeResult | Outcome | AddedOutcome) => {
+      worker.on("message", (value: Bounded) => {
         if (message) stop("worker");
         else message = value;
       });

@@ -1,8 +1,10 @@
 // Shared by the bounded FIT thread and offline fixtures. Never accept a caller's
 // environment as evidence. Only the observed path is used for classification.
 import { fitDecoder, fitLimits } from "./fitLimits.mjs";
-import { normalizeAddedKind, normalizeFitProjection, type FitActivityProjection } from "./fitNormalization.ts";
-import type { GarminAddedKind } from "./activityKinds";
+import { normalizeAddedKind, normalizeFitProjection, normalizeRunKind, type FitActivityProjection } from "./fitNormalization.ts";
+import { garminRunKinds, type GarminRunKind, type GarminAddedKind } from "./activityKinds.ts";
+import { runLimits } from "./runLimits.ts";
+import type { DistanceSource, RouteEvidence } from "@/utils/garminWorkout";
 import type { NormalizedDetail } from "@/types/workoutDetail";
 import type { FitIntakeEvidence } from "./fitIntake";
 import type { GarminNormalizedResult } from "./stagingCodec";
@@ -52,7 +54,16 @@ export function plausibleLeg(seconds: number, distance: number) {
   return seconds > 0 && seconds <= 30 && distance <= 12 + 10 * seconds;
 }
 const epoch = Date.UTC(1989, 11, 31);
-function route(rows: FitActivityProjection["records"], start: number, end: number, distance: number) {
+type Pauses = readonly { fromMs: number; toMs: number }[];
+function route(rows: FitActivityProjection["records"], start: number, end: number, distance: number, pauses: Pauses = []) {
+  // The normalizer emits ordered, nonoverlapping stop/resume intervals only
+  // when the session timer corroborates them. Count just their intersection.
+  function movingGap(from: number, to: number) {
+    let gap = to - from;
+    if (gap > 30_000) for (const p of pauses)
+      gap -= Math.max(0, Math.min(to, p.toMs) - Math.max(from, p.fromMs));
+    return gap;
+  }
   let first: Point | undefined, last: Point | undefined;
   const anchors: Point[] = [];
   let count = 0,
@@ -81,7 +92,8 @@ function route(rows: FitActivityProjection["records"], start: number, end: numbe
     if (anchors.length < 9 && anchors.every((p) => distinctPosition(meters(p, point)))) anchors.push(point);
     if (last) {
       const length = meters(last, point);
-      if (!plausibleLeg((time - last.time) / 1000, length)) return false;
+      const gap = movingGap(last.time, time);
+      if (gap === 0 && time > last.time ? length > 12 : !plausibleLeg(gap / 1000, length)) return false;
       path += length;
       radius = Math.max(radius, meters(first, point));
     }
@@ -91,8 +103,8 @@ function route(rows: FitActivityProjection["records"], start: number, end: numbe
   return (
     !!first &&
     !!last &&
-    first.time - start <= 30000 &&
-    end - last.time <= 30000 &&
+    movingGap(start, first.time) <= 30000 &&
+    movingGap(last.time, end) <= 30000 &&
     routeSupported(count, anchors.length - 1, radius, path, distance)
   );
 }
@@ -188,4 +200,47 @@ export function assessAddedKind(
   }, kind);
   if (normalized.status === "held") return unverified(normalized.code === "activity" ? "conflict" : "original");
   return { state: "verified", detail: normalized.detail };
+}
+
+export type RunObservation = Observation & { kind: GarminRunKind };
+export type RunRefusal = "identity" | "multisport" | "not_running" | "clock" | "distance" | "speed" | "file" | "limit";
+export type RunOutcome =
+  | { state: "verified"; detail: NormalizedDetail; structured: boolean; route: RouteEvidence; distanceSource: DistanceSource }
+  | { state: "refused"; reason: RunRefusal };
+
+export function routeEvidence(records: FitActivityProjection["records"], pauses: Pauses,
+  startMs: number, endMs: number, distanceM: number): RouteEvidence {
+  return route(records, startMs, endMs, distanceM, pauses) ? "verified" : "unverified";
+}
+
+export function assessRun(
+  input: Omit<FitActivityProjection, "environment">, structured: boolean,
+  observed: RunObservation, intake: FitIntakeEvidence,
+): RunOutcome {
+  const refuse = (reason: RunRefusal): RunOutcome => ({ state: "refused", reason });
+  if (input.manual || intake.counts.records !== input.records.length) return refuse("file");
+  if (input.reportedSessions !== 1 || input.sessions.length !== 1 || intake.counts.sessions !== 1)
+    return refuse("multisport");
+  const s = input.sessions[0];
+  const { start, elapsed, timer, meters: distance, kind } = observed;
+  if (s.sport !== 1) return refuse("not_running");
+  if (s.startTime === undefined || epoch + s.startTime * 1000 !== start) return refuse("identity");
+  if (s.elapsedSeconds === undefined || s.timerSeconds === undefined ||
+      ![elapsed, timer, s.elapsedSeconds, s.timerSeconds].every(n => Number.isFinite(n) && n > 0) ||
+      timer > elapsed || Math.abs(s.elapsedSeconds - elapsed) > 0.001000001 ||
+      Math.abs(s.timerSeconds - timer) > 0.001000001) return refuse("clock");
+  if (s.distanceM === undefined || ![distance, s.distanceM].every(n => Number.isFinite(n) && n > 0))
+    return refuse("distance");
+  if (elapsed > runLimits.elapsedSeconds || Math.max(distance, s.distanceM) > runLimits.distanceMeters)
+    return refuse("limit");
+  if (distance > 10 * s.timerSeconds) return refuse("speed");
+  const mapped = normalizeRunKind(input, kind);
+  if (mapped.status === "held") return refuse(mapped.code === "limit" || mapped.code === "clock" ? mapped.code : "file");
+  const { detail } = mapped;
+  return {
+    state: "verified", detail, structured,
+    route: garminRunKinds[kind].route === "never" ? "none" :
+      routeEvidence(input.records, detail.pauseIntervals, start, start + Math.round(s.elapsedSeconds * 1000), distance),
+    distanceSource: Math.abs(s.distanceM - distance) > 0.010000001 ? "corrected" : "file",
+  };
 }

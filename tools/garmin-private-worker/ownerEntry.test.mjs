@@ -16,7 +16,7 @@ test("boots disabled using exactly the owner worker closure without supervised c
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const root = "tools/garmin-private-worker/";
   const files = readFileSync(root+"owner-context-files.txt","utf8").trim().split("\n");
-  assert.equal(new Set(files).size,60);
+  assert.equal(new Set(files).size,62);
   for (const path of files) {
     assert.match(path,/^(src|tools)\/[\w./-]+$/);
     assert.doesNotMatch(path,/\.\.|supervised|node_modules|\.test\./i);

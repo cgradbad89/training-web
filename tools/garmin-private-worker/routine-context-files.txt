@@ -1,3 +1,5 @@
+src/lib/garmin/activityIdentity.ts
+src/lib/garmin/activityKinds.ts
 src/lib/garmin/canonicalClaims.ts
 src/lib/garmin/compactWorkoutEnvelope.server.ts
 src/lib/garmin/directCutoverGuard.server.ts
