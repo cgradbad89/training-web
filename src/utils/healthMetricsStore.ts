@@ -50,6 +50,21 @@ export class HealthMetricsStore {
   activate(active: boolean) { this.alive = true; this.active = active; }
   setActive(active: boolean) { this.active = active; }
 
+  // Start a new generation so an older in-flight read cannot win the race.
+  // An inactive Health tab must fetch on next use, without a background read.
+  healthStored = () => {
+    if (!this.current(this.generation)) return;
+    const previous = [...this.snapshot.cache?.coveredRanges ?? [], ...this.snapshot.pendingRanges];
+    this.generation++;
+    this.pending.clear();
+    this.snapshot = { cache: null, hasLoadedRolling: false, pendingRanges: [], error: null };
+    this.publish();
+    if (this.active) {
+      void this.ensureRange(healthRollingRange(toLocalIsoDate(new Date())), true);
+      for (const range of previous) void this.ensureRange(range);
+    }
+  };
+
   retire() {
     this.alive = false;
     this.active = false;

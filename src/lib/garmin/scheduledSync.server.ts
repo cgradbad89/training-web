@@ -4,6 +4,13 @@ import { runBackfillFloor } from "./runLimits";
 import { classifyGarminActivity, classifyGarminRunKind } from "./activityKinds";
 import { routineEasternDay } from "./routineManualAdmission.server";
 
+// Never log arbitrary error names, codes, messages or provider data.
+export function logSyncFailure(category: "activation" | "health_checkpoint" | "publisher", error: unknown) {
+  const name = error instanceof TypeError ? "TypeError" : error instanceof RangeError ? "RangeError"
+    : error instanceof SyntaxError ? "SyntaxError" : "Error";
+  console.error(category, name);
+}
+
 export const firstActivity = Object.freeze({
   id: "25474794651",
   startMs: Date.parse("2026-12-22T16:13:04Z"),
@@ -380,7 +387,7 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
       let addedFromMs: number | undefined, unreadable = false;
       if (trigger !== "one_time" && addedKindsFrom) try {
         addedFromMs = await addedKindsFrom();
-      } catch { addedFromMs = 0; unreadable = true; }
+      } catch (error) { logSyncFailure("activation", error); addedFromMs = 0; unreadable = true; }
       if (queue && scan) {
         const { stage: stageClaims } = queue;
         const seen = new Set<string>();
@@ -560,7 +567,7 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
           if (trigger === "scheduled" || daily.scheduledAttempts > 0)
             daily.healthDone ||= last.status !== "failed" || settledForToday.has(last.errorCode ?? "");
         });
-      } catch { /* The lock expires and the day stays open, so the retry pulls again. */ }
+      } catch (error) { logSyncFailure("health_checkpoint", error); }
     }
   };
 }
