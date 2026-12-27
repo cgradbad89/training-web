@@ -3,7 +3,7 @@
 import React, { useCallback, useMemo } from "react";
 import { GoogleMap, Polyline, Marker } from "@react-google-maps/api";
 
-import { type RoutePoint } from "@/services/routes";
+import type { GeometryPoint } from "@/types/workoutDetail";
 import {
   GoogleMapsProvider,
   useGoogleMaps,
@@ -12,7 +12,7 @@ import { type SimplifiedPathPoint } from "@/utils/simplifyPolyline";
 import { DARK_MAP_STYLES } from "@/utils/mapStyles";
 
 interface RunMapProps {
-  points: RoutePoint[];
+  points: GeometryPoint[];
   /** Cached Douglas–Peucker simplified path. When present (>= 2 points) it is
    *  the polyline data source, so the map renders without the full route read;
    *  otherwise the raw `points` are used. Rendering is otherwise identical. */

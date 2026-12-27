@@ -1,3 +1,12 @@
+import type { HealthWorkout } from "@/types/healthWorkout";
+
+/** Map eligibility is independent of native route-subcollection availability. */
+export function hasViewableRoute(workout: HealthWorkout): boolean {
+  if (workout.sourceProvider !== "garmin") return workout.hasRoute === true;
+  if (workout.publicationStatus !== "published" || !workout.isRunLike || workout.displayType !== "Run") return false;
+  return workout.garminRunKind === undefined || workout.routeEvidence === "verified";
+}
+
 /**
  * Route-availability resolution for the run detail page.
  *

@@ -1,5 +1,7 @@
 import { collection, getDocs, orderBy, query } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { getRoutePoints } from "@/utils/routeCache";
+import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
 import { fetchRoutePoints } from "@/services/routes";
 import { computeMileSplits, type MileSplit } from "@/utils/mileSplits";
 import { type HealthWorkout } from "@/types/healthWorkout";
@@ -28,12 +30,18 @@ export async function fetchSplitsForRuns(
       batch.map(async (run) => {
         try {
           const workoutId = run.workoutId;
-          const points = await fetchRoutePoints(uid, workoutId);
+          const published = requiresPublishedDetail(run);
+          const points = published ? await getRoutePoints(uid, workoutId, { workout: run, geometryOnly: true })
+            : await fetchRoutePoints(uid, workoutId);
           
           if (points.length >= 2) {
             // Compute pace splits
             const computed = computeMileSplits(points, run.avgHeartRate, run.distanceMiles);
             
+            if (published) {
+              result[workoutId] = computed;
+              return;
+            }
             // Fetch HR splits
             const hrSnap = await getDocs(
               query(

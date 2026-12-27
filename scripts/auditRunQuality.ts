@@ -228,7 +228,8 @@ export async function runAuditRunQuality(
 
   for (const docSnap of snap.docs) {
     const data = docSnap.data() as Record<string, unknown>;
-    if (data.isRunLike !== true) continue; // run-like only
+    // This audit checks native route and mileSplits subcollections only.
+    if (data.isRunLike !== true || data.sourceProvider === "garmin") continue;
     totalRunLike += 1;
 
     const durationSeconds = (data.durationSeconds as number) ?? 0;

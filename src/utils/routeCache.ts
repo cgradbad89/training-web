@@ -7,14 +7,31 @@
 
 import { type RoutePoint, fetchRoutePoints } from "@/services/routes";
 import { collection, query, orderBy, limit, getDocs } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { auth, db } from "@/lib/firebase";
 import type { WorkoutSourceFields } from "@/types/healthWorkout";
-import type { WorkoutDetailReader } from "@/types/workoutDetail";
-import { readPublishedWorkoutDetail, requiresPublishedDetail } from "./workoutAnalysisRevision";
+import { garminSettledProjection } from "@/services/garminSyncClient";
+import type { DetailProjection, GeometryPoint, WorkoutDetailReader } from "@/types/workoutDetail";
+import { publishedDetailIdentity, readPublishedWorkoutDetail, requiresPublishedDetail } from "./workoutAnalysisRevision";
 
 interface PublishedRouteOptions {
   workout?: WorkoutSourceFields;
   publishedReader?: WorkoutDetailReader;
+}
+
+function publishedRoute(uid: string, workoutId: string, options: PublishedRouteOptions,
+  startOnly: false): Promise<DetailProjection | undefined>;
+function publishedRoute(uid: string, workoutId: string, options: PublishedRouteOptions,
+  startOnly: true): Promise<{ geometry: { status: "available"; values: RouteStart[] } | { status: "unavailable" } } | undefined>;
+async function publishedRoute(uid: string, workoutId: string, options: PublishedRouteOptions, startOnly: boolean) {
+  const parent = { ...options.workout, workoutId };
+  if (options.publishedReader) return (await readPublishedWorkoutDetail(parent, options.publishedReader))?.projection;
+  const identity = publishedDetailIdentity(parent);
+  if (!identity || parent.sourceProvider !== "garmin" || sessionUid !== uid) return;
+  const user = auth.currentUser;
+  if (!user || user.uid !== uid) return;
+  const signal = AbortSignal.timeout(12_000);
+  if (startOnly) return (await garminSettledProjection(user, identity, signal, true)).projection;
+  return (await garminSettledProjection(user, identity, signal)).projection;
 }
 
 const cache = new Map<string, RoutePoint[]>();
@@ -73,15 +90,20 @@ export function setRouteCacheSession(uid: string | null): void {
  * compute persisted caches). When the cached copy is smaller than the expected
  * count it is dropped and the current route is fetched once.
  */
+export function getRoutePoints(uid: string, workoutId: string,
+  options: PublishedRouteOptions & { geometryOnly: true }): Promise<GeometryPoint[]>;
+export function getRoutePoints(uid: string, workoutId: string,
+  options?: PublishedRouteOptions & { expectedPointCount?: number | null }): Promise<RoutePoint[]>;
 export async function getRoutePoints(
   uid: string,
   workoutId: string,
-  options: PublishedRouteOptions & { expectedPointCount?: number | null } = {}
-): Promise<RoutePoint[]> {
+  options: PublishedRouteOptions & { expectedPointCount?: number | null; geometryOnly?: boolean } = {}
+): Promise<GeometryPoint[]> {
   const epoch = sessionEpoch;
   if (options.workout && requiresPublishedDetail(options.workout)) {
-    const detail = await readPublishedWorkoutDetail({ ...options.workout, workoutId }, options.publishedReader);
-    const route = detail?.projection.altitudeRoute;
+    const projection = await publishedRoute(uid, workoutId, options, false);
+    if (!projection) return [];
+    const route = options.geometryOnly ? projection.geometry : projection.altitudeRoute;
     return epoch === sessionEpoch && route?.status === "available" ? route.values : [];
   }
   const key = routeKey(uid, workoutId);
@@ -163,8 +185,7 @@ export async function getRouteStartPoint(
 ): Promise<{ lat: number; lng: number } | null> {
   if (options.workout && requiresPublishedDetail(options.workout)) {
     const epoch = sessionEpoch;
-    const detail = await readPublishedWorkoutDetail({ ...options.workout, workoutId }, options.publishedReader);
-    const geometry = detail?.projection.geometry;
+    const geometry = (await publishedRoute(uid, workoutId, options, true).catch(() => undefined))?.geometry;
     const point = geometry?.status === "available" ? geometry.values[0] : undefined;
     return epoch === sessionEpoch && point ? { lat: point.lat, lng: point.lng } : null;
   }

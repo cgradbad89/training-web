@@ -16,8 +16,9 @@ export async function GET(request: Request) {
     if (!authority) return reply({}, 404);
     const { origin, uid, inventory } = authority;
     const id = new URL(request.url).searchParams.get("id");
+    const startOnly = request.url.endsWith("&start=1");
     if (!id || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id) ||
-      request.url !== origin + "/api/garmin/workouts/settled-detail?id=" + id ||
+      request.url !== origin + "/api/garmin/workouts/settled-detail?id=" + id + (startOnly ? "&start=1" : "") ||
       (request.headers.has("origin") && request.headers.get("origin") !== origin) ||
       (request.headers.has("sec-fetch-site") && request.headers.get("sec-fetch-site") !== "same-origin")) return reply({}, 403);
     const owner = await verifyHubOwner(request, authority.auth);
@@ -44,6 +45,15 @@ export async function GET(request: Request) {
     if (!verified) {
       projection.geometry = { status: "unavailable" };
       projection.altitudeRoute = { status: "unavailable" };
+    }
+    // Clustering needs one coordinate, never the full route or HR stream.
+    if (startOnly) {
+      const first = projection.geometry.status === "available" ? projection.geometry.values[0] : undefined;
+      return reply({
+        activeGeneration: record.object.sha256, publicationRevision: record.summary.publicationRevision,
+        projection: { geometry: first ? { status: "available", values: [{ lat: first.lat, lng: first.lng }] }
+          : { status: "unavailable" } },
+      }, 200);
     }
     return reply({
       activeGeneration: record.object.sha256, publicationRevision: record.summary.publicationRevision,

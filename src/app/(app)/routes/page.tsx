@@ -11,7 +11,8 @@ import { RoutesSkeleton } from "./RoutesSkeleton";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
-import { type RoutePoint } from "@/services/routes";
+import type { GeometryPoint } from "@/types/workoutDetail";
+import { hasViewableRoute } from "@/utils/routeAvailability";
 import { getRoutePoints } from "@/utils/routeCache";
 import { type HealthWorkout } from "@/types/healthWorkout";
 import { type CreatedRoute } from "@/types/createdRoute";
@@ -274,14 +275,14 @@ interface RouteDetailModalProps {
   cluster: ReportedRoute;
   uid: string;
   onClose: () => void;
-  onUseAsTemplate: (points: RoutePoint[]) => void;
+  onUseAsTemplate: (points: GeometryPoint[]) => void;
   onOpenRun: (runId: string, panel: HTMLElement | null) => void;
   returnPosition?: ActivityReportPosition;
 }
 
 function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate, onOpenRun, returnPosition }: RouteDetailModalProps) {
   const run = cluster.representativeRun;
-  const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
+  const [routePoints, setRoutePoints] = useState<GeometryPoint[]>([]);
   const [routeLoading, setRouteLoading] = useState(true);
   const [routeError, setRouteError] = useState(false);
   const dialog = useRef<HTMLDivElement>(null);
@@ -304,7 +305,7 @@ function RouteDetailModal({ cluster, uid, onClose, onUseAsTemplate, onOpenRun, r
   useEffect(() => {
     let cancelled = false;
     const acquisition = requiresPublishedDetail(run)
-      ? getRoutePoints(uid, run.workoutId, { workout: run })
+      ? getRoutePoints(uid, run.workoutId, { workout: run, geometryOnly: true })
       : getRoutePoints(uid, run.workoutId);
     acquisition.then((pts) => { if (!cancelled) setRoutePoints(pts); })
       .catch(() => { if (!cancelled) setRouteError(true); })
@@ -475,7 +476,7 @@ export default function RoutesPage() {
   // Preserve the former query's coverage: newest 500 RAW records, then route
   // filtering. Filtering the shared 1000 first would admit older routed runs.
   const runs = useMemo(
-    () => rawWorkouts.slice(0, 500).filter((w) => w.isRunLike && w.hasRoute),
+    () => rawWorkouts.slice(0, 500).filter((w) => w.isRunLike && hasViewableRoute(w)),
     [rawWorkouts]
   );
   const loading = workoutsLoading || settingsResolution === "loading" || overridesResolution === "loading";
@@ -573,7 +574,7 @@ export default function RoutesPage() {
    * Downsamples the dense GPS points to ~25 editable waypoints and opens
    * RouteDrawModal in create mode with those pre-populated.
    */
-  const handleUseAsTemplate = (points: RoutePoint[], run: HealthWorkout) => {
+  const handleUseAsTemplate = (points: GeometryPoint[], run: HealthWorkout) => {
     if (points.length === 0) return;
 
     // Downsample to ~25 evenly spaced waypoints
