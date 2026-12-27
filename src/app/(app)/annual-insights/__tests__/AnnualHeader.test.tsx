@@ -22,11 +22,18 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: () => {} }),
 }));
 
+import { HealthDataProvider } from "@/contexts/HealthDataContext";
 import Page from "../page";
+
+const health = vi.hoisted(() => vi.fn());
+vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRangeWithStatus: health }));
+vi.mock("@/services/healthGoals", () => ({ fetchHealthGoals: async () => [] }));
+vi.mock("@/services/goals", () => ({ fetchGoals: async () => [] }));
 
 let root: Root, container: HTMLDivElement;
 
 beforeEach(() => {
+  health.mockResolvedValue({ metrics: [], garminStatus: "ok" });
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 11, 24, 11));
   container = document.body.appendChild(document.createElement("div"));
@@ -41,7 +48,9 @@ afterEach(() => {
 
 async function header(query: string) {
   window.history.replaceState(null, "", "/annual-insights" + query);
-  await act(async () => root.render(<Page />));
+  await act(async () => root.render(<HealthDataProvider uid="synthetic-owner" sessionEpoch={1} isSessionCurrent={() => true} healthActive={false}>
+          <Page />
+        </HealthDataProvider>));
   return [...container.querySelectorAll("span")].find((span) => span.textContent?.startsWith("Calendar ·"))?.textContent;
 }
 

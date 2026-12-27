@@ -25,6 +25,16 @@ export interface TrainingQuality {
   eligibleSeconds: number;
 }
 
+/** Validate stored five-zone evidence without reading routes or calculating zones. */
+export function storedZoneSeconds(run: HealthWorkout, anchors: { maxHr: number; restingHr: number }) {
+  const cache = run.zoneBreakdown;
+  if (!zoneBreakdownMatchesHrModel(cache, anchors) || !Array.isArray(cache?.hrZones) || cache.hrZones.length !== 5) return null;
+  const zones = [...cache.hrZones].sort((a, b) => a?.zone - b?.zone);
+  if (!zones.every((z, i) => z?.zone === i + 1 && Number.isFinite(z.seconds) && z.seconds >= 0)) return null;
+  const seconds = zones.map(z => z.seconds);
+  return seconds.some(n => n > 0) ? seconds : null;
+}
+
 /** Input is effective history, independent of any selected plan or race. */
 export function buildTrainingQuality(
   runs: HealthWorkout[], anchors: { maxHr: number; restingHr: number }, today: Date
@@ -49,12 +59,9 @@ export function buildTrainingQuality(
       week.runsWithLoad++;
     }
 
-    const cache = run.zoneBreakdown;
-    if (!zoneBreakdownMatchesHrModel(cache, anchors) || !Array.isArray(cache?.hrZones) || cache.hrZones.length !== 5) continue;
-    const zones = [...cache.hrZones].sort((a, b) => a?.zone - b?.zone);
-    if (!zones.every((z, i) => z?.zone === i + 1 && Number.isFinite(z.seconds) && z.seconds >= 0)) continue;
-    const [z1, z2, z3, z4, z5] = zones.map(z => z.seconds);
-    if (z1 + z2 + z3 + z4 + z5 === 0) continue;
+    const seconds = storedZoneSeconds(run, anchors);
+    if (!seconds) continue;
+    const [z1, z2, z3, z4, z5] = seconds;
     week.measuredRuns++;
     week.easySeconds += z1 + z2;
     week.moderateSeconds += z3;
