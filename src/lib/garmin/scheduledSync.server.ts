@@ -74,7 +74,13 @@ export function planScan(scanDate: string, through: string): ScanPlan {
 }
 
 export type Trigger = "manual" | "scheduled" | "one_time";
-export type Candidate = { id: string; startMs: number; type: string };
+export type Candidate = {
+  id: string;
+  startMs: number;
+  type: string;
+  /** Only on a strength/Pilates claim admitted inside an armed Eastern date range. */
+  backfillDate?: string;
+};
 export type SkipReason = "excluded" | "before_cutoff" | "before_activation" | "other_activity_type" | "manual_or_structured" |
   "outdoor_unverified" | "recording_unverified" | "identity_changed" | "overlaps_workout" | "already_imported" |
   "manual_entry" | "not_original" | "file_mismatch" | "file_unsupported" | "over_limit" | "already_recorded" | "attempts_exhausted";
@@ -203,6 +209,20 @@ function isAdded(row: Candidate) {
   return kind !== null && kind !== "outdoor_run";
 }
 
+export function isBackfillWorkout(row: Candidate) {
+  const kind = classifyGarminActivity(row.type);
+  return (kind === "strength" || kind === "pilates") && row.startMs >= runBackfillFloor &&
+    row.backfillDate === routineEasternDay(row.startMs);
+}
+
+function admitBackfill(row: Candidate, range: BackfillState | null): Candidate {
+  if (!range?.nextDate) return row;
+  const date = routineEasternDay(row.startMs);
+  if (date < range.fromDate || date > range.throughDate) return row;
+  const marked = { ...row, backfillDate: date };
+  return isBackfillWorkout(marked) ? marked : row;
+}
+
 /** `addedFromMs` is when the added kinds were first turned on. Absent means they are off. */
 export function ineligible(row: Candidate, window?: number | EligibilityWindow): SkipReason | undefined {
   if (excluded.has(row.id)) return "excluded";
@@ -211,6 +231,7 @@ export function ineligible(row: Candidate, window?: number | EligibilityWindow):
     return;
   }
   const addedFromMs = typeof window === "object" ? window.addedFromMs : window;
+  if (typeof window === "object" && window.allRuns && addedFromMs !== undefined && isBackfillWorkout(row)) return;
   if (row.startMs < cutoff) return "before_cutoff";
   if (row.type === "running") return;
   if (addedFromMs === undefined || !isAdded(row)) return "other_activity_type";
@@ -236,7 +257,7 @@ type Ports = {
   store: SyncStore;
   now?: () => number;
   discover(date: string, endDate: string, signal: AbortSignal, check: () => Promise<void>): Promise<Candidate[]>;
-  settle(row: Candidate, reserve: () => Promise<DelayReason | undefined>, signal: AbortSignal, check: () => Promise<void>, queuedRun?: boolean): Promise<SyncOutcome>;
+  settle(row: Candidate, reserve: () => Promise<DelayReason | undefined>, signal: AbortSignal, check: () => Promise<void>, queued?: boolean): Promise<SyncOutcome>;
   /** Stores every window and returns the dates it stored. */
   pullHealth(windows: HealthWindow[], signal: AbortSignal, check: () => Promise<void>): Promise<string[]>;
   /** When the added kinds were first turned on. Absent or undefined means they are off. */
@@ -365,43 +386,51 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
         const seen = new Set<string>();
         const window = { allRuns: true, addedFromMs };
         const later: Candidate[] = [];
-        const other: Candidate[] = [];
+        const backfill = await queue.readBackfill();
+        const ordinary = new Map<string, Candidate>();
+        const historical: Candidate[] = [];
         function note(row: Candidate, outcome: SyncOutcome) {
           if (outcome.state === "imported") result.importedActivityIds.push(row.id);
           else if (outcome.reason === "already_imported") resolvedImports.add(row.id);
           else result.issues.push({ id: row.id, startMs: row.startMs, ...outcome });
         }
         async function stage(rows: Candidate[], source: "recent" | "queue" | "catchUp" | "backfill") {
-          const runs: Candidate[] = [];
-          for (const row of rows) {
-            if (seen.has(row.id)) continue;
+          const claims: Candidate[] = [];
+          for (const candidate of rows) {
+            if (seen.has(candidate.id)) continue;
+            const legacy = source === "queue" && !candidate.type;
+            const run = legacy || !!classifyGarminRunKind(candidate.type);
+            const row = run || addedFromMs === undefined ? candidate : admitBackfill(candidate, backfill);
+            if (!run && !isBackfillWorkout(row)) {
+              // A prior armed claim can still appear in the queue after this
+              // range closes. Let it supersede a recent observation of the id.
+              if (source === "recent") ordinary.set(row.id, row);
+              continue;
+            }
             seen.add(row.id);
-            const legacy = source === "queue" && !row.type;
-            const run = legacy || !!classifyGarminRunKind(row.type);
-            if (!run && source !== "recent") continue;
-            const reason = ineligible(legacy ? { ...row, type: "running" } : row, window) ??
-              (!run && row.startMs < routineFromMs ? "before_activation" : undefined);
+            ordinary.delete(row.id);
+            const reason = ineligible(legacy ? { ...row, type: "running" } : row, window);
             if (reason) note(row, { state: "skipped", reason });
-            else if (run) runs.push(row);
-            else other.push(row);
+            else claims.push(row);
           }
-          const staged = runs.length ? await stageClaims(runs, signal, check) : [];
-          if (staged.length !== runs.length) throw new SyncFailure("pending_settlement");
+          const staged = claims.length ? await stageClaims(claims, signal, check) : [];
+          if (staged.length !== claims.length) throw new SyncFailure("pending_settlement");
           const ready: Candidate[] = [];
           staged.forEach((item, index) => {
-            const row = runs[index];
+            const row = claims[index];
             if (item.state === "skipped") note(row, item);
+            else if (isBackfillWorkout(row)) historical.push(row);
             else if (source === "recent" && item.state === "queued") later.push(row);
             else ready.push(row);
           });
           return ready;
         }
-        async function processRows(rows: Candidate[]) {
+        async function processRows(rows: Candidate[], queued = true) {
           for (const row of rows) {
             await check();
             try {
               if (unreadable && row.type && !classifyGarminRunKind(row.type)) throw new SyncFailure("pending_settlement");
-              note(row, await settle(row, reserve, signal, check, !row.type || !!classifyGarminRunKind(row.type)));
+              note(row, await settle(row, reserve, signal, check, queued));
             } catch (error) {
               note(row, { state: "deferred", reason: error instanceof SyncFailure ? error.reason : "pending_settlement" });
             }
@@ -433,7 +462,6 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
           nextScanDate = scan.nextScanDate;
           await processRows(ready);
         }
-        const backfill = await queue.readBackfill();
         if (backfill?.nextDate) {
           const first = backfill.nextDate;
           const last = shiftCalendarDate(first, syncLimits.scanDays - 1);
@@ -445,7 +473,16 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
           });
           await processRows(ready);
         }
-        await processRows(other);
+        // Spend any remaining slots on other workouts only after every
+        // source of runs. The historical claims already survive interruption.
+        const recent: Candidate[] = [];
+        for (const row of ordinary.values()) {
+          const reason = ineligible(row, window) ?? (row.startMs < routineFromMs ? "before_activation" : undefined);
+          if (reason) note(row, { state: "skipped", reason });
+          else recent.push(row);
+        }
+        await processRows(recent, false);
+        await processRows(historical);
         complete = !result.issues.some(issue => issue.state === "deferred");
         result.status = result.importedActivityIds.length ? "imported" : complete ? "nothing_new" : "deferred";
       } else {

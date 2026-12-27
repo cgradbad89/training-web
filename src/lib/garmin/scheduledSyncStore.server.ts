@@ -8,10 +8,11 @@ import { day } from "./providerResponses";
 import { classifyGarminRunKind } from "./activityKinds";
 import { routineEasternDay } from "./routineManualAdmission.server";
 import { runBackfillFloor } from "./runLimits";
-import { initialDailyState, maxClaimAttempts, runImportPolicy, type BackfillState, type Candidate, type DailySyncState, type SkipReason, type SyncState } from "./scheduledSync.server";
+import { initialDailyState, isBackfillWorkout, maxClaimAttempts, runImportPolicy, type BackfillState, type Candidate, type DailySyncState, type SkipReason, type SyncState } from "./scheduledSync.server";
 
 export type Claim = {
   type?: string;
+  backfillDate?: string;
   policy?: number;
   attempts?: number;
   id: string;
@@ -78,36 +79,47 @@ export function scheduledSyncStore(db: Firestore, ownerUid: string) {
     requireR1(!data || (data.id === row.id && data.startMs === row.startMs &&
       /^[1-9][0-9]{0,18}$/.test(data.id) && Number.isSafeInteger(data.startMs) &&
       (data.type === undefined || /^[A-Za-z0-9_]{1,96}$/.test(data.type)) &&
+      (data.backfillDate === undefined || isBackfillWorkout({ ...data, type: data.type ?? "" })) &&
       (data.policy === undefined || (Number.isSafeInteger(data.policy) && data.policy >= 1)) &&
       (data.attempts === undefined || (Number.isSafeInteger(data.attempts) && data.attempts >= 0 && data.attempts <= maxClaimAttempts)) &&
       ["acquiring", "awaiting_object", "prepared", "imported", "skipped", "retryable"].includes(data.state)));
     return data;
   }
+  const unfinished = () => claims.where("state", "in", ["retryable", "acquiring", "awaiting_object", "prepared"]);
   // Old claims have neither type nor policy. Query a single indexed field and
   // page past already-upgraded skips instead of excluding missing fields.
   async function pending(limit: number, policy?: number): Promise<Candidate[]> {
     requireR1(Number.isSafeInteger(limit) && limit > 0 && limit <= 80);
     const query = policy === undefined
-      ? claims.where("state", "in", ["retryable", "acquiring", "awaiting_object", "prepared"])
+      ? unfinished()
       : claims.where("reason", "in", ["identity_changed", "manual_or_structured", "outdoor_unverified"]);
-    const rows: Candidate[] = [];
+    const rows: Candidate[] = [], workouts: Candidate[] = [];
+    // Page past non-runs even when they fill a whole page. A waiting
+    // workout must never displace a run from this check's bounded queue.
     let page = await query.limit(80).get();
     for (;;) {
       for (const doc of page.docs) {
         const data = doc.data() as Claim;
         if (policy !== undefined && !retryableSkip(data, policy)) continue;
-        if (data.type && !classifyGarminRunKind(data.type)) continue;
+        if (data.type && !classifyGarminRunKind(data.type) && !data.backfillDate) continue;
         // Empty type is internal only. Resolve it from authenticated detail.
         const row = { id: data.id, startMs: data.startMs, type: data.type ?? "" };
         checkClaim(data, row);
+        if (data.backfillDate) {
+          if (workouts.length < limit) workouts.push({ ...row, backfillDate: data.backfillDate });
+          continue;
+        }
         rows.push(row);
         if (rows.length === limit) return rows;
       }
-      if (page.size < 80) return rows;
+      if (page.size < 80) return rows.concat(workouts.slice(0, limit - rows.length));
       page = await query.startAfter(page.docs[page.size - 1]).limit(80).get();
     }
   }
   return {
+    // Report every unfinished claim, including ordinary added kinds that
+    // are retried by recent discovery instead of by the historical queue.
+    waitingCount: async () => (await unfinished().limit(80).get()).size,
     unfinishedClaims: (limit: number) => pending(limit),
     retryableSkips: (policy: number, limit: number) => pending(limit, policy),
     async readBackfill() {
@@ -137,7 +149,7 @@ export function scheduledSyncStore(db: Firestore, ownerUid: string) {
         checkClaim(data, { id, startMs: data.startMs, type: data.type ?? "" });
         requireR1(data.state === "skipped" && data.reason === "already_recorded" && !data.object && !data.sha256);
         tx.set(doc.ref, stripUndefined({ id, startMs: data.startMs, type: data.type,
-          policy: runImportPolicy, attempts: data.attempts ?? 0, state: "retryable" }));
+          backfillDate: data.backfillDate, policy: runImportPolicy, attempts: data.attempts ?? 0, state: "retryable" }));
       });
     },
     async read() {
@@ -174,6 +186,7 @@ export function scheduledSyncStore(db: Firestore, ownerUid: string) {
         const current = checkClaim((await tx.get(ref)).data() as Claim | undefined, row);
         requireR1(current?.state === expected);
         tx.set(ref, stripUndefined({ id: row.id, startMs: row.startMs,
+          backfillDate: current?.backfillDate,
           type: current?.type, policy: current?.policy, attempts: current?.attempts, ...next }));
       }, { maxAttempts: 1 });
     },

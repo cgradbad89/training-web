@@ -3,6 +3,7 @@ import { stripUndefined } from "@/utils/stripUndefined";
 import { qualifyGarminWorkout, type GarminWire } from "@/utils/garminWorkout";
 import type { StoredDetail } from "@/lib/garmin/d27Detail.server";
 import { runBackfillFloor, runLimits } from "@/lib/garmin/runLimits";
+import { routineEasternDay } from "@/lib/garmin/routineManualAdmission.server";
 import { cutoff } from "@/lib/garmin/scheduledSync.server";
 import { isDeepStrictEqual } from "node:util";
 import type { Firestore, Transaction } from "@google-cloud/firestore";
@@ -568,11 +569,14 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     guard();
   }
   async function publishGarmin(
-    record: { claim: string; id: string; startMs: number; object: StoredDetail; summary: GarminWire },
+    record: { claim: string; id: string; startMs: number; object: StoredDetail; summary: GarminWire; backfillDate?: string },
     current: () => boolean,
     allRuns = false,
   ) {
-    const floor = (allRuns && record.summary.kind === undefined) ||
+    const { backfillDate, summary } = record;
+    if (backfillDate !== undefined) requireR1(allRuns && (summary.kind === "strength" || summary.kind === "pilates") &&
+      backfillDate === routineEasternDay(record.startMs));
+    const floor = (allRuns && (summary.kind === undefined || backfillDate !== undefined)) ||
       ("schema" in record.summary && record.summary.schema === 3) ? runBackfillFloor : cutoff;
     requireR1(useStandingAuthority && hash.test(record.claim) && record.startMs >= floor &&
       /^[1-9][0-9]{0,18}$/.test(record.id));
