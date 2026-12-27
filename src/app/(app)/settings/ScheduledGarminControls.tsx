@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { User } from "firebase/auth";
 import { CircleAlert, CircleCheck, CirclePause, Clock3, RefreshCw, SkipForward, TriangleAlert } from "lucide-react";
 import { Chip, Tile, TileGrid, primaryButtonClass, secondaryButtonClass } from "@/components/secondary/SurfacePrimitives";
+import { notifyHealthStored } from "@/utils/healthSyncEvents";
 import { garminSyncStatus, type SyncAction, type SyncStatus } from "@/services/garminSyncClient";
 
 const reasons = {
@@ -93,6 +94,8 @@ export function ScheduledGarminControls({ user, refresh }: { user: User; refresh
       if (request.signal.aborted) return;
       setUnavailable(false);
       setStatus(result);
+      const health = result.health?.last;
+      if (health?.status === "stored") notifyHealthStored(user.uid, health.ranAt);
       if (result.result?.status === "imported") await refreshRef.current();
     } catch {
       if (!request.signal.aborted) setUnavailable(true);
@@ -117,6 +120,7 @@ export function ScheduledGarminControls({ user, refresh }: { user: User; refresh
   const health = status?.health?.last;
   const backfill = status?.backfill;
   const catchUpFrom = backfill?.catchUpFrom ?? status?.catchUpFrom;
+  const imported = [status?.result, status?.last].find(check => check?.status === "imported");
   const StateIcon = status?.running ? RefreshCw : status?.paused ? CirclePause : CircleCheck;
   return (
     <div className="flex min-w-0 flex-col gap-3 text-sm text-textPrimary">
@@ -130,6 +134,11 @@ export function ScheduledGarminControls({ user, refresh }: { user: User; refresh
         </p>
         <TileGrid columns={2}>
           {last && <Tile label="Last check" value={date(last.ranAt)} sub={last.status.replaceAll("_", " ")} />}
+          {imported && <Tile label="Last successful import" value={date(imported.ranAt)} />}
+          {status.health?.newestStored && <Tile label="Health coverage through" value={status.health.newestStored} />}
+          {status.hourly && !status.paused && <Tile label="Next check" value="Daily at 9:07 AM Eastern" />}
+          {backfill?.waiting !== undefined && <Tile label="Pending imports" value={String(backfill.waiting)} />}
+          {last?.status === "failed" && <Tile label="Failed check" value={date(last.ranAt)} tone="danger" />}
           {health && <Tile label="Daily health check" value={date(health.ranAt)}
             sub={health.status === "stored" ? `${health.days} ${health.days === 1 ? "day" : "days"} updated` : health.status.replaceAll("_", " ")} />}
           <Tile label={`Estimated cost for ${status.budgetMonth}`} value={`$${status.estimatedCost.toFixed(2)} of $10`}
@@ -139,6 +148,7 @@ export function ScheduledGarminControls({ user, refresh }: { user: User; refresh
           ? "Searching older activities through " + backfill.throughDate + "."
           : backfill.waiting === undefined ? "Search complete."
           : backfill.waiting === 0 ? "Search complete. Nothing waiting."
+          : backfill.waiting === 1 ? "Search complete. 1 activity still waiting to import."
           : "Search complete. " + backfill.waiting + " activities still waiting to import."}</p>}
         {catchUpFrom && <p className="text-textSecondary">Still checking older dates from {catchUpFrom}.</p>}
         {status.budgetStopped ? <Notice role="alert" tone="danger">{reasons.budget_limit}</Notice> :

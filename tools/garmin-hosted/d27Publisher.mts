@@ -4,7 +4,7 @@ import { detailObjects, parseStoredDetail, workoutSummary, type StoredDetail } f
 import { storeDailyHealth } from "../../src/lib/garmin/dailyHealthPublication.server";
 import { exact, requireR1 } from "../../src/lib/garmin/routineContracts.server";
 import { runBackfillFloor } from "../../src/lib/garmin/runLimits";
-import { allRunsEnabled, ineligible } from "../../src/lib/garmin/scheduledSync.server";
+import { allRunsEnabled, ineligible, logSyncFailure } from "../../src/lib/garmin/scheduledSync.server";
 import { standingOwnerInventory } from "../../src/services/ownerWorkoutInventory.server";
 import { account, environment, reply, requestJson, serviceIdentity, verifyCaller } from "../garmin-private-worker/d27Identity.mts";
 
@@ -61,5 +61,5 @@ createServer(async (request, response) => {
     const outcome = await inventory.publishGarmin({ claim: body.claim, id: body.id, startMs: body.startMs,
       backfillDate: body.backfillDate, object, summary }, current, allRuns);
     reply(response, 200, { outcome });
-  } catch { reply(response, 409, { error: "Publication unavailable" }); }
+  } catch (error) { logSyncFailure("publisher", error); reply(response, 409, { error: "Publication unavailable" }); }
 }).listen(8080, "0.0.0.0");

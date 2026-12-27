@@ -53,6 +53,8 @@
 
 ## Section 2 — Page Inventory
 
+**Settings · Garmin Sync (C10).** A schedule is separate from the latest check, reported imports, pending activities, health coverage and failures. A newly reported health publication refreshes open Dashboard and Health views, including other tabs for the same owner.
+
 **[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Existing Settings Sync Now, choice and guarded manual routes resolve a fresh server host in each bundle. Settings distinguishes rejected (allowance consumed) from pending and review. No new browser endpoint. The D20 native submit/lookup code stays dormant and receives no automatic binding.
 
 **[GAR-R1-03-D19 disabled foundation](docs/garmin/GAR-R1-02.md#d19-local-owner-candidate)** — The existing Settings card uses an explicit action and choice. When the training shell withholds incomplete history it offers the same status, review and pause controls without starting a search. No background imports or resubmission.

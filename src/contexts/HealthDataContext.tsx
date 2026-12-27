@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { fetchHealthMetricsRangeWithStatus } from "@/services/healthMetrics";
+import { watchHealthStored } from "@/utils/healthSyncEvents";
 import { HealthMetricsStore } from "@/utils/healthMetricsStore";
 
 const HealthDataContext = createContext<HealthMetricsStore | null>(null);
@@ -27,6 +28,7 @@ function HealthDataOwner({ children, uid, sessionEpoch, isSessionCurrent, health
     store.activate(false);
     return () => store.retire();
   }, [store]);
+  useLayoutEffect(() => watchHealthStored(uid, store.healthStored), [store, uid]);
   useLayoutEffect(() => { store.setActive(healthActive); }, [healthActive, store]);
   return (
     <HealthDataContext.Provider value={store}>

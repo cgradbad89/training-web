@@ -1,5 +1,7 @@
 "use client";
 
+import { watchHealthStored } from "@/utils/healthSyncEvents";
+
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -1335,6 +1337,15 @@ export default function DashboardPage() {
   }, [selectedWorkout]);
 
 
+
+  useEffect(() => {
+    if (!uid) return;
+    return watchHealthStored(uid, () => {
+      if (!isSessionCurrent(sessionEpoch)) return;
+      retryToday(value => value + 1);
+      retryWeek(value => value + 1);
+    });
+  }, [uid, sessionEpoch, isSessionCurrent]);
 
   // Reuse the selected week when it already contains today's Garmin window.
   const today = toIsoDate(new Date());
