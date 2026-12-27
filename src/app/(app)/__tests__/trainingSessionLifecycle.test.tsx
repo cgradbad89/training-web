@@ -65,8 +65,8 @@ vi.mock("@/services/autoMatch", async () => ({
 }));
 vi.mock("@/services/healthMetrics", async () => ({
   ...await vi.importActual("@/services/healthMetrics"),
-  fetchHealthMetrics: h.healthMetrics, fetchAllHealthMetrics: h.healthAll,
-  fetchHealthMetricsRange: h.healthRange, fetchHourlyHeartRate: vi.fn().mockResolvedValue(null),
+  fetchHealthMetrics: h.healthMetrics, fetchAllHealthMetricsWithStatus: async (uid: string) => ({ metrics: await h.healthAll(uid), garminStatus: "ok" }),
+  fetchHealthMetricsRangeWithStatus: async (...args: string[]) => ({ metrics: await h.healthRange(...args), garminStatus: "ok" }), fetchHourlyHeartRate: vi.fn().mockResolvedValue(null),
   fetchHealthGoals: h.healthGoals,
 }));
 vi.mock("@/services/healthGoals", () => ({ fetchHealthGoals: h.ringGoals }));

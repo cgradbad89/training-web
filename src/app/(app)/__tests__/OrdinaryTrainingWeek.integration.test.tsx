@@ -81,7 +81,7 @@ vi.mock("@/contexts/ShoeDataContext", () => ({
 vi.mock("@/hooks/useEnrichTrainingLoads", () => ({ useEnrichTrainingLoads: vi.fn() }));
 vi.mock("@/hooks/useUnsavedChanges", () => ({ useUnsavedChanges: () => ({ showNavWarning: false, confirmNav: vi.fn(), cancelNav: vi.fn(), guardNavigation: (go: () => void) => go() }) }));
 vi.mock("@/components/manualActivity/AddActivityButton", () => ({ AddActivityButton: () => null }));
-vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRange: async () => [] }));
+vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRangeWithStatus: async () => ({ metrics: [], garminStatus: "ok" }) }));
 vi.mock("@/services/healthGoals", () => ({ fetchHealthGoals: async () => [] }));
 vi.mock("@/services/dismissedDuplicates", () => ({
   fetchDismissedDuplicates: async () => new Set(), dismissDuplicate: vi.fn(), dismissedPairKey: String,
@@ -392,6 +392,7 @@ it("withholds a zero-elapsed future score even when the existing scorer would di
   state.workouts = state.workouts.filter((row) => row !== nextWeek);
   const future = at(14);
   const originalInput = {
+    weekHasPlan: false,
     actualMiles: 0, plannedMiles: 0, thisWeekTotalLoad: 0, avgWeeklyLoad: 120,
     sessionsCompleted: 0, sessionsPlanned: 0, daysElapsed: daysElapsedInWeek(future, at(12)),
   };

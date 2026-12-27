@@ -15,7 +15,7 @@ const h = vi.hoisted(() => ({
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { uid: "A" }, sessionEpoch: 1, isSessionCurrent: h.current }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => h.app }));
-vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRange: vi.fn().mockResolvedValue([]) }));
+vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRangeWithStatus: vi.fn().mockResolvedValue({ metrics: [], garminStatus: "ok" }) }));
 vi.mock("@/services/healthGoals", () => ({ fetchHealthGoals: vi.fn().mockResolvedValue([]) }));
 vi.mock("@/components/manualActivity/AddActivityButton", () => ({ AddActivityButton: () => null }));
 vi.mock("@/components/WorkoutDetailModal", () => ({ WorkoutDetailModal: () => null }));

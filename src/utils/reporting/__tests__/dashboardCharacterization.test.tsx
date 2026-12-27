@@ -10,6 +10,7 @@ import { activity } from "./fixtures";
 
 const mocks = vi.hoisted(() => ({
   health: [] as HealthMetric[],
+  garminStatus: "ok",
   workouts: [] as HealthWorkout[],
   plans: [] as (RunningPlan | WorkoutPlan)[],
   workoutsLoading: false,
@@ -37,7 +38,7 @@ vi.mock("@/contexts/AppDataContext", () => ({
   }),
 }));
 vi.mock("@/utils/routeCache", () => ({ getRoutePoints: async () => [] }));
-vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRange: async () => mocks.health }));
+vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRangeWithStatus: async () => ({ metrics: mocks.health, garminStatus: mocks.garminStatus }) }));
 vi.mock("@/services/healthGoals", () => ({ fetchHealthGoals: async () => [] }));
 vi.mock("@/components/WorkoutDetailModal", () => ({ WorkoutDetailModal: () => null }));
 vi.mock("@/components/manualActivity/AddActivityButton", () => ({ AddActivityButton: () => null }));
@@ -63,6 +64,8 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  mocks.garminStatus = "ok";
   vi.useRealTimers();
 });
 
@@ -74,6 +77,7 @@ const findButton = (text: string) => [...container.querySelectorAll("button")].f
 it("withholds an upcoming score with the original positive rolling baseline that earned 100", async () => {
   mocks.workouts = [activity("recent", new Date(2026, 11, 6, 8), { trainingLoadV2: 90 })];
   expect(computeWeekScore({
+    weekHasPlan: false,
     actualMiles: 0, plannedMiles: 0, thisWeekTotalLoad: 0, avgWeeklyLoad: 90 / 4,
     sessionsCompleted: 0, sessionsPlanned: 0, daysElapsed: 0,
   }).total).toBe(100);
@@ -144,6 +148,12 @@ it("counts through-today prescriptions, persisted completion, and only eligible 
 });
 
 it("reproduces the through-day memo remaining on Monday until the view is remounted", async () => {
+  mocks.plans = [{
+    id: "base", name: "Base", planType: "running", startDate: "2026-12-07", status: "active", isActive: true,
+    createdAt: "", updatedAt: "", weeks: [{ weekNumber: 1, entries: [
+      { id: "run-1", weekIndex: 0, dayOfWeek: 2, weekday: 3, runType: "outdoor", distanceMiles: 4 },
+    ] }],
+  }];
   mocks.workouts = [activity("mon", new Date(2026, 11, 7, 8), { trainingLoadV2: 25 })];
   await render();
   expect(container.textContent).toContain("vs plan through Mon");
@@ -162,8 +172,8 @@ it("keeps measured zero distinct from missing ring data and withholds future rec
   const ring = (label: string) => [...container.querySelectorAll("button")]
     .find((button) => button.querySelector("strong")?.textContent === label);
   expect(ring("Steps")?.textContent).toContain("0 / ");
-  expect(ring("Move")?.textContent).toContain("No observation");
-  expect(ring("Move")?.textContent).not.toContain("0%");
+  expect(ring("Active Calories")?.textContent).toContain("No data");
+  expect(ring("Active Calories")?.textContent).not.toContain("0%");
   expect(container.querySelector('a[href="/health?tab=recovery&date=2026-12-07"]')).toBeTruthy();
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Next week"]')!.click());
   expect(container.textContent).toContain("Recovery is unavailable for a future week.");
@@ -244,6 +254,7 @@ it("restores a historical review opener inside its disclosure and retains the ca
 });
 
 it("preserves all five Apple definitions and the period denominator with a missing day", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GARMIN_DAILY_HEALTH", "off");
   vi.setSystemTime(new Date(2026, 11, 8, 12));
   mocks.health = [{ date: "2026-12-08", steps: 8000, move_calories: 350, sleep_total_hours: 7, stand_hours: 9, exercise_mins: 20 }];
   await render();
@@ -293,4 +304,43 @@ it("opens the plan before restoring focus to the matched session", async () => {
   expect(container.querySelector<HTMLDetailsElement>('details[data-week-plan="running"]')?.open).toBe(true);
   expect(document.activeElement?.getAttribute("data-activity-return")).toBe("plan-run:run-1");
   expect(container.querySelector('section[aria-label="Running"]')?.textContent).toContain("of 4.0 mi");
+});
+
+it("identifies a plan-free week with recorded activity", async () => {
+  mocks.workouts = [activity("run", new Date(2026, 11, 7, 8), { trainingLoadV2: 25 })];
+  await render();
+  expect(scoreCard()?.textContent).toContain("vs 28-day load baseline");
+  await act(async () => findButton("How is this calculated?")!.click());
+  expect(scoreCard()?.textContent).toContain("No plan this week");
+});
+
+it("preserves Garmin Monday-to-date minutes across all three presentations", async () => {
+  vi.setSystemTime(new Date(2026, 11, 8, 12));
+  mocks.health = [
+    { date: "2026-12-07", intensity_moderate_mins: 20, intensity_vigorous_mins: 10 },
+    { date: "2026-12-08", intensity_moderate_mins: 10, intensity_vigorous_mins: 0 },
+  ];
+  await render();
+  for (const control of ["Total", "Daily average", "Today"]) {
+    await act(async () => findButton(control)!.click());
+    expect(container.textContent).toContain("50 min · Goal unavailable");
+    expect([...container.querySelectorAll("button")].some(b => b.textContent?.includes("Intensity Minutes"))).toBe(false);
+  }
+});
+
+it("retries a denied Garmin week without hiding the score or displaying a measured zero", async () => {
+  mocks.workouts = [activity("run", new Date(2026, 11, 7, 8), { trainingLoadV2: 25 })];
+  mocks.garminStatus = "failed";
+  await render();
+  expect(container.textContent).toContain("Garmin health");
+  expect(container.textContent).toContain("Couldn't load sleep and resting HR");
+  expect(scoreNumber()).toBe("100");
+  const steps = () => [...container.querySelectorAll("button")].find(b => b.querySelector("strong")?.textContent === "Steps")!;
+  expect(steps().textContent).toContain("Couldn't load");
+  expect(steps().textContent).not.toContain("0%");
+  mocks.garminStatus = "ok";
+  mocks.health = [{ date: "2026-12-07", steps: 0 }];
+  await act(async () => findButton("Retry")!.click());
+  expect(steps().textContent).toContain("0%");
+  expect(container.textContent).not.toContain("Couldn't load");
 });
