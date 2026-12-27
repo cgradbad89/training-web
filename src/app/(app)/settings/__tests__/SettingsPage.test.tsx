@@ -6,6 +6,7 @@ import { TRAINING_WEB_OWNER_EMAIL } from "@/lib/trainingAuthorization";
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const h = vi.hoisted(() => ({
+  gather: vi.fn(),
   saveUserSettings: vi.fn(),
   recomputeAllTrainingLoad: vi.fn(),
   refreshSettings: vi.fn(),
@@ -34,7 +35,9 @@ vi.mock("@/hooks/useAuth", () => ({
 vi.mock("@/contexts/AppDataContext", () => ({
   useAppData: () => ({
     userSettings: { maxHeartRate: 185, restingHeartRate: 60 },
-    workouts: [],
+    workouts: [{workoutId: "fast", isRunLike: true}, {workoutId: "slow", isRunLike: true, durationSeconds: 1200, startDate: new Date(), distanceMiles: 1}],
+    workoutsResolution: "success", overridesResolution: "success",
+    overrides: {fast: {isExcluded: true}, slow: {distanceMilesOverride: 2}},
     races: [],
     settingsLoading: false,
     workoutsLoading: false,
@@ -47,7 +50,7 @@ vi.mock("@/contexts/AppDataContext", () => ({
 vi.mock("@/services/userSettings", () => ({
   saveUserSettings: h.saveUserSettings,
   saveUserSettingsSuggestions: vi.fn(),
-  gatherRecentRunHr: vi.fn(),
+  gatherRecentRunHr: h.gather,
 }));
 
 vi.mock("@/services/healthWorkouts", () => ({
@@ -247,4 +250,16 @@ describe("SettingsPage production one-time Garmin card", () => {
     const buttons = Array.from(container.querySelectorAll("button")).map(button => button.textContent);
     for (const name of ["Sync Now", "Pause", "Resume", "Refresh status"]) expect(buttons).not.toContain(name);
   });
+});
+
+it.each(["true","false"])("suggests only from effective history with performance flag %s", async flag => {
+  vi.stubEnv("NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV", "preview");
+  vi.stubEnv("NEXT_PUBLIC_ENABLE_RACE_PERFORMANCE", flag);
+  window.history.replaceState(null, "", "/settings?tab=athlete-profile");
+  h.gather.mockResolvedValue([]);
+  await rerender();
+  const button = Array.from(container.querySelectorAll("button")).find(b => b.textContent?.includes("Suggest from my runs"));
+  await act(async () => button!.click());
+  expect(h.gather.mock.lastCall?.[2]).toMatchObject([{workoutId:"slow", distanceMiles:2}]);
+  expect(container.textContent?.includes("A numerical threshold suggestion is withheld")).toBe(flag === "true");
 });
