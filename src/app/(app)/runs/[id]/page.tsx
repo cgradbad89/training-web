@@ -1076,10 +1076,10 @@ export default function RunDetailPage() {
 
   const matchedSummaries = useMemo(
     () =>
-      clusterRuns
-        ? toMatchedRunSummaries(clusterRuns, resolvedMaxHR, resolvedRestingHR)
+      clusterRuns && allOverrides
+        ? toMatchedRunSummaries(selectEffectiveWorkouts(clusterRuns, allOverrides), resolvedMaxHR, resolvedRestingHR)
         : [],
-    [clusterRuns, resolvedMaxHR, resolvedRestingHR]
+    [clusterRuns, allOverrides, resolvedMaxHR, resolvedRestingHR]
   );
 
   const routePerformance = useMemo(
@@ -1089,13 +1089,7 @@ export default function RunDetailPage() {
 
   // The route's nominal distance = the fastest matched run's distance (the
   // same "representative run" rule clusterRoutesGeographic used).
-  const routeDistanceMiles = useMemo(() => {
-    if (!clusterRuns || clusterRuns.length === 0) return null;
-    const rep = [...clusterRuns].sort(
-      (a, b) => (a.avgPaceSecPerMile ?? 999) - (b.avgPaceSecPerMile ?? 999)
-    )[0];
-    return rep.distanceMiles ?? 0;
-  }, [clusterRuns]);
+  const routeDistanceMiles = routePerformance?.bestEfforts[0]?.distanceMiles ?? null;
 
   // Write freshly computed mile splits (distance/pace/GAP) back to the
   // mileSplits subcollection (once per workout+distance basis) so the next view

@@ -8,6 +8,7 @@ import { isAuthorizedTrainingUser } from "@/lib/trainingAuthorization";
 import { ownerRaceConfirmationPrefill } from "@/utils/ownerRaceConfirmationPrefill";
 import { buildRaceConfirmationInput, normalizeRaceConfirmationHistory } from "@/utils/raceConfirmation";
 import type { RaceConfirmationDraft } from "@/types/raceConfirmation";
+import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import type { WorkoutOverride } from "@/types/workoutOverride";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useAuth } from "@/hooks/useAuth";
@@ -408,6 +409,7 @@ function EmptyState({ message }: { message: string }) {
 // ─── Race Card ────────────────────────────────────────────────────────────────
 
 interface RaceCardProps {
+  excludedLink: boolean;
   race: Race;
   isPast: boolean;
   planName?: string;
@@ -420,6 +422,7 @@ interface RaceCardProps {
 }
 
 function RaceCard({
+  excludedLink,
   race,
   isPast,
   planName,
@@ -440,6 +443,7 @@ function RaceCard({
   return (
     <article id={`race-${race.id}`} tabIndex={-1} aria-label={race.name}
       className={`${cardClass} flex scroll-mt-4 flex-col gap-4 focus-visible:outline-2 focus-visible:outline-primary`}>
+      {excludedLink && <p className="text-sm text-warning">Linked run excluded from training.</p>}
       <CardHeading
         icon={
           <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${race.isActive ? "bg-success/10 text-success" : "bg-primary/10 text-primary"}`} aria-hidden="true">
@@ -627,6 +631,7 @@ function raceToForm(race: Race): ModalFormState {
 }
 
 interface RaceModalProps {
+  excludedLink: boolean;
   editing: Race | null;
   activities: HealthWorkout[];
   runningPlans: RunningPlan[];
@@ -635,7 +640,7 @@ interface RaceModalProps {
   saving: boolean;
 }
 
-function RaceModal({ editing, activities, runningPlans, onSave, onClose, saving }: RaceModalProps) {
+function RaceModal({ excludedLink, editing, activities, runningPlans, onSave, onClose, saving }: RaceModalProps) {
   const [form, setForm] = useState<ModalFormState>(
     editing ? raceToForm(editing) : defaultForm()
   );
@@ -827,6 +832,11 @@ function RaceModal({ editing, activities, runningPlans, onSave, onClose, saving 
               disabled={!form.raceDate}
             >
               <option value="">None</option>
+              {editing?.linkedStravaActivityId && !nearbyActivities.some(a => a.workoutId === editing.linkedStravaActivityId) && (
+                <option value={editing.linkedStravaActivityId} disabled>
+                  {excludedLink ? "Existing run (excluded)" : "Existing run (outside available list)"}
+                </option>
+              )}
               {nearbyActivities.map((a) => (
                 <option key={a.workoutId} value={a.workoutId}>
                   {formatActivityOption(a)}
@@ -1368,10 +1378,14 @@ export default function RacesPage() {
   }
 
   const planNames = new Map(runningPlans.map((plan) => [plan.id, plan.name]));
+  const choices = overridesResolution === "success" ? selectEffectiveWorkouts(activities, overrides) : [];
+  const excluded = (id?: string | null) => !!id && (!!overrides?.[id]?.isExcluded ||
+    activities.some(w => w.workoutId === id && w.publicationStatus === "withdrawn"));
   const card = (race: Race, isPast: boolean) => (
     <RaceCard
       key={race.id}
       race={race}
+      excludedLink={excluded(race.actualRunId) || excluded(race.linkedStravaActivityId)}
       isPast={isPast}
       planName={race.linkedPlanId ? planNames.get(race.linkedPlanId) : undefined}
       onEdit={openEdit}
@@ -1440,7 +1454,8 @@ export default function RacesPage() {
       {modalOpen && (
         <RaceModal
           editing={editingRace}
-          activities={activities}
+          excludedLink={excluded(editingRace?.linkedStravaActivityId)}
+          activities={choices}
           runningPlans={runningPlans}
           onSave={handleSave}
           onClose={() => setModalOpen(false)}
@@ -1455,7 +1470,7 @@ export default function RacesPage() {
         return (
           <RunPickerModal
             race={pickerRace}
-            activities={activities}
+            activities={choices}
             activitiesFailed={activitiesFailed}
             onSelect={handleAssociate}
             onClose={() => setPickerRaceId(null)}

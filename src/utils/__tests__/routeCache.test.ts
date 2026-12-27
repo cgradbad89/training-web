@@ -389,3 +389,34 @@ it("uses published geometry for Garmin HR gathering and CSV splits without query
   expect(h.getDocs).toHaveBeenCalledOnce();
   expect(h.fetch).not.toHaveBeenCalled();
 });
+
+describe("effective history before limits", () => {
+  const rows = [300,400,500,600,700].map((pace,i) => ({
+    workoutId:String(i), isRunLike:true, hasRoute:true, startDate:new Date(2026,1,6-i),
+    avgPaceSecPerMile:pace, durationSeconds:pace, distanceMiles:1,
+  } as HealthWorkout));
+  async function history(exclude:boolean) {
+    const { selectEffectiveWorkouts } = await import("../selectActiveWorkouts");
+    return selectEffectiveWorkouts(rows, {
+      "0": {isExcluded:exclude} as import("@/types/workoutOverride").WorkoutOverride,
+      "4": {distanceMilesOverride:2} as import("@/types/workoutOverride").WorkoutOverride,
+    });
+  }
+  it("never reads excluded highest HR and fills the limited slot", async () => {
+    const { gatherRecentRunHr } = await import("@/services/userSettings");
+    h.fetch.mockImplementation(async (_, id) => [{hr:id === "0" ? 210 : 160}]);
+    expect(await gatherRecentRunHr("owner",1,await history(true))).toEqual([160]);
+    expect(h.fetch).toHaveBeenCalledTimes(1);
+    expect(h.fetch).toHaveBeenCalledWith("owner","1");
+  });
+  it.each([true,false])("ranks after removing or restoring fastest (hidden %s)", async hidden => {
+    const {toMatchedRunSummaries,computeRoutePerformance} = await import("../routePerformance");
+    const result = computeRoutePerformance("1",toMatchedRunSummaries(await history(hidden),180,55));
+    expect(result?.bestEfforts.map(w=>w.runId)).toEqual(hidden ? ["4","1","2"] : ["0","4","1"]);
+    expect(result?.rank).toBe(hidden ? 2 : 3);
+  });
+  it("uses corrected distance without mutating stored pace", async () => {
+    expect((await history(true)).at(-1)?.avgPaceSecPerMile).toBe(350);
+    expect(rows[4].avgPaceSecPerMile).toBe(700);
+  });
+});
