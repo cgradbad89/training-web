@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { DocumentReference, Firestore, Query } from "@google-cloud/firestore";
+import type { CollectionReference, DocumentReference, Firestore, Query } from "@google-cloud/firestore";
 import { digest } from "@/lib/garmin/routineContracts.server";
 import { standingOwnerInventory } from "../ownerWorkoutInventory.server";
 import { historicalRow } from "../ownerWorkoutParent.server";
@@ -28,10 +28,35 @@ export function memoryStore(firestore: Pick<typeof import("@google-cloud/firesto
   const doc = db.doc.bind(db);
   vi.spyOn(db, "doc").mockImplementation(path => {
     const ref = doc(path), inner = ref.collection.bind(ref);
+    ref.listCollections = async () => {
+      const names = new Set([...docs.keys()].filter(key => key.startsWith(path + "/"))
+        .map(key => key.slice(path.length + 1).split("/")[0]));
+      return [...names].map(name => {
+        const nested = ref.collection(name);
+        nested.listDocuments = async () => {
+          const prefix = nested.path + "/";
+          const ids = new Set([...docs.keys()].filter(key => key.startsWith(prefix))
+            .map(key => key.slice(prefix.length).split("/")[0]));
+          return [...ids].map(id => db.doc(prefix + id));
+        };
+        return nested;
+      });
+    };
     ref.collection = name => track(inner(name), path + "/" + name);
     return ref;
   });
-  function track<T extends { limit(n: number): Query }>(source: T, path: string) {
+  const filters = new WeakMap<object, { field: string; value: unknown }>();
+  function track(source: CollectionReference, path: string) {
+    source.doc = ((id: string) => db.doc(path + "/" + id)) as CollectionReference["doc"];
+    const where = source.where.bind(source);
+    source.where = ((field: string, op: "==", value: unknown) => {
+      if (op !== "==") throw Error("Unsupported fixture query");
+      const result = where(field, op, value);
+      paths.set(result, path);
+      filters.set(result, { field, value });
+      return result;
+    }) as CollectionReference["where"];
+    paths.set(source, path);
     const limit = source.limit.bind(source);
     source.limit = n => { const q = limit(n); paths.set(q, path); return q; };
     return source;
@@ -50,9 +75,20 @@ export function memoryStore(firestore: Pick<typeof import("@google-cloud/firesto
       });
     };
     const result = await run({
-      get: async (target: DocumentReference | Query) =>
-        paths.has(target) ? query(paths.get(target)!) : snapshot((target as DocumentReference).path),
+      get: async (target: DocumentReference | Query) => {
+        if (!paths.has(target)) return snapshot((target as DocumentReference).path);
+        const found = query(paths.get(target)!);
+        const filter = filters.get(target);
+        if (!filter) return found;
+        const matches = found.docs.filter(d => filter.field.split(".").reduce<unknown>(
+          (row, key) => (row as Record<string, unknown>)?.[key], d.data()) === filter.value);
+        return { docs: matches, size: matches.length, empty: !matches.length };
+      },
       getAll: async (...refs: DocumentReference[]) => refs.map(ref => ({ ...snapshot(ref.path), ref })),
+      delete: (ref: DocumentReference) => {
+        batch.delete(ref);
+        apply.push(() => { docs.delete(ref.path); });
+      },
       set: write("set"), update: write("update"), create: write("create"),
     } as never);
     apply.forEach(commit => commit());

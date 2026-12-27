@@ -1,3 +1,4 @@
+import { raceWorkoutIds, type RemovedRun } from "@/utils/appleRunReplacement";
 import { stripUndefined } from "@/utils/stripUndefined";
 import { qualifyGarminWorkout, type GarminWire } from "@/utils/garminWorkout";
 import type { StoredDetail } from "@/lib/garmin/d27Detail.server";
@@ -11,7 +12,7 @@ import { digest, requireR1, type Signed } from "@/lib/garmin/routineContracts.se
 import { createNativeWorkoutAdmission, type AdmissionPorts, type Membership, type Scope, type Snapshot } from "./nativeWorkoutAdmission.server";
 import { checkChange, checkDecision, maxPages, pageSize, validateOwner, validateScope, type Authority } from "./nativeWorkoutInventory.server";
 import { positive, type Decision } from "./nativeWorkoutReceipt.server";
-import { decodeOwnerSummary, historicalRow, manualId } from "./ownerWorkoutParent.server";
+import { decodeOwnerSummary, historicalRow, manualId, nativeId } from "./ownerWorkoutParent.server";
 
 type Row = Membership & { protectedEndMs?: number; binding?: string; settlement?: string; reservedThrough?: number };
 type State = { version: number; history: number; lease: number; draining: number; rows: Row[]; decisions: string[] };
@@ -248,7 +249,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     requireR1(isDeepStrictEqual(m.decisions, [...records].map(([key,d]) => digest([key,d.checksum])).sort()));
     const state: State = { version: m.version, history: m.history, lease: m.lease, draining: m.draining,
       rows, decisions: m.decisions };
-    return { state, records, size: inventory.size, headBody: body };
+    return { state, records, size: inventory.size, headBody: body, parentCount: history.size, overrideCount: edits.size };
   }
   async function baseline(tx: Transaction, expectedParents?: number) {
     guard();
@@ -487,6 +488,79 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       },
     };
   }
+  // D29D is the sole hard-delete path. Recheck eligibility inside the same
+  // single-attempt transaction as the inventory, including late GPS/race writes.
+  async function replaceNative(run: RemovedRun, current: () => boolean, restore: boolean) {
+    requireR1(useStandingAuthority && current() && run.linkedTo === null);
+    const id = run.workoutId;
+    requireR1(nativeId.test(id) && run.parent.sourceName === "Connect" && run.parent.sourceProvider !== "garmin" &&
+      run.parent.sourceProvider !== "manual" &&
+      run.parent.isRunLike === true && run.parent.hasRoute !== true && run.parent.publicationStatus !== "withdrawn" &&
+      run.startMs >= runBackfillFloor);
+    await db.runTransaction(async tx => {
+      const { state, size, records, parentCount, overrideCount } = await load(tx);
+      const parent = parents.doc(id), override = overrides.doc(id);
+      const [[saved, edit, marker], route, races] = await Promise.all([
+        tx.getAll(parent, override, db.doc("garminEnrollmentWriteGuards/" + ownerID)),
+        tx.get(parent.collection("route").limit(1)), tx.get(user.collection("halfMarathonRaces")),
+      ]);
+      requireR1(current() && route.empty && !blockingConflicts(state.rows).length &&
+        (!marker.exists || (typeof marker.get("workoutRef") === "string" && !sameId(marker.get("workoutRef"), id))) &&
+        !raceWorkoutIds(races.docs.map(doc => doc.data())).has(id));
+
+      const existing = state.rows.find(row => sameId(row.workoutID, id));
+      const bound = [...records].filter(([, d]) => d.original.workoutID === id);
+      requireR1(new Set(run.receipts.map(r => r.id)).size === run.receipts.length);
+      if (existing) {
+        requireR1(existing.kind === "native" && isDeepStrictEqual(existing, run.inventoryRow) &&
+          existing.startMs === run.startMs && existing.endMs === run.endMs &&
+          isDeepStrictEqual(saved.data(), run.parent) && isDeepStrictEqual(edit.data() ?? null, run.override) &&
+          bound.length === run.receipts.length &&
+          run.receipts.every(r => bound.some(([key, d]) => key === r.id && isDeepStrictEqual(d, r.data))));
+        if (restore) return; // Unremoved or already restored.
+        tx.delete(parent);
+        if (edit.exists) tx.delete(override);
+        const removed = new Set(bound.map(([key, d]) => digest([key, d.checksum])));
+        for (const [key] of bound) tx.delete(receipts.doc(key));
+        state.decisions = state.decisions.filter(item => !removed.has(item));
+        state.rows.splice(state.rows.indexOf(existing), 1);
+      } else {
+        requireR1(restore && !saved.exists && !edit.exists && !bound.length && parentCount < capacity);
+        const { generation, key } = run.inventoryRow;
+        requireR1(positive(generation) && generation <= state.version && typeof key === "string" && hash.test(key));
+        const row: Row = { ...historicalRow(ownerID, id, run.parent, generation), key };
+        if (run.override) {
+          const d = run.override;
+          requireR1(overrideCount < capacity && d.workoutId === id && d.userId === ownerID && typeof d.isExcluded === "boolean");
+          if (d.publicationStatus !== "withdrawn" && d.durationSecondsOverride != null) {
+            requireR1(positive(d.durationSecondsOverride) && d.durationSecondsOverride <= 86400);
+            row.protectedEndMs = row.startMs + d.durationSecondsOverride * 1000;
+          }
+        }
+        requireR1(isDeepStrictEqual(row, run.inventoryRow) && row.startMs === run.startMs && row.endMs === run.endMs &&
+          !state.rows.some(other => other.key === key || (other.kind !== "native" && overlaps(other, row))));
+        for (const receipt of run.receipts) {
+          const d = receipt.data as Decision;
+          requireR1(hash.test(receipt.id) && !records.has(receipt.id));
+          const checked = checkDecision({ ownerID, workoutID: id, key: receipt.id }, d, state.history);
+          requireR1(positive(checked.policyRevision) && checked.policyRevision <= policyRevision &&
+            (!("accepted" in checked.outcome) ||
+              (receipt.id === key && checked.outcome.accepted.generation === generation)));
+          state.decisions.push(digest([receipt.id, d.checksum]));
+          tx.create(receipts.doc(receipt.id), stripUndefined(d));
+        }
+        state.decisions.sort();
+        state.rows.push(row);
+        tx.create(parent, stripUndefined(run.parent));
+        if (run.override) tx.create(override, stripUndefined(run.override));
+      }
+      requireR1(current());
+      changed(tx, state, size);
+    }, single);
+  }
+  const removeNative = (run: RemovedRun, current: () => boolean) => replaceNative(run, current, false);
+  const restoreNative = (run: RemovedRun, current: () => boolean) => replaceNative(run, current, true);
+
   async function checkHandoff(epoch:string,head:string) {
     const {state,records}=await db.runTransaction(tx=>load(tx,{epoch,head}),{readOnly:true});
     requireR1(!blockingConflicts(state.rows).length && !state.rows.some(row=>row.kind==="reservation") &&
@@ -567,6 +641,6 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     return loaded;
   }
   return { db, session, guard, preview, initialize, view, recordedAt, lease, drain, reserve, reject, promote, native, edit,
-    checkHandoff, migrateStanding, readStandingSource, publishGarmin };
+    removeNative, restoreNative, checkHandoff, migrateStanding, readStandingSource, publishGarmin };
 }
 export type OwnerInventory = ReturnType<typeof ownerWorkoutInventory>;
