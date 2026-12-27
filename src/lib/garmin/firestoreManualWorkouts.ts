@@ -16,7 +16,7 @@ import type { GarminStagingReceipt } from "./staging";
 type ManualJob = { key: string; request: GarminDiscoveryRequest; invocations: number; authority: GarminAuthority };
 type Status = GarminWorkoutStatus & { active?: string; paused?: boolean };
 const candidateHoldReasons: Record<Extract<GarminCandidateOutcome, { state: "held" }>["holdReason"], true> = {
-  strength: true, pilates: true, "structured-running": true, treadmill: true, multisession: true, activity: true,
+  strength: true, pilates: true, hiit: true, cycling: true, "structured-running": true, treadmill: true, multisession: true, activity: true,
   "source-mismatch": true, "resource-limit": true, "fit-evidence": true, "provider-unavailable": true, "publication-review": true,
 };
 type ExecutionReceipt = {

@@ -70,7 +70,7 @@ export function detailObjects(google: Google) {
   };
 }
 
-/** v2 holds a treadmill, strength or Pilates detail. v1 stays the outdoor run envelope. */
+/** v2 holds added activities. v1 stays the outdoor run envelope. */
 export function encodeAddedDetail(kind: GarminAddedKind, detail: NormalizedDetail) {
   return Buffer.from(JSON.stringify({ v: 2, kind, normalized: serializeNormalizedFitDetail(detail) }));
 }
@@ -87,6 +87,15 @@ function parseAddedDetail(envelope: { kind: unknown; normalized: unknown }, cand
     session.timerSeconds > 0 && (!treadmill || (session.recordedDistanceM ?? 0) > 0) &&
     detail.records.every(row => row.latDeg === undefined && row.lonDeg === undefined) &&
     !recordIssue(detail.records) && !structureIssue(detail) && serializeNormalizedFitDetail(detail) === normalized);
+  if (kind === "hiit" || kind === "cycling") {
+    const ride = kind === "cycling";
+    requireR1((ride ? session.recordedDistanceM === undefined || session.recordedDistanceM > 0
+      : session.recordedDistanceM === undefined && detail.laps.every(lap => lap.distanceM === undefined)) &&
+      [session, ...detail.laps].every(row => row.elevationGainM === undefined && row.elevationLossM === undefined &&
+        row.cadenceSPM === undefined && (ride || row.reportedSpeedMps === undefined)) &&
+      detail.records.every(row => row.altitudeM === undefined && row.cadenceSpm === undefined &&
+        (ride || (row.distanceM === undefined && row.speedMps === undefined))));
+  }
   return { kind, detail };
 }
 
@@ -163,7 +172,7 @@ export function workoutSummary(raw: ReturnType<typeof parseStoredDetail>, workou
     // Missing values stay missing. Zero is not a measurement here.
     return {
       kind: raw.kind, workoutId, activeGeneration, publicationRevision, startMs, timerSeconds, elapsedSeconds, importedMs,
-      ...(treadmill ? { distanceMeters: recordedDistanceM } : {}),
+      ...((treadmill || raw.kind === "cycling") && recordedDistanceM !== undefined ? { distanceMeters: recordedDistanceM } : {}),
       ...(avgHeartRate ? { avgHeartRate } : {}),
       ...(treadmill && cadenceSPM ? { cadenceSPM } : {}),
     };
