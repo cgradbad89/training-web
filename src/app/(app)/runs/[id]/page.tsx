@@ -1574,6 +1574,16 @@ export default function RunDetailPage() {
     day: "numeric",
     year: "numeric",
   });
+  const detailChanged = sharedParent && !sharedPublicationBasis && (
+    sharedParent.startDate.getTime() !== workout.startDate.getTime() ||
+    sharedParent.durationSeconds !== workout.durationSeconds ||
+    sharedParent.distanceMiles !== workout.distanceMiles ||
+    sharedParent.customTitle !== workout.customTitle ||
+    sharedParent.notes !== workout.notes ||
+    sharedParent.avgHeartRate !== workout.avgHeartRate ||
+    sharedParent.calories !== workout.calories ||
+    sharedParent.activityType !== workout.activityType
+  );
   const headerSubtitle = [
     activitySourceLabel(displayWorkout),
     fullDateLabel,
@@ -1631,6 +1641,14 @@ export default function RunDetailPage() {
           <span>Back</span>
         </button>
 
+        {(failedLoadId === workoutId || detailChanged) && (
+          <LoadErrorNotice
+            message={failedLoadId === workoutId
+              ? "Could not refresh this run. Showing the previous details."
+              : "This run has changed. The details below may be out of date."}
+            onRetry={isEditing || isEditingManual || editSaving ? undefined : () => setLoadAttempt(n => n + 1)}
+          />
+        )}
         <header className={s.pageHeader}>
           <div className={s.titleBlock}>
             <div className={s.titleRow}>

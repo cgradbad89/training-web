@@ -249,3 +249,18 @@ describe("Run Detail operation ownership at page boundaries", () => {
     expect(h.cacheWrite).not.toHaveBeenCalled(); expect(h.splitWrite).not.toHaveBeenCalled();
   });
 });
+
+it.each([{distanceMiles:2},{customTitle:"New title"},{durationSeconds:700}])("warns when refreshed history has a different detail %j",async patch => {
+  const prior = appData.value;
+  try {
+    appData.value = {...prior,workouts:[h.workout!]};
+    await render();
+    appData.value = {...prior,workouts:[{...h.workout!,...patch}]};
+    await render();
+    expect(container.textContent).toContain("This run has changed");
+    const reload = [...container.querySelectorAll("button")].find(b=>b.textContent === "Retry");
+    h.workout = {...h.workout!, ...patch};
+    await act(async () => reload!.click());
+    expect(container.textContent).not.toContain("This run has changed");
+  } finally { appData.value = prior; }
+});

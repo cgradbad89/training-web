@@ -13,6 +13,7 @@ export function GuardedManualDelete({ workoutId, onCancel, onDeleted }: {
   const { refreshWorkouts, refreshOverrides, refreshPlans } = useAppData();
   const [review, setReview] = useState<{ uid: string; review: ManualReview; signal: AbortSignal }>();
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const used = useRef<AbortSignal | undefined>(undefined);
   useEffect(() => {
@@ -21,7 +22,7 @@ export function GuardedManualDelete({ workoutId, onCancel, onDeleted }: {
       .then(review => { if (!controller.signal.aborted) setReview({ uid: user.uid, review, signal: controller.signal }); })
       .catch(() => { if (!controller.signal.aborted) setError("Could not review this activity. Close and reopen before deleting."); });
     return () => controller.abort();
-  }, [user, workoutId]);
+  }, [user, workoutId, attempt]);
   const active = review && !review.signal.aborted && review.uid === user?.uid && review.review.workoutId === workoutId ? review : undefined;
   async function confirm() {
     if (!active || !user || active.signal.aborted || used.current === active.signal) return;
@@ -39,12 +40,17 @@ export function GuardedManualDelete({ workoutId, onCancel, onDeleted }: {
       ].map(refresh => Promise.resolve().then(refresh)));
       if (!active.signal.aborted) onDeleted();
     } catch {
-      if (!active.signal.aborted) setError("Delete was not confirmed. Close and review the latest activity before trying again.");
+      if (!active.signal.aborted) setError("Not confirmed. Review the latest activity before trying again.");
     } finally { if (!active.signal.aborted) setBusy(false); }
   }
   if (error || !active) return <div role="status">
     <p>{error || (user ? "Loading current activity for review…" : "Sign in to review this activity.")}</p>
     <button type="button" onClick={onCancel}>Cancel</button>
+    {error && user && <button type="button" onClick={() => {
+      setReview(undefined);
+      setError("");
+      setAttempt(value => value + 1);
+    }}>Review again</button>}
   </div>;
   const input = active.review.input;
   const message = [input.title || "Untitled activity", input.localDate, input.kind.replaceAll("_", " "),

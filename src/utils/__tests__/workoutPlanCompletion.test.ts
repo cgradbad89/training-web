@@ -53,3 +53,9 @@ describe("applySessionCompletion", () => {
     expect(result).not.toBe(input);
   });
 });
+
+it("makes a second finish after a move to another day a no-op", () => {
+  const latest = plan();
+  latest.weeks[0].entries[0] = entry("e1",{completed:true, completedAt:AT, weekday:5});
+  expect(applySessionCompletion(latest,0,"e1","later")).toBe(latest);
+});
