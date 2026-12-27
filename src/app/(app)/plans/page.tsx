@@ -282,6 +282,7 @@ function PlansContent() {
   const [showTypePicker, setShowTypePicker] = useState(false);
   const [pendingPlanType, setPendingPlanType] = useState<PlanType | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [renameError, setRenameError] = useState("");
   const [showRenameModal, setShowRenameModal] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -576,7 +577,7 @@ function PlansContent() {
     const slot = memory.claim(selectedPlan);
     if (!slot) throw new Error("An earlier plan save is still pending.");
     try {
-      const saved = await updatePlan(user.uid, updated);
+      const saved = await updatePlan(user.uid, updated, selectedPlan);
       if (memory.pendingFor(updated.id) !== slot) return;
       const current = memory.read();
       if (slot.edit ? current !== slot.edit : current?.draft.id === updated.id) return;
@@ -642,10 +643,13 @@ function PlansContent() {
     setSaving(true);
     try {
       const updated = { ...selectedPlan, name: nameInput.trim() };
-      await updatePlan(user.uid, updated);
+      await updatePlan(user.uid, updated, selectedPlan);
       await refreshPlans({ afterMutation: true });
       setShowRenameModal(false);
       setNameInput("");
+      setRenameError("");
+    } catch {
+      setRenameError("Name not saved. Check the latest plan and try again.");
     } finally {
       setSaving(false);
     }
@@ -1110,6 +1114,7 @@ function PlansContent() {
           busy={saving}
           onSave={handleRename}
         >
+          {renameError && <p role="alert" className="text-danger">{renameError}</p>}
           <input
             type="text"
             value={nameInput}

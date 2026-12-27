@@ -874,6 +874,8 @@ A night Garmin has not confirmed is left out until a later pull.
 
 ## Section 7 — Feature Backlog
 
+**Plan edits, Run Detail and Shoes.** Reject stale plan edits and renames against the full saved basis. Run Detail warns about a changed source or failed reload. Shoes can restart failed subscriptions, older history and automatic assignment saves.
+
 **[GAR-R1-03-D25A](docs/garmin/GAR-R1-02.md#d25a-closed-worker-startup)** — The private worker can start on a correctly pinned, signed closed deployment. Every execution request still requires fresh signed admission bound to the startup identity. The Web release remains disabled under D7 HOLD. D25B covers separately approved infrastructure and closed hosted rehearsal.
 
 **[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Host and issuer software is local. D22 eliminates the per-activity fact source and producer. Remaining work includes owner review of the quantitative thresholds and privacy policy, independent writer and deployment qualification, real licensed decoder, target provisioning, release checks, rollback and explicit authorization. No MEA dependency. No scheduling, history import or additional classes.

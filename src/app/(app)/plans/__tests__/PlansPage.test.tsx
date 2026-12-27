@@ -366,7 +366,7 @@ describe("PlansPage — shared AppDataContext wiring", () => {
       await props.onUpdate(changed);
     });
 
-    expect(h.updatePlan).toHaveBeenCalledWith("u1", changed);
+    expect(h.updatePlan).toHaveBeenCalledWith("u1", changed, props.plan);
     expect(h.patchPlan).toHaveBeenCalledWith(saved, props.plan);
     expect(h.refreshPlans).not.toHaveBeenCalled();
   });
@@ -842,4 +842,12 @@ describe("Plans mobile drill-down (TW-03B-08)", () => {
     expect(h.updatePlan).not.toHaveBeenCalled();
     expect(h.setActivePlan).not.toHaveBeenCalled();
   });
+});
+
+it.each(["rename", "week edit"])("passes the original plan basis for a %s", async kind => {
+  await mount();
+  const props = h.runningPlanDetailProps.at(-1) as {plan:RunningPlan;onUpdate:(plan:RunningPlan)=>Promise<void>};
+  const changed = kind === "rename" ? {...props.plan, name:"Another name"} : {...props.plan,weeks:[]};
+  await act(async () => props.onUpdate(changed));
+  expect(h.updatePlan).toHaveBeenCalledWith("u1", changed, props.plan);
 });

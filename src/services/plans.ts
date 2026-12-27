@@ -86,18 +86,13 @@ function planRevision(plan: Plan): string {
       : value);
 }
 
-export async function updatePlan(uid: string, plan: Plan, basis?: Plan): Promise<Plan> {
-  if (basis) {
-    const expected = planRevision(basis);
-    const result = await mutatePlanInTransaction(uid, plan.id, latest =>
-      planRevision(latest) === expected ? plan : null);
-    if (result.status !== "saved") throw Error(result.status === "missing"
-      ? "Plan deleted. Changes were not saved." : result.reason);
-    return result.plan;
-  }
-  const updated = { ...plan, updatedAt: new Date().toISOString() } as Plan;
-  await setDoc(doc(db, plansPath(uid), plan.id), stripUndefined(updated));
-  return updated;
+export async function updatePlan(uid: string, plan: Plan, basis: Plan): Promise<Plan> {
+  const expected = planRevision(basis);
+  const result = await mutatePlanInTransaction(uid, plan.id, latest =>
+    planRevision(latest) === expected ? plan : null);
+  if (result.status !== "saved") throw Error(result.status === "missing"
+    ? "Plan deleted. Changes were not saved." : result.reason);
+  return result.plan;
 }
 
 export async function deletePlan(uid: string, planId: string): Promise<void> {
