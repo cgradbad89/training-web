@@ -33,14 +33,14 @@ const wire: RunKindWire = {
   kind: "trail_run", schema: 3, structured: true, route: "verified", sourceDate, sourceTime: "10:00:00", sourceTimeZone,
 };
 
-async function request(raw: string, summary: object, parentSummary = summary) {
+async function request(raw: string, summary: object, parentSummary = summary, suffix = "") {
   const parent = { publicationStatus: "published", sourceProvider: "garmin", activeGeneration,
     publicationRevision: 1, d27Summary: parentSummary };
   const receipt = { ...candidate, outcome: "published", object: { sha256: activeGeneration }, summary };
   const updateTime = { isEqual: () => true };
   h.getAll.mockResolvedValue([{ get: (key: keyof typeof parent) => parent[key], updateTime }, { data: () => receipt, updateTime }]);
   h.read.mockResolvedValue(raw);
-  const response = await GET(new Request("https://app.invalid/api/garmin/workouts/settled-detail?id=" + workoutId));
+  const response = await GET(new Request("https://app.invalid/api/garmin/workouts/settled-detail?id=" + workoutId + suffix));
   expect(response.status).toBe(200);
   return response.json();
 }
@@ -51,6 +51,11 @@ it("keeps v1 geometry without requiring v3 metadata", async () => {
   const raw = JSON.stringify({ v: 1, compact: compact.toString("base64"), normalized: serializeNormalizedFitDetail(detail) });
   const response = await request(raw, { publicationRevision: 1 });
   expect(response.projection.geometry.status).toBe("available");
+  const start = await request(raw, { publicationRevision: 1 }, undefined, "&start=1");
+  expect(start.projection).toEqual({ geometry: { status: "available", values: [
+    { lat: response.projection.geometry.values[0].lat, lng: response.projection.geometry.values[0].lng },
+  ] } });
+  expect(start).not.toHaveProperty("laps");
 });
 
 it("reads v3 as a run without making it publishable by the current worker", () => {

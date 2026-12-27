@@ -35,6 +35,7 @@ vi.mock("@/services/routes", () => ({ fetchRoutePoints: vi.fn() }));
 vi.mock("@/services/hrStream", () => ({ fetchHRStream: vi.fn() }));
 
 import {
+  backfillBestEfforts,
   recomputeAllTrainingLoad,
   TrainingLoadRecomputeError,
 } from "@/services/healthWorkouts";
@@ -138,4 +139,35 @@ describe("recomputeAllTrainingLoad — selects ALL activity types (no isRunLike 
     });
     expect(setDocMock).toHaveBeenCalledTimes(2);
   });
+});
+
+it("excludes published Garmin parents from native recompute and best-effort backfills", async () => {
+  dataById = { direct: { ...avgHrDoc("running", 145), sourceProvider: "garmin", publicationStatus: "published", hasRoute: true } };
+  expect((await recomputeAllTrainingLoad("uid", null)).processed).toBe(0);
+  expect((await backfillBestEfforts("uid")).scanned).toBe(0);
+  expect(setDocMock).not.toHaveBeenCalled();
+});
+
+it("skips published workouts before the native admin audit or repair looks for subcollections", async () => {
+  const parents = {
+    where: () => parents, orderBy: () => parents,
+    get: async () => ({ docs: [{ id: "direct", data: () => ({ sourceProvider: "garmin",
+      isRunLike: true, hasRoute: true, avgHeartRate: 145, durationSeconds: 1800 }) }] }),
+  };
+  const collection = vi.fn((path: string) => {
+    if (path !== "users/owner/healthWorkouts") throw Error("unexpected native subcollection");
+    return parents;
+  });
+  const db = { collection, doc: () => ({ get: async () => ({ exists: false }) }) };
+  const firestore = Object.assign(() => db, { Timestamp: { fromMillis: (ms: number) => ms } });
+  vi.doMock("firebase-admin", () => ({ default: { apps: [{}], firestore } }));
+  try {
+    const { runAuditRunQuality } = await import("../../../scripts/auditRunQuality");
+    const { runBackfillTrainingLoad } = await import("../../../scripts/backfillTrainingLoad");
+    expect((await runAuditRunQuality({ uid: "owner" })).totalRunLike).toBe(0);
+    expect((await runBackfillTrainingLoad({ uid: "owner" })).selected).toBe(0);
+    expect(collection).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.doUnmock("firebase-admin");
+  }
 });

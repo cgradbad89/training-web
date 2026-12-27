@@ -40,6 +40,10 @@ for (const file of ["package.json", "package-lock.json"])
 copy(join(root, role === "worker" ? "tools/garmin-private-worker/Dockerfile.d27" : "tools/garmin-hosted/Dockerfile.d27-publisher"), "Dockerfile");
 include(join(root, "tools/garmin-hosted/bootstrap.mjs"));
 include(join(root, role === "worker" ? "tools/garmin-private-worker/d27Main.mts" : "tools/garmin-hosted/d27Publisher.mts"));
+// Include the same reviewed sources in both contexts. The owner CLI is
+// never imported by a service entry point or run at image build time.
+include(join(root, "tools/garmin-hosted/d27Backfill.mts"));
+include(join(root, "tools/garmin-private-worker/d27RunClaims.mts"));
 if (role === "worker") {
   if (!sdk || !isAbsolute(sdk) || JSON.parse(readFileSync(join(sdk, "package.json"), "utf8")).version !== "21.222.0")
     throw Error("Supply the approved standalone Garmin FIT SDK 21.222.0 directory");

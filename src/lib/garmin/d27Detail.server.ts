@@ -96,17 +96,20 @@ export interface StoredRunEnvelope extends SourceLocalStart {
   structured: boolean;
   route: RouteEvidence;
   distanceSource: DistanceSource;
+  /** Absent on the original read-only v3 fixtures. Never overwrite FIT measurements. */
+  correctedDistanceM?: number;
   normalized: string;
 }
 
 export function encodeRunDetail(input: Omit<StoredRunEnvelope, "v" | "normalized">, detail: NormalizedDetail): Buffer {
   const metadata = readRunMetadata(input, detail.sessions[0].startMs);
-  return Buffer.from(JSON.stringify({ v: 3, ...metadata, normalized: serializeNormalizedFitDetail(detail) }));
+  return Buffer.from(JSON.stringify({ v: 3, ...metadata, correctedDistanceM: input.correctedDistanceM, normalized: serializeNormalizedFitDetail(detail) }));
 }
 
 function parseRunDetail(envelope: StoredRunEnvelope, candidate: Pick<Candidate, "startMs">) {
   exact(envelope, "v kind structured route distanceSource sourceDate sourceTime normalized" +
-    (envelope.sourceTimeZone === undefined ? "" : " sourceTimeZone"));
+    (envelope.sourceTimeZone === undefined ? "" : " sourceTimeZone") +
+    (envelope.correctedDistanceM === undefined ? "" : " correctedDistanceM"));
   const metadata = readRunMetadata(envelope, candidate.startMs);
   requireR1(typeof envelope.normalized === "string");
   const detail: NormalizedDetail = JSON.parse(envelope.normalized);
@@ -117,7 +120,10 @@ function parseRunDetail(envelope: StoredRunEnvelope, candidate: Pick<Candidate, 
     (garminRunKinds[metadata.kind].route !== "never" ||
       detail.records.every(row => row.latDeg === undefined && row.lonDeg === undefined)) &&
     !recordIssue(detail.records) && !structureIssue(detail) && serializeNormalizedFitDetail(detail) === envelope.normalized);
-  return { v: 3 as const, ...metadata, detail };
+  const { correctedDistanceM } = envelope;
+  requireR1(correctedDistanceM === undefined || (metadata.distanceSource === "corrected" &&
+    Number.isFinite(correctedDistanceM) && correctedDistanceM > 0 && correctedDistanceM <= runLimits.distanceMeters));
+  return { v: 3 as const, ...metadata, correctedDistanceM, detail };
 }
 
 export function parseStoredDetail(raw: string, candidate: Pick<Candidate, "id" | "startMs">) {
@@ -137,9 +143,20 @@ export function parseStoredDetail(raw: string, candidate: Pick<Candidate, "id" |
 }
 
 export function workoutSummary(raw: ReturnType<typeof parseStoredDetail>, workoutId: string,
-  activeGeneration: string, publicationRevision: number, importedMs: number): GarminWire {
-  // The current publisher only creates v1/v2 summaries. A v3 file cannot supply a Connect correction.
-  requireR1(!("v" in raw));
+  activeGeneration: string, publicationRevision: number, importedMs: number, allRuns = false): GarminWire {
+  if ("v" in raw) {
+    requireR1(allRuns);
+    const { startMs, timerSeconds, elapsedSeconds, recordedDistanceM, avgHeartRate, cadenceSPM, elevationGainM } = raw.detail.sessions[0];
+    const distanceMeters = raw.distanceSource === "corrected" ? raw.correctedDistanceM : recordedDistanceM;
+    requireR1(distanceMeters !== undefined && distanceMeters <= 10 * timerSeconds);
+    return {
+      schema: 3 as const, ...readRunMetadata(raw, startMs), workoutId, activeGeneration, publicationRevision, importedMs,
+      startMs, timerSeconds, elapsedSeconds, distanceMeters,
+      ...(avgHeartRate ? { avgHeartRate } : {}),
+      ...(cadenceSPM ? { cadenceSPM } : {}),
+      ...(elevationGainM === undefined ? {} : { elevationGainM }),
+    };
+  }
   if (raw.kind !== "outdoor_run") {
     const { startMs, timerSeconds, elapsedSeconds, recordedDistanceM, avgHeartRate, cadenceSPM } = raw.detail.sessions[0];
     const treadmill = raw.kind === "treadmill_run";

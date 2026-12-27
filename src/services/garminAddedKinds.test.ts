@@ -175,3 +175,11 @@ it("loads derived history that contains every kind", async () => {
   expect(basis?.history?.rows.map(row => row.activityType).sort())
     .toEqual(["pilates", "pilates", "running", "traditional_strength_training", "treadmill_running", "treadmill_running"]);
 });
+
+it("opens the earlier floor for v1 only with all runs enabled, keeping v2 unchanged", async () => {
+  const { inventory } = store();
+  await expect(inventory.publishGarmin(record({ ...addedWires.treadmill_run, startMs: runBackfillFloor }, 2),
+    () => true, true)).rejects.toThrow();
+  expect(await inventory.publishGarmin(record({ ...outdoorWire, startMs: runBackfillFloor }, 1),
+    () => true, true)).toBe("published");
+});

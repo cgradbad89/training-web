@@ -403,6 +403,9 @@ export async function runBackfillTrainingLoad(
 
   for (const docSnap of docSnaps) {
     const data = docSnap.data() as Record<string, unknown>;
+    // A published Garmin track lives in settled detail. This native repair
+    // cannot read it or safely write an average-HR fallback to its parent.
+    if (data.sourceProvider === "garmin") continue;
     const durationSeconds = (data.durationSeconds as number) ?? 0;
     const avgHeartRate = (data.avgHeartRate as number | null) ?? null;
     const activityType = (data.activityType as string) ?? undefined;

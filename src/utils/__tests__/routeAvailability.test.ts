@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  hasViewableRoute,
   MIN_ROUTE_POINTS,
   isRoutePresent,
   deriveEffectiveHasRoute,
@@ -59,4 +60,19 @@ describe("isRouteSyncing — routeComplete display hint (never gates rendering)"
     expect(isRoutePresent(points)).toBe(true);
     expect(isRouteSyncing(false)).toBe(true); // hint shows, render still on
   });
+});
+
+it("distinguishes native flags, published outdoor proof and verified v3 routes", () => {
+  const base = { isRunLike: true, displayType: "Run", hasRoute: false };
+  const garmin = { ...base, sourceProvider: "garmin", publicationStatus: "published" };
+  const viewable = (row: object) => hasViewableRoute(row as import("@/types/healthWorkout").HealthWorkout);
+  expect(viewable(base)).toBe(false);
+  expect(viewable({ ...base, hasRoute: true })).toBe(true);
+  expect(viewable({ ...base, entrySource: "manual" })).toBe(false);
+  expect(viewable(garmin)).toBe(true);
+  expect(viewable({ ...garmin, publicationStatus: "withdrawn" })).toBe(false);
+  expect(viewable({ ...garmin, displayType: "Treadmill Run" })).toBe(false);
+  const trail = { ...garmin, garminRunKind: "trail_run", hasRoute: true };
+  expect(viewable({ ...trail, routeEvidence: "verified" })).toBe(true);
+  expect(viewable({ ...trail, routeEvidence: "unverified" })).toBe(false);
 });

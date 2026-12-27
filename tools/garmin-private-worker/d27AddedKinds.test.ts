@@ -57,7 +57,7 @@ const policy = { accountLineage: "fixture", bindingRevision: "one",
   accountDigest: createHmac("sha256", continuityKey).update(JSON.stringify(account)).digest("hex") };
 const row = (type: string): Candidate => ({ id: activity, startMs: start, type });
 
-async function acquire(type: string, detail = detailReply(type), addedFromMs: number | undefined = start) {
+async function acquire(type: string, detail = detailReply(type), addedFromMs: number | { allRuns: boolean } | undefined = start) {
   const paths: string[] = [];
   const reply = (contentType: string, text: string) => ({ status: 200, close: vi.fn(),
     headers: { get: (name: string) => name === "content-type" ? contentType : null },
@@ -192,6 +192,11 @@ it("keeps the exact v1 outdoor bytes and reads the original summary", async () =
   if (result.state !== "normalized") throw Error("not acquired");
   expect(createHash("sha256").update(result.bytes).digest("hex"))
     .toBe("0d68ca4983eaafef5b0f0cfab48908b9fdcdd1ce590236f59f2f167a89d8e3c6");
+  const road = vi.spyOn(decoder, "decodeRunOriginal").mockResolvedValue({ state: "eligible", fit });
+  const enabled = await acquire("running", detailReply("running", { summary: { distance: meters } }), { allRuns: true });
+  expect(enabled.result).toEqual(result);
+  expect(road.mock.calls[0][4]).toBe(true);
+  expect(enabled.paths.some(path => path.endsWith("/workouts"))).toBe(false);
   const parsed = parseStoredDetail(result.bytes.toString(), { id: activity, startMs: start });
   expect(workoutSummary(parsed, "w", result.sha256, 1, now)).toMatchObject({ startMs: start, distanceMeters: meters });
 });
@@ -224,4 +229,52 @@ describe("stored detail v2", () => {
   it("rejects a detail stored for another start", () => {
     expect(() => parseStoredDetail(JSON.stringify(encoded("treadmill_run")), { ...candidate, startMs: start + 1000 })).toThrow();
   });
+});
+
+it.each(["running", "trail_running", "track_running", "ultra_run", "virtual_run", "treadmill_running",
+  "indoor_running", "obstacle_run"])("publishes %s with the Connect distance exactly once", async type => {
+  const { assessRun } = await import("@/lib/garmin/outdoorPolicy");
+  const { classifyGarminRunKind } = await import("@/lib/garmin/activityKinds");
+  const corrected = 5000;
+  const input = projection("treadmill_run", { subSport: 99 });
+  vi.spyOn(decoder, "decodeRunOriginal").mockImplementation(async (_bytes, _cutoff, _signal, observed) =>
+    assessRun(input, true, observed, intake(input)));
+  const { result, paths } = await acquire(type, detailReply(type, { summary: { distance: corrected } }), { allRuns: true });
+  expect(paths.some(path => path.endsWith("/workouts"))).toBe(false);
+  if (result.state !== "normalized") throw Error("missing envelope");
+  const parsed = parseStoredDetail(result.bytes.toString(), row(type));
+  expect(parsed.detail.sessions[0].recordedDistanceM).toBe(meters);
+  const workoutId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  expect(() => workoutSummary(parsed, workoutId, result.sha256, 1, now)).toThrow();
+  const summary = workoutSummary(parsed, workoutId, result.sha256, 1, now, true);
+  expect(summary).toMatchObject({ schema: 3, kind: classifyGarminRunKind(type), structured: true,
+    distanceMeters: corrected, distanceSource: "corrected" });
+  const { inventory, docs } = memoryStore(firestore, "owner", [{ id: manual, data: {
+      workoutId: manual, source: "manual", entrySource: "manual", sourceName: "Manual Entry", activityType: "pilates",
+      displayType: "Pilates", isRunLike: false, durationSeconds: 3600,
+      startDate: new Date("2026-11-01T14:00:00Z"), endDate: new Date("2026-11-01T15:00:00Z"),
+    } }]);
+  const object = { key: "k", generation: "1", sha256: result.sha256, bytes: result.bytes.length };
+  const record = { claim: "c".repeat(64), id: activity, startMs: start, object, summary };
+  for (let i = 0; i < 2; i++) expect(await inventory.publishGarmin(record, () => true, true)).toBe("published");
+  expect((await inventory.view()).rows).toHaveLength(2);
+  expect(garminParentWorkout(workoutId, docs.get("users/owner/healthWorkouts/" + workoutId)!))
+    .toMatchObject({ isRunLike: true, distanceMiles: corrected / 1609.344, hasRoute: false });
+});
+
+it("refuses manual and nonoriginal runs before download", async () => {
+  for (const [metadata, reason] of [[{ manualActivity: true }, "manual_entry"], [{ isOriginal: false }, "not_original"]] as const) {
+    const { result, paths } = await acquire("trail_running", detailReply("trail_running", { metadata }), { allRuns: true });
+    expect(result).toEqual({ state: "skipped", reason });
+    expect(paths).toHaveLength(2);
+  }
+});
+
+it("returns unavailable on a decoder timeout or cancellation", async () => {
+  const observation = { ...observed("treadmill_run"), kind: "treadmill_run" as const, meters };
+  const bytes = new Uint8Array([1]);
+  expect(await decoder.decodeRunOriginal(bytes, Date.now() - 1, new AbortController().signal, observation))
+    .toEqual({ state: "unavailable" });
+  expect(await decoder.decodeRunOriginal(bytes, Date.now() + 5000, AbortSignal.abort(), observation))
+    .toEqual({ state: "unavailable" });
 });

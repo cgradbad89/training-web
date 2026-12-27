@@ -14,6 +14,9 @@ import {
 import { db } from "@/lib/firebase";
 import { COLLECTIONS } from "@/lib/firestore";
 import { type UserSettings } from "@/types";
+import { getRoutePoints } from "@/utils/routeCache";
+import { workoutSourceFields } from "@/utils/providerWorkoutSummary";
+import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
 import { fetchRoutePoints } from "@/services/routes";
 
 const PREFS_DOC = "prefs";
@@ -121,7 +124,10 @@ export async function gatherRecentRunHr(
   const hrValues: number[] = [];
 
   for (const workoutDoc of snap.docs) {
-    const points = await fetchRoutePoints(uid, workoutDoc.id);
+    const workout = workoutSourceFields(workoutDoc.data());
+    const points = requiresPublishedDetail(workout)
+      ? await getRoutePoints(uid, workoutDoc.id, { workout, geometryOnly: true })
+      : await fetchRoutePoints(uid, workoutDoc.id);
     for (const point of points) {
       if (point.hr != null) hrValues.push(point.hr);
     }

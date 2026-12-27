@@ -1,3 +1,5 @@
+import { checkActivityIdentity } from "../../src/lib/garmin/activityIdentity";
+import type { SourceLocalStart } from "../../src/utils/garminWorkout";
 import { createHash, type KeyObject } from "node:crypto";
 import {
   activityId,
@@ -47,6 +49,23 @@ export function evidenceRequest(
 // Do not spend further sends after authenticated disqualifying detail or an association.
 export function screen(a: Attempt, data: Evidence) {
   return screenOrdinaryActivity(a.ticket.activityId, a.ticket.workoutStartMs, data);
+}
+
+export type RunScreen =
+  | { state: "fit"; local: SourceLocalStart }
+  | { state: "refused"; reason: "identity_changed" | "manual_entry" | "not_original" };
+
+export function screenRunActivity(id: string, startMs: number, detail: Buffer, typeKey: string): RunScreen {
+  const changed = { state: "refused", reason: "identity_changed" } as const;
+  let row;
+  try { row = readActivityDetail(detail, activityId(id)); }
+  catch { return changed; }
+  const identity = checkActivityIdentity(row, startMs);
+  if (identity.state !== "match" || row.typeKey !== typeKey) return changed;
+  if (row.manualActivity === true) return { state: "refused", reason: "manual_entry" };
+  if (row.manualActivity !== false) return changed;
+  if (row.isOriginal !== true) return { state: "refused", reason: "not_original" };
+  return { state: "fit", local: identity.local };
 }
 
 export function screenOrdinaryActivity(id: string, start: number, data: Pick<Evidence, "detail" | "associated">,

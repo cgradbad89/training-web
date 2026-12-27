@@ -5,14 +5,15 @@ import { dailyHealthPort } from "../../src/lib/garmin/dailyHealthProvider.server
 import { discoveryPort, importPort, type ProviderPort } from "../../src/lib/garmin/routineProvider.server";
 import { combineDailyHealth, parseGarminDailySleep, parseGarminDailySummary } from "../../src/lib/garmin/dailyHealthSync";
 import { searchPages } from "../../src/lib/garmin/routineSearch.server";
-import { ineligible, SyncFailure, syncLimits, type Candidate, type HealthWindow, type SkipReason } from "../../src/lib/garmin/scheduledSync.server";
+import { ineligible, SyncFailure, syncLimits, type Acquisition, type Candidate, type EligibilityWindow, type HealthWindow } from "../../src/lib/garmin/scheduledSync.server";
 import { serializeNormalizedFitDetail } from "../../src/lib/garmin/fitNormalization";
 import { encodeCompactWorkout } from "./compactWorkoutEnvelope.mts";
 import { acquisitionStepCaps } from "./acquisitionEvidence.mts";
-import { classifyGarminActivity } from "../../src/lib/garmin/activityKinds";
-import { encodeAddedDetail } from "../../src/lib/garmin/d27Detail.server";
-import { decodeAddedOriginal, decodeOwnerOriginal } from "./ordinaryFitDecode.mts";
-import { screenOrdinaryActivity } from "./ownerAssessment.mts";
+import { runLimits } from "../../src/lib/garmin/runLimits";
+import { classifyGarminActivity, classifyGarminRunKind } from "../../src/lib/garmin/activityKinds";
+import { encodeAddedDetail, encodeRunDetail } from "../../src/lib/garmin/d27Detail.server";
+import { decodeAddedOriginal, decodeOwnerOriginal, decodeRunOriginal } from "./ordinaryFitDecode.mts";
+import { screenOrdinaryActivity, screenRunActivity } from "./ownerAssessment.mts";
 import { trace } from "./d27Trace.mts";
 
 type ProviderContext = Parameters<typeof importPort>[0];
@@ -153,14 +154,14 @@ export async function discoverScheduled(context: ProviderContext, provider: Prov
   }
 }
 
-export type Acquisition =
-  | { state: "skipped"; reason: SkipReason }
-  | { state: "normalized"; bytes: Buffer; sha256: string };
+export type { Acquisition } from "../../src/lib/garmin/scheduledSync.server";
 export async function acquireScheduled(context: ProviderContext, provider: ProviderPort,
-  candidate: Candidate, parent: AbortSignal, check: () => Promise<void>, addedFromMs?: number): Promise<Acquisition> {
-  const reason = ineligible(candidate, addedFromMs);
-  const kind = classifyGarminActivity(candidate.type);
-  if (reason || !kind) return { state: "skipped", reason: reason ?? "other_activity_type" };
+  candidate: Candidate, parent: AbortSignal, check: () => Promise<void>, window?: number | EligibilityWindow): Promise<Acquisition> {
+  const legacy = typeof window === "object" && window.allRuns && candidate.type === "";
+  const reason = ineligible(legacy ? { ...candidate, type: "running" } : candidate, window);
+  let run = typeof window === "object" && window.allRuns ? classifyGarminRunKind(candidate.type) : null;
+  let kind = classifyGarminActivity(candidate.type);
+  if (reason || (!legacy && !kind && !run)) return { state: "skipped", reason: reason ?? "other_activity_type" };
   const signal = AbortSignal.any([parent, AbortSignal.timeout(syncLimits.acquisitionElapsed)]);
   const deadline = context.now() + syncLimits.acquisitionElapsed;
   const id = activityId(candidate.id);
@@ -196,6 +197,39 @@ export async function acquireScheduled(context: ProviderContext, provider: Provi
     if (token.expiresAt < deadline) throw new SyncFailure("access_token_expired");
     exchangingKey = false;
     const detail = await consume("detail");
+    if (legacy) {
+      candidate = { ...candidate, type: readActivityDetail(detail, id).typeKey };
+      const reason = ineligible(candidate, window);
+      if (reason) return { state: "skipped", reason };
+      run = classifyGarminRunKind(candidate.type);
+      kind = classifyGarminActivity(candidate.type);
+    }
+    if (run) {
+      const screen = screenRunActivity(id, candidate.startMs, detail, candidate.type);
+      if (screen.state === "refused") return { state: "skipped", reason: screen.reason };
+      const { elapsedDuration: elapsed, duration: timer, distance: meters } = readActivityDetail(detail, id).summaryDTO;
+      if (!elapsed || !timer || !meters) return { state: "skipped", reason: "file_mismatch" };
+      if (elapsed > runLimits.elapsedSeconds || meters > runLimits.distanceMeters)
+        return { state: "skipped", reason: "over_limit" };
+      const preferV1 = candidate.type === "running" && screen.local.sourceTimeZone === "America/New_York";
+      const outcome = await decodeRunOriginal(await consume("fit"), deadline, signal,
+        { kind: run, start: candidate.startMs, elapsed, timer, meters }, preferV1);
+      if (outcome.state === "unavailable") throw new SyncFailure("decoder_unavailable");
+      signal.throwIfAborted();
+      if (outcome.state === "refused") return { state: "skipped", reason: outcome.reason === "limit" ? "over_limit"
+        : outcome.reason === "file" ? "file_unsupported" : "file_mismatch" };
+      if (outcome.state === "eligible") {
+        if ((outcome.fit.detail.sessions[0].recordedDistanceM ?? 0) > runLimits.distanceMeters)
+          return { state: "skipped", reason: "over_limit" };
+        return roadBytes(outcome.fit);
+      }
+      const { structured, route, distanceSource } = outcome;
+      const bytes = encodeRunDetail({ ...screen.local, kind: run, structured, route, distanceSource,
+        correctedDistanceM: distanceSource === "corrected" ? meters : undefined }, outcome.detail);
+      if (bytes.length > syncLimits.bytesPerAcquisition) return { state: "skipped", reason: "over_limit" };
+      return { state: "normalized", bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+    }
+    if (!kind) return { state: "skipped", reason: "other_activity_type" };
     let screened = screenOrdinaryActivity(id, candidate.startMs, { detail, associated: Buffer.alloc(0) }, candidate.type);
     if (screened === "associated")
       screened = screenOrdinaryActivity(id, candidate.startMs, { detail, associated: await consume("associated") });
@@ -223,15 +257,19 @@ export async function acquireScheduled(context: ProviderContext, provider: Provi
     });
     signal.throwIfAborted();
     if (outcome.state !== "eligible") return { state: "skipped", reason: "outdoor_unverified" };
-    const normalized = serializeNormalizedFitDetail(outcome.fit.detail);
-    const compact = encodeCompactWorkout({ workoutId: id, startMs: candidate.startMs },
-      { workoutId: id, environment: "outdoor", manual: false, structured: false }, outcome.fit);
-    const bytes = Buffer.from(JSON.stringify({ v: 1, compact: compact.toString("base64"), normalized }));
-    if (bytes.length > syncLimits.bytesPerAcquisition) return { state: "skipped", reason: "outdoor_unverified" };
-    return { state: "normalized", bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+    return roadBytes(outcome.fit);
   } catch (error) {
     throw providerFailure(error, exchangingKey);
   } finally {
     for (const buffer of responses) buffer.fill(0);
+  }
+
+  function roadBytes(fit: import("../../src/lib/garmin/stagingCodec").GarminNormalizedResult): Acquisition {
+    const normalized = serializeNormalizedFitDetail(fit.detail);
+    const compact = encodeCompactWorkout({ workoutId: id, startMs: candidate.startMs },
+      { workoutId: id, environment: "outdoor", manual: false, structured: false }, fit);
+    const bytes = Buffer.from(JSON.stringify({ v: 1, compact: compact.toString("base64"), normalized }));
+    if (bytes.length > syncLimits.bytesPerAcquisition) return { state: "skipped", reason: "outdoor_unverified" };
+    return { state: "normalized", bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
   }
 }

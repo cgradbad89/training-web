@@ -1,5 +1,6 @@
 import type { User } from "firebase/auth";
-import type { DailySyncState, SyncIssue, SyncResult } from "@/lib/garmin/scheduledSync.server";
+import type { BackfillState, DailySyncState, SyncIssue, SyncResult } from "@/lib/garmin/scheduledSync.server";
+import type { DetailIdentity, DetailProjection } from "@/types/workoutDetail";
 import type { QualifiedRun } from "@/utils/effectiveRunHistory";
 
 export type SyncStatus = {
@@ -12,6 +13,7 @@ export type SyncStatus = {
   last: SyncResult | null;
   result?: SyncResult;
   issues: SyncIssue[];
+  backfill?: Pick<BackfillState, "throughDate" | "nextDate">;
   /** Absent from workers that do not pull daily health. */
   health?: Pick<DailySyncState, "last" | "newestStored" | "monthPulls">;
   estimatedCost: number;
@@ -32,9 +34,16 @@ export async function garminSyncStatus(user: User, action: SyncAction, signal: A
   return res.json();
 }
 
-export async function garminSettledDetail(user: User, workout: QualifiedRun, signal: AbortSignal) {
+type SettledDetail = { laps: QualifiedRun["laps"]; projection: DetailProjection };
+type SettledStart = { projection: { geometry: { status: "available"; values: { lat: number; lng: number }[] }
+  | { status: "unavailable" } } };
+
+export function garminSettledProjection(user: User, workout: DetailIdentity, signal: AbortSignal): Promise<SettledDetail>;
+export function garminSettledProjection(user: User, workout: DetailIdentity, signal: AbortSignal, startOnly: true): Promise<SettledStart>;
+export async function garminSettledProjection(user: User, workout: DetailIdentity, signal: AbortSignal,
+  startOnly = false): Promise<SettledDetail | SettledStart> {
   const token = await user.getIdToken();
-  const response = await fetch("/api/garmin/workouts/settled-detail?id=" + encodeURIComponent(workout.workoutId), {
+  const response = await fetch("/api/garmin/workouts/settled-detail?id=" + encodeURIComponent(workout.workoutId) + (startOnly ? "&start=1" : ""), {
     signal, credentials: "omit", cache: "no-store", redirect: "error",
     headers: { authorization: "Bearer " + token },
   });
@@ -42,5 +51,10 @@ export async function garminSettledDetail(user: User, workout: QualifiedRun, sig
   const detail = await response.json();
   if (detail.activeGeneration !== workout.activeGeneration || detail.publicationRevision !== workout.publicationRevision)
     throw Error("Garmin workout changed");
-  return { ...workout, laps: detail.laps, projection: detail.projection } as QualifiedRun;
+  return detail;
+}
+
+export async function garminSettledDetail(user: User, workout: QualifiedRun, signal: AbortSignal) {
+  const { laps, projection } = await garminSettledProjection(user, workout, signal);
+  return { ...workout, laps, projection };
 }

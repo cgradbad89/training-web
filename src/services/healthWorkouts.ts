@@ -902,12 +902,14 @@ export async function fetchWorkoutsByRouteCluster(
 
 /** Merge-write the deterministic cluster ID (same pattern as best efforts). */
 async function* recomputeRows(base:import("firebase/firestore").Query<DocumentData>){
-  if(!guardedWrites()){yield* (await getDocs(base)).docs;return;}
+  // Native recomputes require route subcollections and writable native parents.
+  const native = (row: QueryDocumentSnapshot<DocumentData>) => !requiresPublishedDetail(workoutSourceFields(row.data()));
+  if(!guardedWrites()){yield* (await getDocs(base)).docs.filter(native);return;}
   let last:QueryDocumentSnapshot<DocumentData>|undefined;
   for(let n=0;;n++){
     const page=await getDocsFromServer(query(base,...(last?[startAfter(last)]:[]),limit(100)));
     if(n>=32 && page.docs.length)throw Error("Workout recompute limit reached");
-    yield* page.docs;
+    yield* page.docs.filter(native);
     if(page.docs.length<100)return;
     last=page.docs.at(-1);
   }
