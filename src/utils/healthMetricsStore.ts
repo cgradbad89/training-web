@@ -1,4 +1,4 @@
-import type { HealthMetric } from "@/services/healthMetrics";
+import type { HealthMetric, HealthRead } from "@/services/healthMetrics";
 import { toLocalIsoDate } from "@/utils/dates";
 import {
   emptyHealthMetricsCache,
@@ -7,7 +7,7 @@ import {
   healthRetentionRange,
   healthRollingRange,
   intersectRanges,
-  mergeCoveredRange,
+  mergeHealthRead,
   recordRangeFailure,
   retainHealthRange,
   type CoveredRange,
@@ -22,7 +22,7 @@ export interface HealthMetricsSnapshot {
   error: string | null;
 }
 
-type RangeLoader = (uid: string, start: string, end: string) => Promise<HealthMetric[]>;
+type RangeLoader = (uid: string, start: string, end: string) => Promise<HealthMetric[] | HealthRead>;
 interface PendingRange { range: CoveredRange; promise: Promise<void> }
 
 /** Health-only bounded coordinator. No listeners, timers or reads on creation. */
@@ -119,9 +119,9 @@ export class HealthMetricsStore {
         );
         if (!docs) return;
         if (!this.current(generation)) return;
-        this.update(mergeCoveredRange(
+        this.update(mergeHealthRead(
           this.snapshot.cache ?? emptyHealthMetricsCache(), range,
-          docs.map(metrics => ({ date: metrics.date, metrics }))
+          Array.isArray(docs) ? { metrics: docs, garminStatus: "not_applicable" } : docs
         ));
       } catch (error) {
         if (!this.current(generation)) return;

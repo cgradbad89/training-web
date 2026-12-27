@@ -167,6 +167,14 @@ export function resolveGoalForDate(
   metric: RingMetric,
   date: string
 ): number {
+  const active = goalVersionForDate(goals, date);
+  const value = active?.metrics?.[metric]?.[weekdayKey(date)];
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : DEFAULT_GOALS[metric];
+}
+
+export function goalVersionForDate(goals: HealthGoalDoc[], date: string) {
   let active: HealthGoalDoc | null = null;
   for (const g of goals) {
     if (g.effectiveFrom > date) continue;
@@ -179,10 +187,7 @@ export function resolveGoalForDate(
       active = g;
     }
   }
-  const value = active?.metrics?.[metric]?.[weekdayKey(date)];
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : DEFAULT_GOALS[metric];
+  return active;
 }
 
 /**

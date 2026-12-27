@@ -1,3 +1,4 @@
+import { garminMergeEnabled } from "@/lib/ringSet";
 import {
   collection,
   deleteDoc,
@@ -85,16 +86,16 @@ export function healthMetricsCutoffISO(
   return `${year}-${month}-${day}`;
 }
 
-/** Build-time switch back to the unmerged healthMetrics values. On by default. */
-const garminMergeEnabled = () => process.env.NEXT_PUBLIC_GARMIN_DAILY_HEALTH !== "off";
+export type GarminReadStatus = "ok" | "failed" | "not_applicable";
+export interface HealthRead { metrics: HealthMetric[]; garminStatus: GarminReadStatus }
 
 /**
- * Garmin days from the cutover on. A denied or failed read counts as no Garmin
- * values, so the pass-through fields still reach the page.
+ * Return a separate failure status so callers can show Apple fields, suppress
+ * partial totals and retry without treating the date range as covered.
  */
-async function fetchGarminDays(uid: string, from: string, to?: string): Promise<GarminDailyHealth[]> {
+async function fetchGarminDays(uid: string, from: string, to?: string): Promise<{ days: GarminDailyHealth[]; status: GarminReadStatus }> {
   const start = from > GARMIN_DAILY_HEALTH_CUTOVER ? from : GARMIN_DAILY_HEALTH_CUTOVER;
-  if (!garminMergeEnabled() || (to !== undefined && to < start)) return [];
+  if (!garminMergeEnabled() || (to !== undefined && to < start)) return { days: [], status: "not_applicable" };
   try {
     const snap = await getDocs(
       query(
@@ -104,10 +105,10 @@ async function fetchGarminDays(uid: string, from: string, to?: string): Promise<
         orderBy("date", "asc")
       )
     );
-    return snap.docs.map((d) => d.data() as GarminDailyHealth);
+    return { days: snap.docs.map((d) => d.data() as GarminDailyHealth), status: "ok" };
   } catch (err) {
     console.warn("[garminDailyHealth] read failed; showing other health fields only", err);
-    return [];
+    return { days: [], status: "failed" };
   }
 }
 
@@ -134,7 +135,7 @@ export async function fetchHealthMetrics(
     ),
     fetchGarminDays(uid, cutoffStr),
   ]);
-  return withGarminDays(snap.docs.map((d) => d.data() as HealthMetric), garmin)
+  return withGarminDays(snap.docs.map((d) => d.data() as HealthMetric), garmin.days)
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
@@ -149,6 +150,14 @@ export async function fetchHealthMetricsRange(
   fromDate: string,
   toDate: string
 ): Promise<HealthMetric[]> {
+  return (await fetchHealthMetricsRangeWithStatus(uid, fromDate, toDate)).metrics;
+}
+
+export async function fetchHealthMetricsRangeWithStatus(
+  uid: string,
+  fromDate: string,
+  toDate: string
+): Promise<HealthRead> {
   const [snap, garmin] = await Promise.all([
     getDocs(
       query(
@@ -160,12 +169,18 @@ export async function fetchHealthMetricsRange(
     ),
     fetchGarminDays(uid, fromDate, toDate),
   ]);
-  return withGarminDays(snap.docs.map((d) => d.data() as HealthMetric), garmin);
+  return { metrics: withGarminDays(snap.docs.map((d) => d.data() as HealthMetric), garmin.days), garminStatus: garmin.status };
 }
 
 export async function fetchAllHealthMetrics(
   uid: string
 ): Promise<HealthMetric[]> {
+  return (await fetchAllHealthMetricsWithStatus(uid)).metrics;
+}
+
+export async function fetchAllHealthMetricsWithStatus(
+  uid: string
+): Promise<HealthRead> {
   const [snap, garmin] = await Promise.all([
     getDocs(
       query(
@@ -175,7 +190,7 @@ export async function fetchAllHealthMetrics(
     ),
     fetchGarminDays(uid, GARMIN_DAILY_HEALTH_CUTOVER),
   ]);
-  return withGarminDays(snap.docs.map((d) => d.data() as HealthMetric), garmin);
+  return { metrics: withGarminDays(snap.docs.map((d) => d.data() as HealthMetric), garmin.days), garminStatus: garmin.status };
 }
 
 // ── Hourly Heart Rate ────────────────────────────────────────────────────────

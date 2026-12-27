@@ -1,5 +1,6 @@
+import { GARMIN_DAILY_HEALTH_CUTOVER } from "@/types/garminDailyHealth";
 import { eachDate, shiftDate } from "@/lib/ringMath";
-import type { HealthMetric as HealthMetricsDoc } from "@/services/healthMetrics";
+import type { HealthRead, HealthMetric as HealthMetricsDoc } from "@/services/healthMetrics";
 
 export interface HealthMetricsCacheEntry {
   date: string;
@@ -168,4 +169,43 @@ export function mergeCoveredRange(
   }
 
   return { entries, coveredRanges, coverage };
+}
+
+export const GARMIN_READ_ERROR = "Garmin health";
+
+/** Apple fields are usable immediately. Only dates for which Garmin was
+ * requested remain gaps, including after a failed refresh of a warm cache. */
+export function mergeHealthRead(cache: HealthMetricsCache, range: CoveredRange, read: HealthRead) {
+  const merged = mergeCoveredRange(cache, range, read.metrics.map(metrics => ({ date: metrics.date, metrics })));
+  if (read.garminStatus !== "failed") return merged;
+  const start = range.start < GARMIN_DAILY_HEALTH_CUTOVER ? GARMIN_DAILY_HEALTH_CUTOVER : range.start;
+  if (start > range.end) return merged;
+  for (const date of eachDate(start, range.end)) {
+    merged.coverage.set(date, { lastSuccessAt: cache.coverage.get(date)?.lastSuccessAt ?? null, error: GARMIN_READ_ERROR });
+  }
+  merged.coveredRanges = merged.coveredRanges.flatMap(covered => {
+    if (covered.end < start || covered.start > range.end) return [covered];
+    return [
+      ...(covered.start < start ? [{ start: covered.start, end: shiftDate(start, -1) }] : []),
+      ...(covered.end > range.end ? [{ start: shiftDate(range.end, 1), end: covered.end }] : []),
+    ];
+  });
+  return merged;
+}
+
+/** Keep Retry scoped to the intervals where the Garmin query actually failed. */
+export function failedGarminRanges(...caches: (HealthMetricsCache | null)[]): CoveredRange[] {
+  const dates = new Set<string>();
+  for (const cache of caches) {
+    for (const [date, status] of cache?.coverage ?? []) {
+      if (status.error === GARMIN_READ_ERROR) dates.add(date);
+    }
+  }
+  const ranges: CoveredRange[] = [];
+  for (const date of [...dates].sort()) {
+    const previous = ranges.at(-1);
+    if (previous && shiftDate(previous.end, 1) === date) previous.end = date;
+    else ranges.push({ start: date, end: date });
+  }
+  return ranges;
 }
