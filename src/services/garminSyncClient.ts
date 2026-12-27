@@ -13,7 +13,12 @@ export type SyncStatus = {
   last: SyncResult | null;
   result?: SyncResult;
   issues: SyncIssue[];
-  backfill?: Pick<BackfillState, "throughDate" | "nextDate">;
+  backfill?: Pick<BackfillState, "throughDate" | "nextDate"> & {
+    waiting?: number;
+    catchUpFrom?: string | null;
+  };
+  /** A daily gap can exist without any owner-armed backfill. */
+  catchUpFrom?: string;
   /** Absent from workers that do not pull daily health. */
   health?: Pick<DailySyncState, "last" | "newestStored" | "monthPulls">;
   estimatedCost: number;

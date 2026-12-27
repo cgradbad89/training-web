@@ -4,7 +4,7 @@ import type { Firestore } from "@google-cloud/firestore";
 import { storeDailyHealth } from "../dailyHealthPublication.server";
 import { ownerDatabase, ownerProject } from "../routineOwnerAuthority.server";
 import { ownerRoot } from "../routineStore.server";
-import { initialSyncState, SyncFailure, type Candidate } from "../scheduledSync.server";
+import { createGarminSync, initialSyncState, ineligible, SyncFailure, type Candidate } from "../scheduledSync.server";
 import { settleRun, stageRun } from "../../../../tools/garmin-private-worker/d27RunClaims.mts";
 import { scheduledSyncStore, type Claim } from "../scheduledSyncStore.server";
 
@@ -154,6 +154,20 @@ describe("private D27 run claims", () => {
     await store.retryRecorded(row.id);
     expect(await settle()).toEqual({ state: "imported" });
   });
+  it("retries an unverified historical recording and keeps the final refusal visible", async () => {
+    const { store, ports } = setup();
+    const activity = { ...row, type: "pilates", backfillDate: "2026-12-24" };
+    await stageRun(store, key, activity);
+    const retry = () => settleRun(key, activity, signal, { ...ports,
+      acquire: async () => ({ state: "skipped", reason: "recording_unverified" }) });
+    for (let i = 0; i < 2; i++) {
+      expect(await retry()).toMatchObject({ state: "deferred" });
+      expect(await store.unfinishedClaims(80)).toEqual([activity]);
+    }
+    expect(await retry()).toEqual({ state: "skipped", reason: "recording_unverified" });
+    expect(await store.waitingCount()).toBe(0);
+    expect(ports.publish).not.toHaveBeenCalled();
+  });
   it("settles an edited start without changing the claim identity", async () => {
     const { store } = setup({ state: "acquiring" });
     expect(await stageRun(store, key, { ...row, startMs: row.startMs + 1000 })).toMatchObject({ reason: "identity_changed" });
@@ -170,5 +184,127 @@ describe("private D27 run claims", () => {
     expect(await store.readBackfill()).toEqual({ ...state, nextDate: null });
     await store.armBackfill(state);
     expect(docs.get(ownerRoot("owner") + "/d27/control")).toEqual(initialSyncState(now));
+  });
+});
+
+describe("armed strength and Pilates claims", () => {
+  const fromDate = "2026-11-30", throughDate = "2026-12-06";
+  const floor = Date.parse(fromDate + "T05:00:00Z");
+  const strength = { type: "strength_training", id: "101", startMs: floor };
+  const pilates = { type: "pilates", id: "102", startMs: Date.parse("2026-12-07T04:59:59Z") };
+  const key = (row: Candidate) => row.id.padStart(64, "0");
+
+  async function setup(first: Candidate[], options: {
+    last?: string; recent?: Candidate[]; second?: Candidate[]; used?: number; added?: boolean;
+  } = {}) {
+    const { db } = memory();
+    const store = scheduledSyncStore(db, "owner");
+    await store.initialize({ ...initialSyncState(now), paused: false, hourly: true, firstSettled: true,
+      routineFromMs: now - 1000, dayAcquisitions: options.used ?? 0 });
+    await store.armBackfill({ schema: "garmin-d27-backfill/v1", fromDate, throughDate: options.last ?? throughDate,
+      nextDate: fromDate, armedMs: now });
+    let clock = now;
+    const acquired: Candidate[] = [];
+    const broken = new Set<string>(), covered = new Set<number>();
+    const run = createGarminSync({
+      store, now: () => clock, addedKindsFrom: async () => options.added === false ? undefined : now,
+      runQueue: { ...store, stage: rows => Promise.all(rows.map(row => stageRun(store, key(row), row))) },
+      discover: async from => from === fromDate ? first : from === "2026-12-07" ? options.second ?? [] : options.recent ?? [],
+      pullHealth: async () => [],
+      settle: async (row, reserve, signal, check, queued) => {
+        if (!queued || ineligible(row, { allRuns: true, addedFromMs: now })) throw Error("ineligible");
+        return settleRun(key(row), row, signal, {
+          store, reserve, check, recorded: async ms => covered.has(ms),
+          objects: { create: async () => ({ key: key(row), sha256: key(row), bytes: 1, generation: "1" }),
+            find: async () => undefined },
+          acquire: async () => {
+            acquired.push(row);
+            if (broken.has(row.id)) throw new SyncFailure("decoder_unavailable");
+            return { state: "normalized", bytes: Buffer.alloc(1), sha256: key(row) };
+          },
+          publish: async () => "published",
+        });
+      },
+    });
+    return { store, acquired, broken, covered, check: async () => {
+      const result = await run("scheduled", new AbortController().signal);
+      clock += 86_400_000;
+      return result;
+    } };
+  }
+
+  it("admits both Eastern endpoints before cutoff and activation, excluding other dates and sports", async () => {
+    const h = await setup([strength, pilates, { ...strength, id: "103", startMs: floor - 1 },
+      { ...pilates, id: "104", startMs: pilates.startMs + 1000 },
+      ...["cycling", "hiit", "walking"].map((type, i) => ({ ...strength, id: String(200 + i), type }))]);
+    expect((await h.check()).importedActivityIds).toEqual(["101", "102"]);
+    expect(h.acquired).toEqual([{ ...strength, backfillDate: fromDate }, { ...pilates, backfillDate: throughDate }]);
+    expect(await h.store.waitingCount()).toBe(0);
+  });
+  it("keeps the date and switch gates at acquisition even on a retry", async () => {
+    const marked = { ...strength, backfillDate: fromDate };
+    expect(ineligible(marked, { allRuns: false, addedFromMs: now })).toBe("before_cutoff");
+    expect(ineligible(marked, { allRuns: true })).toBe("before_cutoff");
+    expect(ineligible({ ...marked, backfillDate: throughDate }, { allRuns: true, addedFromMs: now })).toBe("before_cutoff");
+    const h = await setup([strength, pilates], { added: false });
+    expect((await h.check()).importedActivityIds).toEqual([]);
+    expect(await h.store.waitingCount()).toBe(0);
+  });
+  it("keeps ordinary activation rules outside an armed range and stages an overlapping listing once", async () => {
+    const current = { ...strength, startMs: now - 86_400_000 };
+    const h = await setup([strength], { recent: [strength, { ...current, id: "200" }] });
+    expect(await h.check()).toMatchObject({ importedActivityIds: ["101"], issues: [{ id: "200", reason: "before_activation" }] });
+  });
+  it("resumes capped imports after the cursor is null, even after the owner arms other dates", async () => {
+    const h = await setup([strength, pilates], { used: 6 });
+    expect((await h.check()).issues.map(i => i.reason)).toEqual(["acquisition_limit", "acquisition_limit"]);
+    expect((await h.store.readBackfill())?.nextDate).toBeNull();
+    expect(await h.store.waitingCount()).toBe(2);
+    await h.store.armBackfill({ schema: "garmin-d27-backfill/v1", fromDate: "2026-12-07", throughDate: "2026-12-08",
+      nextDate: "2026-12-07", armedMs: now + 100 });
+    expect((await h.check()).importedActivityIds).toEqual(["101", "102"]);
+    expect(await h.store.waitingCount()).toBe(0);
+  });
+  it("leaves all six slots for runs even when other activities are listed first", async () => {
+    const runs = Array.from({ length: 6 }, (_, i) => ({ type: "running", id: String(200 + i), startMs: floor + 3600_000 * (i + 1) }));
+    const h = await setup([strength, ...runs.slice(1)], { recent: [runs[0]] });
+    expect((await h.check()).importedActivityIds).toEqual(runs.map(r => r.id));
+    expect(await h.store.unfinishedClaims(80)).toEqual([{ ...strength, backfillDate: fromDate }]);
+    expect((await h.check()).importedActivityIds).toEqual(["101"]);
+  });
+  it("continues into the next window and records an exhausted acquisition permanently", async () => {
+    const run = { type: "running", id: "333", startMs: pilates.startMs + 3600_000 };
+    const h = await setup([strength], { last: "2026-12-11", second: [run, { ...pilates, startMs: run.startMs + 3600_000 }] });
+    h.broken.add(strength.id);
+    expect((await h.check()).issues[0].reason).toBe("decoder_unavailable");
+    expect((await h.store.readBackfill())?.nextDate).toBe("2026-12-07");
+    expect((await h.check()).importedActivityIds).toEqual(["333", "102"]);
+    expect((await h.store.readBackfill())?.nextDate).toBeNull();
+    expect((await h.check()).issues[0].reason).toBe("attempts_exhausted");
+    expect(await h.store.claim(key(strength), strength)).toMatchObject({ state: "skipped", attempts: 3, reason: "attempts_exhausted" });
+    expect(await h.store.waitingCount()).toBe(0);
+  });
+  it("refuses an Apple-covered start before spending a slot and preserves the authorized date on an owner retry", async () => {
+    const h = await setup([pilates]);
+    h.covered.add(pilates.startMs);
+    expect((await h.check()).issues[0].reason).toBe("already_recorded");
+    expect(h.acquired).toEqual([]);
+    expect((await h.store.read()).dayAcquisitions).toBe(0);
+    await h.store.retryRecorded(pilates.id);
+    expect(await h.store.unfinishedClaims(80)).toEqual([{ ...pilates, backfillDate: throughDate }]);
+  });
+  it("retains prepared objects when an ordinary claim becomes eligible for historical retry", async () => {
+    const h = await setup([strength]);
+    const object = { key: key(strength), sha256: key(strength), generation: "1", bytes: 1 };
+    await h.store.changeClaim(key(strength), strength, undefined, { type: strength.type, state: "prepared", object });
+    expect((await h.check()).importedActivityIds).toEqual(["101"]);
+    expect(h.acquired).toEqual([]);
+  });
+  it("caps status at 80 unfinished claims, including ordinary claims outside the historical queue", async () => {
+    const { db, docs } = memory();
+    for (let i = 0; i < 81; i++) docs.set(ownerRoot("owner") + "/d27Claims/" + i, {
+      ...pilates, id: String(400 + i), state: "retryable",
+    });
+    expect(await scheduledSyncStore(db, "owner").waitingCount()).toBe(80);
   });
 });

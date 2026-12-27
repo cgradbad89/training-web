@@ -9,7 +9,7 @@ import { exact, requireR1 } from "../../src/lib/garmin/routineContracts.server";
 import { scheduledSyncStore } from "../../src/lib/garmin/scheduledSyncStore.server";
 import { detailObjects, parseStoredDetail, type StoredDetail } from "../../src/lib/garmin/d27Detail.server";
 import { stageRun, settleRun } from "./d27RunClaims.mts";
-import { allRunsEnabled, addedKindsEnabled, claimAfterSkip, createGarminSync, firstActivity, rollCalendar, rollDaily, scheduledRetryDue, SyncFailure, syncLimits,
+import { allRunsEnabled, addedKindsEnabled, claimAfterSkip, createGarminSync, firstActivity, planScan, rollCalendar, rollDaily, scheduledRetryDue, SyncFailure, syncLimits,
   type Candidate, type HealthWindow, type DelayReason, type SyncOutcome } from "../../src/lib/garmin/scheduledSync.server";
 import { account, coverageURL, environment, reply, requestJson, serviceIdentity, verifyCaller } from "./d27Identity.mts";
 import { qualifyOwnerSdk } from "./ownerSdk.mts";
@@ -37,7 +37,7 @@ const scope = {
 const store = scheduledSyncStore(database(ownerDatabase, account("worker"), () => google), uid);
 const objects = detailObjects(google);
 // With both switches off, only ordinary road runs can be acquired.
-// All-runs supersedes the added-kinds activation date for runs alone.
+// The worker admits older strength/Pilates only through the armed claim path.
 const allRuns = allRunsEnabled(process.env.GARMIN_D27_ALL_RUNS);
 const addedKinds = addedKindsEnabled(process.env.GARMIN_D27_ADDED_KINDS);
 let addedFrom: number | undefined;
@@ -86,7 +86,7 @@ async function publish(row: Candidate, claim: string, object: StoredDetail, sign
     method: "POST", signal, redirect: "error", cache: "no-store", credentials: "omit",
     headers: { authorization: "Bearer " + token, "content-type": "application/json" },
     body: JSON.stringify({ id: row.id, startMs: row.startMs, claim, object,
-      workoutId: workoutId(claim), importedMs: Date.now(), until: Date.now() + 20_000 }),
+      backfillDate: row.backfillDate, workoutId: workoutId(claim), importedMs: Date.now(), until: Date.now() + 20_000 }),
   });
   if (!response.ok) throw new SyncFailure("pending_settlement");
   const data: unknown = await response.json();
@@ -112,23 +112,23 @@ async function recorded(startMs: number, signal: AbortSignal) {
   return result;
 }
 
-async function acquire(row: Candidate, signal: AbortSignal, check: () => Promise<void>, run: boolean) {
+async function acquire(row: Candidate, signal: AbortSignal, check: () => Promise<void>, queued: boolean) {
   const value = await trace.run("read_key", () => credential("import", signal));
   try {
     return await trace.run("garmin_token", () => acquireScheduled(
       { enabled: () => !signal.aborted, now: Date.now, policy: parts },
       { credential: () => value, sendOnce: garminHttpsTransport }, row, signal,
-      () => trace.run("sync_state", check), run ? { allRuns: true, addedFromMs: addedFrom } : addedFrom));
+      () => trace.run("sync_state", check), queued ? { allRuns: true, addedFromMs: addedFrom } : addedFrom));
   } finally { value.continuityKey.fill(0); }
 }
 
 async function settle(row: Candidate, reserve: (() => Promise<DelayReason | undefined>) | undefined,
-  signal: AbortSignal, check: () => Promise<void>, queuedRun = false): Promise<SyncOutcome> {
+  signal: AbortSignal, check: () => Promise<void>, queued = false): Promise<SyncOutcome> {
   const { key, ids } = await trace.run("read_catalog", () => catalog(signal));
   const claim = garminClaimAlias(scope, activityId(row.id), claimVersion, key);
   key.fill(0);
   if (ids.has(row.id)) return { state: "skipped", reason: "excluded" };
-  if (allRuns && queuedRun && reserve) {
+  if (allRuns && queued && reserve) {
     return settleRun(claim, row, signal, {
       store, check, reserve, objects,
       recorded: startMs => recorded(startMs, signal),
@@ -246,8 +246,12 @@ async function status() {
   const [state, daily, backfill] = await Promise.all([store.read(), store.readDaily(), allRuns ? store.readBackfill() : null]);
   rollCalendar(state, Date.now());
   rollDaily(daily, Date.now());
+  const scan = allRuns ? planScan(state.scanDate, state.day) : null;
+  const catchUpFrom = scan?.catchUp?.from ?? null;
+  const progress = backfill ? { throughDate: backfill.throughDate, nextDate: backfill.nextDate,
+    waiting: await store.waitingCount(), catchUpFrom } : null;
   return {
-    ...(backfill ? { backfill: { throughDate: backfill.throughDate, nextDate: backfill.nextDate } } : {}),
+    ...(progress ? { backfill: progress } : catchUpFrom ? { catchUpFrom } : {}),
     health: { last: daily.last, newestStored: daily.newestStored, monthPulls: daily.monthPulls },
     paused: state.paused, hourly: state.hourly, firstArmed: state.firstArmed, firstSettled: state.firstSettled, firstStarted: state.firstStarted,
     running: !!state.active && state.active.until > Date.now(), last: state.last, issues: state.issues,

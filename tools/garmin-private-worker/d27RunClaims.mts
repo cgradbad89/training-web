@@ -19,8 +19,13 @@ export async function stageRun(store: Store, key: string, row: Candidate) {
       { state: "skipped", reason: "identity_changed", policy: runImportPolicy });
     return skipped("identity_changed");
   }
-  if (!prior || prior.state === "skipped") {
+  if (row.backfillDate && prior && !prior.backfillDate && prior.state !== "skipped") {
+    // Upgrade an unfinished ordinary claim without losing its prepared object.
+    await store.changeClaim(key, row, prior.state, { ...prior, type: row.type, policy: runImportPolicy,
+      backfillDate: row.backfillDate });
+  } else if (!prior || prior.state === "skipped") {
     await store.changeClaim(key, row, prior?.state, { state: "retryable", type: row.type || prior?.type,
+      backfillDate: row.backfillDate ?? prior?.backfillDate,
       attempts: prior?.attempts ?? 0, policy: runImportPolicy });
   }
   return { state: prior ? "queued" : "new" } as const;
@@ -79,7 +84,13 @@ export async function settleRun(key: string, row: Candidate, signal: AbortSignal
       await change({ state: "retryable" });
       throw error;
     }
-    if (value.state === "skipped") return stop(value.reason);
+    if (value.state === "skipped") {
+      if (row.backfillDate && value.reason === "recording_unverified" && attempts < maxClaimAttempts) {
+        await change({ state: "retryable" });
+        return { state: "deferred", reason: "pending_settlement" };
+      }
+      return stop(value.reason);
+    }
     const { bytes, sha256 } = value;
     try {
       await change({ state: "awaiting_object", sha256 });

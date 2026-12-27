@@ -115,6 +115,8 @@ export function ScheduledGarminControls({ user, refresh }: { user: User; refresh
   const last = status?.result ?? status?.last;
   const error = last?.errorCode;
   const health = status?.health?.last;
+  const backfill = status?.backfill;
+  const catchUpFrom = backfill?.catchUpFrom ?? status?.catchUpFrom;
   const StateIcon = status?.running ? RefreshCw : status?.paused ? CirclePause : CircleCheck;
   return (
     <div className="flex min-w-0 flex-col gap-3 text-sm text-textPrimary">
@@ -133,8 +135,12 @@ export function ScheduledGarminControls({ user, refresh }: { user: User; refresh
           <Tile label={`Estimated cost for ${status.budgetMonth}`} value={`$${status.estimatedCost.toFixed(2)} of $10`}
             tone={status.budgetStopped ? "danger" : status.budgetWarning ? "warning" : "default"} />
         </TileGrid>
-        {status.backfill && <p className="text-textSecondary">{status.backfill.nextDate === null
-          ? "Run backfill finished." : "Run backfill running through " + status.backfill.throughDate + "."}</p>}
+        {backfill && <p className="text-textSecondary">{backfill.nextDate !== null
+          ? "Searching older activities through " + backfill.throughDate + "."
+          : backfill.waiting === undefined ? "Search complete."
+          : backfill.waiting === 0 ? "Search complete. Nothing waiting."
+          : "Search complete. " + backfill.waiting + " activities still waiting to import."}</p>}
+        {catchUpFrom && <p className="text-textSecondary">Still checking older dates from {catchUpFrom}.</p>}
         {status.budgetStopped ? <Notice role="alert" tone="danger">{reasons.budget_limit}</Notice> :
           status.budgetWarning ? <Notice role="alert" tone="warning">Estimated Garmin Sync cost has passed $5 this month.</Notice> : null}
         {error && <Notice role="status" tone="warning">{reasons[error]}</Notice>}

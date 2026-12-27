@@ -212,8 +212,20 @@ describe("Scheduled Garmin controls", () => {
   });
 });
 
-it.each([["2026-12-07", "running through 2026-12-22"], [null, "finished"]] as const)(
+it.each([["2026-12-07", "Searching older activities through 2026-12-22."], [null, "Search complete."]] as const)(
   "shows the owner backfill cursor %s", async (nextDate, label) => {
     await show({ backfill: { throughDate: "2026-12-22", nextDate } });
-    expect(container.textContent).toContain("Run backfill " + label + ".");
+    expect(Array.from(container.querySelectorAll("p"), p => p.textContent)).toContain(label);
   });
+
+it.each([[0, "Nothing waiting."], [80, "80 activities still waiting to import."]] as const)(
+  "distinguishes a finished search from %s unfinished imports", async (waiting, label) => {
+    await show({ backfill: { throughDate: "2026-12-22", nextDate: null, waiting, catchUpFrom: "2026-12-02" } });
+    expect(container.textContent).toContain("Search complete. " + label);
+    expect(container.textContent).toContain("Still checking older dates from 2026-12-02.");
+  });
+it("shows a daily gap even without an armed range", async () => {
+  await show({ catchUpFrom: "2026-12-05" });
+  expect(container.textContent).toContain("Still checking older dates from 2026-12-05.");
+  expect(container.textContent).not.toContain("Search complete.");
+});

@@ -42,9 +42,10 @@ createServer(async (request, response) => {
       return reply(response, 200, { stored });
     }
     const raw = await requestJson(request, signal, 2048);
-    exact(raw, "claim id startMs workoutId object until importedMs");
-    const body = raw as { claim: string; id: string; startMs: number; workoutId: string;
+    const body = raw as { claim: string; id: string; startMs: number; workoutId: string; backfillDate?: string;
       object: StoredDetail; until: number; importedMs: number };
+    const fields = "claim id startMs workoutId object until importedMs";
+    exact(raw, body.backfillDate === undefined ? fields : fields + " backfillDate");
     exact(body.object, "key generation sha256 bytes");
     // The stored detail says which kind this is. Here "running" only reaches the
     // exclusion and cutoff checks that apply to every kind.
@@ -57,7 +58,8 @@ createServer(async (request, response) => {
     const detail = parseStoredDetail(await objects.read(body.claim, object, signal), { id: body.id, startMs: body.startMs });
     const summary = workoutSummary(detail, body.workoutId, object.sha256, 1, body.importedMs, allRuns);
     const inventory = standingOwnerInventory(db, uid, current);
-    const outcome = await inventory.publishGarmin({ claim: body.claim, id: body.id, startMs: body.startMs, object, summary }, current, allRuns);
+    const outcome = await inventory.publishGarmin({ claim: body.claim, id: body.id, startMs: body.startMs,
+      backfillDate: body.backfillDate, object, summary }, current, allRuns);
     reply(response, 200, { outcome });
   } catch { reply(response, 409, { error: "Publication unavailable" }); }
 }).listen(8080, "0.0.0.0");

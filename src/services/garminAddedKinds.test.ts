@@ -176,10 +176,39 @@ it("loads derived history that contains every kind", async () => {
     .toEqual(["pilates", "pilates", "running", "traditional_strength_training", "treadmill_running", "treadmill_running"]);
 });
 
-it("opens the earlier floor for v1 only with all runs enabled, keeping v2 unchanged", async () => {
+it("opens the earlier floor for v1 only with all runs enabled, keeping v2 treadmill unchanged", async () => {
   const { inventory } = store();
   await expect(inventory.publishGarmin(record({ ...addedWires.treadmill_run, startMs: runBackfillFloor }, 2),
     () => true, true)).rejects.toThrow();
   expect(await inventory.publishGarmin(record({ ...outdoorWire, startMs: runBackfillFloor }, 1),
     () => true, true)).toBe("published");
+});
+
+it.each(["strength", "pilates"] as const)("accepts early v2 %s only for an enabled, date-bound publication", async kind => {
+  const { docs, inventory } = store();
+  const wire = { ...addedWires[kind], startMs: runBackfillFloor };
+  const early = { ...record(wire, 1), backfillDate: "2026-11-30" };
+  for (const invalid of [record(wire, 1), { ...early, backfillDate: "2026-12-01" },
+    { ...early, startMs: runBackfillFloor - 1, backfillDate: "2026-11-29", summary: { ...wire, startMs: runBackfillFloor - 1 } }])
+    await expect(inventory.publishGarmin(invalid, () => true, true)).rejects.toThrow();
+  await expect(inventory.publishGarmin(early, () => true, false)).rejects.toThrow();
+  expect(await inventory.publishGarmin(early, () => true, true)).toBe("published");
+  await expect(inventory.view()).resolves.toMatchObject({ reviews: 0 });
+  const stored = docs.get(parentPath(wire))!;
+  expect(stored).not.toHaveProperty("distanceMiles");
+  expect(garminParentWorkout(wire.workoutId, stored)).toMatchObject({ isRunLike: false, distanceMeters: null,
+    distanceMilesRecorded: false, durationSeconds: 1800 });
+});
+
+it("leaves an overlapping Apple Pilates session untouched even if published after the recorded check", async () => {
+  const id = "DEADBEEF-ABCD-4000-8000-123456789012";
+  const startDate = new Date(runBackfillFloor), endDate = new Date(runBackfillFloor + 1800_000);
+  const apple = { workoutId: id, source: "healthkit", sourceName: "Connect", activityType: "pilates", displayType: "Pilates",
+    isRunLike: false, durationSeconds: 1800, startDate, endDate, syncedAt: endDate };
+  const { docs, inventory } = memoryStore(firestore, uid, [{ id, data: apple }]);
+  expect(await inventory.recordedAt(runBackfillFloor)).toBe(true);
+  const wire = { ...addedWires.pilates, startMs: runBackfillFloor };
+  expect(await inventory.publishGarmin({ ...record(wire, 2), backfillDate: "2026-11-30" }, () => true, true)).toBe("overlap");
+  expect(docs.get(user + "/healthWorkouts/" + id)).toStrictEqual(apple);
+  expect(docs.has(parentPath(wire))).toBe(false);
 });
