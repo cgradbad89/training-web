@@ -874,8 +874,6 @@ A night Garmin has not confirmed is left out until a later pull.
 
 ## Section 7 — Feature Backlog
 
-**Plan edits, Run Detail and Shoes.** Reject stale plan edits and renames against the full saved basis. Run Detail warns about a changed source or failed reload. Shoes can restart failed subscriptions, older history and automatic assignment saves.
-
 **[GAR-R1-03-D25A](docs/garmin/GAR-R1-02.md#d25a-closed-worker-startup)** — The private worker can start on a correctly pinned, signed closed deployment. Every execution request still requires fresh signed admission bound to the startup identity. The Web release remains disabled under D7 HOLD. D25B covers separately approved infrastructure and closed hosted rehearsal.
 
 **[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Host and issuer software is local. D22 eliminates the per-activity fact source and producer. Remaining work includes owner review of the quantitative thresholds and privacy policy, independent writer and deployment qualification, real licensed decoder, target provisioning, release checks, rollback and explicit authorization. No MEA dependency. No scheduling, history import or additional classes.
@@ -885,6 +883,8 @@ A night Garmin has not confirmed is left out until a later pull.
 **[GAR-R1-02B disabled runtime](docs/garmin/GAR-R1-02.md)** — Qualification still requires generated hosted and browser evidence, effective permissions, retention, backup and native drain decisions. Keep Garmin Sync disabled.
 
 **Automated prospective Hybrid validation (2026-11-10):** implemented behind `PREDICTION_VALIDATION_ENABLED`; pending production activation/first-write verification. Reuses the existing capture route, keyless readers, private GCS writer/verifier and race-outcome qualification. Weekly Sundays and automatic saved-active-race day-before checkpoints target 09 Eastern; one added 14 UTC invocation complements existing 13 UTC across DST. Four distances, Plan Insights capability/forecast/v2/HR estimates, private reports and bounded two-attempt claims; formulas/UI/uploader unchanged. Exact-minute timing on Hobby, invalid historical confirmation observations and owner-hosted activation are outstanding.
+
+**Plan edits, Run Detail and Shoes.** Reject stale plan edits and renames against the full saved basis. Run Detail warns about a changed source or failed reload. Shoes can restart failed subscriptions, older history and automatic assignment saves.
 
 | Feature | Priority | Status | Notes |
 |---|---|---|---|
