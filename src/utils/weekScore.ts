@@ -21,6 +21,7 @@
  */
 
 export interface WeekScoreInput {
+  weekHasPlan: boolean; // Includes non-rest entries scheduled later in the selected week.
   actualMiles: number; // actual run miles to date
   plannedMiles: number; // planned miles SCHEDULED THROUGH TODAY (0 = none yet)
   thisWeekTotalLoad: number; // runs + workouts combined, to date
@@ -145,7 +146,8 @@ export function computeWeekScore(input: WeekScoreInput): WeekScoreResult {
 
   const { label, color } = bandFor(total);
   const descriptionLine = describe(input);
-  const basisLine = weekScoreBasisLabel(daysElapsed);
+  const basisLine = !input.weekHasPlan && daysElapsed > 0
+    ? "vs 28-day load baseline" : weekScoreBasisLabel(daysElapsed);
 
   return {
     total,
@@ -168,6 +170,7 @@ function bandFor(score: number): { label: string; color: string } {
 }
 
 function describe(input: WeekScoreInput): string {
+  if (!input.weekHasPlan) return "No plan this week";
   const hasRunPlan = input.plannedMiles > 0;
   const hasWorkoutPlan = input.sessionsPlanned > 0;
 
@@ -184,7 +187,7 @@ function describe(input: WeekScoreInput): string {
   if (hasWorkoutPlan) {
     return `${input.sessionsCompleted} of ${input.sessionsPlanned} sessions completed`;
   }
-  return "No plan this week";
+  return "Nothing scheduled through today";
 }
 
 // ─── Score breakdown (explainer) ───────────────────────────────────────────────

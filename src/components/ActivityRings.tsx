@@ -1,12 +1,13 @@
 "use client";
 
-import type { RingMetric } from "@/types/healthGoal";
+import { ringReadings, type DisplayRingMetric } from "@/lib/ringSet";
 
 /**
  * Ring colors — mirror the Health page's getColor() mapping (same CSS vars),
  * shared here so every ring surface (hero, calendar, dashboard) matches.
  */
-export const RING_COLORS: Record<RingMetric, string> = {
+export const RING_COLORS: Record<DisplayRingMetric, string> = {
+  intensity_minutes: "var(--color-chart-cyan)",
   steps: "var(--color-chart-success)",
   exercise_mins: "var(--color-chart-orange)",
   move_calories: "var(--color-chart-warning)",
@@ -14,7 +15,8 @@ export const RING_COLORS: Record<RingMetric, string> = {
   sleep_total_hours: "var(--color-recovery)",
 };
 
-export const RING_LABELS: Record<RingMetric, string> = {
+export const RING_LABELS: Record<DisplayRingMetric, string> = {
+  intensity_minutes: "Intensity Minutes",
   steps: "Steps",
   exercise_mins: "Exercise",
   move_calories: "Move",
@@ -22,7 +24,8 @@ export const RING_LABELS: Record<RingMetric, string> = {
   sleep_total_hours: "Sleep",
 };
 
-export const RING_UNITS: Record<RingMetric, string> = {
+export const RING_UNITS: Record<DisplayRingMetric, string> = {
+  intensity_minutes: " min",
   steps: "",
   exercise_mins: " min",
   move_calories: " kcal",
@@ -31,13 +34,29 @@ export const RING_UNITS: Record<RingMetric, string> = {
 };
 
 /** "8,432" for count-like metrics; "7.5" for sleep hours. */
-export function fmtRingNumber(metric: RingMetric, v: number): string {
+export function fmtRingNumber(metric: DisplayRingMetric, v: number): string {
   if (metric === "sleep_total_hours") return v.toFixed(1);
   return Math.round(v).toLocaleString();
 }
 
-export interface RingDatum<M extends string = RingMetric> {
+/** Shared visual labels for the Dashboard, Health and calendar. */
+export function displayRings(...args: Parameters<typeof ringReadings>) {
+  const readings = ringReadings(...args);
+  const garmin = readings.some(row => row.metric === "intensity_minutes");
+  return readings.map(row => {
+    const { metric, failed, value, goal } = row;
+    const label = garmin && metric === "move_calories" ? "Active Calories"
+      : garmin && metric === "sleep_total_hours" ? "Main Sleep" : RING_LABELS[metric];
+    const valueLabel = failed ? "Couldn't load" : value === null ? "No data"
+      : goal === null ? fmtRingNumber(metric, value) + RING_UNITS[metric] + " · Goal unavailable"
+      : fmtRingNumber(metric, value) + " / " + fmtRingNumber(metric, goal) + RING_UNITS[metric];
+    return { ...row, label, valueLabel, color: RING_COLORS[metric], hidePercent: value === null || goal === null };
+  });
+}
+
+export interface RingDatum<M extends string = DisplayRingMetric> {
   metric: M;
+  hidePercent?: boolean;
   label: string;
   /** Uncapped progress — 1.0 = ring closed, 1.42 wraps 42% past the top. */
   progress: number;
@@ -54,7 +73,7 @@ export interface RingDatum<M extends string = RingMetric> {
   onPaceFraction?: number;
 }
 
-export interface ActivityRingsProps<M extends string = RingMetric> {
+export interface ActivityRingsProps<M extends string = DisplayRingMetric> {
   /** Rendered outer → inner in array order. */
   rings: RingDatum<M>[];
   /** Outer diameter in px. Scales cleanly from ~36 (calendar mini) to ~220 (hero). */
@@ -70,7 +89,7 @@ export interface ActivityRingsProps<M extends string = RingMetric> {
  * - Overfill (progress > 1) renders a second arc pass in a slightly darker
  *   shade of the same color so the wrap-around overlap reads like Apple's.
  */
-export function ActivityRings<M extends string = RingMetric>({
+export function ActivityRings<M extends string = DisplayRingMetric>({
   rings,
   size,
   onRingClick,
@@ -89,7 +108,7 @@ export function ActivityRings<M extends string = RingMetric>({
         viewBox={`0 0 ${size} ${size}`}
         role="img"
         aria-label={rings
-          .map((r) => `${r.label} ${Math.round(r.progress * 100)}%`)
+          .map((r) => `${r.label} ${r.hidePercent ? r.valueLabel : Math.round(r.progress * 100) + "%"}`)
           .join(", ")}
       >
         {rings.map((ring, i) => {
@@ -101,7 +120,7 @@ export function ActivityRings<M extends string = RingMetric>({
             : 0;
           const baseFrac = Math.min(progress, 1);
           const overFrac = Math.min(Math.max(progress - 1, 0), 1);
-          const clickable = !!onRingClick;
+          const clickable = !!onRingClick && ring.metric !== "intensity_minutes";
 
           return (
             <g
@@ -181,7 +200,7 @@ export function ActivityRings<M extends string = RingMetric>({
       {showLegend && (
         <div className="flex flex-col gap-1 w-full max-w-xs">
           {rings.map((ring) => {
-            const clickable = !!onRingClick;
+            const clickable = !!onRingClick && ring.metric !== "intensity_minutes";
             const row = (
               <>
                 <span
@@ -195,7 +214,7 @@ export function ActivityRings<M extends string = RingMetric>({
                   {ring.valueLabel}
                 </span>
                 <span className="text-xs font-semibold tabular-nums w-12 text-right" style={{ color: ring.color }}>
-                  {Math.round(ring.progress * 100)}%
+                  {!ring.hidePercent && Math.round(ring.progress * 100) + "%"}
                 </span>
               </>
             );
