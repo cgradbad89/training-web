@@ -5,12 +5,12 @@ import type { DetailProjection } from "@/types/workoutDetail";
 import { garminAddedKinds, garminRunKinds, isAddedKind, isRunKind, type GarminAddedKind, type GarminRunKind } from "@/lib/garmin/activityKinds";
 import { qualifyRun, type QualifiedRun, type RunWire } from "./effectiveRunHistory";
 
-/** `d27Summary` of a treadmill run, strength session or Pilates session.
+/** `d27Summary` of a treadmill run or non-run workout.
  * Outdoor run summaries have no `kind` and keep their original shape. */
 export type AddedWire = Pick<RunWire, "workoutId" | "activeGeneration" | "publicationRevision" | "startMs" |
   "elapsedSeconds" | "timerSeconds" | "importedMs" | "avgHeartRate" | "cadenceSPM"> & {
   kind: GarminAddedKind;
-  /** Treadmill runs only. */
+  /** Required for treadmill runs, optional for rides. */
   distanceMeters?: number;
 };
 
@@ -71,9 +71,9 @@ function qualifyAdded(row: AddedWire): QualifiedAddedWorkout {
     !Number.isSafeInteger(importedMs) || importedMs < endMs ||
     ![elapsedSeconds, timerSeconds].every(n => Number.isFinite(n) && n > 0) ||
     timerSeconds > elapsedSeconds || elapsedSeconds > runLimits.elapsedSeconds || endMs <= startMs ||
-    // A treadmill run needs its distance. The others must not carry one.
-    (treadmill ? distanceMeters === undefined || !measuredOrMissing(distanceMeters) || distanceMeters > runLimits.distanceMeters
-      : distanceMeters !== undefined || cadenceSPM !== undefined) ||
+    (treadmill && (distanceMeters === undefined || distanceMeters > runLimits.distanceMeters)) ||
+    (!treadmill && (cadenceSPM !== undefined || (kind !== "cycling" && distanceMeters !== undefined))) ||
+    !measuredOrMissing(distanceMeters) ||
     !measuredOrMissing(avgHeartRate) || !measuredOrMissing(cadenceSPM)
   )
     throw Error("Incomplete Garmin workout");
@@ -86,14 +86,14 @@ function qualifyAdded(row: AddedWire): QualifiedAddedWorkout {
     startDate: new Date(startMs), endDate: new Date(endMs), syncedAt: new Date(importedMs),
     durationSeconds: timerSeconds, elapsedSeconds,
     distanceMiles, distanceMeters: distanceMeters ?? null, distanceMilesRecorded: distanceMeters !== undefined,
-    avgPaceSecPerMile: distanceMeters === undefined ? null : timerSeconds / distanceMiles,
+    avgPaceSecPerMile: treadmill ? timerSeconds / distanceMiles : null,
     avgSpeedMPS: distanceMeters === undefined ? null : distanceMeters / timerSeconds,
     avgHeartRate: avgHeartRate ?? null, cadenceSPM: cadenceSPM ?? null,
     elevationGainM: null, calories: null, hasRoute: false,
     hrDriftPct: null, efficiencyRaw: null, efficiencyScore: null,
     availability: {
       durationSeconds: "measured", elapsedSeconds: "measured", avgHeartRate: availability(avgHeartRate),
-      distanceMeters: channel(distanceMeters), cadenceSPM: channel(cadenceSPM),
+      distanceMeters: kind === "cycling" ? availability(distanceMeters) : channel(distanceMeters), cadenceSPM: channel(cadenceSPM),
       elevationGainM: "unsupported", calories: "unsupported",
     },
   };

@@ -236,11 +236,22 @@ describe("armed strength and Pilates claims", () => {
   it("admits both Eastern endpoints before cutoff and activation, excluding other dates and sports", async () => {
     const h = await setup([strength, pilates, { ...strength, id: "103", startMs: floor - 1 },
       { ...pilates, id: "104", startMs: pilates.startMs + 1000 },
-      ...["cycling", "hiit", "walking"].map((type, i) => ({ ...strength, id: String(200 + i), type }))]);
+      ...["motorcycling", "hiking", "walking"].map((type, i) => ({ ...strength, id: String(200 + i), type }))]);
     expect((await h.check()).importedActivityIds).toEqual(["101", "102"]);
     expect(h.acquired).toEqual([{ ...strength, backfillDate: fromDate }, { ...pilates, backfillDate: throughDate }]);
     expect(await h.store.waitingCount()).toBe(0);
   });
+  it.each(["cycling", "hiit"])("stages %s once on a historical date even if observed recently", async type => {
+    const row = { ...strength, type };
+    const h = await setup([row], { recent: [row] });
+    expect((await h.check()).importedActivityIds).toEqual([row.id]);
+    expect(h.acquired).toEqual([{ ...row, backfillDate: fromDate }]);
+    expect(await h.store.waitingCount()).toBe(0);
+    const off = await setup([row], { added: false });
+    expect((await off.check()).importedActivityIds).toEqual([]);
+    expect(off.acquired).toEqual([]);
+  });
+
   it("keeps the date and switch gates at acquisition even on a retry", async () => {
     const marked = { ...strength, backfillDate: fromDate };
     expect(ineligible(marked, { allRuns: false, addedFromMs: now })).toBe("before_cutoff");

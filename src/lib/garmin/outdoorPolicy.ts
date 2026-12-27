@@ -15,7 +15,7 @@ export type Observation = {
   timer: number;
   meters: number;
 };
-/** Garmin's own totals for a treadmill, strength or Pilates activity. */
+/** Garmin's own totals for an added activity. */
 export type AddedObservation = Omit<Observation, "meters"> & { kind: GarminAddedKind; meters?: number };
 export type AddedOutcome =
   | { state: "verified"; detail: NormalizedDetail }
@@ -195,6 +195,9 @@ export function assessAddedKind(
     timer > elapsed || elapsed > fitLimits.elapsedSeconds) return unverified("clock");
   if (kind === "treadmill_run" && (!agrees(s.distanceM, distance, 0.010000001) || s.distanceM! > 10 * timer))
     return unverified("clock");
+  // A stationary ride can lack distance. Only the recorded FIT total is published.
+  if (kind === "cycling" && s.distanceM !== undefined && (!Number.isFinite(s.distanceM) || s.distanceM < 0))
+    return unverified("original");
   const normalized = normalizeAddedKind({
     ...input, records: input.records.map(row => ({ ...row, positionLat: undefined, positionLong: undefined })),
   }, kind);

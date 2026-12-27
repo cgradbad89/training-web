@@ -9,9 +9,16 @@ import { normalizeFitProjection, type FitActivityProjection } from "@/lib/garmin
 import type { FitIntakeEvidence } from "@/lib/garmin/fitIntake";
 import { assessAddedKind, type AddedObservation, type AddedOutcome } from "@/lib/garmin/outdoorPolicy";
 import type { Candidate } from "@/lib/garmin/scheduledSync.server";
-import { addedKinds, kindStart, typeKeys } from "@/lib/garmin/__tests__/addedKindFixtures";
+import { addedKinds, addedWires, kindStart, outdoorWire, typeKeys } from "@/lib/garmin/__tests__/addedKindFixtures";
 import { memoryStore } from "@/services/__tests__/memoryStore";
-import { garminParentWorkout } from "@/utils/garminWorkout";
+import { classifyGarminActivity } from "@/lib/garmin/activityKinds";
+import { claimAfterSkip, ineligible } from "@/lib/garmin/scheduledSync.server";
+import { isOtfOrHiit } from "@/utils/duplicateDetection";
+import { selectRuns } from "@/utils/runSelection";
+import { computeTrainingLoadV2, resolveDisplayLoad } from "@/utils/trainingLoad";
+import { WORKOUT_CATEGORY_HK_TYPES } from "@/types/plan";
+import { summarize } from "@/app/(app)/annual-insights/annualAnalysis";
+import { qualifyGarminWorkout, garminParentWorkout } from "@/utils/garminWorkout";
 import { acquireScheduled } from "./d27Provider.mts";
 import { screenOrdinaryActivity } from "./ownerAssessment.mts";
 import * as decoder from "./ordinaryFitDecode.mts";
@@ -19,8 +26,8 @@ import { trace } from "./d27Trace.mts";
 
 // The FIT SDK is not installed here, so each fixture is the decoder's projection
 // of an invented file. The bounded decoder thread itself is not exercised.
-type Kind = (typeof addedKinds)[number];
-const codes = { treadmill_run: [1, 1], strength: [10, 20], pilates: [10, 44] } as const;
+type Kind = (typeof addedKinds)[number] | "hiit" | "cycling";
+const codes = { treadmill_run: [1, 1], strength: [10, 20], pilates: [10, 44], hiit: [62, 0], cycling: [2, 0] } as const;
 const manual = "manual_f4137838-6438-49da-84ba-90c7de96838a";
 const activity = "9001", start = kindStart, elapsed = 1860, timer = 1800, meters = 4828.03;
 const fitStart = (start - Date.UTC(1989, 11, 31)) / 1000;
@@ -76,6 +83,12 @@ async function acquire(type: string, detail = detailReply(type), addedFromMs: nu
 }
 const decodes = (value: AddedOutcome) => vi.spyOn(decoder, "decodeAddedOriginal").mockResolvedValue(value);
 
+const seedInventory = () => memoryStore(firestore, "owner", [{ id: manual, data: {
+  workoutId: manual, source: "manual", entrySource: "manual", sourceName: "Manual Entry", activityType: "pilates",
+  displayType: "Pilates", isRunLike: false, durationSeconds: 3600,
+  startDate: new Date("2026-11-01T14:00:00Z"), endDate: new Date("2026-11-01T15:00:00Z"),
+} }]);
+
 beforeEach(() => { vi.spyOn(console, "warn").mockImplementation(() => {}); trace.begin(); });
 afterEach(() => vi.restoreAllMocks());
 
@@ -93,11 +106,7 @@ describe("treadmill, strength and Pilates import", () => {
     const parsed = parseStoredDetail(result.bytes.toString(), { id: activity, startMs: start });
     const claim = "c".repeat(64), workoutId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
     const summary = workoutSummary(parsed, workoutId, result.sha256, 1, now);
-    const { docs, inventory } = memoryStore(firestore, "owner", [{ id: manual, data: {
-      workoutId: manual, source: "manual", entrySource: "manual", sourceName: "Manual Entry", activityType: "pilates",
-      displayType: "Pilates", isRunLike: false, durationSeconds: 3600,
-      startDate: new Date("2026-11-01T14:00:00Z"), endDate: new Date("2026-11-01T15:00:00Z"),
-    } }]);
+    const { docs, inventory } = seedInventory();
     const object = { key: "k", generation: "1", sha256: result.sha256, bytes: result.bytes.length };
     expect(await inventory.publishGarmin({ claim, id: activity, startMs: start, object, summary }, () => true)).toBe("published");
     expect((await inventory.view()).rows).toHaveLength(2);
@@ -277,4 +286,86 @@ it("returns unavailable on a decoder timeout or cancellation", async () => {
     .toEqual({ state: "unavailable" });
   expect(await decoder.decodeRunOriginal(bytes, Date.now() + 5000, AbortSignal.abort(), observation))
     .toEqual({ state: "unavailable" });
+});
+
+describe("D27 HIIT and rides", () => {
+  it.each(["hiit", "cycling", "road_biking", "mountain_biking", "gravel_cycling", "cyclocross",
+    "downhill_biking", "track_cycling", "recumbent_cycling", "bmx", "indoor_cycling", "virtual_ride",
+    "e_bike_fitness", "e_bike_mountain"])("admits only the exact %s key with added kinds enabled", type => {
+    expect(classifyGarminActivity(type)).toBe(type === "hiit" ? type : "cycling");
+    expect(ineligible(row(type), { allRuns: true })).toBe("other_activity_type");
+    expect(ineligible(row(type), { allRuns: true, addedFromMs: start })).toBeUndefined();
+  });
+  it.each(["motorcycling", "walking", "hiking", "HIIT", "other_cycling", "cycling "])("rejects %s", type => {
+    expect(classifyGarminActivity(type)).toBeNull();
+    expect(ineligible(row(type), { allRuns: true, addedFromMs: start })).toBe("other_activity_type");
+  });
+  it.each([
+    ["hiit", 62, 0], ["hiit", 4, 70], ["hiit", 10, 70],
+    ["cycling", 2, 0], ["cycling", 21, 0], ["cycling", 4, 5], ["cycling", 10, 5],
+    ["cycling", 4, 6], ["cycling", 10, 6],
+  ] as const)("checks %s sport %i and sub-sport %i independently of the list", (kind, sport, subSport) => {
+    const input = projection(kind, { sport, subSport });
+    expect(assess(kind, input).state).toBe("verified");
+    const other = kind === "hiit" ? "cycling" : "hiit";
+    expect(assess(other, input)).toEqual({ state: "unverified", reason: "conflict" });
+    expect(claimAfterSkip(row(other), "recording_unverified")).toEqual({ state: "retryable" });
+  });
+
+  it.each([
+    ["hiit", "hiit", meters], ["cycling", "road_biking", meters], ["cycling", "indoor_cycling", undefined],
+  ] as const)("publishes %s from %s with recorded distance %s", async (kind, type, distanceM) => {
+    const base = projection(kind, { distanceM, totalAscentM: 20, totalDescentM: 12, avgCadenceRpm: 85 });
+    const outcome = assess(kind, { ...base,
+      laps: [{ ...base.sessions[0], index: 0 }],
+      records: base.records.map(r => ({ ...r, positionLat: 100, positionLong: 200, altitudeM: 20,
+        enhancedAltitudeM: 24, cadenceRpm: 91, distanceM })),
+    });
+    if (outcome.state !== "verified") throw Error("FIT not verified");
+    const decode = decodes(outcome);
+    const { result } = await acquire(type, detailReply(type, { summary: { distance: distanceM } }));
+    expect(decode.mock.calls[0][3]).toMatchObject({ kind });
+    if (result.state !== "normalized") throw Error("not acquired");
+    const parsed = parseStoredDetail(result.bytes.toString(), row(type));
+    const detail = JSON.stringify(parsed.detail);
+    expect(detail).not.toMatch(/latDeg|lonDeg|altitudeM|elevationGainM|elevationLossM|calories|cadenceSPM/i);
+    if (kind === "hiit") expect(detail).not.toMatch(/distanceM/i);
+    const wire = workoutSummary(parsed, addedWires[kind].workoutId, result.sha256, 1, now);
+    const { inventory, docs } = seedInventory();
+    expect(await inventory.publishGarmin({ claim: "c".repeat(64), id: activity, startMs: start, summary: wire,
+      object: { key: "k", generation: "1", sha256: result.sha256, bytes: result.bytes.length } }, () => true)).toBe("published");
+    const parent = docs.get("users/owner/healthWorkouts/" + wire.workoutId)!;
+    const read = garminParentWorkout(wire.workoutId, parent);
+    expect(read).toMatchObject({ isRunLike: false, avgPaceSecPerMile: null, cadenceSPM: null,
+      calories: null, elevationGainM: null, hasRoute: false, avgHeartRate: 121,
+      displayType: kind === "cycling" ? "Cycling" : "HIIT" });
+    expect(WORKOUT_CATEGORY_HK_TYPES[kind]).toContain(read.activityType);
+    expect(isOtfOrHiit(read)).toBe(kind === "hiit");
+    expect(resolveDisplayLoad(read, 190, 55)).toBe(computeTrainingLoadV2(timer, 121, 190, 55, read.activityType));
+    if (kind === "cycling" && distanceM) {
+      expect(read.distanceMiles).toBeCloseTo(distanceM / 1609.344);
+      expect(read.avgSpeedMPS).toBeCloseTo(distanceM / timer);
+    } else {
+      expect(parent).not.toHaveProperty("distanceMiles");
+      expect(read).toMatchObject({ distanceMilesRecorded: false, distanceMeters: null, avgSpeedMPS: null });
+    }
+    expect((await inventory.view()).rows).toHaveLength(2);
+  });
+
+  it("counts rides and classes only as workouts in weekly selection and Annual Insights", () => {
+    const run = qualifyGarminWorkout(outdoorWire);
+    const records = [run, qualifyGarminWorkout(addedWires.hiit),
+      qualifyGarminWorkout({ ...addedWires.cycling, distanceMeters: 160934.4 })];
+    expect(selectRuns(records)).toEqual([run]);
+    const report = summarize({ records, duplicates: [] }, { start: "2027-01-01", end: "2027-01-31" });
+    expect(report.metrics.miles.value).toBeCloseTo(3);
+    expect(report.metrics.workouts.value).toBe(2);
+  });
+
+  it("rejects malformed v2 channels and unknown kinds", () => {
+    expect(() => qualifyGarminWorkout({ ...addedWires.hiit, distanceMeters: 1 })).toThrow();
+    expect(() => qualifyGarminWorkout({ ...addedWires.cycling, cadenceSPM: 80 })).toThrow();
+    expect(() => qualifyGarminWorkout({ ...addedWires.cycling, distanceMeters: -1 })).toThrow();
+    expect(() => qualifyGarminWorkout({ ...addedWires.cycling, kind: "motorcycling" as never })).toThrow();
+  });
 });

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { dailyHealthRange, shiftCalendarDate, splitDateRange } from "./dailyHealthSync";
 import { runBackfillFloor } from "./runLimits";
-import { classifyGarminActivity, classifyGarminRunKind } from "./activityKinds";
+import { classifyGarminActivity, classifyGarminRunKind, isBackfillKind } from "./activityKinds";
 import { routineEasternDay } from "./routineManualAdmission.server";
 
 // Never log arbitrary error names, codes, messages or provider data.
@@ -32,7 +32,7 @@ export const syncLimits = Object.freeze({
   // Six slow imports do not fit in one run. Start one only with time to finish
   // and publish it, and leave the rest to the same-day retry.
   acquisitionStartMargin: 45_000,
-  // How long a failing treadmill, strength or Pilates activity may hold the
+  // How long a failing added activity may hold the
   // checkpoint. It must stay below scanDays, or it would block later imports.
   addedKindRetry: 3 * 86_400_000,
   // Days of activities per check. One check a day must cover more than one day
@@ -85,7 +85,7 @@ export type Candidate = {
   id: string;
   startMs: number;
   type: string;
-  /** Only on a strength/Pilates claim admitted inside an armed Eastern date range. */
+  /** Only on a non-run claim admitted inside an armed Eastern date range. */
   backfillDate?: string;
 };
 export type SkipReason = "excluded" | "before_cutoff" | "before_activation" | "other_activity_type" | "manual_or_structured" |
@@ -194,7 +194,7 @@ export function rollCalendar(state: SyncState, now: number) {
   }
 }
 
-/** Treadmill, strength and Pilates import. Off unless the worker says "on". */
+/** Treadmill and non-run imports. Off unless the worker says "on". */
 export function addedKindsEnabled(value: string | undefined) {
   if (value !== undefined && value !== "" && value !== "off" && value !== "on")
     throw Error("GARMIN_D27_ADDED_KINDS must be on or off");
@@ -221,7 +221,7 @@ function isAdded(row: Candidate) {
 
 export function isBackfillWorkout(row: Candidate) {
   const kind = classifyGarminActivity(row.type);
-  return (kind === "strength" || kind === "pilates") && row.startMs >= runBackfillFloor &&
+  return isBackfillKind(kind) && row.startMs >= runBackfillFloor &&
     row.backfillDate === routineEasternDay(row.startMs);
 }
 

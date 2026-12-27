@@ -208,10 +208,21 @@ describe("disabled Garmin workout measurement", () => {
     expect(result.runningPlanInput).toBeUndefined();
   });
 
+  it.each([[2, "cycling"], [62, "hiit"]] as const)("keeps sport %i out of running inputs", (sport, kind) => {
+    const input = { ...base, sessions: [{ ...session, sport }] };
+    const projected = projectFitWorkoutCandidate(candidate(input), "non-run");
+    expect(projected.summary).toMatchObject({ activityClass: kind, isRunLike: false });
+    expect(projected.summary.distanceMeters).toBe(sport === 2 ? session.distanceM : undefined);
+    expect(projected.runMileage).toBeUndefined();
+    expect(projected.runningPlanInput).toBeUndefined();
+    expect(projected.workoutPlanInput).toBeDefined();
+    expect(normalizeFitProjection(input)).toMatchObject({ status: "held", code: "activity" });
+  });
+
   it("holds unverified class, multisession, manual, contradictory and over-budget inputs", () => {
     for (const input of [
       { ...base, environment: "unknown" }, { ...base, reportedSessions: 2 }, { ...base, manual: true },
-      { ...base, sessions: [{ ...session, sport: 2 }] }, { ...base, sessions: [{ ...session, subSport: 1 }] },
+      { ...base, sessions: [{ ...session, sport: 5 }] }, { ...base, sessions: [{ ...session, subSport: 1 }] },
     ] as const) expect(normalizeFitWorkoutCandidate(input)).toEqual({ status: "held", code: "activity" });
     expect(normalizeFitWorkoutCandidate({ ...base, workoutSteps: [{ stepIndex: 0 }, { stepIndex: 0 }] }))
       .toEqual({ status: "held", code: "measurements" });

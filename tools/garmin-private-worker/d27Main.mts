@@ -38,7 +38,7 @@ const scope = {
 const store = scheduledSyncStore(database(ownerDatabase, account("worker"), () => google), uid);
 const objects = detailObjects(google);
 // With both switches off, only ordinary road runs can be acquired.
-// The worker admits older strength/Pilates only through the armed claim path.
+// The worker admits older non-runs only through the armed claim path.
 const allRuns = allRunsEnabled(process.env.GARMIN_D27_ALL_RUNS);
 const addedKinds = addedKindsEnabled(process.env.GARMIN_D27_ADDED_KINDS);
 let addedFrom: number | undefined;

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-import { fitDecoder } from "./fitLimits.mjs";
+import { fitDecoder, fitNonRun } from "./fitLimits.mjs";
 
 const version = fitDecoder.profileVersion;
 const sdkRoot = new URL("../../../tools/garmin-fit-local/node_modules/@garmin/fitsdk/", import.meta.url);
@@ -10,8 +10,8 @@ const heldActivity = reason => ({ status: "held", code: "activity", ...(reason &
 /** Classify allowlisted SDK fields without loading the FIT SDK. */
 export function fitActivityHold(source, { sport, subSport }, reportedSessions, hasWorkout) {
   if (reportedSessions !== 1) return heldActivity(reportedSessions > 1 ? "multisession" : undefined);
-  if (sport === 10 && subSport === 20) return heldActivity("strength");
-  if ((sport === 4 || sport === 10) && subSport === 44) return heldActivity("pilates");
+  const nonRun = fitNonRun(sport, subSport);
+  if (nonRun) return heldActivity(nonRun);
   if (sport === 1 && subSport === 1) return heldActivity("treadmill");
   if (source.structured !== false || hasWorkout) return heldActivity(sport === 1 ? "structured-running" : undefined);
   if (source.environment !== "outdoor") return heldActivity();
