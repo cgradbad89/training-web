@@ -33,6 +33,7 @@ import {
 } from "@/utils/settingsRecompute";
 import { RACE_DISTANCE_MILES } from "@/types/race";
 import { formatPace, parsePaceString } from "@/utils/pace";
+import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { computeMaxHrSuggestion } from "@/utils/maxHrSuggestion";
 import {
   buildQualifyingEfforts,
@@ -125,6 +126,8 @@ export default function SettingsPage() {
   const uid = user?.uid ?? null;
   const {
     userSettings,
+    overrides,
+    overridesResolution,
     workouts,
     races,
     settingsLoading,
@@ -150,11 +153,11 @@ export default function SettingsPage() {
   const [maxHeartRate, setMaxHeartRate] = useState("");
   const [restingHeartRate, setRestingHeartRate] = useState("");
   const [thresholdPace, setThresholdPace] = useState("");
-  const [suggestedMaxHeartRate, setSuggestedMaxHeartRate] = useState<
-    number | null
-  >(null);
-  const [thresholdSuggestion, setThresholdSuggestion] =
-    useState<ThresholdPaceSuggestion | null>(null);
+  const suggestionRuns = useMemo(() => overridesResolution === "success" && workoutsResolution === "success"
+    ? selectEffectiveWorkouts(workouts, overrides).filter(w => w.isRunLike)
+    : null, [overrides, overridesResolution, workouts, workoutsResolution]);
+  const [hrResult, setHrResult] = useState<{ runs: typeof suggestionRuns; value: number | null } | null>(null);
+  const suggestedMaxHeartRate = hrResult?.runs === suggestionRuns ? hrResult.value : null;
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -191,14 +194,11 @@ export default function SettingsPage() {
         ? formatPace(settings.thresholdPaceSecPerMile)
         : ""
     );
-    setSuggestedMaxHeartRate(settings?.suggestedMaxHeartRate ?? null);
+  }, [racesLoading, settingsLoading, uid, user?.displayName, userSettings, workoutsLoading]);
 
-    if (isRacePerformanceDisplayEnabled()) {
-      setThresholdSuggestion(null);
-      return;
-    }
-
-    const runs = workouts.filter((w) => w.isRunLike);
+  const thresholdSuggestion = useMemo(() => {
+    if (!suggestionRuns || isRacePerformanceDisplayEnabled()) return null;
+    const runs = suggestionRuns;
     const runInputs = runs.map((r) => ({
       workoutId: r.workoutId,
       distanceMiles: r.distanceMiles,
@@ -227,21 +227,11 @@ export default function SettingsPage() {
       min: 1.04,
       max: 1.10,
     });
-    const suggestion = computeThresholdPaceSuggestion(
+    return computeThresholdPaceSuggestion(
       fitTen ? predictSeconds(fitTen, 10.0) : null,
       fitHalf ? predictSeconds(fitHalf, 13.109) : null
     );
-    setThresholdSuggestion(suggestion);
-  }, [
-    races,
-    racesLoading,
-    settingsLoading,
-    uid,
-    user?.displayName,
-    userSettings,
-    workouts,
-    workoutsLoading,
-  ]);
+  }, [races, suggestionRuns]);
 
   const defaultTargetPaceSeconds = useMemo(
     () => parsePaceString(defaultTargetPace),
@@ -253,15 +243,15 @@ export default function SettingsPage() {
   );
 
   async function handleSuggestMaxHr() {
-    if (!uid || suggestingHr) return;
+    if (!uid || !suggestionRuns || suggestingHr) return;
 
     setSuggestingHr(true);
     setMessage(null);
     setError(null);
     try {
-      const values = await gatherRecentRunHr(uid);
+      const values = await gatherRecentRunHr(uid, undefined, suggestionRuns);
       const suggestion = computeMaxHrSuggestion(values);
-      setSuggestedMaxHeartRate(suggestion);
+      setHrResult({ runs: suggestionRuns, value: suggestion });
       if (suggestion) {
         await saveUserSettingsSuggestions(uid, {
           suggestedMaxHeartRate: suggestion,
@@ -486,7 +476,7 @@ export default function SettingsPage() {
               <button
                 type="button"
                 onClick={handleSuggestMaxHr}
-                disabled={suggestingHr}
+                disabled={suggestingHr || !suggestionRuns}
                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary/10 px-4 text-sm font-semibold text-primary transition-colors hover:bg-primary/20 disabled:opacity-50"
               >
                 {suggestingHr ? <LoadingSpinner size="sm" /> : <Sparkles size={16} />}
