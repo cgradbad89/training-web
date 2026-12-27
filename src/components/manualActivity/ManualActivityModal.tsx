@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef,
 import { AlertTriangle, X } from "lucide-react";
 import { useAppData } from "@/contexts/AppDataContext";
 import { readManualActivityReview } from "@/services/manualActivityMediationClient";
-import { readConfirmedManualEdit } from "@/services/manualEditReadback";
+import { manualCreateExists, readConfirmedManualEdit } from "@/services/manualEditReadback";
 import type { WorkoutOverride } from "@/types/workoutOverride";
 import type { ManualReview } from "@/services/manualActivityReview.server";
 import { guardedManualActivity, useManualActivityActions } from "@/hooks/useManualActivityActions";
@@ -82,7 +82,7 @@ function dayBefore(date: Date, days: number): Date {
 
 export function ManualActivityModal({ mode, onClose, onSaved, isDetailCurrent }: ManualActivityModalProps) {
   const { user, sessionEpoch, isSessionCurrent } = useAuth();
-  const { workouts, workoutsHistoryComplete, captureOverrideReadback } = useAppData();
+  const { workouts, workoutsHistoryComplete, captureOverrideReadback, refreshWorkouts } = useAppData();
   const { create, createGuarded, update, updateReviewed } = useManualActivityActions();
   const isEdit = mode.type === "edit";
   const editing = isEdit ? mode.workout : null;
@@ -93,13 +93,13 @@ export function ManualActivityModal({ mode, onClose, onSaved, isDetailCurrent }:
       : emptyManualActivityForm(mode.defaultKind)
   );
   const guardedCreation = !isEdit && guardedManualActivity();
-  const createAttempted = useRef(false);
+  const uncertain = useRef(false);
   const createSignal = useRef<AbortController | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     createSignal.current = controller;
     return () => controller.abort();
-  }, [user?.uid]);
+  }, [user?.uid, sessionEpoch]);
   const reviewedEdit = isEdit && guardedManualActivity();
   const editingId = editing?.workoutId;
   const [review, setReview] = useState<{ uid: string; epoch: number; data: ManualReview; signal: AbortSignal }>();
@@ -228,11 +228,21 @@ export function ManualActivityModal({ mode, onClose, onSaved, isDetailCurrent }:
   );
 
   const persist = async (input: ManualActivityInput) => {
+    const sameInput = (stored: ManualActivityInput) =>
+      (Object.keys(input) as (keyof ManualActivityInput)[]).every(key => input[key] === stored[key]);
     if (guardedCreation) {
       const signal = createSignal.current?.signal;
-      if (!signal || signal.aborted || createAttempted.current) throw Error("Refresh your activities before starting a new draft.");
-      createAttempted.current = true;
-      await createGuarded(input, idempotencyId, signal);
+      if (!signal || signal.aborted || !user) throw Error("Refresh your activities before starting a new draft.");
+      if (uncertain.current && await manualCreateExists(user.uid, idempotencyId, signal)) {
+        const current = await readManualActivityReview(idempotencyId, () => user.getIdToken(), signal);
+        if (signal.aborted || !isSessionCurrent(sessionEpoch)) return;
+        if (!sameInput(current.input)) throw Error("An activity already exists with different values. Review it before editing.");
+        void refreshWorkouts({ afterMutation: true });
+      } else {
+        if (signal.aborted || !isSessionCurrent(sessionEpoch)) return;
+        uncertain.current = true;
+        await createGuarded(input, idempotencyId, signal);
+      }
       if (!signal.aborted) onClose();
       return;
     }
@@ -240,7 +250,18 @@ export function ManualActivityModal({ mode, onClose, onSaved, isDetailCurrent }:
       const current = () => !!activeReview && !activeReview.signal.aborted &&
         isSessionCurrent(sessionEpoch) && detailGuard.current?.() !== false;
       if (!activeReview || !current()) throw Error("Open a fresh manual review before saving.");
-      await updateReviewed(activeReview.data, input, activeReview.signal);
+      let confirmed = false;
+      if (uncertain.current && user) {
+        const latest = await readManualActivityReview(activeReview.data.workoutId, () => user.getIdToken(), activeReview.signal);
+        if (!current()) return;
+        confirmed = sameInput(latest.input);
+        if (!confirmed && latest.revision !== activeReview.data.revision)
+          throw Error("This activity changed. Review the latest version before replacing it.");
+      }
+      if (!confirmed) {
+        uncertain.current = true;
+        await updateReviewed(activeReview.data, input, activeReview.signal);
+      }
       if (!current()) return;
       try {
         const publishOverride = captureOverrideReadback(activeReview.uid, activeReview.data.workoutId);
@@ -251,7 +272,10 @@ export function ManualActivityModal({ mode, onClose, onSaved, isDetailCurrent }:
         if (!publishOverride(saved.override, current)) throw Error("Override changed during readback.");
         onSaved(saved.workout, saved.override);
       } catch {
-        if (current()) throw Error("Your edit was saved, but the latest details could not be verified. Reload before making another change.");
+        if (current()) {
+          setReview(undefined);
+          setSaveError("Your edit was saved, but the latest details could not be verified. Reload before making another change.");
+        }
       }
       return;
     }
@@ -273,7 +297,7 @@ export function ManualActivityModal({ mode, onClose, onSaved, isDetailCurrent }:
     savingRef.current = true;
     setSaving(true);
     try {
-      if (!isEdit && !skipDuplicateCheck) {
+      if (!isEdit && !skipDuplicateCheck && !uncertain.current) {
         let matches: PossibleDuplicate[] = [];
         try {
           matches = findPossibleDuplicates(parsed.input, await candidatesFor(parsed.input));
@@ -288,9 +312,8 @@ export function ManualActivityModal({ mode, onClose, onSaved, isDetailCurrent }:
       }
       await persist(parsed.input);
     } catch (err) {
-      if (reviewedEdit) setReview(undefined);
       setDuplicates(null);
-      setSaveError(err instanceof Error ? err.message : "This change wasn't confirmed. Check your activities before trying again.");
+      setSaveError("Not confirmed. " + (err instanceof Error ? err.message : "Check your activities before trying again."));
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -336,7 +359,7 @@ export function ManualActivityModal({ mode, onClose, onSaved, isDetailCurrent }:
             void submit(false);
           }}
         >
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-5">
+          <fieldset disabled={saving} className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-5">
             <Field id={fieldId("kind")} label="Activity type" error={errors.kind}>
               <select
                 ref={firstFieldRef}
@@ -490,7 +513,7 @@ export function ManualActivityModal({ mode, onClose, onSaved, isDetailCurrent }:
                 onChange={(event) => { setField("notes", event.target.value); clearError("notes"); }}
               />
             </Field>
-          </div>
+          </fieldset>
 
           {/* Pinned outside the scroller: a warning below the fold would leave
               "Save Anyway" on screen with no visible reason. */}

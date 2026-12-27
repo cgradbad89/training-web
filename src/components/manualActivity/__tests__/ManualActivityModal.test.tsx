@@ -6,6 +6,7 @@ import { type HealthWorkout } from "@/types/healthWorkout";
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const h = vi.hoisted(() => ({
+  guarded: false, exists: vi.fn(), review: vi.fn(), refresh: vi.fn(), guardedCreate: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
   workouts: [] as HealthWorkout[],
@@ -13,12 +14,14 @@ const h = vi.hoisted(() => ({
   fetchRange: vi.fn(),
 }));
 vi.mock("@/hooks/useManualActivityActions", () => ({
-  guardedManualActivity: () => false, // Exercise the legacy/default writer contract.
-  useManualActivityActions: () => ({ create: h.create, update: h.update, remove: vi.fn() }),
+  guardedManualActivity: () => h.guarded,
+  useManualActivityActions: () => ({ createGuarded: h.guardedCreate, create: h.create, update: h.update, remove: vi.fn() }),
 }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { uid: "owner" } }) }));
+vi.mock("@/services/manualEditReadback", () => ({ manualCreateExists: h.exists }));
+vi.mock("@/services/manualActivityMediationClient", () => ({ readManualActivityReview: h.review }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isSessionCurrent: () => true, user: { uid: "owner" } }) }));
 vi.mock("@/contexts/AppDataContext", () => ({
-  useAppData: () => ({ workouts: h.workouts, workoutsHistoryComplete: h.historyComplete }),
+  useAppData: () => ({ refreshWorkouts: h.refresh, workouts: h.workouts, workoutsHistoryComplete: h.historyComplete }),
 }));
 vi.mock("@/services/healthWorkouts", () => ({ fetchHealthWorkoutsInRange: h.fetchRange }));
 
@@ -77,6 +80,8 @@ const buttonNamed = (name: string) =>
   [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === name) as HTMLButtonElement | undefined;
 
 beforeEach(() => {
+  h.guarded = false;
+  h.guardedCreate.mockReset(); h.exists.mockReset(); h.review.mockReset();
   h.create.mockReset().mockResolvedValue(savedWorkout());
   h.update.mockReset().mockResolvedValue({ workout: savedWorkout(), plans: [] });
   h.fetchRange.mockReset().mockResolvedValue([]);
@@ -309,5 +314,61 @@ describe("ManualActivityModal", () => {
       root.render(<ManualActivityModal mode={{ type: "create", defaultKind: "outdoor_run" }} onClose={() => {}} onSaved={onSaved} />);
     });
     expect(document.activeElement).toBe(notes);
+  });
+});
+
+describe("uncertain guarded creation", () => {
+  async function lostReply() {
+    h.guarded = true;
+    h.guardedCreate.mockRejectedValueOnce(Error("Lost reply"));
+    await render({ type: "create", defaultKind: "outdoor_run" });
+    await fillValidRun();
+    await act(async () => setValue("textarea", "Keep these notes"));
+    await submit();
+    expect(container.textContent).toContain("Not confirmed");
+    expect(container.querySelector("textarea")?.value).toBe("Keep these notes");
+    expect(onClose).not.toHaveBeenCalled();
+  }
+  it("reuses the same id after server absence", async () => {
+    await lostReply();
+    h.exists.mockResolvedValue(false);
+    await submit();
+    expect(h.guardedCreate.mock.calls[1][1]).toBe(h.guardedCreate.mock.calls[0][1]);
+    expect(h.exists).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+  it("resolves a lost reply after commit without another create", async () => {
+    await lostReply();
+    h.exists.mockResolvedValue(true);
+    h.review.mockResolvedValue({input:h.guardedCreate.mock.calls[0][0]});
+    await submit();
+    expect(h.guardedCreate).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+  it("holds on a failed server check", async () => {
+    await lostReply();
+    h.exists.mockRejectedValue(Error("offline"));
+    await submit();
+    expect(h.guardedCreate).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+  it("keeps changed notes if an earlier draft was committed", async () => {
+    await lostReply();
+    h.exists.mockResolvedValue(true);
+    h.review.mockResolvedValue({input:h.guardedCreate.mock.calls[0][0]});
+    await act(async () => setValue("textarea","Revised"));
+    await submit();
+    expect(h.guardedCreate).toHaveBeenCalledOnce();
+    expect(container.querySelector("textarea")?.value).toBe("Revised");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+  it("locks two immediate submits to one guarded operation", async () => {
+    h.guarded = true;
+    await render({ type:"create", defaultKind:"outdoor_run" });
+    await fillValidRun();
+    await act(async () => {
+      for (let i = 0; i < 2; i++) container.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));
+    });
+    expect(h.guardedCreate).toHaveBeenCalledOnce();
   });
 });

@@ -276,3 +276,30 @@ it("does not apply the readback after its detail unmounts", async () => {
   expect(container.textContent).not.toContain("Confirmed title");
   expect(h.dispatch).toHaveBeenCalledOnce();
 });
+
+it.each(["unchanged", "changed", "committed"])("rechecks the revision after an unanswered guarded edit (%s)", async outcome => {
+  h.dispatch.mockRejectedValueOnce(Error("Timeout"));
+  await act(async () => root.render(<Detail />));
+  await act(async () => [...container.querySelectorAll("button")].find(b => b.title === "Edit activity")!.click());
+  const notes = container.querySelector("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(notes, "Draft");
+    notes.dispatchEvent(new Event("input", { bubbles:true }));
+  });
+  const submit = () => act(async () => {
+    container.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));
+  });
+  await submit();
+  expect(container.textContent).toContain("Not confirmed");
+  expect(container.querySelector("textarea")?.value).toBe("Draft");
+  const command = h.dispatch.mock.calls[0][0].command;
+  h.review.mockResolvedValueOnce({workoutId:h.id,
+    revision:outcome === "unchanged" ? command.expectedRevision : "new",
+    input:{...command.input, notes:outcome === "committed" ? "Draft" : "Different"}});
+  const parent = snapshot({...stored, notes:"Draft"});
+  h.read.mockResolvedValueOnce(parent).mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(parent);
+  await submit();
+  expect(h.review).toHaveBeenCalledTimes(2);
+  expect(h.dispatch).toHaveBeenCalledTimes(outcome === "unchanged" ? 2 : 1);
+  expect(!!container.querySelector("form")).toBe(outcome === "changed");
+});

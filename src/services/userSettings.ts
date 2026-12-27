@@ -111,23 +111,26 @@ export async function saveUserSettingsSuggestions(
 
 export async function gatherRecentRunHr(
   uid: string,
-  maxRuns = DEFAULT_MAX_RUNS_FOR_HR_GATHER
+  maxRuns = DEFAULT_MAX_RUNS_FOR_HR_GATHER,
+  effectiveRuns?: import("@/types/healthWorkout").HealthWorkout[]
 ): Promise<number[]> {
-  const q = query(
-    collection(db, "users", uid, "healthWorkouts"),
-    where("isRunLike", "==", true),
-    where("hasRoute", "==", true),
-    orderBy("startDate", "desc"),
-    limit(maxRuns)
-  );
-  const snap = await getDocs(q);
+  // Settings already has the effective projection. Limit that projection, so
+  // excluded runs never consume a slot or trigger a detail read.
+  const candidates = effectiveRuns
+    ? effectiveRuns.filter(w => w.isRunLike && w.hasRoute)
+        .sort((a, b) => b.startDate.getTime() - a.startDate.getTime())
+        .slice(0, maxRuns).map(workout => ({ id: workout.workoutId, workout }))
+    : (await getDocs(query(
+        collection(db, "users", uid, "healthWorkouts"),
+        where("isRunLike", "==", true), where("hasRoute", "==", true),
+        orderBy("startDate", "desc"), limit(maxRuns)
+      ))).docs.map(row => ({ id: row.id, workout: workoutSourceFields(row.data()) }));
   const hrValues: number[] = [];
-
-  for (const workoutDoc of snap.docs) {
-    const workout = workoutSourceFields(workoutDoc.data());
+  for (const { id, workout } of candidates) {
+    if (workout.publicationStatus === "withdrawn") continue;
     const points = requiresPublishedDetail(workout)
-      ? await getRoutePoints(uid, workoutDoc.id, { workout, geometryOnly: true })
-      : await fetchRoutePoints(uid, workoutDoc.id);
+      ? await getRoutePoints(uid, id, { workout, geometryOnly: true })
+      : await fetchRoutePoints(uid, id);
     for (const point of points) {
       if (point.hr != null) hrValues.push(point.hr);
     }
