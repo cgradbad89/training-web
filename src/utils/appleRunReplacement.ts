@@ -84,6 +84,76 @@ export function matchGarminCopy(removed: Pick<RemovedRun, "startMs" | "endMs">,
   return { state: "matched", workoutId: hits[0].workoutId };
 }
 
+export function isHiddenCopy({ override }: Pick<RemovedRun, "override">): boolean {
+  return override?.publicationStatus !== "withdrawn" && override?.isExcluded === true;
+}
+
+export interface LinkGroup {
+  target: string;
+  primary: RemovedRun;
+  duplicates: RemovedRun[];
+  hiddenOnly: boolean;
+}
+export interface LinkIssue {
+  workoutIds: string[];
+  reason: "missing" | "ambiguous" | "conflicting_copies";
+}
+
+// Before import there is no Garmin id. Only collapse exact recordings in
+// the preview. Link independently matches each interval to the publication.
+export function groupCopies(runs: readonly RemovedRun[]): RemovedRun[][] {
+  const groups = new Map<string, RemovedRun[]>();
+  for (const run of runs) {
+    const key = JSON.stringify([run.startMs, run.endMs, run.parent.distanceMeters]);
+    const group = groups.get(key);
+    if (group) group.push(run);
+    else groups.set(key, [run]);
+  }
+  return [...groups.values()].sort(([a], [b]) => a.startMs - b.startMs);
+}
+
+function shoe(run: RemovedRun) {
+  return run.manualShoe.present ? run.manualShoe.shoeId : run.automaticShoe?.shoeId ?? null;
+}
+
+function runType(run: RemovedRun) {
+  const edit = run.override;
+  return (edit?.publicationStatus === "withdrawn" ? null : edit?.runTypeOverride) ?? run.parent.displayType;
+}
+
+export function planLinks(pending: readonly RemovedRun[], garmin: readonly Interval[],
+  alreadyLinked: ReadonlySet<string>): { groups: LinkGroup[]; issues: LinkIssue[] } {
+  const matches = new Map<string, RemovedRun[]>();
+  const groups: LinkGroup[] = [], issues: LinkIssue[] = [];
+  for (const run of pending) {
+    const match = matchGarminCopy(run, garmin);
+    if (match.state !== "matched") issues.push({ workoutIds: [run.workoutId], reason: match.state });
+    else {
+      const group = matches.get(match.workoutId);
+      if (group) group.push(run);
+      else matches.set(match.workoutId, [run]);
+    }
+  }
+  for (const [target, copies] of matches) {
+    const workoutIds = copies.map(r => r.workoutId);
+    if (alreadyLinked.has(target)) {
+      issues.push({ workoutIds, reason: "ambiguous" });
+      continue;
+    }
+    const visible = copies.filter(r => !isHiddenCopy(r));
+    const sources = visible.length ? visible : copies;
+    // Prefer an explicit choice (including manual no-shoe) among equals.
+    const primary = sources.find(r => r.manualShoe.present) ?? sources[0];
+    const entries = new Set(copies.flatMap(r => r.planEntries.map(e => JSON.stringify([e.planId, e.entryId]))));
+    if (entries.size > 1 || sources.some(r => shoe(r) !== shoe(primary) || runType(r) !== runType(primary))) {
+      issues.push({ workoutIds, reason: "conflicting_copies" });
+      continue;
+    }
+    groups.push({ target, primary, duplicates: copies.filter(r => r !== primary), hiddenOnly: !visible.length });
+  }
+  return { groups, issues };
+}
+
 // The SDK constructor is supplied at the file boundary. Plain maps with the
 // tag key are escaped, including maps that look exactly like timestamps.
 const tag = "$appleBackup";

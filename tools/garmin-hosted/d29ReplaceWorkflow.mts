@@ -7,7 +7,7 @@ import { standingInventoryMatches, type OwnerInventory } from "../../src/service
 import { standingOverride } from "../../src/services/ownerWorkoutOverride.server";
 import { stripUndefined } from "../../src/utils/stripUndefined";
 import {
-  encodeBackupValue, matchGarminCopy, newYorkDay, raceWorkoutIds, skipCause,
+  encodeBackupValue, groupCopies, isHiddenCopy, planLinks, newYorkDay, raceWorkoutIds, skipCause,
   type RemovedRun, type ReplaceEvidence, type ReplacementBackup, type SkipCause,
 } from "../../src/utils/appleRunReplacement";
 import { candidate, checkpoint, pairIncludes, readBackup, saveBackup, validateEvidence } from "./d29Backup.mts";
@@ -43,17 +43,34 @@ function shoeSelection(id: string, manual: Record<string, unknown>, automatic: R
     automaticShoe: auto, automaticRemovedAt: removed };
 }
 
+function miles(meters: unknown) {
+  return typeof meters === "number" ? (meters / 1609.344).toFixed(2) + " mi" : "miles missing";
+}
+
+function summary(runs: RemovedRun[], log: Context["log"]) {
+  const groups = groupCopies(runs);
+  let hidden = 0;
+  let totalMeters: number | null = 0;
+  for (const group of groups) {
+    const count = group.filter(isHiddenCopy).length;
+    hidden += count;
+    const { distanceMeters } = group[0].parent;
+    totalMeters = totalMeters !== null && typeof distanceMeters === "number" ? totalMeters + distanceMeters : null;
+    log([newYorkDay(group[0].startMs), miles(distanceMeters), (group.length - count) + " visible", count + " hidden"].join(" | "));
+  }
+  log(["Total " + groups.length + " runs", runs.length + " copies", (runs.length - hidden) + " visible",
+    hidden + " hidden", miles(totalMeters)].join(" | "));
+}
+
 function describe(run: RemovedRun) {
-  const meters = run.parent.distanceMeters;
-  const miles = typeof meters === "number" ? (meters / 1609.344).toFixed(2) + " mi" : "miles missing";
   const shoe = run.manualShoe.present ? (run.manualShoe.shoeId === null ? "explicit none" : "manual") :
     run.automaticShoe ? "automatic" : "unassigned";
   const edit = run.override;
   const dropped = [edit?.distanceMilesOverride != null && "distance", edit?.durationSecondsOverride != null && "duration"]
     .filter(Boolean).join(", ");
-  return [newYorkDay(run.startMs), run.workoutId, miles, "shoe " + shoe, run.planEntries.length + " stored plan links",
+  return [newYorkDay(run.startMs), run.workoutId, miles(run.parent.distanceMeters), "shoe " + shoe, run.planEntries.length + " stored plan links",
     "title from running plan", edit?.runTypeOverride ? "run type override" : "no type override",
-    edit?.isExcluded ? "excluded" : "included", dropped && "NOT carried over: " + dropped].filter(Boolean).join(" | ");
+    isHiddenCopy(run) ? "excluded" : "included", dropped && "NOT carried over: " + dropped].filter(Boolean).join(" | ");
 }
 
 // listDocuments also includes missing intermediate parents. Descend through
@@ -204,84 +221,74 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
     }
   }
 
-  async function checkTarget(tx: Transaction, old: string, target: string) {
-    const [original, copy] = await tx.getAll(doc("healthWorkouts/" + old), doc("healthWorkouts/" + target));
-    requireR1(!original.exists && copy.get("sourceProvider") === "garmin" &&
+  async function checkTarget(tx: Transaction, runs: RemovedRun[], target: string) {
+    const [copy, ...originals] = await tx.getAll(doc("healthWorkouts/" + target),
+      ...runs.map(r => doc("healthWorkouts/" + r.workoutId)));
+    requireR1(originals.every(d => !d.exists) && copy.get("sourceProvider") === "garmin" &&
       copy.get("publicationStatus") === "published" && copy.get("isRunLike") === true);
   }
 
-  async function moveShoe(run: RemovedRun, target: string) {
-    const id = run.workoutId;
-    const shoe = run.manualShoe.present ? run.manualShoe.shoeId : run.automaticShoe?.shoeId;
-    if (shoe === undefined && !run.automaticRemovedAt) return;
+  async function moveShoe(runs: RemovedRun[], target: string) {
+    const [primary] = runs;
+    const shoe = primary.manualShoe.present ? primary.manualShoe.shoeId : primary.automaticShoe?.shoeId;
     await idle();
     await db.runTransaction(async tx => {
-      await checkTarget(tx, id, target);
+      await checkTarget(tx, runs, target);
       const [manualDoc, autoDoc] = await tx.getAll(manualRef, automaticRef);
       const manual = { ...manualDoc.data() }, auto = autoDoc.data() ?? {};
       const assignments = { ...auto.assignments }, removedAt = { ...auto.removedAt };
       if (shoe !== undefined) requireR1(!Object.hasOwn(manual, target) || manual[target] === shoe);
-      if (!Object.hasOwn(manual, id) && !assignments[id] && !removedAt[id]) {
-        // The transaction committed but the local checkpoint may have failed.
-        requireR1(shoe !== undefined ? manual[target] === shoe : removedAt[target] === run.automaticRemovedAt);
+      if (primary.automaticRemovedAt) requireR1(!removedAt[target] || removedAt[target] === primary.automaticRemovedAt);
+      // All old keys move together. If none remain, verify the prior commit.
+      if (runs.every(({ workoutId: id }) => !Object.hasOwn(manual, id) && !assignments[id] && !removedAt[id])) {
+        requireR1((shoe === undefined || manual[target] === shoe) &&
+          (!primary.automaticRemovedAt || removedAt[target] === primary.automaticRemovedAt));
         return;
       }
-      requireR1(isDeepStrictEqual(shoeSelection(id, manual, auto), {
-        manualShoe: run.manualShoe, automaticShoe: run.automaticShoe, automaticRemovedAt: run.automaticRemovedAt ?? null,
-      }));
-      if (shoe !== undefined) {
+      for (const run of runs) {
+        const id = run.workoutId;
+        requireR1(isDeepStrictEqual(shoeSelection(id, manual, auto), {
+          manualShoe: run.manualShoe, automaticShoe: run.automaticShoe, automaticRemovedAt: run.automaticRemovedAt ?? null,
+        }));
         delete manual[id];
-        manual[target] = shoe;
-        tx.set(manualRef, stripUndefined(manual));
-      }
-      if (assignments[id] || removedAt[id]) {
-        if (removedAt[id]) {
-          requireR1(!removedAt[target] || removedAt[target] === removedAt[id]);
-          removedAt[target] = removedAt[id];
-        }
         delete assignments[id];
         delete removedAt[id];
-        tx.set(automaticRef, stripUndefined({ ...auto, assignments, removedAt }));
       }
+      if (shoe !== undefined) manual[target] = shoe;
+      if (primary.automaticRemovedAt) removedAt[target] = primary.automaticRemovedAt;
+      if (shoe !== undefined || runs.some(r => r.manualShoe.present)) tx.set(manualRef, stripUndefined(manual));
+      if (runs.some(r => r.automaticShoe || r.automaticRemovedAt))
+        tx.set(automaticRef, stripUndefined({ ...auto, assignments, removedAt }));
     }, single);
   }
 
-  // Read all plans to catch a collision even when it lives in another plan.
-  // Re-read in each transaction so only matchedWorkoutId on fresh entries changes.
-  async function movePlans(run: RemovedRun, target: string) {
-    const expected = run.planEntries;
-    const inspect = (plans: QueryDocumentSnapshot[]) => {
-      const pending = new Set<string>();
-      const found = new Set<number>();
-      for (const plan of plans) for (const week of planWeeks(plan.data())) for (const entry of week.entries) {
-        if (entry.matchedWorkoutId !== target && entry.matchedWorkoutId !== run.workoutId) continue;
-        const index = expected.findIndex(e => e.planId === plan.id && e.entryId === entry.id);
-        if (index < 0 || found.has(index)) return null;
-        found.add(index);
-        if (entry.matchedWorkoutId === run.workoutId) pending.add(plan.id);
-      }
-      return found.size === expected.length ? pending : null;
-    };
-    const pending = inspect(await all("plans"));
-    if (!pending) return false;
-    for (const planId of pending) {
-      await idle();
-      const ok = await db.runTransaction(async tx => {
-        await checkTarget(tx, run.workoutId, target);
-        const plans = (await tx.get(collection("plans"))).docs;
-        const fresh = inspect(plans);
-        if (!fresh) return false;
-        if (fresh.has(planId)) {
-          const plan = plans.find(p => p.id === planId)!;
-          const weeks = planWeeks(plan.data()).map(week => ({ ...week, entries: week.entries.map(entry =>
-            entry.matchedWorkoutId === run.workoutId ? { ...entry, matchedWorkoutId: target } : entry) }));
-          tx.update(doc("plans/" + planId), stripUndefined({ weeks }));
+  // planLinks permits at most one distinct entry. Check every plan in the
+  // write transaction, including links to hidden copies and the target.
+  async function movePlans(runs: RemovedRun[], target: string) {
+    const [expected] = runs.flatMap(r => r.planEntries);
+    const ids = new Set(runs.map(r => r.workoutId));
+    await idle();
+    return db.runTransaction(async tx => {
+      await checkTarget(tx, runs, target);
+      const plans = (await tx.get(collection("plans"))).docs;
+      let found = false;
+      let changed: Week[] | undefined;
+      for (const plan of plans) {
+        const weeks = planWeeks(plan.data());
+        for (const week of weeks) for (const entry of week.entries) {
+          const match = entry.matchedWorkoutId;
+          if (!match || (match !== target && !ids.has(match))) continue;
+          if (found || plan.id !== expected?.planId || entry.id !== expected.entryId) return false;
+          found = true;
+          if (match !== target) {
+            changed = weeks.map(w => ({ ...w, entries: w.entries.map(e =>
+              e === entry ? { ...e, matchedWorkoutId: target } : e) }));
+          }
         }
-        return true;
-      }, single);
-      if (!ok) return false;
-    }
-    return true;
+      }
+      if (changed) tx.update(doc("plans/" + expected.planId), stripUndefined({ weeks: changed }));
+      return found === !!expected;
+    }, single);
   }
 
   async function carryOverride(run: RemovedRun, target: string) {
@@ -317,7 +324,7 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
   if (mode === "dry" || mode === "remove") {
     requireR1(!file);
     const runs = await select();
-    if (mode === "dry" || !runs.length) return;
+    if (mode === "dry" || !runs.length) return summary(runs, log);
     const backup: ReplacementBackup = { schema: "apple-run-replacement/v1",
       createdAt: new Date().toISOString(), ownerUid: uid, runs };
     const path = saveBackup(ctx.directory, backup, evidence);
@@ -336,6 +343,7 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
         throw Error("Removal incomplete");
       }
     }
+    summary(runs, log);
     return path;
   }
 
@@ -377,26 +385,21 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
   const copies = state.rows.filter(row => row.kind === "publication" &&
     parents.get(row.workoutID)?.sourceProvider === "garmin" && parents.get(row.workoutID)?.isRunLike === true)
     .map(row => ({ workoutId: row.workoutID, startMs: row.startMs, endMs: row.endMs }));
-  const matches = pending.map(run => ({ run, match: matchGarminCopy(run, copies) }));
-  const ready: { run: RemovedRun; target: string }[] = [];
-  for (const { run, match } of matches) {
-    if (match.state !== "matched") log(match.state + " " + run.workoutId);
-    else if (backup.runs.some(other => other.linkedTo === match.workoutId) ||
-      matches.some(m => m.run !== run && m.match.state === "matched" && m.match.workoutId === match.workoutId))
-      log("ambiguous " + run.workoutId);
-    else ready.push({ run, target: match.workoutId });
-  }
-  for (const { run, target } of ready) {
+  const linked = new Set(backup.runs.flatMap(r => r.linkedTo ? [r.linkedTo] : []));
+  const { groups, issues } = planLinks(pending, copies, linked);
+  for (const issue of issues) log(issue.reason + " " + issue.workoutIds.join(", "));
+  for (const { primary, duplicates, target } of groups) {
+    const runs = [primary, ...duplicates];
     await idle();
-    requireR1(!parents.has(run.workoutId));
-    if (!await movePlans(run, target)) {
-      log("Plan conflict " + run.workoutId + " -> " + target + ". Already matched elsewhere or entry changed. Retry after review.");
+    requireR1(runs.every(r => !parents.has(r.workoutId)));
+    if (!await movePlans(runs, target)) {
+      log("Plan conflict " + primary.workoutId + " -> " + target + ". Already matched elsewhere or entry changed. Retry after review.");
       continue;
     }
-    await moveShoe(run, target);
-    await carryOverride(run, target);
+    await moveShoe(runs, target);
+    await carryOverride(primary, target);
     await inventory.view();
-    checkpoint(file, backup, evidence, run, target);
-    log("Linked " + run.workoutId + " -> " + target);
+    checkpoint(file, backup, evidence, runs, target);
+    log("Linked " + runs.map(r => r.workoutId).join(", ") + " -> " + target);
   }
 }

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { outdoorWire } from "../../src/lib/garmin/__tests__/addedKindFixtures";
 import { memoryStore } from "../../src/services/__tests__/memoryStore";
+import * as backups from "./d29Backup.mts";
 import { readBackup, saveBackup } from "./d29Backup.mts";
 import { replaceAppleRuns } from "./d29ReplaceWorkflow.mts";
 
@@ -28,10 +29,10 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+const second = "DBCDFFFF-ABCD-4000-8000-123456789012";
 function setup(extra = false) {
   const directory = mkdtempSync(join(tmpdir(), "d29-synthetic-"));
   dirs.push(directory);
-  const second = "DBCDFFFF-ABCD-4000-8000-123456789012";
   const { docs, inventory } = memoryStore(firestore, uid, [{ id, data: parent },
     ...(extra ? [{ id: second, data: { ...parent, workoutId: second } }] : [])]);
   docs.set(path + "/hrStream/0000", { samples: [{ timestamp: stamp, hr: 120 }] });
@@ -187,11 +188,65 @@ it("moves a removedAt marker and retries a partially linked run without repeatin
   expect(readBackup(file, evidence).runs[0].linkedTo).toBe(target);
 });
 
-it("does not link two removed runs to a single publication", async () => {
+it("does not link conflicting visible copies to a single publication", async () => {
   const { ctx, docs, publish } = setup(true);
+  docs.set(edit + id, { ...docs.get(edit + id), isExcluded: false });
   const file = (await replaceAppleRuns(ctx, "remove"))!;
   await publish();
   await replaceAppleRuns(ctx, "link", file);
-  expect(ctx.log).toHaveBeenCalledWith("ambiguous " + id);
+  expect(ctx.log).toHaveBeenCalledWith("conflicting_copies " + id + ", " + second);
   expect(docs.has(edit + target)).toBe(false);
+});
+
+it("links the visible shoe, drops hidden edits and moves a hidden match in one group checkpoint", async () => {
+  const { ctx, docs, publish } = setup(true);
+  docs.set(manual, { [id]: null, [second]: "visible" });
+  await replaceAppleRuns(ctx, "dry");
+  const total = "Total 1 runs | 2 copies | 1 visible | 1 hidden | miles missing";
+  expect(ctx.log).toHaveBeenLastCalledWith(total);
+  const file = (await replaceAppleRuns(ctx, "remove"))!;
+  expect(ctx.log).toHaveBeenCalledWith("2026-12-01 | miles missing | 1 visible | 1 hidden");
+  expect(ctx.log).toHaveBeenLastCalledWith(total);
+  await publish();
+  const checkpoint = vi.spyOn(backups, "checkpoint");
+  await replaceAppleRuns(ctx, "link", file);
+  expect(checkpoint).toHaveBeenCalledTimes(1);
+  expect(readBackup(file, evidence).runs.map(r => r.linkedTo)).toEqual([target, target]);
+  expect(docs.get(manual)).toEqual({ [target]: "visible" });
+  expect(docs.get(auto)).toEqual({ assignments: {}, removedAt: { another: "old" } });
+  expect(docs.has(edit + target)).toBe(false);
+  expect(docs.get(plan)).toEqual({ weeks: [{ entries: [{ ...entry, matchedWorkoutId: target }] }], untouched: true });
+});
+it("replays a failed group checkpoint without repeating any committed writes", async () => {
+  const { ctx, docs, publish } = setup(true);
+  docs.set(edit + second, { ...docs.get(edit + id), workoutId: second });
+  const file = (await replaceAppleRuns(ctx, "remove"))!;
+  await publish();
+  vi.spyOn(backups, "checkpoint").mockImplementationOnce(() => { throw Error("disk full"); });
+  await expect(replaceAppleRuns(ctx, "link", file)).rejects.toThrow("disk full");
+  expect(readBackup(file, evidence).runs.map(r => r.linkedTo)).toEqual([null, null]);
+  expect(docs.get(edit + target)).toMatchObject({ isExcluded: true, runTypeOverride: "Long Run" });
+  const before = [...docs];
+  await replaceAppleRuns(ctx, "link", file);
+  expect([...docs]).toStrictEqual(before);
+  expect(readBackup(file, evidence).runs.map(r => r.linkedTo)).toEqual([target, target]);
+});
+it("undo restores a partially removed group and the remaining hidden copy still blocks import", async () => {
+  const { ctx, docs } = setup(true);
+  docs.set(edit + second, { ...docs.get(edit + id), workoutId: second });
+  const before = new Map(docs);
+  const rows = (await ctx.inventory.view()).rows;
+  const remove = ctx.inventory.removeNative;
+  ctx.inventory.removeNative = async (run, current) => {
+    if (run.workoutId === second) throw Error("interrupted");
+    await remove(run, current);
+  };
+  await expect(replaceAppleRuns(ctx, "remove")).rejects.toThrow("Removal incomplete");
+  expect(docs.has(path)).toBe(false);
+  expect(await ctx.inventory.recordedAt(startMs)).toBe(true);
+  const file = join(ctx.directory, readdirSync(ctx.directory)[0]);
+  await replaceAppleRuns(ctx, "undo", file);
+  await replaceAppleRuns(ctx, "undo", file);
+  expect(new Set((await ctx.inventory.view()).rows)).toStrictEqual(new Set(rows));
+  for (const [key, value] of before) if (!key.includes("ownerWorkout")) expect(docs.get(key)).toStrictEqual(value);
 });

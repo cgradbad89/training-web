@@ -3,7 +3,7 @@ import { Timestamp } from "@google-cloud/firestore";
 import { expect, it } from "vitest";
 import {
   decodeBackupValue, encodeBackupValue, matchGarminCopy, raceWorkoutIds, skipCause,
-  type CandidateRun, type ReplaceEvidence,
+  groupCopies, isHiddenCopy, planLinks, type RemovedRun, type CandidateRun, type ReplaceEvidence,
 } from "./appleRunReplacement";
 
 const evidence: ReplaceEvidence = { ownerUid: "owner", ownerAccount: "owner@example.invalid",
@@ -68,4 +68,60 @@ it("rejects unsupported values before writing and corrupt instants before restor
   for (const v of [new Date(), new Map(), NaN, Infinity, undefined, -0, BigInt(1), new Uint8Array(2), Array(2)])
     expect(() => encodeBackupValue({ nested: [v] })).toThrow();
   expect(() => decodeBackupValue({ $appleBackup: [42, 1e9] })).toThrow();
+});
+
+function removed(workoutId: string, hidden = false): RemovedRun {
+  return { workoutId, startMs, endMs: run.endMs, inventoryRow: {}, parent: { distanceMeters: 1609.344, displayType: "Run" },
+    override: hidden ? { isExcluded: true } : null, receipts: [], subdocs: [], dismissedPairs: [],
+    manualShoe: { present: false, shoeId: null }, automaticShoe: null, planEntries: [], linkedTo: null };
+}
+const visible = removed("v");
+const hidden = Array.from({ length: 7 }, (_, i) => removed("h" + i, true));
+
+it("summarizes one real run with seven hidden copies and chooses the visible one regardless of order", () => {
+  const all = [...hidden, visible];
+  expect(groupCopies(all)).toEqual([all]);
+  expect(planLinks(all, [copy], none)).toEqual({ groups: [
+    { target: "new", primary: visible, duplicates: hidden, hiddenOnly: false },
+  ], issues: [] });
+});
+it("keeps distinct recordings on the same day separate and matches a single copy", () => {
+  const next = { ...removed("b"), startMs: run.endMs, endMs: run.endMs + 500_000 };
+  expect(groupCopies([next, visible])).toEqual([[visible], [next]]);
+  expect(planLinks([visible], [copy], none).groups[0]).toMatchObject({ primary: visible, duplicates: [] });
+});
+it("carries exclude only when every copy is hidden and agrees", () => {
+  expect(planLinks(hidden, [copy], none).groups[0]).toMatchObject({ primary: hidden[0], hiddenOnly: true });
+  expect(isHiddenCopy({ override: { publicationStatus: "withdrawn", isExcluded: true } })).toBe(false);
+});
+it("ignores a hidden shoe and type but honors its stored plan", () => {
+  const duplicate = { ...hidden[0], override: { isExcluded: true, runTypeOverride: "OTF" },
+    manualShoe: { present: true, shoeId: "a" }, planEntries: [{ planId: "p", entryId: "e" }] };
+  expect(planLinks([visible, duplicate], [copy], none).groups[0]).toMatchObject({ primary: visible, duplicates: [duplicate] });
+  expect(planLinks([{ ...visible, planEntries: [{ planId: "p", entryId: "other" }] }, duplicate],
+    [copy], none).issues[0].reason).toBe("conflicting_copies");
+});
+it("compares effective shoes and types for two visible copies", () => {
+  const auto = { ...visible, automaticShoe: { shoeId: "a", ruleId: "rule" } };
+  const manual = { ...removed("m"), manualShoe: { present: true, shoeId: "a" }, override: { runTypeOverride: "Run" } };
+  expect(planLinks([auto, manual], [copy], none).groups[0].primary).toBe(manual);
+});
+it("preserves explicit no shoe over an automatic assignment", () => {
+  const manual = { ...removed("m"), manualShoe: { present: true, shoeId: null },
+    automaticShoe: { shoeId: "a", ruleId: "rule" } };
+  expect(planLinks([visible, manual], [copy], none).groups[0].primary).toBe(manual);
+});
+it.each([false, true])("refuses conflicting shoe or type among peers with hidden=%s", hide => {
+  const first = removed("a", hide), second = removed("b", hide);
+  for (const change of [{ automaticShoe: { shoeId: "a", ruleId: "r" } },
+    { override: { isExcluded: hide, runTypeOverride: "Long Run" } }]) {
+    expect(planLinks([first, { ...second, ...change }], [copy], none)).toEqual({
+      groups: [], issues: [{ workoutIds: ["a", "b"], reason: "conflicting_copies" }] });
+  }
+});
+it("reports missing, multiple and previously linked targets", () => {
+  expect(planLinks([visible], [], none).issues[0].reason).toBe("missing");
+  expect(planLinks([visible], [copy, run], none).issues[0].reason).toBe("ambiguous");
+  expect(planLinks([visible, hidden[0]], [copy], new Set(["new"])).issues)
+    .toEqual([{ workoutIds: ["v", "h0"], reason: "ambiguous" }]);
 });

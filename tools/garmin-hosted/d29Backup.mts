@@ -104,13 +104,15 @@ export function saveBackup(directory: string, backup: ReplacementBackup, evidenc
 // Only link can advance a saved file. Never truncate the recovery copy, even
 // on ENOSPC or interruption between the Firestore writes and this checkpoint.
 export function checkpoint(file: string, backup: ReplacementBackup, evidence: ReplaceEvidence,
-  run: RemovedRun, target: string) {
-  const next = { ...backup, runs: backup.runs.map(r => r === run ? { ...r, linkedTo: target } : r) };
+  runs: readonly RemovedRun[], target: string) {
+  const group = new Set(runs);
+  requireR1(group.size > 0 && runs.every(r => r.linkedTo === null && backup.runs.includes(r)));
+  const next = { ...backup, runs: backup.runs.map(r => group.has(r) ? { ...r, linkedTo: target } : r) };
   const temp = file + "." + randomUUID() + ".tmp";
   flush(temp, serialize(next));
   requireR1(isDeepStrictEqual(readBackup(temp, evidence), next) &&
     isDeepStrictEqual(readBackup(file, evidence), backup));
   renameSync(temp, file);
   flush(dirname(file));
-  run.linkedTo = target;
+  for (const run of runs) run.linkedTo = target;
 }
