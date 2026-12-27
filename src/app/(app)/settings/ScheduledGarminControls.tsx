@@ -22,6 +22,7 @@ const reasons = {
   file_mismatch: "The recording file does not match this activity.",
   file_unsupported: "Training Web cannot read this recording format.",
   over_limit: "This run exceeds the 6-hour or 150 km limit.",
+  attempts_exhausted: "Garmin Sync could not import this recording after three attempts.",
   already_recorded: "A workout already covers this start time.",
   decoder_unavailable: "The recording decoder is temporarily unavailable. Sync will try again.",
   credential_expired: "Garmin rejected the API key. Replace the expired or revoked key to resume sync.",
@@ -132,6 +133,8 @@ export function ScheduledGarminControls({ user, refresh }: { user: User; refresh
           <Tile label={`Estimated cost for ${status.budgetMonth}`} value={`$${status.estimatedCost.toFixed(2)} of $10`}
             tone={status.budgetStopped ? "danger" : status.budgetWarning ? "warning" : "default"} />
         </TileGrid>
+        {status.backfill && <p className="text-textSecondary">{status.backfill.nextDate === null
+          ? "Run backfill finished." : "Run backfill running through " + status.backfill.throughDate + "."}</p>}
         {status.budgetStopped ? <Notice role="alert" tone="danger">{reasons.budget_limit}</Notice> :
           status.budgetWarning ? <Notice role="alert" tone="warning">Estimated Garmin Sync cost has passed $5 this month.</Notice> : null}
         {error && <Notice role="status" tone="warning">{reasons[error]}</Notice>}
