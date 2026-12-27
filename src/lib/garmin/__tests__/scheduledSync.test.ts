@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import {
-  allRunsEnabled, ineligible, type BackfillState, addedKindsEnabled, claimAfterSkip, createGarminSync, firstActivity, initialDailyState, initialSyncState, rollCalendar, scheduledRetryDue, SyncFailure,
+  allRunsEnabled, ineligible, planScan, type BackfillState, addedKindsEnabled, claimAfterSkip, createGarminSync, firstActivity, initialDailyState, initialSyncState, rollCalendar, scheduledRetryDue, SyncFailure,
   syncLimits, type Candidate, type DailySyncState, type HealthWindow, type SyncState,
 } from "../scheduledSync.server";
 
@@ -421,8 +421,40 @@ describe("run queue", () => {
         const reason = await reserve();
         return reason ? { state: "deferred", reason } : { state: "imported" };
       } });
-    return { state, backfill, attempted, staged, discover, run: () => run("scheduled", signal) };
+    return { state, backfill, attempted, staged, discover, queue, run: () => run("scheduled", signal) };
   }
+  it("does not move either cursor past a failed catch-up discovery", async () => {
+    const h = setup();
+    h.discover.mockResolvedValueOnce([]).mockRejectedValueOnce(new SyncFailure("incomplete_discovery"));
+    expect(await h.run()).toMatchObject({ errorCode: "incomplete_discovery" });
+    expect(h.state.scanDate).toBe("2026-12-10");
+    expect(h.backfill.nextDate).toBe("2026-11-30");
+  });
+  it("keeps the gap when the listing cannot be durably staged", async () => {
+    const h = setup([]);
+    h.discover.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...candidate, id: "55" }]);
+    vi.spyOn(h.queue, "stage").mockImplementationOnce(async () => [{ state: "new" }]).mockResolvedValueOnce([]);
+    expect(await h.run()).toMatchObject({ errorCode: "pending_settlement" });
+    expect(h.state.scanDate).toBe("2026-12-10");
+  });
+  it("leaves an unaffordable catch-up in place without another send", async () => {
+    const h = setup([]);
+    h.state.estimatedMicros = syncLimits.stop - syncLimits.discoveryReserve - syncLimits.healthReserve;
+    expect(await h.run()).toMatchObject({ errorCode: "budget_limit" });
+    expect(h.discover).toHaveBeenCalledTimes(1);
+    expect(h.state.scanDate).toBe("2026-12-10");
+  });
+  it("reserves both extra windows, in order, and moves past a durable deferred claim", async () => {
+    const h = setup();
+    h.state.scanDate = "2026-12-03";
+    h.state.dayAcquisitions = 6;
+    h.discover.mockResolvedValueOnce([candidate]).mockResolvedValueOnce([{ ...candidate, id: "55" }]);
+    const before = h.state.estimatedMicros;
+    await h.run();
+    expect(h.attempted).toEqual([candidate.id, "22", "55", "33"]);
+    expect(h.state.estimatedMicros - before).toBe(3 * syncLimits.discoveryReserve + syncLimits.healthReserve);
+    expect(h.state.scanDate).toBe("2026-12-10");
+  });
   it("defaults off and honors the floor and exclusions for runs alone", () => {
     expect([undefined, "off", "on"].map(allRunsEnabled)).toEqual([false, false, true]);
     expect(() => allRunsEnabled("yes")).toThrow();
@@ -438,7 +470,7 @@ describe("run queue", () => {
     const h = setup([row]);
     await h.run();
     expect(h.discover.mock.calls.map(call => call.slice(0, 2))).toEqual([
-      ["2026-12-17", "2026-12-23"], ["2026-11-30", "2026-12-06"],
+      ["2026-12-17", "2026-12-23"], ["2026-12-10", "2026-12-16"], ["2026-11-30", "2026-12-06"],
     ]);
     expect(h.attempted).toEqual([row.id, "22", "33"]);
     expect(h.backfill.nextDate).toBe("2026-12-07");
@@ -453,6 +485,7 @@ describe("run queue", () => {
   it.each([{ dayAcquisitions: 6 }, { monthAcquisitions: 100 }, { storageBytes: syncLimits.storageCeiling },
     { estimatedMicros: syncLimits.stop - 15_000 }])("stages every eligible run despite %j", async cap => {
     const h = setup();
+    h.state.scanDate = "2026-12-22"; // This budget case covers recent + backfill only.
     Object.assign(h.state, cap);
     const result = await h.run();
     expect(h.staged).toEqual([candidate.id, "22", "33"]);
@@ -465,5 +498,24 @@ describe("run queue", () => {
     expect((await h.run()).importedActivityIds).toHaveLength(6);
     expect(h.staged).toHaveLength(9);
     expect(h.state.dayAcquisitions).toBe(6);
+  });
+});
+
+describe("inclusive daily scan windows", () => {
+  it("keeps a rolling seven-day search and the usual overlap without a gap", () => {
+    expect(planScan("2026-12-17", "2026-12-23")).toEqual({
+      recent: { from: "2026-12-17", through: "2026-12-23" }, catchUp: null,
+      nextScanDate: "2026-12-22", nextScanDateIfCatchUpFails: "2026-12-22",
+    });
+  });
+  it.each([
+    ["2026-12-03", "2026-12-23", "2026-12-09", "2026-12-10"],
+    ["2026-12-16", "2026-12-23", "2026-12-16", "2026-12-22"],
+    ["2026-11-29", "2026-12-10", "2026-12-03", "2026-12-09"],
+    ["2026-12-29", "2027-01-12", "2027-01-04", "2027-01-05"],
+  ])("covers the oldest unsearched dates from %s through today %s", (from, through, last, next) => {
+    expect(planScan(from, through)).toMatchObject({
+      catchUp: { from, through: last }, nextScanDate: next, nextScanDateIfCatchUpFails: from,
+    });
   });
 });

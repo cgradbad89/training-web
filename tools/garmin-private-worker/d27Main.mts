@@ -9,7 +9,7 @@ import { exact, requireR1 } from "../../src/lib/garmin/routineContracts.server";
 import { scheduledSyncStore } from "../../src/lib/garmin/scheduledSyncStore.server";
 import { detailObjects, parseStoredDetail, type StoredDetail } from "../../src/lib/garmin/d27Detail.server";
 import { stageRun, settleRun } from "./d27RunClaims.mts";
-import { allRunsEnabled, addedKindsEnabled, claimAfterSkip, createGarminSync, firstActivity, rollCalendar, rollDaily, scheduledRetryDue, SyncFailure, syncLimits,
+import { allRunsEnabled, addedKindsEnabled, claimAfterSkip, createGarminSync, firstActivity, planScan, rollCalendar, rollDaily, scheduledRetryDue, SyncFailure, syncLimits,
   type Candidate, type HealthWindow, type DelayReason, type SyncOutcome } from "../../src/lib/garmin/scheduledSync.server";
 import { account, coverageURL, environment, reply, requestJson, serviceIdentity, verifyCaller } from "./d27Identity.mts";
 import { qualifyOwnerSdk } from "./ownerSdk.mts";
@@ -246,8 +246,12 @@ async function status() {
   const [state, daily, backfill] = await Promise.all([store.read(), store.readDaily(), allRuns ? store.readBackfill() : null]);
   rollCalendar(state, Date.now());
   rollDaily(daily, Date.now());
+  const scan = allRuns ? planScan(state.scanDate, state.day) : null;
+  const catchUpFrom = scan?.catchUp?.from ?? null;
+  const progress = backfill ? { throughDate: backfill.throughDate, nextDate: backfill.nextDate,
+    waiting: (await store.unfinishedClaims(80)).length, catchUpFrom } : null;
   return {
-    ...(backfill ? { backfill: { throughDate: backfill.throughDate, nextDate: backfill.nextDate } } : {}),
+    ...(progress ? { backfill: progress } : catchUpFrom ? { catchUpFrom } : {}),
     health: { last: daily.last, newestStored: daily.newestStored, monthPulls: daily.monthPulls },
     paused: state.paused, hourly: state.hourly, firstArmed: state.firstArmed, firstSettled: state.firstSettled, firstStarted: state.firstStarted,
     running: !!state.active && state.active.until > Date.now(), last: state.last, issues: state.issues,
