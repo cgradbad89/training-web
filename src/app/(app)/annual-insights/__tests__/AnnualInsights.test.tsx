@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HealthWorkout } from "@/types/healthWorkout";
 import type { Race } from "@/types/race";
 import type { WorkoutOverride } from "@/types/workoutOverride";
+import { confirmedRaceFixture, correctRaceFixture } from "@/utils/__tests__/fixtures/raceConfirmationFixture";
+import { buildRaceConfirmationInput, buildRaceConfirmationRevision, normalizeRaceConfirmationHistory } from "@/utils/raceConfirmation";
+import { raceGoalSeconds, raceGoalTime } from "../annualAnalysis";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -600,16 +603,166 @@ it("keeps workout results visible on a partial Garmin failure and retries the fa
   expect(text()).not.toContain("Couldn’t load health");
 });
 
-it("labels only saved race results as official", async () => {
-  service.races.mockResolvedValue([
-    { ...race("finished", "2028-01-03"), result: "48:30", targetPaceSecondsPerMile: 480 },
-    { ...race("watch", "2028-01-10"), actualRunDurationSeconds: 2900 },
-  ]);
-  await render();
-  expect(text().match(/Official finish/g)).toHaveLength(1);
-  expect(text()).toContain("48:30");
-  expect(text()).toContain("Goal 0:49:43");
-  expect(text()).toContain("Result unavailable");
+describe("Annual race results and goals", () => {
+  function confirmed(seconds: number, id = "finished", date = "2028-01-03") {
+    const fixture = confirmedRaceFixture({ id, date, seconds, availableAt: "2028-02-28T18:00:00Z" });
+    fixture.race.targetPaceSecondsPerMile = 595; // 13.109 miles rounds to 2:10:00.
+    return fixture;
+  }
+
+  function raceRow(id: string) {
+    return link("/races#race-" + encodeURIComponent(id))!.parentElement!.parentElement!;
+  }
+
+  it.each([
+    ["chip", "verified", "Chip time · Verified result"],
+    ["gun", "owner_confirmed", "Gun time · Owner confirmed"],
+    ["other", "verified", "Other timing · Verified result"],
+  ] as const)("shows a validated %s finish with explicit confirmation source", async (timeBasis, status, label) => {
+    const { race: saved, revision } = confirmed(7542);
+    revision.details.timeBasis = timeBasis;
+    revision.details.status = status;
+    if (status === "owner_confirmed") revision.details.source = "Synthetic owner attestation of the official result.";
+    expect(normalizeRaceConfirmationHistory(saved.confirmationHistory)).not.toBeNull();
+    expect(saved.result).toBeUndefined();
+    service.races.mockResolvedValue([saved]);
+    await render();
+    const row = raceRow(saved.id);
+    expect(row.textContent).toContain("Official finish");
+    expect(row.querySelector("strong")?.textContent).toBe("2:05:42");
+    expect(row.textContent).toContain(label);
+    expect(row.textContent).not.toContain("Entered result");
+    expect(row.textContent).not.toContain("Result unavailable");
+  });
+
+  it("uses the corrected current revision and keeps conflicting entered and recorded times separate", async () => {
+    const { race: saved } = confirmed(7900);
+    correctRaceFixture(saved, { finishSeconds: 7542, timingReconciliation: "Synthetic corrected official result differs from recording." }, "2028-02-29T18:00:00Z");
+    expect(normalizeRaceConfirmationHistory(saved.confirmationHistory)).not.toBeNull();
+    saved.result = "1:55:12";
+    saved.actualRunDurationSeconds = 8000;
+    service.races.mockResolvedValue([saved]);
+    await render();
+    const row = raceRow(saved.id);
+    expect(row.querySelector("strong")?.textContent).toBe("2:05:42");
+    expect(row.textContent).toContain("Entered result 1:55:12");
+    expect(row.textContent).toContain("Owner-entered · not verified");
+    expect(row.textContent).toContain("4:18 faster than goal");
+    expect(row.textContent).not.toContain("2:11:40");
+    expect(row.textContent).not.toContain("2:13:20");
+  });
+
+  it("keeps entered text unverified and linked-run or legacy evidence alone unavailable", async () => {
+    const { revision } = confirmed(2900);
+    service.races.mockResolvedValue([
+      { ...race("entered", "2028-01-03"), result: " 48:30 ", targetPaceSecondsPerMile: 480 },
+      { ...race("watch", "2028-01-10"), actualRunId: "recording", actualRunDurationSeconds: 2900, targetPaceSecondsPerMile: 480 },
+      { ...race("legacy", "2028-01-15"), performanceEvidence: { ...revision.details, knownAt: revision.availableAt! }, targetPaceSecondsPerMile: 480 },
+    ]);
+    await render();
+    expect(raceRow("entered").textContent).toContain("Entered result 48:30");
+    expect(raceRow("entered").textContent).toContain("Official result unavailable");
+    expect(raceRow("entered").textContent).toContain("Owner-entered · not verified");
+    for (const id of ["watch", "legacy"]) {
+      expect(raceRow(id).textContent).toContain("Result unavailable");
+      expect(raceRow(id).textContent).not.toContain("48:20");
+    }
+    expect(raceRow("entered").textContent).toContain("Goal 0:49:43");
+    expect(text()).not.toContain("Official finish");
+    expect(text()).not.toMatch(/faster than goal|slower than goal|Met goal/);
+  });
+
+  it("reports null and malformed current histories even when entered or prior results exist", async () => {
+    const { race: saved } = confirmed(7542, "invalid-current");
+    const current = correctRaceFixture(saved, {}, "2028-02-29T18:00:00Z");
+    current.details.finishSeconds = 0;
+    expect(normalizeRaceConfirmationHistory(saved.confirmationHistory)).toBeNull();
+    service.races.mockResolvedValue([
+      { ...saved, result: "2:08:00" },
+      { ...race("null-history", "2028-02-01"), confirmationHistory: null, targetPaceSecondsPerMile: 480 },
+    ]);
+    await render();
+    expect(raceRow(saved.id).textContent).toContain("Entered result 2:08:00");
+    expect(raceRow(saved.id).textContent).toContain("Owner-entered · not verified");
+    for (const id of [saved.id, "null-history"]) {
+      expect(raceRow(id).textContent).toContain("Saved confirmation is invalid");
+      expect(raceRow(id).textContent?.toLowerCase()).toContain("result unavailable");
+      expect(raceRow(id).querySelector("strong")).toBeNull();
+    }
+    expect(text()).not.toMatch(/Official finish|2:05:42|faster than goal|slower than goal|Met goal/);
+  });
+
+  it.each([
+    [7542, "4:18 faster than goal", "text-success"],
+    [8058, "4:18 slower than goal", "text-danger"],
+    [7800, "Met goal", "text-textPrimary"],
+    [3000, "1:20:00 faster than goal", "text-success"],
+    [30000, "6:10:00 slower than goal", "text-danger"],
+  ] as const)("compares a %i-second official finish with the displayed rounded goal", async (seconds, delta, tone) => {
+    const { race: saved } = confirmed(seconds);
+    service.races.mockResolvedValue([saved]);
+    await render();
+    const row = raceRow(saved.id);
+    expect(row.textContent).toContain("Goal 2:10:00");
+    expect(row.querySelector("." + tone)?.textContent).toBe(delta);
+    expect(row.textContent).not.toContain("-" + delta);
+    if (seconds === 3000) expect(row.querySelector("strong")?.textContent).toBe("50:00");
+    if (seconds === 30000) expect(row.querySelector("strong")?.textContent).toBe("8:20:00");
+  });
+
+  it.each([undefined, 0, -10, Infinity, NaN])("withholds the goal and delta for invalid pace %s", async (pace) => {
+    const { race: saved } = confirmed(7542);
+    saved.targetPaceSecondsPerMile = pace;
+    service.races.mockResolvedValue([saved]);
+    await render();
+    const row = raceRow(saved.id);
+    expect(row.querySelector("strong")?.textContent).toBe("2:05:42");
+    expect(row.textContent).not.toMatch(/Goal |faster than goal|slower than goal|Met goal/);
+  });
+
+  it("uses custom race distance and rounds once for both the sub-hour goal and delta", async () => {
+    const { race: saved, workout, revision } = confirmed(2900);
+    delete saved.confirmationHistory;
+    saved.raceDistance = "custom";
+    saved.customDistanceMiles = 5.5;
+    saved.targetPaceSecondsPerMile = 540.1;
+    workout.distanceMiles = 5.5;
+    workout.distanceMeters = 5.5 * 1609.344;
+    const input = buildRaceConfirmationInput({
+      race: saved, workout, override: null, timeZone: "America/New_York", requestId: revision.requestId,
+      draft: { ...revision.details, distanceMeters: workout.distanceMeters },
+    });
+    const customRevision = buildRaceConfirmationRevision(input, null, revision.availableAt);
+    saved.confirmationHistory = { schemaVersion: 1, chronology: "client_document_untrusted", currentRevisionId: customRevision.revisionId, revisions: { [customRevision.revisionId]: customRevision } };
+    expect(normalizeRaceConfirmationHistory(saved.confirmationHistory)).not.toBeNull();
+    expect(raceGoalSeconds(saved)).toBe(2971);
+    expect(raceGoalTime(saved)).toBe("0:49:31");
+    expect(raceGoalSeconds({ ...saved, customDistanceMiles: 0 })).toBeNull();
+    expect(raceGoalSeconds({ ...saved, customDistanceMiles: Infinity })).toBeNull();
+    service.races.mockResolvedValue([saved]);
+    await render();
+    expect(raceRow(saved.id).textContent).toContain("Goal 0:49:31");
+    expect(raceRow(saved.id).textContent).toContain("1:11 faster than goal");
+  });
+
+  it("keeps today's and upcoming races, selected dates, race anchors and existing reads", async () => {
+    const { race: saved } = confirmed(7542, "prior-year", "2027-03-03");
+    service.races.mockResolvedValue([
+      saved, race("prior/year", "2027-03-04"), race("today", "2028-03-01"), race("upcoming", "2028-03-02"),
+      race("other-month", "2028-04-01"),
+    ]);
+    window.history.replaceState(null, "", `${route}?year=2028&month=03`);
+    await render();
+    expect(raceRow("today").textContent).toContain("Today");
+    expect(raceRow("upcoming").textContent).toContain("Upcoming");
+    expect(link("/races#race-other-month")).toBeNull();
+    await choose("Year", "2027");
+    expect(select("Month").value).toBe("03");
+    expect(raceRow(saved.id).textContent).toContain("2:05:42");
+    expect(link("/races#race-prior%2Fyear")?.getAttribute("data-activity-return")).toBe("race:prior/year");
+    expect(service.races).toHaveBeenCalledTimes(1);
+    expect(service.workoutsInRange).not.toHaveBeenCalled();
+  });
 });
 
 it("keeps excluded runs out of zone coverage and training weeks", async () => {

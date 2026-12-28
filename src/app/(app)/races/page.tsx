@@ -6,7 +6,7 @@ import { RaceConfirmationEditor, type RaceConfirmationEditorProps } from "@/comp
 import { isOwnerRaceConfirmationProductionEnabled, isRaceConfirmationEnabled } from "@/lib/racePerformanceGate";
 import { isAuthorizedTrainingUser } from "@/lib/trainingAuthorization";
 import { ownerRaceConfirmationPrefill } from "@/utils/ownerRaceConfirmationPrefill";
-import { buildRaceConfirmationInput, normalizeRaceConfirmationHistory } from "@/utils/raceConfirmation";
+import { buildRaceConfirmationInput, officialFinish } from "@/utils/raceConfirmation";
 import type { RaceConfirmationDraft } from "@/types/raceConfirmation";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import type { WorkoutOverride } from "@/types/workoutOverride";
@@ -164,26 +164,6 @@ const PACE_TONE = { success: "text-success", warning: "text-warning", danger: "t
 
 function milesLabel(miles: number | null | undefined): string {
   return miles ? `${miles.toFixed(miles < 10 ? 2 : 1)} mi` : "—";
-}
-
-type OfficialFinish =
-  | { state: "confirmed"; seconds: number; basis: string; status: string }
-  | { state: "invalid" }
-  | { state: "none" };
-
-/** The current confirmed official finish, read from the saved append-only
- *  history. Invalid history is reported, never repaired or guessed. */
-function officialFinish(race: Race): OfficialFinish {
-  if (race.confirmationHistory === undefined) return { state: "none" };
-  const history = normalizeRaceConfirmationHistory(race.confirmationHistory);
-  const current = history?.revisions[history.currentRevisionId];
-  if (!current) return { state: "invalid" };
-  const { finishSeconds, timeBasis, status } = current.details;
-  return {
-    state: "confirmed", seconds: finishSeconds,
-    basis: timeBasis === "chip" ? "Chip time" : timeBasis === "gun" ? "Gun time" : "Other timing",
-    status: status === "verified" ? "Verified result" : "Owner confirmed",
-  };
 }
 
 /** Official finish, recorded run, owner-entered result and target stay
