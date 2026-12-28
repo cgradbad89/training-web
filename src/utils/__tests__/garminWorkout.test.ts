@@ -178,3 +178,15 @@ describe("what the app counts", () => {
     expect(annualWorkoutRecords([unpublished], {}).records).toEqual([]);
   });
 });
+
+it("never adopts extra energy fields from v1, v2 or v3 parents or summaries", () => {
+  const versions = [outdoorWire, ...Object.values(addedWires),
+    ...Object.keys(garminRunKinds).map(kind => ({ ...virtualWire, kind, route: "none" } as GarminWire))];
+  for (const wire of versions) {
+    const energy = { calories: 496, bmrCalories: 62, activeKcal: 434, move_calories: 777 };
+    const parent = { ...storedParent(wire), ...energy, d27Summary: { ...wire, ...energy } };
+    expect(garminParentWorkout(wire.workoutId, parent)).toMatchObject({
+      workoutId: wire.workoutId, calories: null, availability: { calories: "unsupported" },
+    });
+  }
+});

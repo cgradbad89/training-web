@@ -1,6 +1,7 @@
 import type { HealthWorkout } from "@/types/healthWorkout";
 import { addWeeks, daysUntil, localDateCutoff, parseLocalDate, toLocalIsoDate, weekStart } from "@/utils/dates";
-import { resolveDisplayLoad } from "@/utils/trainingLoad";
+import { settledGarminIdentity } from "@/utils/garminWorkout";
+import { hasCurrentStoredLoad, resolveDisplayLoad } from "@/utils/trainingLoad";
 import { zoneBreakdownMatchesHrModel } from "@/utils/zoneBreakdown";
 import { workoutPublicationBasis } from "@/utils/workoutAnalysisRevision";
 import { category, reportingRange, type Range, type ChartState } from "@/components/activities/activityPresentation";
@@ -65,8 +66,9 @@ export function timer(rows: HealthWorkout[]) {
 // methods may be inspected individually but cannot establish a comparable series.
 export function loadObservation(w: HealthWorkout, max: number, rest: number) {
   const value = resolveDisplayLoad(w, max, rest);
-  if (workoutPublicationBasis(w) !== undefined || value == null || !Number.isFinite(value) || value < 0) return null;
-  const stored = Number.isFinite(w.trainingLoadV2) && w.trainingLoadV2 === value;
+  if (workoutPublicationBasis(w) !== undefined && (w.isRunLike || !settledGarminIdentity(w))) return null;
+  if (value == null || !Number.isFinite(value) || value < 0) return null;
+  const stored = hasCurrentStoredLoad(w, max, rest);
   const method = !stored ? "Average HR · calculated" :
     w.trainingLoadMethod === "streamed" ? "HR stream · stored" :
       w.trainingLoadMethod === "avg-hr-fallback" ? "Average HR · stored" : null;

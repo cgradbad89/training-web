@@ -1,6 +1,10 @@
 "use client";
 
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
+import { useAuth, type AuthState } from "@/hooks/useAuth";
+import type { DetailIdentity } from "@/types/workoutDetail";
+import { garminSettledProjection } from "@/services/garminSyncClient";
+import { settledGarminIdentity } from "@/utils/garminWorkout";
 import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -27,7 +31,7 @@ import { fetchHRStream, type HRStreamSample } from "@/services/hrStream";
 import dynamic from "next/dynamic";
 import { type Plan } from "@/types/plan";
 import { keepActivityDialogFocus, useActivityDialogFocus } from "@/components/ui/redesign/weekly/useActivityDialogFocus";
-import { buildHRChartData } from "@/utils/workoutHRChart";
+import { buildHRChartData, HR_CHART_MAX_HR, HR_CHART_MIN_HR } from "@/utils/workoutHRChart";
 import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
 import {
   DetailBadge,
@@ -51,6 +55,103 @@ const WorkoutHRChart = dynamic(() => import("@/components/WorkoutHRChart"), {
   ssr: false,
   loading: () => <ChartSkeleton height={220} />,
 });
+
+type SamplesProps = { maxHr: number; restingHr: number };
+
+function SampleDisplay({ samples, loading, retry, startMs, maxHr, restingHr }: SamplesProps & {
+  samples?: HRStreamSample[] | null;
+  loading?: boolean;
+  retry?: () => void;
+  startMs?: number;
+}) {
+  const data = useMemo(() => {
+    if (!samples) return [];
+    if (startMs === undefined) return buildHRChartData(samples);
+    // Already qualified, in source order. Stride decimation can drop a one-second peak.
+    return samples.map(({ timestamp, hr }) => ({ timeSec: (Date.parse(timestamp) - startMs) / 1000, hr }));
+  }, [samples, startMs]);
+  const streamZones = useMemo(
+    () => computeHrZonesFromStream(samples, maxHr, restingHr),
+    [samples, maxHr, restingHr]
+  );
+  if (data.length < 2) return (
+    <div className={s.insetNotice} role={samples === null ? "alert" : "status"}>
+      {loading ? "Loading recorded heart-rate samples…"
+        : samples === null ? "Recorded heart-rate samples could not be loaded."
+        : "Heart-rate trace unavailable for this recording."}
+      {samples === null && retry && (
+        <button type="button" className={s.btn} onClick={retry}>Retry heart-rate samples</button>
+      )}
+    </div>
+  );
+  return (
+    <div className="flex flex-col gap-4">
+      <WorkoutHRChart data={data} recorded={startMs !== undefined} />
+      {streamZones ? (
+        <div className={s.divider}>
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+            <h4 className="m-0 text-sm font-semibold text-textPrimary">HR reserve zones</h4>
+            <span className={s.caption}>
+              {formatDuration(Math.round(streamZones.observedSeconds))} covered · max HR {Math.round(maxHr)} bpm, resting {Math.round(restingHr)} bpm
+            </span>
+          </div>
+          <DetailZoneBars zones={streamZones.zones} formatTime={formatDuration} />
+        </div>
+      ) : startMs !== undefined && <p className={s.caption}>HR reserve zone time unavailable.</p>}
+    </div>
+  );
+}
+
+function GarminSamples({ workout, userId, ...anchors }: SamplesProps & {
+  workout: HealthWorkout;
+  userId: string;
+}) {
+  const { user, authorizationStatus, sessionEpoch, isSessionCurrent } = useAuth();
+  const identity = settledGarminIdentity(workout);
+  const [attempt, setAttempt] = useState(0);
+  if (!identity || authorizationStatus !== "authorized" || user?.uid !== userId || !isSessionCurrent(sessionEpoch)) {
+    return <SampleDisplay {...anchors} />;
+  }
+  // A new key discards even an already resolved trace before the next paint.
+  return <SettledSamples {...anchors} user={user} identity={identity}
+    key={JSON.stringify([userId, sessionEpoch, identity, +workout.startDate, +workout.endDate, attempt])}
+    sessionEpoch={sessionEpoch} isSessionCurrent={isSessionCurrent}
+    startMs={+workout.startDate} endMs={+workout.endDate} retry={() => setAttempt(n => n + 1)} />;
+}
+
+function SettledSamples({ user, identity, sessionEpoch, isSessionCurrent, startMs, endMs, ...display }:
+  SamplesProps & Pick<AuthState, "sessionEpoch" | "isSessionCurrent"> & {
+    user: NonNullable<AuthState["user"]>;
+    identity: DetailIdentity;
+    startMs: number;
+    endMs: number;
+    retry: () => void;
+  }) {
+  const [samples, setSamples] = useState<HRStreamSample[] | null>();
+  const { workoutId, activeGeneration, publicationRevision } = identity;
+  useEffect(() => {
+    const controller = new AbortController();
+    const current = () => !controller.signal.aborted && isSessionCurrent(sessionEpoch);
+    const request = { workoutId, activeGeneration, publicationRevision };
+    garminSettledProjection(user, request, controller.signal).then(({ projection }) => {
+      if (!current()) return;
+      const stream = projection.hrStream;
+      if (stream.status === "unavailable") return setSamples([]);
+      if (stream.status !== "available" || !Array.isArray(stream.values)) throw Error();
+      let previous = -Infinity;
+      const valid = stream.values.filter(({ timestamp, hr }) => {
+        const ms = Date.parse(timestamp);
+        if (!Number.isFinite(ms) || new Date(ms).toISOString() !== timestamp || ms < previous ||
+            !Number.isFinite(hr) || hr <= 0) throw Error();
+        previous = ms;
+        return ms >= startMs && ms <= endMs && hr >= HR_CHART_MIN_HR && hr <= HR_CHART_MAX_HR;
+      });
+      setSamples(valid.length > 1 && valid[0].timestamp !== valid.at(-1)?.timestamp ? valid : []);
+    }).catch(() => { if (current()) setSamples(null); });
+    return () => controller.abort();
+  }, [user, sessionEpoch, isSessionCurrent, workoutId, activeGeneration, publicationRevision, startMs, endMs]);
+  return <SampleDisplay {...display} startMs={startMs} samples={samples} loading={samples === undefined} />;
+}
 
 interface WorkoutDetailModalProps {
   workout: HealthWorkout;
@@ -104,7 +205,12 @@ export function WorkoutDetailModal({
     readback?: { replaced: WorkoutOverride | null; value: WorkoutOverride | null };
   } | null>(null);
   const sameSelection = edited?.owner === userId && edited.workout.workoutId === workoutProp.workoutId;
-  const workout = sameSelection ? edited.workout : workoutProp;
+  // Calendar and dashboard can retain a selected object across history refreshes.
+  const currentSelection = workoutProp.sourceProvider === "garmin" && workoutProp.publicationStatus === "published"
+    && effectiveWorkouts && !override?.isExcluded
+    ? effectiveWorkouts.find(row => row.workoutId === workoutProp.workoutId && row.sourceProvider === "garmin")
+    : workoutProp;
+  const workout = sameSelection ? edited.workout : currentSelection ?? workoutProp;
   const readback = sameSelection ? edited.readback : undefined;
   if (edited && !sameSelection) setEdited(null);
   else if (edited && readback && override !== readback.replaced) {
@@ -156,12 +262,6 @@ export function WorkoutDetailModal({
   const samples = canReadHrStream && hrStream?.userId === userId && hrStream.workoutId === workout.workoutId
     ? hrStream.samples
     : undefined;
-  const hrChartData = useMemo(() => (samples ? buildHRChartData(samples) : []), [samples]);
-  const streamZones = useMemo(
-    () => computeHrZonesFromStream(samples, maxHr, restingHr),
-    [samples, maxHr, restingHr]
-  );
-
   const detailCategory = classifyWorkoutDetailCategory(workout);
   const isMindfulSimple = detailCategory === "pilates" || detailCategory === "yoga";
   const detailLoad = useMemo(
@@ -539,31 +639,11 @@ export function WorkoutDetailModal({
 
           {/* Recorded HR samples + HR reserve zones when available */}
           <DetailCard title="Recorded samples" headingLevel={3} ariaLabel="Recorded samples">
-            {hrChartData.length >= 2 ? (
-              <div className="flex flex-col gap-4">
-                <WorkoutHRChart data={hrChartData} />
-                {streamZones && (
-                  <div className={s.divider}>
-                    <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-                      <h4 className="m-0 text-sm font-semibold text-textPrimary">
-                        HR reserve zones
-                      </h4>
-                      <span className={s.caption}>
-                        {formatDuration(Math.round(streamZones.observedSeconds))} covered · max HR {Math.round(maxHr)} bpm, resting {Math.round(restingHr)} bpm
-                      </span>
-                    </div>
-                    <DetailZoneBars zones={streamZones.zones} formatTime={formatDuration} />
-                  </div>
-                )}
-              </div>
+            {workout.sourceProvider === "garmin" && !workout.isRunLike && !isManual && currentSelection ? (
+              <GarminSamples workout={workout} userId={userId} maxHr={maxHr} restingHr={restingHr} />
             ) : (
-              <div className={s.insetNotice}>
-                {canReadHrStream && samples === undefined
-                  ? "Loading recorded heart-rate samples…"
-                  : samples === null
-                    ? "Recorded heart-rate samples could not be loaded."
-                    : "Heart-rate trace unavailable for this recording."}
-              </div>
+              <SampleDisplay samples={samples} loading={canReadHrStream && samples === undefined}
+                maxHr={maxHr} restingHr={restingHr} />
             )}
           </DetailCard>
 

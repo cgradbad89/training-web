@@ -1,7 +1,7 @@
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
 import { webIdentity } from "@/lib/garmin/ownerWebIdentity.server";
 import { detailObjects, parseStoredDetail } from "@/lib/garmin/d27Detail.server";
-import { projectComplete } from "@/utils/normalizedWorkoutDetail";
+import { coverageIssue, projectComplete } from "@/utils/normalizedWorkoutDetail";
 import { workoutAuthority, workoutWebIdentity } from "@/services/workoutAuthority.server";
 
 export const runtime = "nodejs";
@@ -36,10 +36,16 @@ export async function GET(request: Request) {
     const [fresh, exactReceipt] = await inventory.db.getAll(...refs);
     if (!fresh.updateTime?.isEqual(parent.updateTime!) || !exactReceipt.updateTime?.isEqual(receipt.updateTime!))
       return reply({}, 409);
+    const summary = parent.get("d27Summary");
+    // A non-run trace must belong to this exact added-kind publication.
+    if (!("compact" in stored) && !("v" in stored) && stored.kind !== "treadmill_run" &&
+        (![record.summary, summary].every(row => row?.kind === stored.kind && row.workoutId === id &&
+          row.startMs === record.startMs && row.activeGeneration === record.object.sha256 &&
+          row.publicationRevision === record.summary.publicationRevision) ||
+          coverageIssue(detail.records, detail.coverage, detail.records.length, true))) return reply({}, 409);
     const projection = projectComplete(detail, []);
     // v1 compact files already prove an outdoor route. For v3, both coordinate channels
     // require matching evidence on the immutable detail, receipt and current parent.
-    const summary = parent.get("d27Summary");
     const verified = "compact" in stored || ("route" in stored && stored.route === "verified" &&
       [record.summary, summary].every(row => row?.schema === 3 && row.kind === stored.kind && row.route === "verified"));
     if (!verified) {

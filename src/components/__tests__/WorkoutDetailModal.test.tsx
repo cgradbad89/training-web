@@ -6,6 +6,11 @@ import type { HealthWorkout } from "@/types/healthWorkout";
 import type { WorkoutOverride } from "@/types/workoutOverride";
 import type { HRChartDatum } from "@/utils/workoutHRChart";
 
+import { qualifyGarminWorkout } from "@/utils/garminWorkout";
+import { addedWires } from "@/lib/garmin/__tests__/addedKindFixtures";
+
+const mockAuth = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/useAuth", () => ({ useAuth: mockAuth }));
 const { fetchSamples } = vi.hoisted(() => ({ fetchSamples: vi.fn() }));
 vi.mock("@/services/hrStream", () => ({ fetchHRStream: fetchSamples }));
 vi.mock("@/services/workoutOverrides", () => ({ excludeWorkout: vi.fn(), restoreWorkout: vi.fn() }));
@@ -175,5 +180,164 @@ describe("save feedback", () => {
 
     await act(async () => finish(override(true)));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("published Garmin non-run HR", () => {
+  const request = vi.fn();
+  const session = { uid: "owner", getIdToken: vi.fn(async () => "fixture") };
+  const isSessionCurrent = (epoch: number) => epoch === auth.sessionEpoch;
+  const auth = { user: session, authorizationStatus: "authorized", sessionEpoch: 1, isSessionCurrent };
+  const pilates = qualifyGarminWorkout(addedWires.pilates);
+  const trace = () => region("Heart rate trace")?.textContent;
+  const samples = (w: HealthWorkout, count = 3) => Array.from({ length: count }, (_, i) => ({
+    timestamp: new Date(+w.startDate + 1000 * i).toISOString(), hr: i === 1 ? 199 : 112,
+  }));
+  const response = (w: HealthWorkout, stream: unknown = { status: "available", values: samples(w) }) =>
+    Response.json({ activeGeneration: w.activeGeneration, publicationRevision: w.publicationRevision,
+      laps: [], projection: { geometry: { status: "unavailable" }, hrStream: stream } });
+  beforeEach(() => {
+    Object.assign(auth, { user: session, authorizationStatus: "authorized", sessionEpoch: 1 });
+    mockAuth.mockReturnValue(auth);
+    request.mockReset();
+    vi.stubGlobal("fetch", request);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    expect(fetchSamples).not.toHaveBeenCalled();
+    for (const [url] of request.mock.calls) expect(url).toMatch(/^\/api\/garmin\/workouts\/settled-detail\?id=/);
+  });
+
+  it.each(["pilates", "hiit", "strength", "cycling"] as const)("reads only selected %s without GPS, laps or native flags", async kind => {
+    const row = qualifyGarminWorkout(addedWires[kind]);
+    request.mockResolvedValueOnce(response(row));
+    await show(row);
+    await show({ ...row });
+    expect(request).toHaveBeenCalledExactlyOnceWith("/api/garmin/workouts/settled-detail?id=" + row.workoutId,
+      expect.objectContaining({ cache: "no-store", credentials: "omit", redirect: "error" }));
+    expect(trace()).toBe("112, 199, 112");
+    expect(region("Recorded samples")?.textContent).toContain("0:02 covered · max HR 185 bpm, resting 60 bpm");
+    expect(host.textContent).toContain("Avg HR estimate");
+    expect(host.textContent).not.toContain("Streamed HR");
+  });
+
+  it("keeps a one-second HIIT spike in a dense workout", async () => {
+    const row = qualifyGarminWorkout(addedWires.hiit);
+    request.mockResolvedValueOnce(response(row, { status: "available", values: samples(row, 1001) }));
+    await show(row);
+    expect(trace()?.split(", ")).toHaveLength(1001);
+    expect(trace()).toContain("199");
+  });
+
+  it.each([
+    { status: "unavailable" }, { status: "available", values: [] },
+    { status: "available", values: samples(pilates, 1) },
+    { status: "available", values: Array(2).fill(samples(pilates)[0]) },
+    { status: "available", values: samples(pilates).map(s => ({ ...s, hr: 250 })) },
+  ])("withholds insufficient evidence %# while retaining the summary", async stream => {
+    request.mockResolvedValueOnce(response(pilates, stream));
+    await show(pilates);
+    expect(trace()).toBeUndefined();
+    expect(host.textContent).toContain("98 bpm");
+    expect(host.textContent).toContain("trace unavailable");
+    expect(host.textContent).not.toContain("HR reserve zones");
+  });
+
+  it.each([
+    { status: "partial", values: samples(pilates) }, { status: "unsupported" },
+    { status: "available", values: samples(pilates).reverse() },
+    { status: "available", values: [...samples(pilates), { hr: 162, timestamp: "bad" }] },
+    { status: "available", values: [...samples(pilates), { ...samples(pilates)[2], hr: "170" }] },
+  ])("rejects malformed or incomplete observations %# as a whole", async stream => {
+    request.mockResolvedValueOnce(response(pilates, stream));
+    await show(pilates);
+    expect(trace()).toBeUndefined();
+    expect(host.textContent).toContain("could not be loaded");
+  });
+
+  it.each([403, 404, 409, 503, 206])("handles HTTP %i and retries only on request", async status => {
+    request.mockResolvedValueOnce(Response.json(await response(pilates).json(), { status }))
+      .mockResolvedValueOnce(response(pilates));
+    await show(pilates);
+    expect(trace()).toBeUndefined();
+    expect(host.textContent).toContain("98 bpm");
+    expect(request).toHaveBeenCalledTimes(1);
+    await act(async () => region("Recorded samples")!.querySelector("button")!.click());
+    expect(trace()).toContain("199");
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([{ publicationRevision: 2 }, { activeGeneration: "9".repeat(64) }])("rejects mismatched response %#", async change => {
+    request.mockResolvedValueOnce(response({ ...pilates, ...change }));
+    await show(pilates);
+    expect(trace()).toBeUndefined();
+    expect(host.textContent).toContain("could not be loaded");
+  });
+
+  it.each([{ publicationRevision: 2 }, { activeGeneration: "9".repeat(64) }, { workoutId: addedWires.strength.workoutId }])(
+    "aborts and ignores late responses after selection change %#", async change => {
+      const pending = Promise.withResolvers<Response>();
+      request.mockReturnValueOnce(pending.promise);
+      await show(pilates);
+      expect(host.textContent).toContain("Loading recorded");
+      const next = { ...pilates, ...change };
+      request.mockResolvedValueOnce(response(next, { status: "unavailable" }));
+      await show(next);
+      expect(request.mock.calls[0][1].signal.aborted).toBe(true);
+      await act(async () => pending.resolve(response(pilates)));
+      expect(trace()).toBeUndefined();
+      expect(host.textContent).toContain("trace unavailable");
+    });
+
+  it("retirements clear both rendered and pending samples, even on same-owner login", async () => {
+    request.mockResolvedValueOnce(response(pilates)).mockReturnValueOnce(new Promise(() => {}));
+    await show(pilates);
+    expect(trace()).toContain("199");
+    auth.sessionEpoch++;
+    await show(pilates);
+    expect(trace()).toBeUndefined();
+    auth.user = { ...session, uid: "other" };
+    await show(pilates);
+    expect(request.mock.calls[1][1].signal.aborted).toBe(true);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts on close before token resolution without a dispatch", async () => {
+    const token = Promise.withResolvers<string>();
+    session.getIdToken.mockReturnValueOnce(token.promise);
+    await show(pilates);
+    await act(async () => root.render(null));
+    await act(async () => token.resolve("fixture"));
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("rejects unauthorized, malformed, withdrawn and manual selections", async () => {
+    auth.authorizationStatus = "unauthorized";
+    await show(pilates);
+    auth.authorizationStatus = "authorized";
+    for (const change of [{ workoutId: "bad" }, { activeGeneration: "bad" }, { publicationRevision: 0 },
+      { publicationStatus: "withdrawn" as const }, { entrySource: "manual" as const }]) {
+      await show({ ...pilates, ...change, hasHRStream: true });
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("retires a stale calendar selection after a history refresh", async () => {
+    request.mockResolvedValueOnce(response(pilates));
+    await show(pilates);
+    expect(trace()).toContain("199");
+    await act(async () => root.render(<WorkoutDetailModal workout={pilates} override={null}
+      userId="owner" maxHr={185} restingHr={60} effectiveWorkouts={[]} onClose={vi.fn()} onExcludeChange={vi.fn()} />));
+    expect(trace()).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("retires visible samples when the published row is withdrawn", async () => {
+    request.mockResolvedValueOnce(response(pilates));
+    await show(pilates);
+    expect(trace()).toContain("199");
+    await show({ ...pilates, publicationStatus: "withdrawn" });
+    expect(trace()).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(1);
   });
 });

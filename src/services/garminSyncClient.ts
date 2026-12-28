@@ -48,12 +48,16 @@ export function garminSettledProjection(user: User, workout: DetailIdentity, sig
 export async function garminSettledProjection(user: User, workout: DetailIdentity, signal: AbortSignal,
   startOnly = false): Promise<SettledDetail | SettledStart> {
   const token = await user.getIdToken();
+  signal.throwIfAborted();
   const response = await fetch("/api/garmin/workouts/settled-detail?id=" + encodeURIComponent(workout.workoutId) + (startOnly ? "&start=1" : ""), {
     signal, credentials: "omit", cache: "no-store", redirect: "error",
     headers: { authorization: "Bearer " + token },
   });
-  if (!response.ok) throw Error("Garmin workout detail unavailable");
+  if (!response.ok || response.status !== 200) throw Error("Garmin workout detail unavailable");
   const detail = await response.json();
+  signal.throwIfAborted();
+  if (detail.status !== undefined || detail.projection?.status !== undefined)
+    throw Error("Unexpected Garmin workout detail");
   if (detail.activeGeneration !== workout.activeGeneration || detail.publicationRevision !== workout.publicationRevision)
     throw Error("Garmin workout changed");
   return detail;

@@ -10,6 +10,8 @@
  *   - RAW HR — no smoothing (HIIT interval spikes are signal).
  */
 
+/** Longer recording gaps contribute no zone time or settled chart segment. */
+export const HR_STREAM_MAX_STEP_SEC = 120;
 /** HR anomaly bounds, matching RunOverlayChart (MIN_HR / MAX_HR). */
 export const HR_CHART_MIN_HR = 40;
 export const HR_CHART_MAX_HR = 220;
