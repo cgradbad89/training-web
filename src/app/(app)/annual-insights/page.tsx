@@ -5,6 +5,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAppData } from "@/contexts/AppDataContext";
+import { useHealthReportRange } from "@/contexts/HealthDataContext";
+import { fetchHealthGoals, type HealthGoalDoc } from "@/services/healthGoals";
+import { fetchGoals } from "@/services/goals";
+import type { RunningGoal } from "@/types/goal";
 import { useAuth } from "@/hooks/useAuth";
 import { useCurrentLocalYear } from "@/hooks/useCurrentLocalYear";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -41,6 +45,8 @@ import { detectDuplicatePairs, detectGarminMirrorGroups } from "@/utils/duplicat
 import { Comparison, Development, Trends, trendReports, type Evidence } from "./Comparisons";
 import { Highlights, RunLink, type Remember } from "./Highlights";
 import {
+  annualHealth,
+  trainingGoals,
   correspondingRange,
   display,
   historyBoundary,
@@ -119,6 +125,25 @@ const defaults: Options = {
 };
 type ReturnState = { period: string; options: Options; evidence: Evidence | null; opener?: number };
 
+function useAnnualGoals(uid: string | null) {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{
+    uid: string; attempt: number; data: { versions: HealthGoalDoc[]; running: RunningGoal[] } | null;
+  }>();
+  useEffect(() => {
+    if (!uid) return;
+    let active = true;
+    Promise.all([fetchHealthGoals(uid), fetchGoals(uid)]).then(([versions, running]) => {
+      if (active) setResult({ uid, attempt, data: { versions, running } });
+    }).catch(() => {
+      if (active) setResult({ uid, attempt, data: null });
+    });
+    return () => { active = false; };
+  }, [uid, attempt]);
+  const current = result?.uid === uid && result?.attempt === attempt ? result.data : undefined;
+  return { data: current, error: current === null, retry: () => setAttempt(n => n + 1) };
+}
+
 function AnnualInsights() {
   const { user } = useAuth();
   const uid = user?.uid ?? null;
@@ -135,6 +160,7 @@ function AnnualInsights() {
   const {
     workouts,
     workoutsHistoryComplete,
+    maxHr, restingHr, settingsResolution,
     overrides,
     races,
     workoutsResolution,
@@ -199,6 +225,26 @@ function AnnualInsights() {
       : null;
   const prior = priorRange ? summarize(history, priorRange) : null;
   const aligned = compare !== "full" || completed?.end === calendar.end;
+  // Health includes today's main sleep and resting HR. Comparisons use precisely
+  // the completed dates in the workout table, even when today is partially recorded.
+  const healthRange = calendar.start <= today ? shownCalendar : null;
+  const selectedHealth = useHealthReportRange(uid, healthRange);
+  const priorHealth = useHealthReportRange(uid, priorRange);
+  const goals = useAnnualGoals(healthRange ? uid : null);
+  const health = healthRange && selectedHealth.metrics && goals.data
+    ? annualHealth(selectedHealth.metrics, goals.data.versions, healthRange, today) : null;
+  const goalProgress = report && goals.data ? trainingGoals(report, history, goals.data.running, today) : null;
+  const healthFailed = selectedHealth.error || goals.error;
+  const comparisonHealth = report && priorRange && selectedHealth.metrics && priorHealth.metrics && goals.data
+    ? {
+        current: annualHealth(selectedHealth.metrics, goals.data.versions, report.range, today).health,
+        prior: annualHealth(priorHealth.metrics, goals.data.versions, priorRange, today).health,
+      } : null;
+  function retryHealth() {
+    if (selectedHealth.error) selectedHealth.retry();
+    if (priorHealth.error) priorHealth.retry();
+    if (goals.error) goals.retry();
+  }
   const trends = report
     ? trendReports(
         history,
@@ -445,6 +491,9 @@ function AnnualInsights() {
                 />
               </div>
               <Comparison
+                health={comparisonHealth}
+                healthFailed={healthFailed || priorHealth.error}
+                retry={retryHealth}
                 selected={report}
                 prior={prior}
                 aligned={aligned}
@@ -453,6 +502,37 @@ function AnnualInsights() {
               />
             </ReportingSection>
           )}
+          {report.runs.length > 0 && (
+            <MileageCharts
+              key={scope}
+              series={series}
+              open={open}
+              choices={choices}
+              change={(extra) => update({ extra })}
+              extra={extra}
+              showPrior={settings.overlay}
+              toggle={() => update({ overlay: !settings.overlay })}
+              prior={overlayYears.includes(priorYear) ? priorYear : null}
+            />
+          )}
+        </>
+      )}
+      <Highlights
+        report={report}
+        races={reportRaces}
+        raceState={racesReady ? "success" : racesResolution}
+        remember={rememberReturn}
+        open={open}
+        today={today}
+        anchors={settingsResolution === "success" ? { maxHr, restingHr } : null}
+        health={health}
+        healthFailed={healthFailed}
+        showHealth={!!healthRange}
+        goalProgress={goalProgress}
+        retry={retryHealth}
+      />
+      {report && (
+        <>
           {!month && report.records.length > 0 && (
             <Development
               history={history}
@@ -478,29 +558,8 @@ function AnnualInsights() {
               today={today}
             />
           )}
-          {report.runs.length > 0 && (
-            <MileageCharts
-              key={scope}
-              series={series}
-              open={open}
-              choices={choices}
-              change={(extra) => update({ extra })}
-              extra={extra}
-              showPrior={settings.overlay}
-              toggle={() => update({ overlay: !settings.overlay })}
-              prior={overlayYears.includes(priorYear) ? priorYear : null}
-            />
-          )}
         </>
       )}
-      <Highlights
-        report={report}
-        races={reportRaces}
-        raceState={racesReady ? "success" : racesResolution}
-        remember={rememberReturn}
-        open={open}
-        today={today}
-      />
       {evidence && evidenceReport && (
         <ReportingDialog
           title={evidence.metric ? labels[evidence.metric] : "Supporting activities"}

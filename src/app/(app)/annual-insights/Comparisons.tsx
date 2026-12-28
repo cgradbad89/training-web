@@ -2,6 +2,8 @@ import { annualSourceCounts, annualCalendarRange, completedAnnualRange } from "@
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
 import { ReportingPeriodSelector, ReportingSection } from "@/components/ui/redesign/ReportingPrimitives";
 import {
+  healthComparison,
+  type AnnualHealth,
   changeLabel,
   comparison,
   days,
@@ -44,6 +46,7 @@ export function Comparison({
   aligned,
   percent,
   open,
+  health, healthFailed, retry,
   developmentMode = false,
 }: {
   selected: Report;
@@ -51,9 +54,17 @@ export function Comparison({
   aligned: boolean;
   percent: boolean;
   open: ShowEvidence;
+  health?: { current: AnnualHealth; prior: AnnualHealth } | null;
+  healthFailed?: boolean;
+  retry?: () => void;
   developmentMode?: boolean;
 }) {
   const [a, b] = developmentMode ? [prior, selected] : [selected, prior];
+  const healthRows = (["sleep", "hr"] as const).map(field => {
+    const result = health && healthComparison(health.current, health.prior, field,
+      [selected.range.start.slice(0, 4), prior.range.start.slice(0, 4)], aligned, percent);
+    return { field, ...result };
+  });
   const headers = developmentMode ? ["First", "Latest"] : ["Selected", "Prior"];
   const [first, second] = headers;
   const keys = (
@@ -151,8 +162,34 @@ export function Comparison({
               </td>
             </tr>
           ))}
+          {!developmentMode && healthRows.map(({ field, change }) => (
+            <tr key={field}>
+              <th scope="row">{field === "sleep" ? "Main sleep" : "Resting HR"}</th>
+              {[health?.current, health?.prior].map((row, i) => {
+                const sleep = field === "sleep";
+                const value = sleep ? row?.sleepAvgHours : row?.restingHrAvg;
+                const count = sleep ? row?.sleepNights : row?.restingHrDays;
+                return (
+                  <td key={headers[i]} data-label={headers[i]}>
+                    {value == null ? "—" : <>
+                      {value.toFixed(1)} {sleep ? "h" : "bpm"}{" "}
+                      <small>· {count} {sleep ? "night" : "day"}{count === 1 ? "" : "s"}</small>
+                    </>}
+                  </td>
+                );
+              })}
+              <td data-label="Change">{change ?? "—"}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
+      {!developmentMode && !health && (
+        <p role="status">{healthFailed ? <>Couldn’t load health comparison.{" "}
+          <button className={styles.action} onClick={retry}>Retry</button></> : "Loading health comparison…"}</p>
+      )}
+      {!developmentMode && [...new Set(healthRows.map(row => row.note))].map(note =>
+        note && <p key={note}>{note}</p>)}
+
       {[...withheld].map(([reason, names]) => (
         <p key={reason}>
           Change withheld · {reason}: {names.join(", ")}
