@@ -668,6 +668,7 @@
 
 .race {
   min-width: 0;
+  max-width: 100%;
   display: grid;
   gap: 0.15rem;
   font-variant-numeric: tabular-nums;

@@ -346,11 +346,17 @@ export interface AnnualGoals {
   intensityWeeksMet: number; intensityWeeksMeasured: number;
 }
 
-export function raceGoalTime(race: Pick<Race, "raceDistance" | "customDistanceMiles" | "targetPaceSecondsPerMile">) {
+export function raceGoalSeconds(race: Pick<Race, "raceDistance" | "customDistanceMiles" | "targetPaceSecondsPerMile">): number | null {
   const miles = race.raceDistance === "custom" ? race.customDistanceMiles : RACE_DISTANCE_MILES[race.raceDistance];
   const pace = race.targetPaceSecondsPerMile;
   if (!positive(miles) || !positive(pace)) return null;
   const seconds = Math.round(miles * pace);
+  return positive(seconds) ? seconds : null;
+}
+
+export function raceGoalTime(race: Pick<Race, "raceDistance" | "customDistanceMiles" | "targetPaceSecondsPerMile">) {
+  const seconds = raceGoalSeconds(race);
+  if (seconds === null) return null;
   return seconds < 3600 ? "0:" + formatDuration(seconds).padStart(5, "0") : formatDuration(seconds);
 }
 

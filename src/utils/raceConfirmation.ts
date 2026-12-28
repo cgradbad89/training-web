@@ -245,3 +245,23 @@ export function normalizeRaceConfirmationHistory(value: unknown): RaceConfirmati
     return history;
   } catch { return null; }
 }
+
+export type OfficialFinish =
+  | { state: "confirmed"; seconds: number; basis: string; status: string }
+  | { state: "invalid" }
+  | { state: "none" };
+
+/** The current confirmed official finish, read from the saved append-only
+ *  history. Invalid history is reported, never repaired or guessed. */
+export function officialFinish(race: Pick<Race, "confirmationHistory">): OfficialFinish {
+  if (race.confirmationHistory === undefined) return { state: "none" };
+  const history = normalizeRaceConfirmationHistory(race.confirmationHistory);
+  const current = history?.revisions[history.currentRevisionId];
+  if (!current) return { state: "invalid" };
+  const { finishSeconds, timeBasis, status } = current.details;
+  return {
+    state: "confirmed", seconds: finishSeconds,
+    basis: timeBasis === "chip" ? "Chip time" : timeBasis === "gun" ? "Gun time" : "Other timing",
+    status: status === "verified" ? "Verified result" : "Owner confirmed",
+  };
+}
