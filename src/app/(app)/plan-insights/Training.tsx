@@ -1,3 +1,5 @@
+import { settledGarminIdentity } from "@/utils/garminWorkout";
+import { hasCurrentStoredLoad, resolveDisplayLoad } from "@/utils/trainingLoad";
 import { Endurance, type EndurancePlan } from "./Endurance";
 import Link from "next/link";
 import { Activity, Layers, TrendingUp } from "lucide-react";
@@ -60,6 +62,7 @@ export function distanceBands(runs: HealthWorkout[]) {
 }
 
 export function RunTypes({
+  anchors,
   buckets,
   pace,
   hr,
@@ -69,6 +72,7 @@ export function RunTypes({
   children,
   range,
 }: {
+  anchors?: { maxHr: number; restingHr: number };
   buckets: HealthWorkout[][];
   pace: string[];
   hr: string[];
@@ -117,8 +121,8 @@ export function RunTypes({
             {bucket.length ? (
               <>
                 <p>
-                  Stored Training Web V2 load ·{" "}
-                  {storedLoads(bucket)
+                  Training Web V2 load ·{" "}
+                  {qualifiedLoads(bucket, anchors)
                     .map(
                       (l) =>
                         l.method +
@@ -247,11 +251,17 @@ export function storedWeek(records: HealthWorkout[], anchors: { maxHr: number; r
     covered.reduce((sum, r) => sum + (r.zoneBreakdown?.hrZones.find((z) => z.zone === zone)?.seconds ?? 0), 0),
   );
   const seconds = zones.reduce((s, n) => s + n, 0);
-  return { covered: covered.length, zones, seconds, loads: storedLoads(records) };
+  return { covered: covered.length, zones, seconds, loads: qualifiedLoads(records, anchors) };
 }
 
-function storedLoads(records: HealthWorkout[]) {
-  // No live fallback or re-computation. Unverified publication bases and unknown methods are withheld.
+function qualifiedLoads(records: HealthWorkout[], anchors?: { maxHr: number; restingHr: number }) {
+  // Native rows retain their stored-only policy. Published rows share detail's resolver.
+  const published = anchors ? records.flatMap(row => {
+    if (!settledGarminIdentity(row)) return [];
+    const score = resolveDisplayLoad(row, anchors.maxHr, anchors.restingHr);
+    const streamed = row.trainingLoadMethod === "streamed" && hasCurrentStoredLoad(row, anchors.maxHr, anchors.restingHr);
+    return score == null ? [] : [{ score, streamed }];
+  }) : [];
   return (["streamed", "avg-hr-fallback"] as const).map((method) => {
     const measured = records.filter(
       (r) =>
@@ -260,10 +270,11 @@ function storedLoads(records: HealthWorkout[]) {
         Number.isFinite(r.trainingLoadV2) &&
         r.trainingLoadV2! >= 0,
     );
+    const direct = published.filter(v => v.streamed === (method === "streamed"));
+    const count = measured.length + direct.length;
     return {
-      method,
-      count: measured.length,
-      value: measured.length ? measured.reduce((s, r) => s + r.trainingLoadV2!, 0) : null,
+      method, count,
+      value: count ? measured.reduce((s, r) => s + r.trainingLoadV2!, 0) + direct.reduce((s, v) => s + v.score, 0) : null,
     };
   });
 }
@@ -326,7 +337,7 @@ export function Intensity({
       </div>
       <p>
         Training Web · HR reserve v{HR_ZONE_MODEL_VERSION} · {restingHr}–{maxHr} bpm · {measured}/{total} with
-        matching zones · {formatDuration(duration)} measured. Stored V2 load is separate by method. Garmin Exercise
+        matching zones · {formatDuration(duration)} measured. V2 load includes Garmin average HR estimates where needed. Garmin Exercise
         Load unavailable.
       </p>
       {rows.length === 0 ? (

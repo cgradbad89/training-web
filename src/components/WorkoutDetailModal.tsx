@@ -318,10 +318,10 @@ export function WorkoutDetailModal({
     workout.avgHeartRate != null &&
     Number.isFinite(workout.avgHeartRate) &&
     workout.avgHeartRate > 0;
-  const hasPositiveCalories =
+  const hasActivityCalories =
     workout.calories != null &&
     Number.isFinite(workout.calories) &&
-    workout.calories > 0;
+    (workout.calories > 0 || (workout.calories === 0 && !!settledGarminIdentity(workout)));
   const showDistanceMetric =
     workout.distanceMiles > 0 &&
     (isManual ||
@@ -410,7 +410,7 @@ export function WorkoutDetailModal({
             Activity calories
           </dt>
           <dd className="font-semibold text-textPrimary tabular-nums">
-            {hasPositiveCalories ? `${Math.round(workout.calories!)} kcal` : "Unavailable"}
+            {hasActivityCalories ? `${Math.round(workout.calories!)} kcal` : "Unavailable"}
           </dd>
         </div>
       </dl>
@@ -600,9 +600,9 @@ export function WorkoutDetailModal({
               />
               {isMindfulSimple && (
                 <DetailMetric
-                  label="Calories"
-                  value={hasPositiveCalories ? `${Math.round(workout.calories!)} kcal` : "Unavailable"}
-                  unavailable={!hasPositiveCalories}
+                  label={settledGarminIdentity(workout) ? "Active calories" : "Calories"}
+                  value={hasActivityCalories ? `${Math.round(workout.calories!)} kcal` : "Unavailable"}
+                  unavailable={!hasActivityCalories}
                 />
               )}
               <DetailMetric

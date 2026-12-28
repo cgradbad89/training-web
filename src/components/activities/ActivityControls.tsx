@@ -1,4 +1,7 @@
 "use client";
+import { useAppData } from "@/contexts/AppDataContext";
+import { settledGarminIdentity } from "@/utils/garminWorkout";
+import { resolveDetailTrainingLoad } from "@/components/detail/detailHelpers";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { addWeeks, weekStart, toLocalIsoDate } from "@/utils/dates";
@@ -219,10 +222,15 @@ export function Columns({ columns, render }: { columns: string[]; render: (name:
   );
 }
 
+function PublishedLoad({ row }: { row: HealthWorkout }) {
+  const { maxHr, restingHr, settingsResolution } = useAppData();
+  const load = settingsResolution === "success" && resolveDetailTrainingLoad(row, maxHr, restingHr);
+  return load ? "TW " + load.score + " · " + load.methodLabel : "TW load —";
+}
+
 export function Measurement({ row, metric }: { row: HealthWorkout; metric: string }) {
   if (metric === "Avg HR") return row.avgHeartRate ? Math.round(row.avgHeartRate) + " bpm" : "HR —";
-  // No new measurement projections from a revisioned publication. Its
-  // qualified detail reader remains the authority for these channels.
+  if (metric === "TW load" && settledGarminIdentity(row)) return <PublishedLoad row={row} />;
   if ((metric === "TW load" || metric === "Cadence") && workoutPublicationBasis(row) !== undefined)
     return metric + " —";
   if (metric === "Cadence") return row.cadenceSPM ? Math.round(row.cadenceSPM) + " spm" : "Cadence —";
@@ -236,7 +244,7 @@ export function Measurement({ row, metric }: { row: HealthWorkout; metric: strin
       ? `TW ${Math.round(load)} · ${row.trainingLoadMethod}`
       : "TW load —";
   }
-  return row.calories != null && row.calories > 0 ? Math.round(row.calories) + " kcal" : "kcal —";
+  return row.calories != null && (row.calories > 0 || (row.calories === 0 && settledGarminIdentity(row))) ? Math.round(row.calories) + " kcal" : "kcal —";
 }
 
 export function revealActivity(row: HealthWorkout, setCalendar: (open: boolean) => void) {

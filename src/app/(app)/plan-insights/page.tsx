@@ -883,6 +883,7 @@ export default function PlanInsightsPage() {
           {training && (
             <>
               <RunTypes
+                anchors={settingsResolution === "success" ? { maxHr, restingHr } : undefined}
                 range={(activePlan ? "Since plan start" : "Available history") + through}
                 buckets={buckets}
                 pace={runTypePace}

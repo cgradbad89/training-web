@@ -66,7 +66,7 @@ export function timer(rows: HealthWorkout[]) {
 // methods may be inspected individually but cannot establish a comparable series.
 export function loadObservation(w: HealthWorkout, max: number, rest: number) {
   const value = resolveDisplayLoad(w, max, rest);
-  if (workoutPublicationBasis(w) !== undefined && (w.isRunLike || !settledGarminIdentity(w))) return null;
+  if (workoutPublicationBasis(w) !== undefined && !settledGarminIdentity(w)) return null;
   if (value == null || !Number.isFinite(value) || value < 0) return null;
   const stored = hasCurrentStoredLoad(w, max, rest);
   const method = !stored ? "Average HR · calculated" :

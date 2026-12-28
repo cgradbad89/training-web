@@ -221,6 +221,13 @@ describe("published Garmin non-run HR", () => {
     expect(host.textContent).not.toContain("Streamed HR");
   });
 
+  it.each([0, 434])("shows measured %i active kcal alongside the original HR trace", async calories => {
+    request.mockResolvedValueOnce(response(pilates));
+    await show({ ...pilates, calories });
+    expect(host.textContent).toContain(calories + " kcal");
+    expect(trace()).toBe("112, 199, 112");
+  });
+
   it("keeps a one-second HIIT spike in a dense workout", async () => {
     const row = qualifyGarminWorkout(addedWires.hiit);
     request.mockResolvedValueOnce(response(row, { status: "available", values: samples(row, 1001) }));

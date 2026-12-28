@@ -1405,7 +1405,13 @@ export default function RunDetailPage() {
   }
 
   // Apply override for display
-  const displayWorkout = applyOverride(currentBadges?{...workout,prBadges:currentBadges}:workout, override);
+  // Repairs preserve the detail revision. Follow metric-only snapshots without
+  // replacing local edits, lap data or the current trace.
+  const currentWorkout = sharedParent?.sourceProvider === "garmin" && sharedPublicationBasis === workoutPublicationBasis(workout)
+    ? { ...workout, calories: sharedParent.calories, trainingLoadV2: sharedParent.trainingLoadV2,
+      trainingLoadMethod: sharedParent.trainingLoadMethod, trainingLoadPublicationBasis: sharedParent.trainingLoadPublicationBasis }
+    : workout;
+  const displayWorkout = applyOverride(currentBadges ? { ...currentWorkout, prBadges: currentBadges } : currentWorkout, override);
   const matchedPlanEntry = runTitleMap.get(displayWorkout.workoutId) ?? null;
   // Cached simplified map path (>= 2 pts). Present ⇒ the route existed and was
   // read on an earlier view, so it also proves route availability on a
@@ -1621,7 +1627,8 @@ export default function RunDetailPage() {
     <div className={s.page}>
       {isGarminRun && displayWorkout.elapsedSeconds != null && (
         <p className={s.infoBanner}>
-          Garmin · Timer {formatDuration(workout.durationSeconds)} · Elapsed {formatDuration(displayWorkout.elapsedSeconds)} · Active energy unavailable
+          Garmin · Timer {formatDuration(workout.durationSeconds)} · Elapsed {formatDuration(displayWorkout.elapsedSeconds)} · {displayWorkout.calories != null && Number.isFinite(displayWorkout.calories) && displayWorkout.calories >= 0
+            ? `Active calories ${Math.round(displayWorkout.calories)} kcal` : "Active energy unavailable"}
         </p>
       )}
       {routeError && (
@@ -2069,11 +2076,8 @@ export default function RunDetailPage() {
                     <DetailLine
                       label="Activity calories"
                       value={
-                        isGarminRun
-                          ? "Active energy unavailable"
-                          : displayWorkout.calories != null &&
-                              Number.isFinite(displayWorkout.calories) &&
-                              displayWorkout.calories > 0
+                        displayWorkout.calories != null && Number.isFinite(displayWorkout.calories) &&
+                          (displayWorkout.calories > 0 || (isGarminRun && displayWorkout.calories === 0))
                             ? `${Math.round(displayWorkout.calories)} kcal`
                             : "Unavailable"
                       }
