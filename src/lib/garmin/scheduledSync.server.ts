@@ -200,7 +200,7 @@ export function addedKindsEnabled(value: string | undefined) {
     throw Error("GARMIN_D27_ADDED_KINDS must be on or off");
   return value === "on";
 }
-export const runImportPolicy = 2;
+export const runImportPolicy = 3;
 export const maxClaimAttempts = 3;
 export interface EligibilityWindow { addedFromMs?: number; allRuns: boolean; backfillFromMs?: number }
 export interface BackfillState {
@@ -354,7 +354,7 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
     const check = () => store.update(current);
     let acquisitions = 0;
     const { from, through, routineFromMs } = admission;
-    // The legacy path reads from the checkpoint. Policy 2 always scans the most recent seven dates.
+    // The legacy path reads from the checkpoint. The run queue always scans the most recent seven dates.
     const dayBehind = shiftCalendarDate(through, -1);
     const scanEnd = shiftCalendarDate(from, syncLimits.scanDays - 1);
     const endDate = scanEnd < through ? scanEnd : through;
@@ -401,6 +401,10 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
         const backfill = await queue.readBackfill();
         const ordinary = new Map<string, Candidate>();
         const historical: Candidate[] = [];
+        const reopened: Candidate[] = [];
+        function ordinaryReason(row: Candidate): SkipReason | undefined {
+          return ineligible(row, window) ?? (row.startMs < routineFromMs ? "before_activation" : undefined);
+        }
         function note(row: Candidate, outcome: SyncOutcome) {
           if (outcome.state === "imported") result.importedActivityIds.push(row.id);
           else if (outcome.reason === "already_imported") resolvedImports.add(row.id);
@@ -413,7 +417,8 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
             const legacy = source === "queue" && !candidate.type;
             const run = legacy || !!classifyGarminRunKind(candidate.type);
             const row = run || addedFromMs === undefined ? candidate : admitBackfill(candidate, backfill);
-            if (!run && !isBackfillWorkout(row)) {
+            const ordinaryWorkout = !run && !isBackfillWorkout(row);
+            if (ordinaryWorkout && source !== "queue") {
               // A prior armed claim can still appear in the queue after this
               // range closes. Let it supersede a recent observation of the id.
               if (source === "recent") ordinary.set(row.id, row);
@@ -421,7 +426,10 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
             }
             seen.add(row.id);
             ordinary.delete(row.id);
-            const reason = ineligible(legacy ? { ...row, type: "running" } : row, window);
+            // A pending ordinary claim keeps both activation fences. Its presence
+            // in the queue alone never authorizes a historical import.
+            const reason = ordinaryWorkout ? ordinaryReason(row)
+              : ineligible(legacy ? { ...row, type: "running" } : row, window);
             if (reason) note(row, { state: "skipped", reason });
             else claims.push(row);
           }
@@ -432,6 +440,7 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
             const row = claims[index];
             if (item.state === "skipped") note(row, item);
             else if (isBackfillWorkout(row)) historical.push(row);
+            else if (row.type && !classifyGarminRunKind(row.type)) reopened.push(row);
             else if (source === "recent" && item.state === "queued") later.push(row);
             else ready.push(row);
           });
@@ -489,10 +498,13 @@ export function createGarminSync({ store, discover, settle, pullHealth, addedKin
         // source of runs. The historical claims already survive interruption.
         const recent: Candidate[] = [];
         for (const row of ordinary.values()) {
-          const reason = ineligible(row, window) ?? (row.startMs < routineFromMs ? "before_activation" : undefined);
+          const reason = ordinaryReason(row);
           if (reason) note(row, { state: "skipped", reason });
           else recent.push(row);
         }
+        // Use durable settlement even when recent discovery also listed the
+        // row. A capped acquisition must survive the end of the seven-day scan.
+        await processRows(reopened);
         await processRows(recent, false);
         await processRows(historical);
         complete = !result.issues.some(issue => issue.state === "deferred");

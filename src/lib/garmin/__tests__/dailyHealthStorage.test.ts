@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import type { Firestore } from "@google-cloud/firestore";
+import { createHash } from "node:crypto";
+import * as firestore from "@google-cloud/firestore";
+import { memoryStore } from "@/services/__tests__/memoryStore";
+import { addedWires } from "./addedKindFixtures";
+import { classifyGarminActivity } from "../activityKinds";
+import { normalizeAddedKind } from "../fitNormalization";
+import { encodeAddedDetail, parseStoredDetail, workoutSummary } from "../d27Detail.server";
 import { storeDailyHealth } from "../dailyHealthPublication.server";
 import { ownerDatabase, ownerProject } from "../routineOwnerAuthority.server";
 import { ownerRoot } from "../routineStore.server";
@@ -36,7 +42,7 @@ function memory() {
       return { set: (target: Ref, value: unknown) => { writes.push([target, value]); }, commit: () => commit(writes) };
     },
     runTransaction: async (work: (tx: unknown) => unknown) => work({ set, create: set, get: async (item: Ref) => item.get(), getAll: async (...refs: Ref[]) => refs.map(item => read(item.path)) }),
-  } as unknown as Firestore;
+  } as unknown as firestore.Firestore;
   return { db, docs, commit };
 }
 
@@ -102,11 +108,25 @@ describe("private D27 run claims", () => {
       await stageRun(store, key, row);
       expect(await store.unfinishedClaims(80)).toEqual([row]);
       await store.changeClaim(key, row, "retryable", { state: "skipped", reason });
-      expect(await store.claim(key, row)).toMatchObject({ type: row.type, policy: 2, attempts: 0 });
-      expect(await store.retryableSkips(2, 80)).toEqual([]);
+      expect(await store.claim(key, row)).toMatchObject({ type: row.type, policy: 3, attempts: 0 });
+      expect(await store.retryableSkips(3, 80)).toEqual([]);
       expect(await stageRun(store, key, row)).toEqual({ state: "skipped", reason });
+      const already = setup({ state: "skipped", reason, policy: 2 });
+      expect(await already.store.retryableSkips(3, 80)).toEqual([]);
+      expect(await stageRun(already.store, key, row)).toEqual({ state: "skipped", reason });
     }
   });
+  it.each(["recording_unverified", "file_unsupported", "file_mismatch"] as const)(
+    "reopens %s at policy 3 only once, preserving attempts", async reason => {
+      const { store } = setup({ state: "skipped", type: row.type, reason, policy: 2, attempts: 1 });
+      expect(await store.retryableSkips(2, 80)).toEqual([]);
+      expect(await store.retryableSkips(3, 80)).toEqual([row]);
+      await stageRun(store, key, row);
+      expect(await store.claim(key, row)).toMatchObject({ state: "retryable", policy: 3, attempts: 1 });
+      await store.changeClaim(key, row, "retryable", { state: "skipped", reason });
+      expect(await store.retryableSkips(3, 80)).toEqual([]);
+      expect(await stageRun(store, key, row)).toEqual({ state: "skipped", reason });
+    });
   it.each([{ state: "imported" }, { state: "skipped", reason: "overlaps_workout" }] as const)(
     "does not reset %j", async prior => {
       const { store } = setup(prior);
@@ -122,20 +142,20 @@ describe("private D27 run claims", () => {
     expect(await settle()).toMatchObject({ state: "skipped", reason: "attempts_exhausted" });
     expect(await settle()).toMatchObject({ state: "skipped" });
     expect(ports.acquire).toHaveBeenCalledTimes(3);
-    expect(await store.claim(key, row)).toMatchObject({ policy: 2, attempts: 3, type: row.type });
+    expect(await store.claim(key, row)).toMatchObject({ policy: 3, attempts: 3, type: row.type });
   });
   it.each([{ state: "acquiring" }, { state: "awaiting_object", sha256: key }] as const)(
     "recovers interrupted %j under the check lock", async prior => {
       const { store, settle } = setup(prior);
       expect(await settle()).toEqual({ state: "imported" });
-      expect(await store.claim(key, row)).toMatchObject({ state: "imported", attempts: 2, policy: 2 });
+      expect(await store.claim(key, row)).toMatchObject({ state: "imported", attempts: 2, policy: 3 });
     });
   it("replays a prepared object after a lost publish reply without another reservation or recorded check", async () => {
     const { store, ports, settle } = setup();
     await stageRun(store, key, row);
     ports.publish.mockRejectedValueOnce(new SyncFailure("pending_settlement"));
     await expect(settle()).rejects.toMatchObject({ reason: "pending_settlement" });
-    expect(await store.claim(key, row)).toMatchObject({ state: "prepared", attempts: 1, policy: 2 });
+    expect(await store.claim(key, row)).toMatchObject({ state: "prepared", attempts: 1, policy: 3 });
     expect(await settle()).toEqual({ state: "imported" });
     expect(ports.publish).toHaveBeenCalledTimes(2);
     expect(ports.publish.mock.calls[0]).toEqual(ports.publish.mock.calls[1]);
@@ -184,6 +204,123 @@ describe("private D27 run claims", () => {
     expect(await store.readBackfill()).toEqual({ ...state, nextDate: null });
     await store.armBackfill(state);
     expect(docs.get(ownerRoot("owner") + "/d27/control")).toEqual(initialSyncState(now));
+  });
+});
+
+describe("policy 3 ordinary workout recovery", () => {
+  const startMs = Date.parse("2027-01-06T17:00:00Z");
+  const fitStart = (startMs - Date.UTC(1989, 11, 31)) / 1000;
+  const key = "b".repeat(64);
+  const pilates = { id: "302", startMs, type: "pilates" };
+  const rejected = { state: "skipped", policy: 2, attempts: 1, reason: "recording_unverified" } as const;
+  const codes = { pilates: [4, 44], strength: [10, 20], cycling: [2, 0], hiit: [62, 0] } as const;
+
+  async function setup(row: Candidate, prior: Omit<Claim, "id" | "startMs">,
+    { used = 0, routine = startMs, added = startMs }: { used?: number; routine?: number; added?: number } = {}) {
+    let clock = startMs + 10 * 86_400_000;
+    const store = scheduledSyncStore(memory().db, "owner");
+    await store.initialize({ ...initialSyncState(clock), paused: false, hourly: true, firstSettled: true,
+      routineFromMs: routine, dayAcquisitions: used });
+    await store.changeClaim(key, row, undefined, { ...prior, type: row.type });
+    const manual = "manual_f4137838-6438-49da-84ba-90c7de96838a";
+    const { inventory, docs } = memoryStore(firestore, "owner", [{ id: manual, data: {
+      workoutId: manual, source: "manual", entrySource: "manual", sourceName: "Manual Entry", activityType: "pilates",
+      displayType: "Pilates", isRunLike: false, durationSeconds: 3600,
+      startDate: new Date("2026-11-01T14:00:00Z"), endDate: new Date("2026-11-01T15:00:00Z"),
+    } }]);
+    const kind = classifyGarminActivity(row.type);
+    if (!kind || kind === "outdoor_run" || kind === "treadmill_run") throw Error("wrong fixture");
+    const [sport, subSport] = codes[kind];
+    const acquire = vi.fn(async () => {
+      const mapped = normalizeAddedKind({
+        manual: false, reportedSessions: 1, laps: [], events: [],
+        sessions: [{ sport, subSport, startTime: fitStart, timerSeconds: 600, elapsedSeconds: 600,
+          numLaps: 1, firstLapIndex: 0, avgHeartRate: 120 }],
+        records: [{ ordinal: 1, timestamp: fitStart, heartRate: 120 }],
+      }, kind);
+      if (mapped.status !== "mapped") throw Error("unexpected hold");
+      const bytes = encodeAddedDetail(kind, mapped.detail);
+      return { state: "normalized" as const, bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+    });
+    const workoutId = addedWires[kind].workoutId;
+    let raw = "";
+    const run = createGarminSync({
+      store, now: () => clock, addedKindsFrom: async () => added,
+      runQueue: { ...store, stage: rows => Promise.all(rows.map(item => stageRun(store, key, item))) },
+      discover: async () => [], pullHealth: async () => [],
+      settle: async (item, reserve, signal, check, queued) => {
+        if (!queued || item.backfillDate) throw Error("ordinary retry must use the queue");
+        return settleRun(key, item, signal, {
+          store, check, reserve, recorded: async () => false, acquire,
+          objects: {
+            find: async () => undefined,
+            create: async (key, bytes, sha256) => {
+              raw = bytes.toString();
+              return { key, sha256, generation: "1", bytes: bytes.length };
+            },
+          },
+          publish: async object => {
+            const detail = parseStoredDetail(raw, item);
+            const summary = workoutSummary(detail, workoutId, object.sha256, 1, clock, true);
+            return inventory.publishGarmin({ claim: key, id: item.id, startMs, object, summary }, () => true, true);
+          },
+        });
+      },
+    });
+    return { store, acquire, parent: () => docs.get("users/owner/healthWorkouts/" + workoutId), check: async () => {
+      const result = await run("scheduled", new AbortController().signal);
+      clock += 86_400_000;
+      return result;
+    } };
+  }
+
+  it.each([
+    ["recording_unverified", "pilates"], ["file_unsupported", "hiit"], ["file_mismatch", "road_biking"],
+  ] as const)("reopens %s outside discovery and publishes %s exactly once", async (reason, type) => {
+    const row = { ...pilates, type };
+    const h = await setup(row, { ...rejected, reason });
+    expect((await h.check()).importedActivityIds).toEqual([row.id]);
+    expect(h.parent()).toMatchObject({ publicationStatus: "published", isRunLike: false });
+    expect(await h.store.claim(key, row)).toMatchObject({ state: "imported", policy: 3, attempts: 2 });
+    expect((await h.check()).importedActivityIds).toEqual([]);
+    expect(h.acquire).toHaveBeenCalledOnce();
+  });
+
+  it("also recovers ordinary Pilates stored as retryable with no policy or skip reason", async () => {
+    const h = await setup(pilates, { state: "retryable" });
+    expect((await h.check()).importedActivityIds).toEqual([pilates.id]);
+    expect(h.parent()).toMatchObject({ publicationStatus: "published", activityType: "pilates" });
+    expect(await h.store.claim(key, pilates)).toMatchObject({ policy: 3, attempts: 2 });
+  });
+
+  it("never spends a fourth attempt on a reopened workout", async () => {
+    const h = await setup(pilates, { ...rejected, attempts: 3 });
+    expect((await h.check()).issues).toContainEqual(expect.objectContaining({ reason: "attempts_exhausted" }));
+    expect(h.acquire).not.toHaveBeenCalled();
+  });
+
+  it("keeps a capped strength retry pending without a backfill date until tomorrow", async () => {
+    const row = { ...pilates, type: "strength_training" };
+    const h = await setup(row, rejected, { used: 6 });
+    expect((await h.check()).importedActivityIds).toEqual([]);
+    expect(h.acquire).not.toHaveBeenCalled();
+    expect(await h.store.unfinishedClaims(80)).toEqual([row]);
+    expect(await h.store.claim(key, row)).toMatchObject({ state: "retryable", attempts: 1, policy: 3 });
+    expect((await h.check()).importedActivityIds).toEqual([row.id]);
+    expect(h.acquire).toHaveBeenCalledOnce();
+  });
+
+  it("never reopens an excluded activity or bypasses either activation date", async () => {
+    for (const id of ["25474549910", "25443734995"]) {
+      const h = await setup({ ...pilates, id }, rejected);
+      expect((await h.check()).issues).toContainEqual(expect.objectContaining({ id, reason: "excluded" }));
+      expect(h.acquire).not.toHaveBeenCalled();
+    }
+    for (const options of [{ routine: startMs + 1 }, { added: startMs + 1 }]) {
+      const h = await setup(pilates, rejected, options);
+      expect((await h.check()).issues).toContainEqual(expect.objectContaining({ reason: "before_activation" }));
+      expect(h.acquire).not.toHaveBeenCalled();
+    }
   });
 });
 
@@ -279,9 +416,12 @@ describe("armed strength and Pilates claims", () => {
   it("leaves all six slots for runs even when other activities are listed first", async () => {
     const runs = Array.from({ length: 6 }, (_, i) => ({ type: "running", id: String(200 + i), startMs: floor + 3600_000 * (i + 1) }));
     const h = await setup([strength, ...runs.slice(1)], { recent: [runs[0]] });
+    const reopened = { type: "pilates", id: "310", startMs: now };
+    await h.store.changeClaim(key(reopened), reopened, undefined,
+      { state: "skipped", type: reopened.type, policy: 2, attempts: 1, reason: "recording_unverified" });
     expect((await h.check()).importedActivityIds).toEqual(runs.map(r => r.id));
-    expect(await h.store.unfinishedClaims(80)).toEqual([{ ...strength, backfillDate: fromDate }]);
-    expect((await h.check()).importedActivityIds).toEqual(["101"]);
+    expect(await h.store.unfinishedClaims(80)).toEqual([reopened, { ...strength, backfillDate: fromDate }]);
+    expect((await h.check()).importedActivityIds).toEqual(["310", "101"]);
   });
   it("continues into the next window and records an exhausted acquisition permanently", async () => {
     const run = { type: "running", id: "333", startMs: pilates.startMs + 3600_000 };

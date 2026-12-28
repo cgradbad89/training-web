@@ -5,7 +5,7 @@ import { exact, requireR1 } from "./routineContracts.server";
 import { ownerDatabase, ownerProject } from "./routineOwnerAuthority.server";
 import type { StoredDetail } from "./d27Detail.server";
 import { day } from "./providerResponses";
-import { classifyGarminRunKind } from "./activityKinds";
+import { classifyGarminActivity, classifyGarminRunKind, isBackfillKind } from "./activityKinds";
 import { routineEasternDay } from "./routineManualAdmission.server";
 import { runBackfillFloor } from "./runLimits";
 import { initialDailyState, isBackfillWorkout, maxClaimAttempts, runImportPolicy, type BackfillState, type Candidate, type DailySyncState, type SkipReason, type SyncState } from "./scheduledSync.server";
@@ -23,9 +23,17 @@ export type Claim = {
   reason?: SkipReason;
 };
 
-export function retryableSkip(claim: Claim, policy: number) {
-  return claim.state === "skipped" && (claim.policy ?? 1) < policy &&
-    (claim.reason === "identity_changed" || claim.reason === "manual_or_structured" || claim.reason === "outdoor_unverified");
+// A reason is reopened only by the policy that changed its admission rule.
+// Use the same keys for the single-field query and the transactional recheck.
+const retryPolicy = new Map<SkipReason, number>([
+  ["identity_changed", 2], ["manual_or_structured", 2], ["outdoor_unverified", 2],
+  ["recording_unverified", 3], ["file_unsupported", 3], ["file_mismatch", 3],
+]);
+
+export function retryableSkip(claim: Claim, policy: number): boolean {
+  if (claim.state !== "skipped" || !claim.reason) return false;
+  const threshold = retryPolicy.get(claim.reason);
+  return threshold !== undefined && policy >= threshold && (claim.policy ?? 1) < threshold;
 }
 
 function parseBackfill(raw: unknown): BackfillState {
@@ -96,7 +104,7 @@ export function scheduledSyncStore(db: Firestore, ownerUid: string) {
     requireR1(Number.isSafeInteger(limit) && limit > 0 && limit <= 80);
     const query = policy === undefined
       ? unfinished()
-      : claims.where("reason", "in", ["identity_changed", "manual_or_structured", "outdoor_unverified"]);
+      : claims.where("reason", "in", [...retryPolicy.keys()]);
     const rows: Candidate[] = [], workouts: Candidate[] = [];
     // Page past non-runs even when they fill a whole page. A waiting
     // workout must never displace a run from this check's bounded queue.
@@ -105,12 +113,13 @@ export function scheduledSyncStore(db: Firestore, ownerUid: string) {
       for (const doc of page.docs) {
         const data = doc.data() as Claim;
         if (policy !== undefined && !retryableSkip(data, policy)) continue;
-        if (data.type && !classifyGarminRunKind(data.type) && !data.backfillDate) continue;
         // Empty type is internal only. Resolve it from authenticated detail.
         const row = { id: data.id, startMs: data.startMs, type: data.type ?? "" };
+        const nonRun = row.type && !classifyGarminRunKind(row.type);
+        if (nonRun && !isBackfillKind(classifyGarminActivity(row.type))) continue;
         checkClaim(data, row);
-        if (data.backfillDate) {
-          if (workouts.length < limit) workouts.push({ ...row, backfillDate: data.backfillDate });
+        if (nonRun) {
+          if (workouts.length < limit) workouts.push(data.backfillDate ? { ...row, backfillDate: data.backfillDate } : row);
           continue;
         }
         rows.push(row);
@@ -121,8 +130,6 @@ export function scheduledSyncStore(db: Firestore, ownerUid: string) {
     }
   }
   return {
-    // Report every unfinished claim, including ordinary added kinds that
-    // are retried by recent discovery instead of by the historical queue.
     waitingCount: async () => (await unfinished().limit(80).get()).size,
     unfinishedClaims: (limit: number) => pending(limit),
     retryableSkips: (policy: number, limit: number) => pending(limit, policy),

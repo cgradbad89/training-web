@@ -1,3 +1,4 @@
+import { classifyGarminRunKind } from "../../src/lib/garmin/activityKinds";
 import { maxClaimAttempts, runImportPolicy, SyncFailure,
   type Acquisition, type Candidate, type DelayReason, type SkipReason, type SyncOutcome } from "../../src/lib/garmin/scheduledSync.server";
 import { retryableSkip, type Claim, type scheduledSyncStore } from "../../src/lib/garmin/scheduledSyncStore.server";
@@ -48,8 +49,10 @@ export async function settleRun(key: string, row: Candidate, signal: AbortSignal
   if (prior.state === "imported") return skipped("already_imported");
   if (prior.state === "skipped") return skipped(prior.reason ?? "file_mismatch");
   let state: Claim["state"] = prior.state;
-  // An interrupted old acquisition already spent at least one reservation.
-  let attempts = prior.attempts ?? (state === "retryable" ? 0 : 1);
+  // Ordinary non-runs were first saved at acquisition, even if the result
+  // was retryable without a counter. Staged runs can still be unattempted.
+  const acquiredWorkout = prior.type && !classifyGarminRunKind(prior.type);
+  let attempts = prior.attempts ?? (state === "retryable" && !acquiredWorkout ? 0 : 1);
   async function change(next: Omit<Claim, "id" | "startMs">) {
     await check();
     await store.changeClaim(key, row, state, { ...next, type: row.type || prior?.type, policy: runImportPolicy, attempts });
