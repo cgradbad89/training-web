@@ -965,7 +965,21 @@ function WeekScoreSkeleton() {
 
 type WeekScoreDisplay =
   | { status: "loading" | "unavailable" | "future" }
-  | { status: "ready"; input: WeekScoreInput };
+  | { status: "ready"; input: WeekScoreInput; context: string };
+
+/** Display context only. Use civil days so a clock change cannot shift the window. */
+function weekScoreContext(runCount: number, workouts: HealthWorkout[], monday: Date) {
+  const start = new Date(monday);
+  start.setDate(start.getDate() - 30);
+  let miles: number | null = null;
+  for (const workout of workouts) {
+    if (!workout.isRunLike || workout.startDate < start || workout.startDate >= monday) continue;
+    const recorded = recordedRunMiles(workout);
+    if (recorded !== null) miles = (miles ?? 0) + recorded;
+  }
+  const weekly = miles === null ? "—" : (miles * 7 / 30).toFixed(1);
+  return `${runCount} ${runCount === 1 ? "run" : "runs"} · ${weekly} mi/wk prior 30d`;
+}
 
 function WeekScoreCard({ score }: { score: WeekScoreDisplay }) {
   const [showBreakdown, setShowBreakdown] = useState(false);
@@ -1004,6 +1018,7 @@ function WeekScoreCard({ score }: { score: WeekScoreDisplay }) {
         <div>
           <p className="text-sm font-semibold leading-tight text-textPrimary">{result.label}</p>
           <p className="mt-1 text-xs text-textSecondary">{result.basisLine}</p>
+          <p className="mt-1 text-xs text-textSecondary tabular-nums">{score.context}</p>
         </div>
       </div>
 
@@ -1454,13 +1469,11 @@ export default function DashboardPage() {
   // mirrors the formula the corresponding tile below uses, so the score
   // never contradicts the numbers the user sees in the stats cards.
 
-  const actualMiles = useMemo(
-    () =>
-      sumRunMiles(
-        selectWeekRuns(activeWorkouts, selectedWeekStart, selectedWeekEnd)
-      ),
+  const weekRuns = useMemo(
+    () => selectWeekRuns(activeWorkouts, selectedWeekStart, selectedWeekEnd),
     [activeWorkouts, selectedWeekStart, selectedWeekEnd]
   );
+  const actualMiles = sumRunMiles(weekRuns);
 
   // Sum of in-week per-session loads, matching the filters the Running
   // and Workouts stats cards apply for their "load XXX" totals. Sessions
@@ -1555,7 +1568,10 @@ export default function DashboardPage() {
     weekScore = { status: "unavailable" };
   } else if (!workoutsLoading && !plansLoading && !overridesLoading && !settingsLoading &&
     scoreSources.every((source) => source === "success")) {
-    weekScore = { status: "ready", input: weekScoreInput };
+    weekScore = {
+      status: "ready", input: weekScoreInput,
+      context: weekScoreContext(weekRuns.length, activeWorkouts, selectedWeekStart),
+    };
   }
 
   // ─── KPI data ────────────────────────────────────────────────────────────────
@@ -1589,7 +1605,6 @@ export default function DashboardPage() {
   const planWeek = activePlan?.weeks[planWeekIndexFor(activePlan.startDate, selectedWeekStart)];
   const activityReady = weekFromIso <= today && workoutsResolution !== "error"
     && !returnTargetsPending && overridesResolution !== "error";
-  const weekRuns = selectWeekRuns(activeWorkouts, selectedWeekStart, selectedWeekEnd);
   const recorded = weekRuns.filter((run) => recordedRunMiles(run) != null).length;
   const runCoverage = !weekRuns.length ? "No runs recorded" : recorded < weekRuns.length
     ? `Distance on ${recorded}/${weekRuns.length} runs`
