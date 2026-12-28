@@ -11,7 +11,15 @@ import { routeCachesComplete } from "@/utils/runDetailCacheGate";
 import { createRevisionedWorkoutDetailReader } from "@/utils/revisionedWorkoutDetail";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { shoeAssignedRuns } from "@/utils/shoeMileage";
-import { calculatePublishedTrainingLoad, computeStreamedTrainingLoad, resolveDisplayLoad } from "@/utils/trainingLoad";
+import { computeHrZonesFromStream, computeWorkoutWeeklyContribution, resolveDetailTrainingLoad } from "@/components/detail/detailHelpers";
+import { loadObservation } from "@/components/insights/personalReport";
+import { addedWires } from "@/lib/garmin/__tests__/addedKindFixtures";
+import { normalizeFitWorkoutCandidate } from "@/lib/garmin/fitNormalization";
+import { evaluateFitWorkoutCandidateLoad } from "@/lib/garmin/workoutMeasurement";
+import { qualifyGarminWorkout } from "@/utils/garminWorkout";
+import { projectComplete } from "@/utils/normalizedWorkoutDetail";
+import { buildWeeklyLoadModel } from "@/utils/weeklyLoad";
+import { activityLoadFactor, resolveMaxHr, resolveRestingHr, calculatePublishedTrainingLoad, computeStreamedTrainingLoad, resolveDisplayLoad } from "@/utils/trainingLoad";
 import { buildDailyLoadMap, buildLoadEwmaSeries, recomputeLoadEwmaWindow } from "@/utils/trainingLoadSeries";
 import {
   calculateAtWorkoutRevision, currentWorkoutCalculation, workoutAnalysisWindows,
@@ -193,4 +201,66 @@ describe("versioned workout compatibility and invalidation", () => {
     expect(reused[6]).not.toBe(before[6]);
   });
 
+});
+
+describe("Garmin non-run Training Web Load", () => {
+  const settings = {
+    uid: "owner", maxHeartRate: 190, restingHeartRate: 70, weightThresholdGreen: 173,
+    weightThresholdYellow: 180, defaultTargetPaceSecPerMile: 600, createdAt: start.toISOString(), updatedAt: start.toISOString(),
+  };
+  const max = resolveMaxHr(settings), rest = resolveRestingHr(settings);
+  const workout = qualifyGarminWorkout({ ...addedWires.hiit, avgHeartRate: 130, elapsedSeconds: 1800 });
+  function intervals(gap = false) {
+    const startTime = (+workout.startDate - Date.UTC(1989, 11, 31)) / 1000;
+    const candidate = normalizeFitWorkoutCandidate({
+      environment: "indoor", manual: false, reportedSessions: 1, structured: false,
+      sessions: [{ sport: 62, subSport: 0, startTime, timerSeconds: 1800, elapsedSeconds: 1800, avgHeartRate: 130 }],
+      events: [{ ordinal: 0, timestamp: startTime, event: 0, eventType: 0 },
+        { ordinal: 1802, timestamp: startTime + 1800, event: 0, eventType: 1 }],
+      laps: [],
+      records: Array.from({ length: 1801 }, (_, i) => ({
+        ordinal: i + 1, timestamp: startTime + i, heartRate: (i % 120 < 60) ? 70 : 190,
+      })).filter((_, i) => !gap || i < 500 || i > 530),
+    });
+    if (candidate.status !== "candidate") throw Error("Invalid synthetic intervals");
+    return candidate;
+  }
+
+  it("keeps the qualified interval integral distinct from the real summary-only path", () => {
+    const candidate = intervals();
+    const calculated = calculatePublishedTrainingLoad(workout, projectComplete(candidate.detail, []), max, rest)!;
+    expect(evaluateFitWorkoutCandidateLoad(candidate, max, rest)).toMatchObject({ method: "streamed", load: 37 });
+    expect(calculated).toMatchObject({ load: 37, method: "streamed", hrCoverage: 1 });
+    const stamped = { ...workout, trainingLoadV2: calculated.load, trainingLoadMethod: calculated.method,
+      trainingLoadPublicationBasis: calculated.basis };
+    for (const [row, score, streamed] of [[workout, 14, false], [stamped, 37, true],
+      [{ ...stamped, publicationRevision: 2 }, 14, false], [withoutUnverifiedWorkoutCaches(stamped), 14, false]] as const) {
+      expect(resolveDetailTrainingLoad(row, max, rest)).toEqual({ score, methodLabel: streamed ? "Streamed HR" : "Avg HR estimate" });
+      expect(loadObservation(row, max, rest)).toEqual({ value: score, method: streamed ? "HR stream · stored" : "Average HR · calculated" });
+      expect(computeWorkoutWeeklyContribution(row, [row], max, rest)?.weekQualifiedLoad).toBe(score);
+      expect(buildWeeklyLoadModel([row], max, rest, row.startDate).weeks.at(-1)?.total).toBe(score);
+    }
+    expect(resolveDetailTrainingLoad(stamped, 185, rest)?.methodLabel).toBe("Avg HR estimate");
+    expect(loadObservation({ ...stamped, publicationStatus: "withdrawn" }, max, rest)).toBeNull();
+  });
+
+  it("keeps average HR for incomplete timer coverage and no estimate for absent HR", () => {
+    expect(evaluateFitWorkoutCandidateLoad(intervals(true), max, rest)).toMatchObject({ method: "avg-hr-fallback", load: 14 });
+    expect(loadObservation({ ...workout, avgHeartRate: null }, max, rest)).toBeNull();
+    expect(loadObservation({ ...workout, activeGeneration: "bad" }, max, rest)).toBeNull();
+    expect(loadObservation({ ...workout, trainingLoadV2: 14, trainingLoadMethod: "streamed" }, max, rest))
+      .toEqual({ value: 14, method: "Average HR · calculated" });
+  });
+
+  it("preserves Garmin factors and the independent HR reserve cuts across a recording break", () => {
+    expect([addedWires.pilates, addedWires.strength, addedWires.hiit, addedWires.cycling]
+      .map(w => activityLoadFactor(qualifyGarminWorkout(w).activityType, 0.5))).toEqual([0.2, 0.25, 0.5, 1]);
+    expect(activityLoadFactor(workout.activityType)).toBe(0.75);
+    const points = [141, 142, 154, 166, 178, 190, 190].map((hr, i) => ({
+      hr, timestamp: new Date(startMs + (i === 6 ? 126 : i) * 1000).toISOString(),
+    }));
+    const zones = computeHrZonesFromStream(points, max, rest)!;
+    expect(zones.observedSeconds).toBe(5);
+    expect(zones.zones.map(z => z.seconds)).toEqual([1, 1, 1, 1, 1]);
+  });
 });

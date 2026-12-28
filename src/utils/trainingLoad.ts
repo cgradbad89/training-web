@@ -481,21 +481,22 @@ export function calculatePublishedTrainingLoad(
   return { ...result, basis };
 }
 
+/** Keep method labels on exactly the same basis as the display resolver.
+ * Comparing scores cannot distinguish a stale score equal to today's estimate. */
+export function hasCurrentStoredLoad(workout: LoadInput, maxHr: number, restingHr: number) {
+  if (workout.publicationStatus === "withdrawn" || !Number.isFinite(workout.trainingLoadV2)) return false;
+  if (workoutPublicationBasis(workout) === undefined) return true;
+  const calculated = trainingLoadPublicationBasis(workout, maxHr, restingHr);
+  return calculated !== undefined && workout.trainingLoadPublicationBasis === calculated;
+}
+
 export function resolveDisplayLoad(
   workout: LoadInput,
   maxHr: number,
   restingHr: number
 ): number | null {
   if (workout.publicationStatus === "withdrawn") return null;
-  const publication = workoutPublicationBasis(workout);
-  const calculated = trainingLoadPublicationBasis(workout, maxHr, restingHr);
-  if (
-    (publication === undefined || (calculated !== undefined && workout.trainingLoadPublicationBasis === calculated)) &&
-    typeof workout.trainingLoadV2 === "number" &&
-    Number.isFinite(workout.trainingLoadV2)
-  ) {
-    return workout.trainingLoadV2;
-  }
+  if (hasCurrentStoredLoad(workout, maxHr, restingHr)) return workout.trainingLoadV2!;
   return computeTrainingLoadV2(
     workout.durationSeconds,
     workout.avgHeartRate,

@@ -12,7 +12,7 @@ import { toLocalIsoDate, weekStart } from "@/utils/dates";
 import { HR_STREAM_MAX_STEP_SEC } from "@/utils/workoutHRChart";
 import { hrTimedSamplesFromStream } from "@/utils/hrTarget";
 import { recordedRunMiles } from "@/utils/reporting/recordedRunMiles";
-import { resolveDisplayLoad } from "@/utils/trainingLoad";
+import { hasCurrentStoredLoad, resolveDisplayLoad } from "@/utils/trainingLoad";
 import { resolveCalendarWorkoutAssociations } from "@/utils/workoutPlanMatching";
 import { computeHRZones, type ZoneBucket } from "@/utils/zones";
 
@@ -47,7 +47,7 @@ export function resolveDetailTrainingLoad(
   const score = resolveDisplayLoad(workout, maxHr, restingHr);
   if (score == null || !Number.isFinite(score)) return null;
   const methodLabel =
-    workout.trainingLoadMethod === "streamed"
+    workout.trainingLoadMethod === "streamed" && hasCurrentStoredLoad(workout, maxHr, restingHr)
       ? "Streamed HR"
       : "Avg HR estimate";
   return { score, methodLabel };
