@@ -28,7 +28,7 @@ function HealthSkeleton(): React.JSX.Element {
 
       {/* Tab strip */}
       <div className="mb-6">
-        <Skeleton className="h-10 w-64 rounded-xl" />
+        <Skeleton className="h-10 w-64 max-w-full rounded-xl" />
       </div>
 
       {/* Activity Rings hero */}
@@ -38,7 +38,7 @@ function HealthSkeleton(): React.JSX.Element {
           <Skeleton className="h-8 w-8 rounded-xl" />
         </div>
         <div className="flex justify-center">
-          <Skeleton className="w-[220px] h-[220px] rounded-full" />
+          <Skeleton className="w-[220px] max-w-full aspect-square rounded-full" />
         </div>
       </div>
 
@@ -47,6 +47,10 @@ function HealthSkeleton(): React.JSX.Element {
         {Array.from({ length: 5 }).map((_, i) => (
           <Skeleton key={i} className="h-24 rounded-2xl" />
         ))}
+      </div>
+      <div className="grid gap-3 rounded-2xl border border-border p-4">
+        <Skeleton className="h-6 w-40 max-w-full rounded" />
+        {[0, 1, 2].map(row => <Skeleton key={row} className="h-14 rounded-lg" />)}
       </div>
     </div>
   );

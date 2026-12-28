@@ -45,6 +45,7 @@ export interface RingCalendarProps {
   onVisibleRangeChange?: (startDate: string, endDate: string) => void;
   /** Ring tap inside the day detail panel — routes to the Trends tab. */
   onMetricClick?: (metric: RingMetric) => void;
+  renderRecovery?: (date: string) => React.ReactNode;
   initialDate?: string;
   initialView?: CalendarView;
   onWakeDateClick?: (date: string) => void;
@@ -85,6 +86,7 @@ export function RingCalendar({
   onVisibleRangeChange,
   onMetricClick,
   onWakeDateClick,
+  renderRecovery,
   initialDate, initialView = "month",
 }: RingCalendarProps) {
   const todayIso = toIsoDate(new Date());
@@ -236,14 +238,14 @@ export function RingCalendar({
           <option value="rings">Activity rings</option><option value="sleep">Sleep · hours</option>
           <option value="awake">Awake · min</option><option value="hr">Resting HR · bpm</option>
         </select>
-        {view === "week" && <div className="flex flex-wrap items-center gap-2 text-sm [&_button]:min-w-10 [&_button]:bg-surface [&_button]:rounded-lg">
+        {view === "week" && <div data-calendar-nav="" className="flex flex-wrap items-center gap-2 text-sm [&_button]:min-w-10 [&_button]:bg-surface [&_button]:rounded-lg">
           <button type="button" aria-label="Previous week" onClick={() => { setSelectedDay(undefined); setWeekOffset(weekOffset-1); }}>←</button>
           <span>{visibleRange.start} – {visibleRange.end.slice(5)}</span>
           <button type="button" aria-label="Next week" disabled={!weekOffset} onClick={() => { setSelectedDay(undefined); setWeekOffset(weekOffset+1); }}>→</button>
           <button type="button" onClick={() => { setWeekOffset(0); setSelectedDay(todayIso); }}>Today</button>
         </div>}
         {view === "month" && (
-          <div className="flex flex-wrap items-center gap-1 text-sm text-textSecondary">
+          <div data-calendar-nav="" className="flex flex-wrap items-center gap-1 text-sm text-textSecondary">
             <button
               type="button"
               onClick={() => { setSelectedDay(undefined);
@@ -426,6 +428,7 @@ export function RingCalendar({
               })}
             </div>
           </div>
+          {selectedDay <= todayIso && renderRecovery?.(selectedDay)}
         </div>
       )}
       {view === "month" && !selectedDay && <p className="p-4 text-sm text-textSecondary">Select a date to see its measurements and historical goals.</p>}

@@ -779,4 +779,141 @@ describe("Health Dashboard Page", () => {
     await renderPage(root);
     expect(container.querySelector("#metric-explorer")?.textContent).toContain("Apple Health ·");
   });
+
+  describe("Garmin recovery navigation", () => {
+    const date = "2026-12-27";
+    const complete = { date, sleep_total_hours: 7.7, sleep_score: 86, sleep_awake_mins: 24,
+      sleep_start: date + "T03:30:00Z", sleep_end: date + "T11:36:00Z", resting_hr: 57,
+      sleep_deep_mins: 78, sleep_light_mins: 290, sleep_rem_mins: 94, stress_avg: 31, stress_max: 82,
+      body_battery_latest: 43, body_battery_charged: 60, body_battery_drained: 64 };
+    beforeEach(() => {
+      vi.setSystemTime(new Date(2026, 11, 28, 12));
+      rangeData.rolling.mockResolvedValue([complete]);
+    });
+    async function activate(selector: string) {
+      const button = container.querySelector<HTMLButtonElement>(selector)!;
+      button.focus();
+      await act(async () => button.click());
+      await act(async () => flushPage());
+    }
+    async function back(tab: string) {
+      await clickButton(container, "← Back to " + tab);
+      await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+    }
+
+    it("places the snapshot after rings, opens one main night and restores focus and period", async () => {
+      await renderPage(root);
+      await clickButton(container, "7D");
+      const selector = '[data-rings] + [aria-label="Recovery snapshot"] [data-recovery="sleep"]';
+      await activate(selector);
+      expect(document.activeElement?.id).toBe("recovery-sleep");
+      expect(container.querySelectorAll("#recovery-sleep")).toHaveLength(1);
+      const panel = container.querySelector("#recovery-sleep")!;
+      expect(panel.textContent).toContain("Sleep score86 / 100Sleep duration7h 42m");
+      expect(panel.textContent).toContain("Awake time24 min");
+      expect(panel.textContent).toContain("Resting HR · 57 bpm");
+      expect(panel.querySelector('[role="img"]')?.getAttribute("aria-label"))
+        .toContain("Deep 1h 18m, Light 4h 50m, REM 1h 34m");
+      expect(container.querySelector("#recovery-stress")?.textContent).toContain("Average score31 / 100Maximum score82 / 100");
+      expect(container.querySelector("#recovery-battery")?.textContent).toContain("Latest recorded43 / 100Charged60 ptsDrained64 pts");
+      expect(container.querySelector("#sleep-analysis")?.textContent).toContain("2026-12-22 – 2026-12-28");
+      await back("Overview");
+      expect(document.activeElement).toBe(container.querySelector(selector));
+      expect(buttonWithText(container, "7D").getAttribute("aria-pressed")).toBe("true");
+      expect(rangeData.rolling).toHaveBeenCalledTimes(1);
+      expect(rangeData.extension).not.toHaveBeenCalled();
+    });
+
+    it("keeps a partial night without score or REM on a wake-date deep link", async () => {
+      rangeData.search = "tab=recovery&date=" + date;
+      rangeData.rolling.mockResolvedValue([{ ...complete, sleep_score: undefined, sleep_rem_mins: undefined }]);
+      await renderPage(root);
+      const panel = container.querySelector("#recovery-sleep")!;
+      expect(panel.textContent).toContain("Sleep scoreUnavailableSleep duration7h 42m");
+      expect(panel.textContent).toContain("Sleep stages · Partial");
+      expect(panel.textContent).toContain("REMUnavailable");
+      expect(panel.querySelector('[role="img"]')).toBeNull();
+    });
+
+    it("preserves Calendar selection, week view and ring links without new range requests", async () => {
+      rangeData.search = "tab=calendar&view=week&date=" + date;
+      await renderPage(root);
+      expect(container.querySelector('[aria-label="Calendar dates"] [data-recovery]')).toBeNull();
+      const selector = '[data-calendar="week"] [data-detail] [data-recovery="battery"]';
+      await activate(selector);
+      expect(document.activeElement?.id).toBe("recovery-battery");
+      await clickAriaLabel(container, "Next wake date");
+      await back("Calendar");
+      expect(document.activeElement).toBe(container.querySelector(selector));
+      expect(container.querySelector("#health-day-" + date)?.getAttribute("aria-pressed")).toBe("true");
+      expect(container.querySelector("[data-detail]")?.textContent).toContain("Intensity Minutes · Week to date");
+      expect(rangeData.rolling).toHaveBeenCalledTimes(1);
+      expect(rangeData.extension).not.toHaveBeenCalled();
+    });
+
+    it("restores an expanded dated list, stress focus and closed interval, then clears origin on a direct tab", async () => {
+      window.localStorage.setItem("health_time_range", "7d");
+      rangeData.rolling.mockResolvedValue(Array.from({ length: 14 }, (_, i) => ({ ...complete, date: shiftIsoDate(date, -i) })));
+      await renderPage(root);
+      await clickAriaLabel(container, "Previous day");
+      await clickButton(container, "Trends");
+      const trend = '[aria-label="Garmin trends"]';
+      expect(container.querySelector(trend)?.textContent?.match(/Prior 7 days/g)).toHaveLength(2);
+      container.querySelector<HTMLDetailsElement>(trend + " details")!.open = true;
+      const selector = trend + ' [aria-label="2026-12-22 · Daily stress · 31"]';
+      await activate(selector);
+      expect(document.activeElement?.id).toBe("recovery-stress");
+      expect(container.querySelector<HTMLInputElement>('input[type="date"]')?.value).toBe("2026-12-22");
+      expect(container.querySelector("#sleep-analysis")?.textContent).toContain("2026-12-21 – 2026-12-27");
+      await back("Trends");
+      expect(container.querySelector<HTMLDetailsElement>(trend + " details")?.open).toBe(true);
+      expect(document.activeElement).toBe(container.querySelector(selector));
+      await activate(selector);
+      await clickButton(container, "Overview");
+      expect(container.textContent).not.toContain("Back to Trends");
+      expect(rangeData.rolling).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows a pending Calendar extension without claiming an empty Garmin date", async () => {
+      vi.setSystemTime(new Date(2027, 4, 10, 12));
+      rangeData.search = "tab=calendar&date=" + date;
+      const extension = deferred<healthMetricsService.HealthMetric[]>();
+      rangeData.rolling.mockResolvedValue([]);
+      rangeData.extension.mockReturnValue(extension.promise);
+      await renderPage(root);
+      const snapshot = () => container.querySelector('[data-detail] [aria-label="Recovery snapshot"]')!.textContent;
+      expect(snapshot()).toContain("Loading Garmin readings");
+      expect(snapshot()).not.toContain("No Garmin readings");
+      await act(async () => { extension.resolve([complete]); await flushPage(); });
+      expect(snapshot()).toContain("86 / 100");
+      expect(rangeData.extension).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the Apple date history and withholds Garmin additions while the reader is disabled", async () => {
+      vi.stubEnv("NEXT_PUBLIC_GARMIN_DAILY_HEALTH", "off");
+      try {
+        rangeData.search = "tab=recovery&date=" + date;
+        await renderPage(root);
+        expect(container.querySelector("#recovery-sleep")?.textContent).toContain("Apple Health");
+        expect(container.querySelector("#recovery-sleep")?.textContent).toContain("7h 42m");
+        expect(container.querySelector("#recovery-sleep")?.textContent).not.toContain("86 / 100");
+        expect(container.querySelector("#recovery-battery")?.textContent).toContain("disabled");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("labels retained readings during refresh and clears values on an authoritative empty response", async () => {
+      await renderPage(root);
+      const next = deferred<healthMetricsService.HealthMetric[]>();
+      rangeData.rolling.mockReturnValueOnce(next.promise);
+      await activate('[aria-label="Refresh metrics"]');
+      const snapshot = () => container.querySelector('[aria-label="Recovery snapshot"]')!.textContent;
+      expect(snapshot()).toContain("Retained readings may be stale");
+      expect(snapshot()).toContain("86 / 100");
+      await act(async () => { next.resolve([]); await flushPage(); });
+      expect(snapshot()).toContain("No Garmin readings");
+      expect(snapshot()).not.toContain("86 / 100");
+    });
+  });
 });

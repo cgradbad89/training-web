@@ -37,6 +37,8 @@ import { HealthSkeleton } from "./HealthSkeleton";
 import { ReportingPeriodSelector } from "@/components/ui/redesign/ReportingPrimitives";
 import styles from "./health.module.css";
 import { duration, fields, previousDates, reportingPeriod, reading, validWeight as isValidWeight, type Field } from "./analysis";
+import { GarminRecoverySnapshot, GarminRecoveryTrends } from "./GarminRecoveryPanels";
+import { readGarminRecoveryValue, type GarminRecoveryDayStatus, type GarminRecoveryFocus } from "./garminRecovery";
 import { Explorer, HealthOverviewEvidence, HealthRecovery } from "./HealthRecovery";
 import { averageRecordedSleep, isHealthDate, recordedHealthValue, sleepEvidence, uniformSleepGoal } from "@/utils/reporting/healthEvidence";
 import {
@@ -627,7 +629,7 @@ function HealthTabsBar({
   onChange: (t: HealthTab) => void;
 }) {
   return (
-    <div className="grid grid-cols-2 min-[370px]:flex min-[370px]:w-fit max-w-full flex-wrap items-center gap-1 rounded-xl bg-surface p-1">
+    <div className={styles.tabs + " rounded-xl bg-surface p-1"}>
       {HEALTH_TABS.map((t) => {
         const active = t.value === value;
         return (
@@ -951,7 +953,7 @@ function SleepAnalytics({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-3 divide-x divide-border pt-1">
+          <div data-sleep-summary="" className="grid grid-cols-3 divide-x divide-border pt-1">
             <div className="pr-4">
               <p className="text-xl font-bold text-textPrimary tabular-nums">
                 {formatTimeOfDay(summary.avgBedtime)}
@@ -1141,7 +1143,7 @@ function HealthPageContent() {
   const [activeTab, setActiveTab] = useState<HealthTab>("today");
   const [wakeDate, setWakeDate] = useState<string | null>(null);
   const wakeDateInput = useRef<HTMLInputElement>(null);
-  const shouldFocusWakeDate = useRef(false);
+  const recoveryTarget = useRef<GarminRecoveryFocus | "date" | null>(null);
   const [overviewPeriod, setOverviewPeriod] = useState<RingTimeframe>("30d");
   const [dayRings, setDayRings] = useState(false);
   const [analysisPeriod, setAnalysisPeriod] = useState<RingTimeframe>("30d");
@@ -1281,7 +1283,7 @@ function HealthPageContent() {
 
   // Older Calendar months are demand-loaded and discarded with this page.
   // They never extend the retained rolling/YTD bounds or copy bounded rows.
-  const [calendarBusy, setCalendarBusy] = useState(0);
+  const [calendarPending, setCalendarPending] = useState<CoveredRange[]>([]);
   const [calendarCache, setCalendarCache] = useState(emptyHealthMetricsCache);
   const calendarCacheRef = useRef<HealthMetricsCache>(calendarCache);
   const calendarPendingRef = useRef(new Map<string, { range: CoveredRange; generation: number }>());
@@ -1306,7 +1308,7 @@ function HealthPageContent() {
           const key = `${missing.start}:${missing.end}`;
           const request = { range: missing, generation };
           calendarPendingRef.current.set(key, request);
-          setCalendarBusy(n => n+1);
+          setCalendarPending(ranges => [...ranges, missing]);
           work.push(fetchHealthMetricsRangeWithStatus(userId, missing.start, missing.end)
             .then(docs => {
               if (!isPageCurrent(generation)) return;
@@ -1320,7 +1322,7 @@ function HealthPageContent() {
               setCalendarCache(next);
               console.error("[health calendar] range fetch error:", err); })
             .finally(() => {
-              if (isPageCurrent(generation)) setCalendarBusy(n => n-1);
+              if (isPageCurrent(generation)) setCalendarPending(ranges => ranges.filter(item => item !== missing));
               if (isPageCurrent(generation) && calendarPendingRef.current.get(key) === request) calendarPendingRef.current.delete(key);
             }));
         }
@@ -1539,19 +1541,20 @@ function HealthPageContent() {
     reportingPeriod(overviewPeriod, overviewPeriod === "custom" ? localDay : anchorDate, history, custom)
       ?? { start: anchorDate, end: anchorDate }, [overviewPeriod, localDay, anchorDate, custom, history]);
   const inspectedDate = wakeDate ?? localDay;
+  const pendingHealthRanges = [...pendingRanges, ...calendarPending];
   const coverage = metricsCache?.coverage.get(inspectedDate) ?? calendarCache.coverage.get(inspectedDate);
   const wakeReadStatus = coverage?.error ? "error"
-    : pendingRanges.some(({ start, end }) => inspectedDate >= start && inspectedDate <= end) ? "pending"
-      : coverage?.lastSuccessAt != null || recoveryRecords.has(inspectedDate) ? "loaded" : "unloaded";
+    : pendingHealthRanges.some(({ start, end }) => inspectedDate >= start && inspectedDate <= end) ? "pending"
+      : coverage?.lastSuccessAt != null || archiveState === "success" || recoveryRecords.has(inspectedDate) ? "loaded" : "unloaded";
 
   function selectWakeDate(date: string) {
     if (isHealthDate(date) && date >= wakeDateMin && date <= localDay) setWakeDate(date);
   }
 
-  function openWakeDate(date: string) {
+  function openWakeDate(date: string, focus?: GarminRecoveryFocus) {
     if (!isHealthDate(date) || date > localDay) return;
     if (activeTab !== "recovery") rememberOrigin();
-    shouldFocusWakeDate.current = true;
+    recoveryTarget.current = focus ?? "date";
     setWakeDate(date);
     // Inspecting a plotted observation keeps its reporting interval intact.
     if (activeTab === "today") {
@@ -1560,7 +1563,7 @@ function HealthPageContent() {
       setAnalysisDates(custom);
     } else if (activeTab === "trends") {
       setAnalysisPeriod(globalRange);
-      setAnalysisEnd(localDay);
+      setAnalysisEnd(focus ? anchorDate : localDay);
     } else {
       setAnalysisEnd(date);
       setAnalysisPeriod("30d");
@@ -1569,9 +1572,13 @@ function HealthPageContent() {
   }
 
   useEffect(() => {
-    if (activeTab !== "recovery" || !shouldFocusWakeDate.current || !wakeDateInput.current) return;
-    shouldFocusWakeDate.current = false;
-    wakeDateInput.current.focus();
+    const focus = recoveryTarget.current;
+    if (activeTab !== "recovery" || !focus) return;
+    const target = focus === "date" ? wakeDateInput.current : document.getElementById("recovery-" + focus);
+    if (!target) return;
+    recoveryTarget.current = null;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ block: "start" });
   }, [activeTab, wakeDate]);
 
   // Stats for the selected day. The rolling 90-day query covers the 30-day-back
@@ -1590,6 +1597,9 @@ function HealthPageContent() {
   );
 
   const trendPeriod = reportingPeriod(globalRange, localDay, history);
+  // Like the daily KPIs, use the Overview day navigator for historical inspection.
+  // Keep the Explorer and saved charts on their existing ranges.
+  const recoveryTrendPeriod = reportingPeriod(globalRange, anchorDate, history);
   const bodyRows = filterMetricsByRange(history, globalRange, localDay)
     .filter(row => isValidWeight(row.weight_lbs));
   const body = bodyRows.at(-1);
@@ -1935,7 +1945,9 @@ function HealthPageContent() {
     if (archiveGarminFailed && needsTrendAll) setRetry(n => n + 1);
   }
   const hasReadings = history.some(row => row.date >= overviewRange.start && row.date <= overviewRange.end &&
-    fields.some(key => reading(row, key) !== undefined));
+    (fields.some(key => reading(row, key) !== undefined) ||
+      readGarminRecoveryValue(row, row.date, "stress_avg", garminMergeEnabled()) !== undefined ||
+      readGarminRecoveryValue(row, row.date, "body_battery_latest", garminMergeEnabled()) !== undefined));
   const comparisonRange = activeTab === "today" ? overviewRange : activeTab === "trends" ? trendPeriod : null;
   const checkedAt = new Date().getTime();
   const retained = failed || metricsRefreshing || (!!comparisonRange && (() => {
@@ -1946,6 +1958,21 @@ function HealthPageContent() {
       return status === "stale" || status === "error";
     });
   })());
+  function dayStatus(date: string): GarminRecoveryDayStatus {
+    const cache = metricsCache?.coverage.has(date) ? metricsCache : calendarCache;
+    const day = cache.coverage.get(date);
+    const pending = pendingHealthRanges.some(r => date >= r.start && date <= r.end);
+    if (day?.error === GARMIN_READ_ERROR) return pending ? "pending" : "failed";
+    if (day?.lastSuccessAt != null) {
+      return pending || day.error || healthDateStatus(cache, date, checkedAt) === "stale" ? "retained" : "loaded";
+    }
+    if (pending) return "pending";
+    if (day?.error) return "failed";
+    if (archiveState === "success") return archiveGarminFailed ? "failed" : "loaded";
+    if (archiveWaiting) return archiveState === "error" ? "failed" : "pending";
+    return "unloaded";
+  }
+  const garmin = { dayStatus, garminEnabled: garminMergeEnabled(), records: recoveryRecords, today: localDay };
   const evidence = { retained, records: recoveryRecords, goals: ringGoalsLoaded ? ringGoals : null, today: localDay };
   return (
     <div ref={page} className={styles.health + " mx-auto w-full min-w-0 max-w-[1300px] sm:p-2"}>
@@ -1956,7 +1983,7 @@ function HealthPageContent() {
           {lastSynced && (
             <p className="text-xs text-textSecondary mt-0.5 flex items-center gap-1">
               <RefreshCw className="w-3 h-3" />
-              Last synced {lastSynced}
+              Apple Health synced {lastSynced}
             </p>
           )}
         </div>
@@ -2061,12 +2088,12 @@ function HealthPageContent() {
         {overviewPeriod === "custom" && <CustomDates earliest={wakeDateMin} latest={localDay} value={custom} onChange={setCustom} />}
         {!archiveWaiting && <>
           {!overviewLoaded && <p role="status">{pendingRanges.length ? "Loading dates…" : "Partial history · select All to include earlier dates."}</p>}
-          {hasReadings || overviewFailed ? <HealthOverviewEvidence failed={overviewFailed} {...evidence} {...overviewRange} onRecovery={openWakeDate} />
-            : overviewLoaded && <p role="status" className={styles.notice}>{history.length
+          <HealthOverviewEvidence failed={overviewFailed} {...evidence} {...overviewRange} onRecovery={openWakeDate}
+            empty={hasReadings || overviewFailed ? undefined : overviewLoaded && <p role="status" className={styles.notice}>{history.length
               ? "No observations in these dates. Choose another period."
-              : "No health data yet in the loaded history. Select All to check earlier dates."}</p>}
+              : "No health data yet in the loaded history. Select All to check earlier dates."}</p>}>
           {/* Historic ring calculations use the existing period and denominator. */}
-          <div data-rings="" className="bg-card rounded-2xl border border-border p-4 mb-4">
+          <div data-rings="" className="bg-card rounded-2xl border border-border p-4">
             <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="font-semibold">Activity rings</h2>
@@ -2098,7 +2125,7 @@ function HealthPageContent() {
             (!ringGoalsLoaded || !overviewLoaded) && !ringFailure ? <p>Scoring unavailable until dates and goals are loaded.</p> :
             <div className="flex flex-col items-center justify-center gap-3 lg:flex-row">
               <div aria-hidden="true" className="hidden lg:block"><ActivityRings rings={ringData} size={112} /></div>
-              <div className={ringData.length === 4 ? "grid w-full min-w-0 flex-1 grid-cols-[repeat(2,minmax(0,1fr))] gap-2 md:grid-cols-4"
+              <div data-ring-cards="" className={ringData.length === 4 ? "grid w-full min-w-0 flex-1 grid-cols-[repeat(2,minmax(0,1fr))] gap-2 md:grid-cols-4"
                 : "grid w-full min-w-0 flex-1 grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-2"}>
                 {ringCards.map(row => {
                   const { metric, measuredDays: count, expectedDays, value, goal, met } = row;
@@ -2116,11 +2143,13 @@ function HealthPageContent() {
               </div>
             </div>}
           </div>
+          <GarminRecoverySnapshot {...garmin} dates={eachDate(overviewRange.start, overviewRange.end)} onOpen={openWakeDate} />
+          </HealthOverviewEvidence>
         </>}
       </div>}
 
       {activeTab === "recovery" && (
-        <HealthRecovery dayFailed={garminFailed(inspectedDate, inspectedDate)}
+        <HealthRecovery dayStatus={dayStatus} dayFailed={garminFailed(inspectedDate, inspectedDate)}
           analysisFailed={!!analysisRange && garminFailed(analysisRange.start, analysisRange.end)} interval={archiveWaiting ? null : analysisRange}
           controls={<div className={styles.stack}>
             <div className={styles.controls}>
@@ -2147,7 +2176,7 @@ function HealthPageContent() {
       {/* ── Calendar tab ───────────────────────────────────────────── */}
       {(activeTab === "calendar" || origin?.tab === "calendar") && (
         <div hidden={activeTab !== "calendar"}>
-          {(calendarBusy > 0 || pendingRanges.length > 0) && <p role="status">Loading calendar measurements…</p>}
+          {(calendarPending.length > 0 || pendingRanges.length > 0) && <p role="status">Loading calendar measurements…</p>}
           <RingCalendar garminFailed={garminFailed}
           initialDate={searchParams.get("tab") === "calendar" && calendarDate && isHealthDate(calendarDate) && calendarDate <= localDay ? calendarDate : undefined}
           initialView={searchParams.get("view") === "week" ? "week" : searchParams.get("view") === "ytd" ? "ytd" : "month"}
@@ -2157,6 +2186,8 @@ function HealthPageContent() {
           onVisibleRangeChange={activeTab === "calendar" ? handleCalendarRange : undefined}
           onMetricClick={goToTrend}
           onWakeDateClick={openWakeDate}
+          renderRecovery={date => <GarminRecoverySnapshot {...garmin} records={calendarMetricsLive}
+            dates={[date]} onOpen={openWakeDate} />}
         /></div>
       )}
 
@@ -2166,6 +2197,8 @@ function HealthPageContent() {
       {hourlyFailed && <p role="alert">Hourly heart rate could not load.</p>}
       {needsTrendYtd && pendingRanges.length > 0 && <p role="status">Loading historical dates…</p>}
       {!archiveWaiting && !trendPeriod && <p className={styles.notice}>No recorded measurements in this history. Choose another period.</p>}
+      {!archiveWaiting && recoveryTrendPeriod && <GarminRecoveryTrends {...garmin}
+        dates={eachDate(recoveryTrendPeriod.start, recoveryTrendPeriod.end)} onInspect={openWakeDate} />}
       {!archiveWaiting && trendPeriod && <Explorer {...evidence} {...trendPeriod} failed={garminFailed(trendPeriod.start, trendPeriod.end)}
         showLegacy={legacyTiles} field={explorerField} choose={setExplored} onInspect={openWakeDate} />}
       <details className="mt-4" id="health-details">
