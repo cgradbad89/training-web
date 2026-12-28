@@ -37,8 +37,15 @@ export class HealthMetricsStore {
   constructor(
     private uid: string,
     private loadRange: RangeLoader,
-    private sessionCurrent: () => boolean
+    private sessionCurrent: () => boolean,
+    private reportRange?: CoveredRange
   ) {}
+
+  /** Separate, short-lived coverage for a single report period. The ordinary
+   * Health cache keeps its rolling retention and never absorbs archive days. */
+  forReport(range: CoveredRange) {
+    return new HealthMetricsStore(this.uid, this.loadRange, this.sessionCurrent, range);
+  }
 
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void) => {
@@ -59,7 +66,9 @@ export class HealthMetricsStore {
     this.pending.clear();
     this.snapshot = { cache: null, hasLoadedRolling: false, pendingRanges: [], error: null };
     this.publish();
-    if (this.active) {
+    if (this.active && this.reportRange) {
+      void this.ensureRange(this.reportRange, true);
+    } else if (this.active) {
       void this.ensureRange(healthRollingRange(toLocalIsoDate(new Date())), true);
       for (const range of previous) void this.ensureRange(range);
     }
@@ -80,7 +89,7 @@ export class HealthMetricsStore {
   private publish() { for (const listener of this.listeners) listener(); }
   private update(cache: HealthMetricsCache) {
     // A midnight while a request was pending does not extend its coverage.
-    const bounded = retainHealthRange(cache, healthRetentionRange(toLocalIsoDate(new Date())));
+    const bounded = retainHealthRange(cache, this.reportRange ?? healthRetentionRange(toLocalIsoDate(new Date())));
     this.snapshot = {
       cache: bounded,
       hasLoadedRolling: this.snapshot.hasLoadedRolling || getUncoveredGaps(bounded, healthRollingRange(toLocalIsoDate(new Date()))).length === 0,
@@ -98,7 +107,7 @@ export class HealthMetricsStore {
   ensureRange = (requested: CoveredRange, force = false): Promise<void> => {
     const generation = this.generation;
     if (!this.active || !this.current(generation)) return Promise.resolve();
-    const bounds = healthRetentionRange(toLocalIsoDate(new Date()));
+    const bounds = this.reportRange ?? healthRetentionRange(toLocalIsoDate(new Date()));
     const range = intersectRanges(requested, bounds);
     if (!range) return Promise.resolve();
     const cache = retainHealthRange(this.snapshot.cache ?? emptyHealthMetricsCache(), bounds);

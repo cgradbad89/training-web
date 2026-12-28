@@ -1,3 +1,13 @@
+import { eachDate, resolveGoalForDate, shiftDate, weekdayKey, type HealthGoalDoc } from "@/lib/ringMath";
+import { garminMergeEnabled, intensityForRange } from "@/lib/ringSet";
+import { GARMIN_DAILY_HEALTH_CUTOVER as cutover } from "@/types/garminDailyHealth";
+import type { RunningGoal } from "@/types/goal";
+import { RACE_DISTANCE_MILES, type Race } from "@/types/race";
+import type { HealthMetric } from "@/services/healthMetrics";
+import { computeGoalProgress } from "@/utils/goalProgress";
+import { averageRecordedSleep, recordedHealthValue } from "@/utils/reporting/healthEvidence";
+import { measuredSleepAttainment } from "@/utils/reporting/sleepAttainment";
+import { storedZoneSeconds } from "@/utils/trainingQuality";
 import { isManualActivity, type HealthWorkout } from "@/types/healthWorkout";
 import { WORKOUT_CATEGORY_HK_TYPES } from "@/types/plan";
 import {
@@ -104,7 +114,7 @@ export function historyBoundary(raw: HealthWorkout[], complete: boolean) {
 export function source(r: HealthWorkout) {
   return isManualActivity(r) ? "Manual" : r.sourceProvider || r.sourceBundle || r.sourceName || "Unknown";
 }
-const positive = (n: number | null): n is number => n !== null && Number.isFinite(n) && n > 0;
+const positive = (n: number | null | undefined): n is number => n != null && Number.isFinite(n) && n > 0;
 const strengthTypes = new Set(WORKOUT_CATEGORY_HK_TYPES.strength.map((t) => t.toLowerCase()));
 export const strengthRecording = (r: HealthWorkout) =>
   !r.isRunLike && strengthTypes.has(r.activityType.toLowerCase().trim());
@@ -318,3 +328,131 @@ export function mileageSeries(all: History, period: DateRange) {
   return { year, points };
 }
 export type Series = ReturnType<typeof mileageSeries>;
+
+export type HealthSourceMix = "apple" | "garmin" | "mixed" | null;
+export interface AnnualHealth {
+  sleepAvgHours: number | null; sleepNights: number;
+  sleepGoalMet: number | null; sleepGoalNights: number;
+  stepsPerDay: number | null; stepsDays: number;
+  activeKcalPerDay: number | null; activeKcalDays: number;
+  restingHrAvg: number | null; restingHrDays: number;
+  sleepSource: HealthSourceMix; restingHrSource: HealthSourceMix;
+}
+export interface AnnualGoals {
+  trainingGoalsAchieved: number; trainingGoalsTotal: number;
+  trainingWeeks: number; elapsedWeeks: number;
+  stepGoalDays: number; stepDays: number;
+  activeKcalGoalDays: number; activeKcalDays: number;
+  intensityWeeksMet: number; intensityWeeksMeasured: number;
+}
+
+export function raceGoalTime(race: Pick<Race, "raceDistance" | "customDistanceMiles" | "targetPaceSecondsPerMile">) {
+  const miles = race.raceDistance === "custom" ? race.customDistanceMiles : RACE_DISTANCE_MILES[race.raceDistance];
+  const pace = race.targetPaceSecondsPerMile;
+  if (!positive(miles) || !positive(pace)) return null;
+  const seconds = Math.round(miles * pace);
+  return seconds < 3600 ? "0:" + formatDuration(seconds).padStart(5, "0") : formatDuration(seconds);
+}
+
+export function annualIntensity(runs: HealthWorkout[], anchors: { maxHr: number; restingHr: number }) {
+  const seconds = [0, 0, 0, 0, 0];
+  let measured = 0;
+  const eligible = selectRuns(runs).filter(run => run.publicationStatus !== "withdrawn");
+  for (const run of eligible) {
+    const zones = storedZoneSeconds(run, anchors);
+    if (!zones) continue;
+    measured++;
+    zones.forEach((n, i) => { seconds[i] += n; });
+  }
+  const total = seconds.reduce((sum, n) => sum + n, 0);
+  return { measured, eligible: eligible.length, shares: total ? seconds.map(n => n / total) : [] };
+}
+
+function sourceMix(dates: string[], garmin: boolean): HealthSourceMix {
+  if (!dates.length) return null;
+  if (!garmin || dates.every(date => date < cutover)) return "apple";
+  return dates.some(date => date < cutover) ? "mixed" : "garmin";
+}
+
+export function annualHealth(metrics: HealthMetric[], goals: HealthGoalDoc[], range: DateRange, today: string,
+  garmin = garminMergeEnabled()) {
+  const end = range.end < today ? range.end : today;
+  const rows = metrics.filter(row => row.date >= range.start && row.date <= end);
+  const complete = rows.filter(row => row.date < today);
+  const nights = new Map<string, number>();
+  for (const row of rows) {
+    const hours = recordedHealthValue(row.sleep_total_hours);
+    if (hours !== undefined) nights.set(row.date, hours);
+  }
+  const sleep = measuredSleepAttainment(nights, goals, { start: range.start, end });
+  function observed(field: "resting_hr" | "steps" | "move_calories") {
+    const days = field === "resting_hr" ? rows : complete;
+    const readings = days.flatMap(row => {
+      const value = recordedHealthValue(row[field]);
+      return value === undefined ? [] : [{ date: row.date, value }];
+    });
+    return { days: readings.length, readings,
+      mean: readings.length ? readings.reduce((sum, r) => sum + r.value, 0) / readings.length : null };
+  }
+  const hr = observed("resting_hr"), steps = observed("steps"), calories = observed("move_calories");
+  const health: AnnualHealth = {
+    sleepAvgHours: averageRecordedSleep(rows), sleepNights: nights.size,
+    sleepGoalMet: sleep?.measured ? sleep.attained : null, sleepGoalNights: sleep?.measured ?? 0,
+    stepsPerDay: steps.mean, stepsDays: steps.days, activeKcalPerDay: calories.mean, activeKcalDays: calories.days,
+    restingHrAvg: hr.mean, restingHrDays: hr.days,
+    sleepSource: sourceMix([...nights.keys()], garmin), restingHrSource: sourceMix(hr.readings.map(r => r.date), garmin),
+  };
+  const source = sourceMix([...nights.keys(), ...[...hr.readings, ...steps.readings, ...calories.readings].map(r => r.date)], garmin);
+  let intensityWeeksMet = 0, intensityWeeksMeasured = 0;
+  if (garmin && end >= cutover) {
+    for (const monday of eachDate(range.start < cutover ? cutover : range.start, end)) {
+      if (weekdayKey(monday) !== "mon") continue;
+      const sunday = shiftDate(monday, 6);
+      if (sunday > end || sunday >= today) continue;
+      const { value, goal } = intensityForRange(rows, goals, monday, sunday, true);
+      if (value === null || goal === null) continue;
+      intensityWeeksMeasured++;
+      if (value >= goal) intensityWeeksMet++;
+    }
+  }
+  return { health, source, goals: {
+    stepGoalDays: steps.readings.filter(r => r.value >= resolveGoalForDate(goals, "steps", r.date)).length,
+    stepDays: steps.days,
+    activeKcalGoalDays: calories.readings.filter(r => r.value >= resolveGoalForDate(goals, "move_calories", r.date)).length,
+    activeKcalDays: calories.days, intensityWeeksMet, intensityWeeksMeasured,
+  } };
+}
+
+export type HealthPeriod = ReturnType<typeof annualHealth>;
+
+export function trainingGoals(report: Report, history: History, goals: RunningGoal[], today: string) {
+  const ending = goals.filter(g => g.isActive && g.endDate >= report.range.start && g.endDate <= report.range.end);
+  // A goal ending this month may have started before it. Use all effective runs for its own window.
+  const runs = selectRuns(history.records);
+  const achieved = ending.filter(goal => {
+    const { actual, target } = computeGoalProgress(goal, runs, parseLocalDate(today));
+    return actual >= target;
+  });
+  return {
+    trainingGoalsAchieved: achieved.length, trainingGoalsTotal: ending.length,
+    trainingWeeks: new Set(report.records.map(row => mondayKey(row.startDate))).size, elapsedWeeks: report.weeks,
+  };
+}
+
+export function healthComparison(a: AnnualHealth, b: AnnualHealth, field: "sleep" | "hr",
+  years: [string, string], aligned: boolean, percent: boolean) {
+  const sleep = field === "sleep";
+  const [current, prior] = [a, b].map(row => sleep ? row.sleepAvgHours : row.restingHrAvg);
+  const sources = [a, b].map(row => sleep ? row.sleepSource : row.restingHrSource);
+  const mixed = sources.indexOf("mixed");
+  const note = mixed >= 0 ? "No sleep or heart rate change shown: " + years[mixed] + " mixes Apple and Garmin."
+    : sources[0] && sources[1] && sources[0] !== sources[1]
+      ? "No sleep or heart rate change shown: " + sources.map((s, i) =>
+          years[i] + " uses " + (s === "apple" ? "Apple Health" : "Garmin")).join(", ") + "."
+      : null;
+  if (!aligned || note || !sources[0] || !sources[1] || current === null || prior === null || (percent && !prior))
+    return { change: "—", note };
+  const value = (current - prior) * (percent ? 100 / prior : sleep ? 60 : 1);
+  const delta = Math.round(value);
+  return { change: (delta > 0 ? "+" : "") + delta + (percent ? "%" : sleep ? " min" : " bpm"), note };
+}

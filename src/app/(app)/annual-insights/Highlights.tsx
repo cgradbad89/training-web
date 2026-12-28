@@ -9,7 +9,7 @@ import { friendlyWorkoutLabel } from "@/utils/resolveActivityTitle";
 import { observedDuration } from "@/utils/reporting/annualActivity";
 import { formatDuration, formatPaceLabel } from "@/utils/pace";
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
-import { consistency, display, efficiencyPoints, source, type Report } from "./annualAnalysis";
+import { annualIntensity, raceGoalTime, type AnnualGoals, type HealthPeriod, consistency, display, efficiencyPoints, source, type Report } from "./annualAnalysis";
 import type { ShowEvidence } from "./Comparisons";
 import styles from "./annual.module.css";
 
@@ -45,7 +45,7 @@ export function Highlights({
   raceState,
   remember,
   open,
-  today,
+  today, anchors, health, healthFailed, showHealth, goalProgress, retry,
 }: {
   report: Report | null;
   races: Race[];
@@ -53,7 +53,16 @@ export function Highlights({
   remember: Remember;
   open: ShowEvidence;
   today: string;
+  anchors: { maxHr: number; restingHr: number } | null;
+  health: HealthPeriod | null;
+  healthFailed: boolean;
+  showHealth: boolean;
+  goalProgress: Pick<AnnualGoals, "trainingGoalsAchieved" | "trainingGoalsTotal" | "trainingWeeks" | "elapsedWeeks"> | null;
+  retry: () => void;
 }) {
+  const intensity = report && anchors ? annualIntensity(report.runs, anchors) : null;
+  const h = health?.health;
+  const goals = health?.goals;
   const patterns = report?.runs.length ? consistency(report) : null;
   const categories = new Map<string, HealthWorkout[]>();
   for (const w of report?.workouts ?? []) {
@@ -69,61 +78,44 @@ export function Highlights({
     latest = points.at(-1);
   return (
     <>
-      {patterns && report && (
-        <ReportingSection title="Training Consistency">
-          <dl className={styles.metrics}>
-            {[
-              ["Running days", patterns.days],
-              ["Longest streak", patterns.best + " wk"],
-              ["Most runs", patterns.busiest[0] + " · " + patterns.busiest[1].length],
-              ["Highest week", patterns.peak ? display("miles", patterns.peak.miles) : "—"],
-              ["Workouts per week", (report.workouts.length / report.weeks).toFixed(1)],
-            ].map(([name, value]) => (
-              <div key={name}>
-                <dt>{name}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-          <small>
-            Observed Monday–Sunday weeks · Partial weeks count once.{" "}
-            {patterns.peak &&
-              "Highest week starts " + patterns.peak.date + (patterns.peak.partial ? " (partial)." : ".")}{" "}
-            Gaps break observed streaks.
-          </small>
-        </ReportingSection>
-      )}
-      {(races.length > 0 || raceState !== "success" || records.some(Boolean)) && (
-        <ReportingSection title="Races and Personal Records">
+      {(races.length > 0 || raceState !== "success") && (
+        <ReportingSection title="Races">
           {raceState !== "success" && (
             <p role="status">{raceState === "error" ? "Race records unavailable" : "Loading races"}</p>
           )}
-          {races.map((race) => (
-            <div key={race.id} className={styles.row}>
-              <Link
-                href={"/races#race-" + encodeURIComponent(race.id)}
-                prefetch={false}
-                className={styles.action}
-                data-activity-return={"race:" + race.id}
-                onClick={(event) => remember(event, "race:" + race.id)}
-              >
-                {race.name}
-              </Link>
-              <span>
-                {race.raceDate} · {RACE_DISTANCE_LABELS[race.raceDistance]} ·{" "}
-                {race.raceDate > today
-                  ? "Upcoming"
-                  : race.result?.trim()
-                    ? "Saved result " + race.result.trim()
-                    : race.raceDate === today
-                      ? "Today"
-                      : "Result unavailable"}
-                {race.targetPaceSecondsPerMile && race.targetPaceSecondsPerMile > 0
-                  ? " · Target " + formatPaceLabel(race.targetPaceSecondsPerMile) + " /mi"
-                  : null}
-              </span>
-            </div>
-          ))}
+          {races.map((race) => {
+            const goal = raceGoalTime(race);
+            const finish = race.result?.trim();
+            return (
+              <div key={race.id} className={styles.row}>
+                <div className={styles.race}>
+                  <Link
+                    href={"/races#race-" + encodeURIComponent(race.id)}
+                    prefetch={false}
+                    className={styles.action}
+                    data-activity-return={"race:" + race.id}
+                    onClick={(event) => remember(event, "race:" + race.id)}
+                  >
+                    {race.name}
+                  </Link>
+                  <small>
+                    {race.raceDate} · {RACE_DISTANCE_LABELS[race.raceDistance]}
+                    {race.targetPaceSecondsPerMile && race.targetPaceSecondsPerMile > 0
+                      ? " · Target " + formatPaceLabel(race.targetPaceSecondsPerMile) + " /mi" : null}
+                  </small>
+                  {!finish && <span>{race.raceDate > today ? "Upcoming" : race.raceDate === today ? "Today" : "Result unavailable"}</span>}
+                </div>
+                <div className={styles.race}>
+                  {finish && <><small>Official finish</small><strong>{finish}</strong></>}
+                  {goal && <span>Goal {goal}</span>}
+                </div>
+              </div>
+            );
+          })}
+        </ReportingSection>
+      )}
+      {(records.some(Boolean) || earliest) && (
+        <ReportingSection title="Fitness and records">
           {records.some(Boolean) && (
             <>
               <p>Fastest recorded pace by distance band</p>
@@ -150,40 +142,59 @@ export function Highlights({
               </div>
             </>
           )}
+          {earliest && latest && report && (
+            <div className={styles.efficiency}>
+              <p>Run efficiency · Speed per heartbeat</p>
+              {[earliest, ...(earliest === latest ? [] : [latest])].map(({ run, value }, i) => (
+                <div className={styles.row} key={run.workoutId}>
+                  <RunLink record={run} remember={remember} prefix="factor">
+                    {i ? "Latest" : "First"} · {toLocalIsoDate(run.startDate)}
+                  </RunLink>
+                  <span>
+                    {activitySourceLabel(run)} · {formatPaceLabel(run.avgPaceSecPerMile!)} /mi · {run.avgHeartRate} bpm
+                  </span>
+                  <b>{value.toFixed(4)} mph/bpm</b>
+                </div>
+              ))}
+              <small>
+                {earliest !== latest &&
+                source(earliest.run) === source(latest.run) &&
+                source(latest.run) !== "Unknown" &&
+                !report.limited &&
+                !report.conflicted
+                  ? "Recorded difference " +
+                    (latest.value > earliest.value ? "+" : "") +
+                    (latest.value - earliest.value).toFixed(4) +
+                    " mph/bpm. "
+                  : ""}
+                {points.length} of {report.runs.length} runs have paired pace and heart rate. Different efforts and
+                terrain can change this ratio.
+              </small>
+            </div>
+          )}
         </ReportingSection>
       )}
-      {earliest && latest && report && (
-        <ReportingSection title="Fitness Development">
-          <p>Run efficiency · Speed per heartbeat</p>
-          {[earliest, ...(earliest === latest ? [] : [latest])].map(({ run, value }, i) => (
-            <div className={styles.row} key={run.workoutId}>
-              <RunLink record={run} remember={remember} prefix="factor">
-                {i ? "Latest" : "First"} · {toLocalIsoDate(run.startDate)}
-              </RunLink>
-              <span>
-                {activitySourceLabel(run)} · {formatPaceLabel(run.avgPaceSecPerMile!)} /mi · {run.avgHeartRate} bpm
-              </span>
-              <b>{value.toFixed(4)} mph/bpm</b>
-            </div>
-          ))}
-          <small>
-            {earliest !== latest &&
-            source(earliest.run) === source(latest.run) &&
-            source(latest.run) !== "Unknown" &&
-            !report.limited &&
-            !report.conflicted
-              ? "Recorded difference " +
-                (latest.value > earliest.value ? "+" : "") +
-                (latest.value - earliest.value).toFixed(4) +
-                " mph/bpm. "
-              : ""}
-            {points.length} of {report.runs.length} runs have paired pace and heart rate. Different efforts and
-            terrain can change this ratio.
-          </small>
+      {report && (
+        <ReportingSection title="Intensity">
+          <div className={styles.tools}>
+            <b>Running · share of measured time</b>
+            {intensity && <small>{intensity.measured} of {intensity.eligible} runs have zones</small>}
+          </div>
+          {!intensity ? <p role="status">Heart rate settings are needed to check stored zones.</p>
+            : !intensity.measured ? <p>No zone data yet</p>
+            : <div className={styles.zones}>
+                {intensity.shares.map((share, index) => (
+                  <div key={index}>
+                    <b>Z{index + 1}</b>
+                    <span aria-hidden="true"><i style={{ width: share * 100 + "%" }} /></span>
+                    <span>{(share * 100).toFixed(1)}%</span>
+                  </div>
+                ))}
+              </div>}
         </ReportingSection>
       )}
       {categories.size > 0 && report && (
-        <ReportingSection title="Strength and Cross-Training">
+        <ReportingSection title="Workouts and strength">
           <div className={styles.tools}>
             <span>
               {report.workouts.length} workouts · {display("workoutTime", report.metrics.workoutTime.value)} ·{" "}
@@ -213,24 +224,92 @@ export function Highlights({
           })}
         </ReportingSection>
       )}
-      <details className={styles.data}>
-        <summary>Health, recovery and goals</summary>
-        <p>
-          Annual health averages need dated provider coverage. Goal progress needs the targets in effect on each
-          date. Strength volume needs performed sets.
-        </p>
-        <div className={styles.links}>
-          {[
-            ["/health", "Health"],
-            ["/personal-insights", "Personal Insights"],
-            ["/plans", "Plans and goals"],
-          ].map(([href, name]) => (
-            <Link href={href} key={href} prefetch={false}>
-              {name}
-            </Link>
-          ))}
-        </div>
-      </details>
+      {showHealth && (
+        <ReportingSection title="Health and recovery">
+          {healthFailed ? (
+            <p role="alert">Couldn’t load health or goals. <button className={styles.action} onClick={retry}>Retry</button></p>
+          ) : !h ? <p role="status">Loading health and goals…</p> : !health?.source ? (
+            <p>No health data for this period.</p>
+          ) : (
+            <>
+              <dl className={styles.readings}>
+                <Reading label="Main sleep" value={h.sleepAvgHours} unit="h" count={h.sleepNights} nights />
+                <Reading label="Resting HR" value={h.restingHrAvg} unit="bpm" count={h.restingHrDays} />
+                <Reading label="Steps per day" value={h.stepsPerDay} count={h.stepsDays} />
+                <Reading label="Active calories per day" value={h.activeKcalPerDay} unit="kcal" count={h.activeKcalDays} />
+              </dl>
+              <p>{health.source === "mixed" ? "Apple Health to Nov 29, Garmin from Nov 30."
+                : health.source === "apple" ? "Apple Health." : "Garmin."} Steps and active calories use completed days.</p>
+            </>
+          )}
+        </ReportingSection>
+      )}
+      {showHealth && (
+        <ReportingSection title="Goals and consistency">
+          <dl className={styles.readings}>
+            {goalProgress && <>
+              <div><dt>Training goals achieved</dt><dd>{goalProgress.trainingGoalsAchieved} of {goalProgress.trainingGoalsTotal}</dd></div>
+              <div><dt>Training weeks</dt><dd>{goalProgress.trainingWeeks} of {goalProgress.elapsedWeeks}</dd></div>
+            </>}
+            {goals && h && <>
+              <div><dt>Sleep goal</dt><dd>{h.sleepGoalMet === null ? "—" : h.sleepGoalMet + " of " + h.sleepGoalNights + " nights"}</dd></div>
+              <div><dt>Steps goal</dt><dd>{goals.stepDays ? goals.stepGoalDays + " of " + goals.stepDays + " days" : "—"}</dd></div>
+              <div><dt>Active calorie goal</dt><dd>{goals.activeKcalDays ? goals.activeKcalGoalDays + " of " + goals.activeKcalDays + " days" : "—"}</dd></div>
+              <div><dt>Intensity goal</dt><dd>{goals.intensityWeeksMeasured
+                ? goals.intensityWeeksMet + " / " + goals.intensityWeeksMeasured + " Garmin weeks" : "—"}</dd></div>
+            </>}
+          </dl>
+          {healthFailed && <p>Some goals are unavailable. <button className={styles.action} onClick={retry}>Retry</button></p>}
+          {patterns && report && (
+            <div className={styles.consistency}>
+              <dl className={styles.metrics}>
+                {[
+                  ["Running days", patterns.days],
+                  ["Longest streak", patterns.best + " wk"],
+                  ["Most runs", patterns.busiest[0] + " · " + patterns.busiest[1].length],
+                  ["Highest week", patterns.peak ? display("miles", patterns.peak.miles) : "—"],
+                  ["Workouts per week", (report.workouts.length / report.weeks).toFixed(1)],
+                ].map(([name, value]) => (
+                  <div key={name}>
+                    <dt>{name}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <small>
+                Observed Monday–Sunday weeks · Partial weeks count once.{" "}
+                {patterns.peak &&
+                  "Highest week starts " + patterns.peak.date + (patterns.peak.partial ? " (partial)." : ".")}{" "}
+                Gaps break observed streaks.
+              </small>
+            </div>
+          )}
+          <div className={styles.links}>
+            {[
+              ["/health", "Health"],
+              ["/personal-insights", "Personal Insights"],
+              ["/plans", "Plans and goals"],
+            ].map(([href, name]) => (
+              <Link href={href} key={href} prefetch={false}>
+                {name}
+              </Link>
+            ))}
+          </div>
+        </ReportingSection>
+      )}
     </>
+  );
+}
+
+function Reading({ label, value, unit, count, nights }: {
+  label: string; value: number | null; unit?: string; count: number; nights?: boolean;
+}) {
+  const digits = unit === "h" || unit === "bpm" ? 1 : 0;
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{value === null ? "—" : value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }) + (unit ? " " + unit : "")}</dd>
+      <dd><small>{count} {nights ? "night" : "day"}{count === 1 ? "" : "s"}</small></dd>
+    </div>
   );
 }

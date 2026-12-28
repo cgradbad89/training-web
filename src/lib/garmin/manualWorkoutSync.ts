@@ -5,6 +5,7 @@ import { discoverGarminActivities, type GarminCandidateReceipts, type GarminDisc
 import { GarminExecution, GarminFailure, sameBinding,
   type GarminAdmission, type GarminAuthority, type GarminBinding, type GarminClock, type GarminLimits } from "./execution";
 import type { FitDecodeResult } from "./fitIntake";
+import { classifyGarminActivity } from "./activityKinds";
 import type { FitActivityHoldReason } from "./fitNormalization";
 import { garminDigest } from "./firestoreState";
 import type { GarminCancellationOutcome, GarminManualAction, GarminManualIssue, GarminWorkoutStatus } from "./manualWorkoutStatus";
@@ -88,13 +89,9 @@ function issue(error: unknown): GarminManualIssue {
 /** An awaited, bounded invocation. Durable admission and recovery belong to the control and queue ports. */
 export function createGarminManualWorkoutSync(deps: Dependencies): GarminOwnerOperations {
   async function process(execution: GarminExecution, jobKey: string, item: GarminActivityCandidate): Promise<GarminCandidateOutcome> {
-    switch (item.typeKey) {
-      case "running": break;
-      case "strength_training": return held("strength");
-      case "pilates": return held("pilates");
-      case "treadmill_running": return held("treadmill");
-      default: return held("activity");
-    }
+    // This legacy manual path imports outdoor runs only. Added kinds use D27.
+    const kind = classifyGarminActivity(item.typeKey);
+    if (kind !== "outdoor_run") return held(kind === "treadmill_run" ? "treadmill" : kind ?? "activity");
     const { uid, accountKey, namespace, category } = execution.authority;
     const scope = { uid, accountKey, namespace, category };
     const ref = { ...scope, activityId: item.activityId };

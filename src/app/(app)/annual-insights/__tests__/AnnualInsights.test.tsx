@@ -54,7 +54,13 @@ vi.mock("next/link", () => ({
 }));
 
 import { AppDataProvider } from "@/contexts/AppDataContext";
+import { HealthDataProvider } from "@/contexts/HealthDataContext";
 import Page from "../page";
+
+const health = vi.hoisted(() => vi.fn());
+vi.mock("@/services/healthMetrics", () => ({ fetchHealthMetricsRangeWithStatus: health }));
+vi.mock("@/services/healthGoals", () => ({ fetchHealthGoals: async () => [] }));
+vi.mock("@/services/goals", () => ({ fetchGoals: async () => [] }));
 
 function activity(id: string, date: string, data: Partial<HealthWorkout> = {}): HealthWorkout {
   return {
@@ -108,7 +114,9 @@ function render() {
   return act(async () => {
     root.render(
       <AppDataProvider uid="synthetic-owner">
-        <Page />
+        <HealthDataProvider uid="synthetic-owner" sessionEpoch={1} isSessionCurrent={() => true} healthActive={false}>
+          <Page />
+        </HealthDataProvider>
       </AppDataProvider>,
     );
   });
@@ -125,6 +133,7 @@ const metric = (name: string) =>
 
 beforeEach(() => {
   vi.resetAllMocks();
+  health.mockResolvedValue({ metrics: [], garminStatus: "ok" });
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2028-03-01T10:00:00"));
   window.history.replaceState(null, "", route);
@@ -364,9 +373,10 @@ describe("Annual presentation over bounded evidence", () => {
     expect([...container.querySelectorAll("h2")].slice(0, 4).map((h) => h.textContent?.trim())).toEqual([
       "Annual summary",
       "Year-over-Year Performance",
-      "Multi-Year Trends",
       "Cumulative mileage",
+      "Monthly mileage",
     ]);
+    expect([...container.querySelectorAll("h2")].at(-1)?.textContent).toBe("Multi-Year Trends");
     expect(
       [...container.querySelectorAll("table")[0].querySelectorAll("thead th")].map((th) => th.textContent),
     ).toEqual(["Measurement", "Selected", "Prior", "Change"]);
@@ -560,4 +570,53 @@ it("reconciles 82.56 mi in the summary, endpoint, tooltip, table and scoped evid
   expect(container.querySelector('[role="tooltip"]')?.textContent).toContain("82.56 mi");
   await click(end);
   expect(dialog().textContent).toContain("2 records · 82.56 mi");
+});
+
+it("reads just the selected and comparison month through the health store", async () => {
+  window.history.replaceState(null, "", route + "?year=2026&month=11");
+  health.mockImplementation(async (_uid, start) => ({
+    metrics: [{ date: start, sleep_total_hours: 7.5, resting_hr: 53 }], garminStatus: "ok",
+  }));
+  await render();
+  expect(health.mock.calls).toEqual([
+    ["synthetic-owner", "2026-11-01", "2026-11-30"],
+    ["synthetic-owner", "2025-11-01", "2025-11-30"],
+  ]);
+  expect(text()).toContain("7.5 h");
+  expect(text()).toContain("53.0 bpm");
+  expect(text()).toContain("Apple Health.");
+});
+
+it("keeps workout results visible on a partial Garmin failure and retries the failed period", async () => {
+  service.workouts.mockResolvedValue([activity("run", "2028-02-13T12:00:00")]);
+  health.mockResolvedValueOnce({ metrics: [], garminStatus: "failed" });
+  await render();
+  expect(metric("Recorded distance")).toBe("5.00 mi");
+  expect(text()).toContain("Couldn’t load health");
+  expect(text()).not.toContain("No health data for this period");
+  await click(button("Retry"));
+  expect(health).toHaveBeenCalledTimes(3);
+  expect(text()).toContain("No health data for this period");
+  expect(text()).not.toContain("Couldn’t load health");
+});
+
+it("labels only saved race results as official", async () => {
+  service.races.mockResolvedValue([
+    { ...race("finished", "2028-01-03"), result: "48:30", targetPaceSecondsPerMile: 480 },
+    { ...race("watch", "2028-01-10"), actualRunDurationSeconds: 2900 },
+  ]);
+  await render();
+  expect(text().match(/Official finish/g)).toHaveLength(1);
+  expect(text()).toContain("48:30");
+  expect(text()).toContain("Goal 0:49:43");
+  expect(text()).toContain("Result unavailable");
+});
+
+it("keeps excluded runs out of zone coverage and training weeks", async () => {
+  service.workouts.mockResolvedValue([activity("exclude", "2028-02-13T12:00:00"), activity("keep", "2028-02-20T12:00:00")]);
+  service.overrides.mockResolvedValue({ exclude: correction("exclude", { isExcluded: true }) });
+  await render();
+  expect(text()).toContain("0 of 1 runs have zones");
+  expect(text()).toContain("No zone data yet");
+  expect(metric("Training weeks")).toBe("1 of 10");
 });

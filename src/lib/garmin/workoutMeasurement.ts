@@ -8,6 +8,8 @@ const activityTypes = {
   "structured-running": { activityType: "running", displayType: "Run", isRunLike: true },
   treadmill: { activityType: "running", displayType: "Treadmill Run", isRunLike: true },
   strength: { activityType: "traditionalStrengthTraining", displayType: "Strength", isRunLike: false },
+  hiit: { activityType: "high_intensity_interval_training", displayType: "HIIT", isRunLike: false },
+  cycling: { activityType: "cycling", displayType: "Cycling", isRunLike: false },
   pilates: { activityType: "pilates", displayType: "Pilates", isRunLike: false },
 } as const;
 

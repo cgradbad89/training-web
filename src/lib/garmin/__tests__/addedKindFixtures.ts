@@ -17,6 +17,8 @@ export const outdoorWire: RunWire = { ...base(1), distanceMeters: 4828.032, avgH
 export const addedWires = {
   treadmill_run: { ...base(2), kind: "treadmill_run", distanceMeters: 4828.032, avgHeartRate: 138, cadenceSPM: 170 },
   strength: { ...base(3), kind: "strength", avgHeartRate: 112 },
+  hiit: { ...base(6), kind: "hiit", avgHeartRate: 155 },
+  cycling: { ...base(7), kind: "cycling", avgHeartRate: 130 },
   pilates: { ...base(4), kind: "pilates", avgHeartRate: 98 },
 } satisfies Record<GarminAddedKind, AddedWire>;
 
@@ -31,6 +33,8 @@ export function storedParent(wire: GarminWire) {
   const kind = "kind" in wire ? wire.kind : undefined;
   const labels = kind === "treadmill_run" || kind === "virtual_run" || kind === "indoor_run" ? ["treadmill_running", "Treadmill Run", true]
     : kind === "strength" ? ["traditional_strength_training", "Workout", false]
+    : kind === "hiit" ? ["high_intensity_interval_training", "HIIT", false]
+    : kind === "cycling" ? ["cycling", "Cycling", false]
     : kind === "pilates" ? ["pilates", "Pilates", false] : ["running", "Run", true];
   return {
     workoutId: wire.workoutId, source: "garmin", sourceProvider: "garmin", sourceName: "Garmin",

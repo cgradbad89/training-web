@@ -34,7 +34,7 @@ async function published() {
 }
 afterEach(() => vi.restoreAllMocks());
 
-it.each(addedKinds)("publishes %s in the documented shape and loads it back", async kind => {
+it.each([...addedKinds, "cycling", "hiit"] as const)("publishes %s in the documented shape and loads it back", async kind => {
   const { docs, inventory } = store();
   const wire = addedWires[kind];
   expect(await inventory.publishGarmin(record(wire, 1), () => true)).toBe("published");
@@ -184,7 +184,7 @@ it("opens the earlier floor for v1 only with all runs enabled, keeping v2 treadm
     () => true, true)).toBe("published");
 });
 
-it.each(["strength", "pilates"] as const)("accepts early v2 %s only for an enabled, date-bound publication", async kind => {
+it.each(["strength", "pilates", "hiit", "cycling"] as const)("accepts early v2 %s only for an enabled, date-bound publication", async kind => {
   const { docs, inventory } = store();
   const wire = { ...addedWires[kind], startMs: runBackfillFloor };
   const early = { ...record(wire, 1), backfillDate: "2026-11-30" };
@@ -200,15 +200,26 @@ it.each(["strength", "pilates"] as const)("accepts early v2 %s only for an enabl
     distanceMilesRecorded: false, durationSeconds: 1800 });
 });
 
-it("leaves an overlapping Apple Pilates session untouched even if published after the recorded check", async () => {
+it.each(["pilates", "hiit", "cycling"] as const)("leaves overlapping Apple %s untouched even after the recorded check", async kind => {
   const id = "DEADBEEF-ABCD-4000-8000-123456789012";
   const startDate = new Date(runBackfillFloor), endDate = new Date(runBackfillFloor + 1800_000);
-  const apple = { workoutId: id, source: "healthkit", sourceName: "Connect", activityType: "pilates", displayType: "Pilates",
+  const apple = { workoutId: id, source: "healthkit", sourceName: "Connect", activityType: storedParent(addedWires[kind]).activityType,
+    displayType: storedParent(addedWires[kind]).displayType,
     isRunLike: false, durationSeconds: 1800, startDate, endDate, syncedAt: endDate };
   const { docs, inventory } = memoryStore(firestore, uid, [{ id, data: apple }]);
   expect(await inventory.recordedAt(runBackfillFloor)).toBe(true);
-  const wire = { ...addedWires.pilates, startMs: runBackfillFloor };
+  const wire = { ...addedWires[kind], startMs: runBackfillFloor };
   expect(await inventory.publishGarmin({ ...record(wire, 2), backfillDate: "2026-11-30" }, () => true, true)).toBe("overlap");
   expect(docs.get(user + "/healthWorkouts/" + id)).toStrictEqual(apple);
+  expect(docs.has(parentPath(wire))).toBe(false);
+});
+
+it.each(["hiit", "cycling"] as const)("preserves an overlapping manual %s workout", async kind => {
+  const wire = addedWires[kind];
+  const { activityType, displayType } = storedParent(wire);
+  const data = { ...stored, activityType, displayType, startDate: new Date(wire.startMs), endDate: new Date(wire.startMs + 3600_000) };
+  const { docs, inventory } = memoryStore(firestore, uid, [{ id: manual, data }]);
+  expect(await inventory.publishGarmin(record(wire, 1), () => true)).toBe("overlap");
+  expect(docs.get(user + "/healthWorkouts/" + manual)).toStrictEqual(data);
   expect(docs.has(parentPath(wire))).toBe(false);
 });
