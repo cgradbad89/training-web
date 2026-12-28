@@ -123,21 +123,31 @@ export async function decodeFit(fit, intake, ordinals, source) {
       sessions: sessionMesgs.map(row => numericFields(row, sessionFields)),
       laps: projectDeviceLaps(lapMesgs),
     };
+    // Keep optional energy outside normalized records, compact bytes and all v1 digests.
+    function withEnergy(outcome) {
+      if (reportedSessions !== 1 || sessionMesgs.length !== 1 ||
+          !["verified", "eligible"].includes(outcome.state)) return outcome;
+      const { totalCalories: totalKcal, metabolicCalories: restingKcal } = sessionMesgs[0];
+      if (!Number.isInteger(totalKcal) || !Number.isInteger(restingKcal) ||
+          totalKcal >= 65535 || restingKcal < 0 || totalKcal < restingKcal) return outcome;
+      const { fitSha256, fitProfileVersion } = intake;
+      return { ...outcome, energy: { totalKcal, restingKcal, fitSha256, fitProfileVersion } };
+    }
     if (source.run) {
       const { assessProjection, assessRun } = await import("./outdoorPolicy.ts");
       const structured = workoutMesgs.length > 0 || workoutStepMesgs.length > 0;
       // One bounded decode, including when the old road proof fails.
       if (source.preferV1) {
         const road = assessProjection(projection, structured, source.run, intake);
-        if (road.state === "eligible") return road;
+        if (road.state === "eligible") return withEnergy(road);
       }
-      return assessRun(projection, structured, source.run, intake);
+      return withEnergy(assessRun(projection, structured, source.run, intake));
     }
     if (source.routine) {
       const { assessAddedKind, assessProjection } = await import("./outdoorPolicy.ts");
-      if (source.routine.kind) return assessAddedKind(projection, source.routine, intake);
-      return assessProjection(projection, workoutMesgs.length > 0 || workoutStepMesgs.length > 0,
-        source.routine, intake);
+      if (source.routine.kind) return withEnergy(assessAddedKind(projection, source.routine, intake));
+      return withEnergy(assessProjection(projection, workoutMesgs.length > 0 || workoutStepMesgs.length > 0,
+        source.routine, intake));
     }
     const result = normalizeFitProjection({ ...projection, environment: source.environment });
     if (result.status !== "normalized") return result;

@@ -98,6 +98,7 @@ export function computeWorkoutAggregationRevision(
         avgHeartRate: workout.avgHeartRate,
         bestEfforts: workout.bestEfforts,
         trainingLoadV2: workout.trainingLoadV2,
+        trainingLoadPublicationBasis: workout.trainingLoadPublicationBasis,
       };
     })
   );

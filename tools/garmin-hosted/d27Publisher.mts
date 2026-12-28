@@ -59,7 +59,7 @@ createServer(async (request, response) => {
     const summary = workoutSummary(detail, body.workoutId, object.sha256, 1, body.importedMs, allRuns);
     const inventory = standingOwnerInventory(db, uid, current);
     const outcome = await inventory.publishGarmin({ claim: body.claim, id: body.id, startMs: body.startMs,
-      backfillDate: body.backfillDate, object, summary }, current, allRuns);
+      backfillDate: body.backfillDate, object, summary }, current, allRuns, detail);
     reply(response, 200, { outcome });
   } catch (error) { logSyncFailure("publisher", error); reply(response, 409, { error: "Publication unavailable" }); }
 }).listen(8080, "0.0.0.0");

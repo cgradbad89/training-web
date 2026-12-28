@@ -168,12 +168,6 @@ export function getActivityContext(
 
   const context: ActivityContext = isLowIntensity ? "strength" : "running";
 
-  // Temporary debug logging to verify activityType → context mapping in prod.
-  // Remove once HIIT / OTF mappings are confirmed healthy.
-  if (typeof console !== "undefined") {
-    console.log("[trainingLoad] activityType:", activityType, "→ context:", context);
-  }
-
   return context;
 }
 
@@ -451,6 +445,8 @@ export function computeTrainingLoadV2(
  */
 type LoadInput = WorkoutSourceFields & {
   workoutId?: string;
+  startDate?: Date;
+  endDate?: Date;
   trainingLoadV2?: number | null;
   trainingLoadPublicationBasis?: string;
   avgHeartRate?: number | null;
@@ -463,13 +459,16 @@ export function trainingLoadPublicationBasis(workout: LoadInput, maxHr: number, 
   return workoutCalculationBasis({
     workout: { ...workout, workoutId: workout.workoutId },
     algorithm: "training-load-v2",
+    source: workout.sourceProvider === "garmin" ? JSON.stringify([workout.startDate, workout.endDate]) : undefined,
     overrides: JSON.stringify([workout.durationSeconds, workout.avgHeartRate, workout.activityType]),
     settings: JSON.stringify([maxHr, restingHr]),
   });
 }
 
 export function calculatePublishedTrainingLoad(
-  workout: LoadInput, detail: DetailProjection, maxHr: number, restingHr: number,
+  workout: LoadInput, detail: Pick<DetailProjection, "hrStream"> | { hrStream: {
+    status: "available"; values: { timestamp: string; hr: number | null; afterPause?: boolean }[];
+  } }, maxHr: number, restingHr: number,
 ) {
   if (workout.publicationStatus !== "published") return;
   const stream = detail.hrStream;
@@ -854,15 +853,16 @@ export interface StreamedLoadResult {
  * Pure — no Firestore, no fetching.
  */
 export function computeStreamedTrainingLoad(
-  points: { timestamp: string; hr: number | null }[],
+  points: { timestamp: string; hr: number | null; afterPause?: boolean }[],
   durationSeconds: number,
   avgHeartRate: number | null | undefined,
   maxHr: number,
   restingHr: number,
   activityType?: string,
-  /** Optional — used only in the collapse-fallback log line. */
-  workoutId?: string
+  /** Retained for existing callers. Never log identifiers or scores. */
+  _workoutId?: string
 ): StreamedLoadResult {
+  void _workoutId;
   const total = points.length;
   const validHrCount = points.reduce(
     (acc, p) => acc + (p.hr != null && isFinite(p.hr) ? 1 : 0),
@@ -896,13 +896,15 @@ export function computeStreamedTrainingLoad(
 
   // Sort by timestamp ascending; drop points whose timestamp won't parse.
   const seq = points
-    .map((p) => ({ tMs: Date.parse(p.timestamp), hr: p.hr }))
+    .map((p) => ({ tMs: Date.parse(p.timestamp), hr: p.hr, afterPause: p.afterPause }))
     .filter((p) => Number.isFinite(p.tMs))
     .sort((a, b) => a.tMs - b.tMs);
 
   let rawSum = 0;
   let lastValidHr: number | null = null;
   for (let i = 0; i < seq.length - 1; i++) {
+    if (seq[i].afterPause) lastValidHr = null;
+    if (seq[i + 1].afterPause) continue;
     // Carry-forward hr at point i: update when this point has a valid sample.
     if (seq[i].hr != null && isFinite(seq[i].hr as number)) {
       lastValidHr = seq[i].hr as number;
@@ -951,11 +953,6 @@ export function computeStreamedTrainingLoad(
         activityType
       );
       if (fallback != null) {
-        if (typeof console !== "undefined") {
-          console.log(
-            `[TrainingLoad] Streamed integral collapsed (<=${STREAMED_LOAD_COLLAPSE_THRESHOLD}) for ${workoutId ?? "unknown"} — falling back to avg-HR (avgHR=${avgHeartRate})`
-          );
-        }
         return { load: fallback, method: "avg-hr-fallback", hrCoverage };
       }
     }
@@ -983,11 +980,6 @@ export function computeStreamedTrainingLoad(
     avgHrRef > 0 &&
     load < avgHrRef * STREAMED_LOAD_RELATIVE_THRESHOLD
   ) {
-    if (typeof console !== "undefined") {
-      console.log(
-        `[TrainingLoad] Streamed load relatively collapsed for ${workoutId ?? "unknown"}: ${load} < ${STREAMED_LOAD_RELATIVE_THRESHOLD}× avg-HR ref (${avgHrRef}) — falling back`
-      );
-    }
     return { load: avgHrRef, method: "avg-hr-fallback", hrCoverage };
   }
 

@@ -119,7 +119,8 @@ async function acquire(row: Candidate, signal: AbortSignal, check: () => Promise
     return await trace.run("garmin_token", () => acquireScheduled(
       { enabled: () => !signal.aborted, now: Date.now, policy: parts },
       { credential: () => value, sendOnce: garminHttpsTransport }, row, signal,
-      () => trace.run("sync_state", check), queued ? { allRuns: true, addedFromMs: addedFrom } : addedFrom));
+      () => trace.run("sync_state", check), queued ? { allRuns: true, addedFromMs: addedFrom } : addedFrom,
+      process.env.GARMIN_D27_ENERGY_KINDS?.split(",")));
   } finally { value.continuityKey.fill(0); }
 }
 

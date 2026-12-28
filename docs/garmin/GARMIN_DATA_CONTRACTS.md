@@ -47,29 +47,80 @@ Writer/revision codes apply independently to each row. **ID** is a server claim 
 
 **Recorded HR.** No new wire fields. A published v2 non-run uses the existing owner-only settled-detail GET. Key the open selection by authorized UID, session epoch, workout UUID, active SHA-256 and publication revision. The server binds the receipt to the published parent, verifies exact object bytes and rechecks both update times. Only the full 200 projection supplies HR. A start-only, partial, mismatched or retired response supplies none. No native subcollection, persistent cache, provider request or write. Use ordered `HRStreamSample[]` from `projectComplete(detail, [])`, independent of route, device laps, flags or average. Require two usable observations at different times. Retain the 40–220 bpm chart bounds. Use original elapsed times and linear segments with the same 120-second break as the existing zone helper. The internal chart option `recorded?: boolean` preserves all measured Garmin peaks and breaks without changing native decimation or the sample type. A break is a null render separator only. Zone time uses the previous measured value over eligible positive steps and the current max/rest settings. Report covered time separately from session duration. These are Web HR-reserve bands, independent of watch zones and streamed-load qualification.
 
-**Load.** D21 still applies. `resolveDisplayLoad(workout, maxHr, restingHr)` is authoritative. Score and method must use the same stored-value eligibility (including `trainingLoadPublicationBasis` for revisioned results). Never infer a streamed score from chart presence. No Garmin load writer exists. For a future separately reviewed writer, verify exact immutable records and resolved pause evidence before projection. Require complete, strictly increasing HR across the full unpaused timer with no step above the existing ten-second clamp, as in `evaluateFitWorkoutCandidateLoad`. A filtered HR array alone cannot prove that coverage. Reuse `calculatePublishedTrainingLoad` and the existing collapse guard. Propose optional shared parent field `d27Load?: { v: 1, basis: string, method: "streamed", score: number, coveredMs: number }` with finite nonnegative integer score, exact timer coverage and recomputed basis binding ID, revision, generation, status, provider, algorithm, effective duration, average HR, activity type and resolved settings. In a dedicated trusted transaction compare receipt, parent, settings and override versions again. Only then expose the three existing in-memory load inputs (V2, method and publication basis) across list and detail. Missing or stale values use the summary estimate or remain unavailable. Recompute per changed basis under separate authority and invalidate aggregates from the earliest affected day. Never use the native writer or mix in Garmin Exercise Load.
+### GAR-METRICS-02 publication contract
 
-**Activity energy decision.** Only Garmin activity **active kcal** is approved. [A1 reconciliation](../../audits/garmin/GARMIN_DISPLAY_RECONCILIATION_2026-11-30.md) proves 496 − 62 = 434 for one original. Neither an independently measured active field nor a production discriminator for equivalent recordings is established. No v1 compact road run, v2 treadmill, strength, Pilates, HIIT or cycling workout, or v3 outdoor, trail, track, ultra, other, indoor, virtual or treadmill run qualifies. No inference across device, edits, firmware, recording class or provider. G19 still requires a sanitized Connect breakdown tied to each original, type, device/profile, edit state and exact API or FIT version, including missing, zero and conflicting cases, units, precision, scope and rounding. Reconcile timer, start, provider identity and single-session file before approving an allowlist. Daily active energy, net, lap sums and guessed BMR are ineligible.
-
-**Proposed only, no decoder or storage change.** Keep every old envelope, normalized schema, digest and summary unchanged. For future newly acquired eligible originals, consider the following closed, versioned envelope around the exact existing payload and summary. A separate historical repair would use the same evidence rules.
+The #186 proposal for Summary4 and a replacement publication is superseded. A single optional publisher map carries both metrics. Every prior summary and receipt, inventory binding and normalized detail codec retains its meaning. Source changes still require the existing publication process. A metric change never advances source identity.
 
 ```ts
+type MetricKind = GarminAddedKind | GarminRunKind
 type ActivityEnergy = {
-  v: 1
-  source: "fit-session.totalCalories-metabolicCalories"
-  scope: "single-original-session"
-  unit: "kcal"
+  policy: "fit-original-session-kcal/v1"
+  kind: MetricKind
+  api: "matched" | "absent"
   fitSha256: string
   fitProfileVersion: number
-  policyRevision: number
   totalKcal: number
   restingKcal: number
 }
-type Detail4 = { v: 4, payload: string, energy: ActivityEnergy }
-type Summary4 = { schema: 4, base: GarminWire, energy: ActivityEnergy }
+type Detail4 = { v: 4, base: Detail1 | Detail2 | StoredRunEnvelope, energy: ActivityEnergy }
+type PublishedLoad = {
+  method: "streamed"
+  activityType: string
+  score: number
+  basis: string
+  maxHr: number
+  restingHr: number
+  coveredMs: number
+  hrCoverage: number
+}
+type GarminMetrics = {
+  v: 1
+  publication: string
+  startMs: number
+  timerSeconds: number
+  elapsedSeconds: number
+  energy?: ActivityEnergy
+  load?: PublishedLoad
+}
+type VerifiedMetricsInput = { detail: NormalizedDetail, energy?: ActivityEnergy }
+type Target = {
+  workoutId: string
+  date: string
+  typeKey: string
+  energy: "retained" | "original" | "acquire"
+  expectedActiveKcal?: number
+  archiveSha256?: string
+}
+type Scope = { ownerAccount: string, ownerUid: string, expiresMs: number, targets: Target[] }
+type Review = { expiresMs: number, operation: string, binding: string,
+  before: GarminMetrics | null, parentStamp: number[] | null }
 ```
 
-`payload` is one canonical UTF-8 v1–3 envelope serialized as a string. `base` is its qualified, nonrecursive summary bound to the **outer** SHA and publication revision. The publisher must verify the nested old codec, source proof and closed evidence against the allowlist, regenerate the summary and store the same Summary4 in parent and publication receipt. Require a lowercase 64-hex extracted file digest, supported integer profile and policy, both finite nonnegative same-session kcal and resting ≤ total. Subtract once at read time. Preserve measured 0 in both detail displays. No missing component becomes zero. Missing, corrupt, ambiguous or unsupported inputs at intake omit the entire extension and keep the eligible old workout. A malformed v4 fails closed without legacy reinterpretation. No optional nulls in storage. The projected `calories` is number or null, with measured, unavailable or unsupported status as applicable. An API-only alternative would require its own evidence and schema. Old readers reject new versions, so keep writers off until all readers and rollback targets pass old golden digests, strict round trips, zero, corrupt-input and mixed-history tests. See [D27 review plan](GAR-R1-03-D27.md#gar-metrics-01-review-plan).
+**Wire and authority.** [Code](../../src/utils/garminMetrics.ts) uses closed maps with at least one metric, no optional nulls. The publisher reads exact generation and byte count and verifies SHA-256 before parsing. `Detail1` is the existing v1 compact plus normalized string, `Detail2` the v2 kind plus normalized string, and `StoredRunEnvelope` v3. The closed outer JSON object directly wraps one of them. It preserves the normalized string and avoids double escaping an entire serialized envelope. Old parsers reject any extra field. A claim-only sidecar could disappear on object recovery or prepared replay. The outer bytes travel under the same create-only object, digest, claim and receipt protocol. No nested v4 or invalid v4 downgrade. The worker emits old bytes when the list is empty, the kind is unlisted, evidence is missing or contradictory, or the wrapper exceeds the existing size cap. Both worker and publisher re-read the exact object. No added routine send. Publication replay checks the same fingerprint including exact object fields in creation or Firestore readback order.
+
+Only the trusted publisher and authorized owner repair write `users/{uid}/healthWorkouts/{workoutId}.d27Metrics`. At initial settlement the existing parent, receipt and inventory transaction also reads prefs and override. `publication` is `workoutPublicationBasis` over UUID, revision, active SHA, published status and Garmin source. Match original UTC start in ms, elapsed and timer in seconds. The existing parent projection validates the map after qualifying the unmodified summary. A malformed map supplies no values. No raw FIT components in native measurement fields. Output calories are measured active kcal, including zero, or null (unsupported legacy summary). The approved detail labels, existing HR trace and zones, Apple, manual and daily health remain separate.
+
+**Candidate energy evidence.** [A1](../../audits/garmin/GARMIN_DISPLAY_RECONCILIATION_2026-11-30.md) and G19 support one original only. SDK 21.222.0 identifies FIT Session 18 fields 11 and 196 as totalCalories and metabolicCalories, scalar uint16 kcal, scale 1, offset 0. Units alone cannot establish resting semantics. For a screened original, require a single matched session, authenticated activity identity and clocks, supported profile, lowercase 64-hex extracted FIT digest and integers 0 ≤ resting ≤ total < 65535. Withhold edited, corrected-distance, ambiguous or mismatched evidence. If API summaryDTO includes either calories or bmrCalories, require both numeric and equal to their FIT counterparts. Wrong optional types or numeric overflow withhold energy without losing a valid workout. Structural JSON and security limits still apply. Never use API alone, combine scopes, estimate BMR, use daily or net kcal, or sum laps. Subtract once for display. A1 was 496 − 62 = 434. An exact owner-supplied original without API must also reproduce the retained normalized detail and pass the reviewed archive digest and Connect value.
+
+| Kind | Source and scope proof | Fixture coverage | Remaining live check |
+|---|---|---|---|
+| outdoor_run | FIT running, screened ordinary compact or v3 | SDK road, v1 goldens, v3 round trip | A1 only, compare another original |
+| trail_run, track_run, ultra_run, other_run | FIT running and matched v3 API type | SDK trail, shared v3 codec | Confirm each allowed kind and original state |
+| treadmill_run, indoor_run, virtual_run | FIT running, matching indoor path, v2 treadmill subtype, no corrected distance | SDK treadmill, virtual correction guard | Compare same original including timer |
+| pilates | FIT fitness / Pilates and API type | SDK lapless and measured zero | Dec 27 active/rest/total |
+| strength | FIT strength subtype and API type | SDK lapless | Compare active/rest/total |
+| hiit | FIT HIIT and API type | SDK lapless, interval load | Compare active/rest/total |
+| cycling | FIT bike class and API type | SDK lapless | Compare active/rest/total, no run miles |
+
+All kinds start inactive for new energy. The worker allowlist is `GARMIN_D27_ENERGY_KINDS`. Authorize only representative reconciled classes. No production qualification is claimed.
+
+**Stream eligibility.** [Derivation](../../src/lib/garmin/d27Metrics.server.ts) reads full ordered records, never chart samples, laps, distance, GPS or provider load. Validate schema, exact session, HR coverage counts and timer evidence. Equal clocks without timer events need no pause inference. Otherwise require resolved timing, remove pause interiors, break integration and carry-forward on resume. Ambiguous clocks, duplicate times, fewer than two observations or an effective duration different from the recorded timer withhold the stream. The offline perfect-density fixture gate remains unchanged. Smart Recording may have gaps. Keep missing HR points in V2's denominator and clamp each positive step at ten seconds. The publication evidence guard also applies V2's 50% coverage minimum to clamped contributing timer milliseconds, preventing a short dense fragment from scoring an entire session. This is a conservative Garmin qualification choice, separate from V2 math. `hrCoverage` is the measured point fraction, `coveredMs` is integrated time. Chart zone coverage has its own 120-second gap rule.
+
+Reuse `calculatePublishedTrainingLoad`, Banister HR reserve with 0.64 × exp(1.92 × reserve), minutes, scale 1.14 and rounded points. Running/cardio factor 1, HIIT/OTF mean session reserve (fallback 0.75), strength 0.25, mindful 0.20. Existing ≤5 and <35% of average estimate collapse guards apply. Only stream results persist. Synthetic HIIT alternating 70/190 each minute for 30 minutes, average 130 and rest/max 70/190 yields 37 streamed vs 14 estimated. No race model change.
+
+The stored basis binds publication, start/end, algorithm, effective type, duration, average HR and resolved max/rest bpm from `users/{uid}/settings/prefs` (185/60 defaults). Apply `workoutOverrides/{workoutId}`. Only the exact current basis contributes. Consumers immediately use average HR or unavailable on mismatch. The aggregate revision includes the basis even for equal scores. Recalculate by bounded retained-only repair after anchor or effective input changes. No render writes or native enrichment. Unrelated metadata stays outside the load formula.
+
+**Repair.** [Procedure and compatibility](GAR-R1-03-D27.md#gar-metrics-02-release-and-repair). The local CLI accepts only the exact target fields. `expectedActiveKcal` is required only with original/acquire, and `archiveSha256` only with original. Review binds owner, selection, all parent fields, verified receipt, claim, inventory, settings and override contents and versions. Operation adds the preimage, parent revision stamp and review expiry. Null preimage means absent. Shared `ownerWorkoutControl/d27-metric-{operation}` is created atomically with the metric update and stores review, evidence, after image and checksum. Undo creates `d27-undo-{operation}` with operation and checksum and replaces or removes only the map against the exact commit. Private `d27/metrics-{claim}` stores spent operation fingerprints with the control debit. No journal or private control changes on dry/verify. Original publication and replay state are immutable.
 
 ### Linked workout field ownership
 

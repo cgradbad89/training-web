@@ -47,6 +47,21 @@ it.each(["CI", "GITHUB_ACTIONS", "VERCEL", "NODE_ENV", "P08B_LOCAL_FIT_SDK"])(
 );
 
 describe.runIf(optedIn)("P08b local SDK end-to-end", () => {
+  it.each([
+    ["pilates", 4, 44], ["strength", 10, 20], ["hiit", 62, 0], ["cycling", 2, 0],
+    ["treadmill_run", 1, 1], ["outdoor_run", 1, 0], ["trail_run", 1, 3],
+  ] as const)("extracts only single-session kcal from a lapless %s original", async (kind, sport, subtype) => {
+    const { decodeRunOriginal, decodeAddedOriginal } = await import("../../../../tools/garmin-private-worker/ordinaryFitDecode.mts");
+    const input = acquisition({ sport, subtype, kcal: [496, 62], missingLap: true });
+    const args = [input.bytes, Date.now() + 5000, new AbortController().signal] as const;
+    const clocks = { start: utc, elapsed: 10.25, timer: 8.25, meters: 22.21 };
+    const result = kind === "outdoor_run" || kind === "trail_run"
+      ? await decodeRunOriginal(...args, { ...clocks, kind })
+      : await decodeAddedOriginal(...args, { ...clocks, kind });
+    expect(result).toMatchObject({ state: "verified", energy: { totalKcal: 496, restingKcal: 62,
+      fitProfileVersion: 21222, fitSha256: expect.stringMatching(/^[a-f0-9]{64}$/) }, detail: { laps: [] } });
+  });
+
   async function checkRunProfile() {
     const { decodeRunOriginal, decodeAddedOriginal } = await import("../../../../tools/garmin-private-worker/ordinaryFitDecode.mts");
     const clocks = { start: utc, elapsed: 10.25, timer: 8.25, meters: 22.21 };

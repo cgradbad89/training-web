@@ -17,11 +17,12 @@ export type Observation = {
 };
 /** Garmin's own totals for an added activity. */
 export type AddedObservation = Omit<Observation, "meters"> & { kind: GarminAddedKind; meters?: number };
+type SessionComponents = { energy?: import("../../utils/garminMetrics").SessionEnergy };
 export type AddedOutcome =
-  | { state: "verified"; detail: NormalizedDetail }
+  | SessionComponents & { state: "verified"; detail: NormalizedDetail }
   | { state: "unverified"; reason: "manual" | "original" | "identity" | "conflict" | "clock" };
 export type Outcome =
-  | { state: "eligible"; fit: GarminNormalizedResult }
+  | SessionComponents & { state: "eligible"; fit: GarminNormalizedResult }
   | { state: "ineligible"; reason: "manual" | "structured" | "multisport" | "unsupported" }
   | { state: "uncertain"; reason: "identity" | "clock" | "route" | "conflict" | "original" };
 type Point = { lat: number; lon: number; time: number };
@@ -212,7 +213,7 @@ export function assessAddedKind(
 export type RunObservation = Observation & { kind: GarminRunKind };
 export type RunRefusal = "identity" | "multisport" | "not_running" | "clock" | "distance" | "speed" | "file" | "limit";
 export type RunOutcome =
-  | { state: "verified"; detail: NormalizedDetail; structured: boolean; route: RouteEvidence; distanceSource: DistanceSource }
+  | SessionComponents & { state: "verified"; detail: NormalizedDetail; structured: boolean; route: RouteEvidence; distanceSource: DistanceSource }
   | { state: "refused"; reason: RunRefusal };
 
 export function routeEvidence(records: FitActivityProjection["records"], pauses: Pauses,

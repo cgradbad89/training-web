@@ -1,7 +1,8 @@
 import { raceWorkoutIds, type RemovedRun } from "@/utils/appleRunReplacement";
 import { stripUndefined } from "@/utils/stripUndefined";
+import { deriveMetrics, type VerifiedMetricsInput } from "@/lib/garmin/d27Metrics.server";
 import { qualifyGarminWorkout, type GarminWire } from "@/utils/garminWorkout";
-import type { StoredDetail } from "@/lib/garmin/d27Detail.server";
+import { matchesPublication, type StoredDetail } from "@/lib/garmin/d27Detail.server";
 import { isBackfillKind } from "@/lib/garmin/activityKinds";
 import { runBackfillFloor, runLimits } from "@/lib/garmin/runLimits";
 import { routineEasternDay } from "@/lib/garmin/routineManualAdmission.server";
@@ -569,10 +570,20 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       ![...records.values()].some(d=>"heldForReview" in d.receipt.outcome));
     guard();
   }
+  /** Reuse the complete structural check without advancing inventory history. */
+  async function metricBinding(tx: Transaction, workoutID: string) {
+    requireR1(useStandingAuthority);
+    const { state, headBody } = await load(tx);
+    const row = state.rows.find(r => r.workoutID === workoutID);
+    requireR1(row?.kind === "publication" && state.lease <= guard() && state.draining <= guard());
+    return { row, checksum: digest(headBody) };
+  }
+
   async function publishGarmin(
     record: { claim: string; id: string; startMs: number; object: StoredDetail; summary: GarminWire; backfillDate?: string },
     current: () => boolean,
     allRuns = false,
+    verified?: VerifiedMetricsInput,
   ) {
     const { backfillDate, summary } = record;
     if (backfillDate !== undefined) requireR1(allRuns && isBackfillKind(summary.kind) &&
@@ -591,7 +602,7 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       requireR1(current());
       if (prior.exists) {
         const previous = prior.data();
-        requireR1(previous?.fingerprint === digest([record.claim, record.id, record.startMs, record.object]));
+        requireR1(previous && matchesPublication(record, previous.fingerprint));
         return previous.outcome as "published" | "overlap";
       }
       const row: Row = {
@@ -605,7 +616,14 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
         tx.create(receipt, { fingerprint, outcome: "overlap" });
         return "overlap";
       }
+      const [prefs, override] = verified ? await tx.getAll(
+        user.collection("settings").doc("prefs"), overrides.doc(w.workoutId)) : [];
+      const d27Metrics = verified ? deriveMetrics(summary, verified,
+        prefs.data() as import("@/types/userSettings").UserSettings | undefined,
+        override.data() as import("@/types/workoutOverride").WorkoutOverride | undefined) : undefined;
+      requireR1(current());
       tx.create(parent.ref, stripUndefined({
+        d27Metrics,
         workoutId: w.workoutId, source: "garmin", sourceProvider: "garmin", sourceName: "Garmin",
         publicationStatus: "published", activeGeneration: w.activeGeneration, publicationRevision: w.publicationRevision,
         startDate: w.startDate, endDate: w.endDate, syncedAt: w.syncedAt, isRunLike: w.isRunLike,
@@ -646,6 +664,6 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
     return loaded;
   }
   return { db, session, guard, preview, initialize, view, recordedAt, lease, drain, reserve, reject, promote, native, edit,
-    removeNative, restoreNative, checkHandoff, migrateStanding, readStandingSource, publishGarmin };
+    removeNative, restoreNative, checkHandoff, migrateStanding, readStandingSource, publishGarmin, metricBinding };
 }
 export type OwnerInventory = ReturnType<typeof ownerWorkoutInventory>;
