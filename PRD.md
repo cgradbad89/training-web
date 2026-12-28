@@ -890,6 +890,8 @@ A night Garmin has not confirmed is left out until a later pull.
 
 ## Section 7 — Feature Backlog
 
+**GAR-METRICS-01 follow-up.** Qualify activity energy per recording class, review the proposed versioned reader and repair transaction, and authorize an exact-basis streamed Load V2 writer before historical replacement. [D27 review plan](docs/garmin/GAR-R1-03-D27.md#gar-metrics-01-review-plan).
+
 **C01 and C02 completed.** Race pickers, Route Performance and Settings use effective history before limiting or ranking. Excluded race links stay visible. HR suggestions belong to the current selection. The performance display gate still withholds threshold suggestions.
 
 **[GAR-R1-03-D25A](docs/garmin/GAR-R1-02.md#d25a-closed-worker-startup)** — The private worker can start on a correctly pinned, signed closed deployment. Every execution request still requires fresh signed admission bound to the startup identity. The Web release remains disabled under D7 HOLD. D25B covers separately approved infrastructure and closed hosted rehearsal.

@@ -383,3 +383,18 @@ describe("D27 HIIT and rides", () => {
     expect(() => qualifyGarminWorkout({ ...addedWires.cycling, kind: "motorcycling" as never })).toThrow();
   });
 });
+
+it("keeps v2 bytes stable when optional provider energy is missing, numeric or inconsistent", async () => {
+  decodes(assess("pilates"));
+  const digests = new Set<string>();
+  for (const summary of [{}, { calories: 496 }, { calories: 496, bmrCalories: 62 },
+    { calories: 0, bmrCalories: 0 }, { calories: 10, bmrCalories: 11 }, { calories: -1 }]) {
+    const { result } = await acquire("pilates", detailReply("pilates", { summary }));
+    if (result.state !== "normalized") throw Error("otherwise eligible workout was lost");
+    digests.add(result.sha256);
+    const raw = result.bytes.toString();
+    expect(raw).not.toMatch(/calories|kcal/i);
+    expect(() => parseStoredDetail(JSON.stringify({ ...JSON.parse(raw), activeKcal: 434 }), row("pilates"))).toThrow();
+  }
+  expect(digests.size).toBe(1);
+});
