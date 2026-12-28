@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createFixtureDetailReader } from "@/utils/workoutDetailFixtures";
+import { projectDeviceLaps } from "../fitSdkDecoder.mjs";
 import { fitLimits } from "../fitLimits.mjs";
 import { normalizeFitProjection, serializeNormalizedFitDetail, type FitActivityProjection } from "../fitNormalization";
 
@@ -79,7 +80,7 @@ describe("Garmin FIT projection to normalized detail v1", () => {
     expect(detail.laps[0]).not.toHaveProperty("sessionIndex");
     expect(detail.coverage.gps).toEqual({ validCount: 0, eligibleRecordCount: 1, availability: "missing" });
     expect(detail.coverage.hr.availability).toBe("measured");
-    expect(detail.coverage.power.availability).toBe("missing");
+    expect(detail.coverage.power?.availability).toBe("missing");
   });
 
   it("pairs corroborated timer events and retains unresolved clock evidence without inventing boundaries", () => {
@@ -142,18 +143,41 @@ describe("Garmin FIT projection to normalized detail v1", () => {
     }
   });
 
-  it("rejects ordering, ordinal and lap reference contradictions with bounded messages", () => {
+  it("rejects ordering, ordinal and record contradictions even with unusable laps", () => {
     const base = activity();
     for (const input of [
       activity({ records: [{ ordinal: 4, timestamp: start + 1 }, { ordinal: 5, timestamp: start }] }),
       activity({ records: [{ ordinal: 5, timestamp: start }, { ordinal: 4, timestamp: start }] }),
       activity({ records: [{ ordinal: 3, timestamp: start }] }),
       activity({ records: [{ ...record, positionLat: 2 ** 30 + 1 }] }),
-      activity({ laps: [{ ...base.laps[0], index: 1 }] }),
+      activity({ laps: [{ ...base.laps[0], index: 1 }], records: [{ ordinal: 3, timestamp: start }] }),
       activity({ events: [...base.events].reverse() }),
     ]) {
       expect(normalizeFitProjection(input)).toEqual({ status: "held", code: "measurements" });
     }
+  });
+
+  it.each([
+    ["too few", 2, [{ index: 0 }]],
+    ["too many", 1, [{ index: 0 }, { index: 1 }]],
+    ["wrong index", 2, [{ index: 0 }, { index: 9 }]],
+    ["missing index", 2, [{ index: 0 }, { index: undefined }]],
+    ["bad clock", 2, [{ index: 0 }, { index: 1, timerSeconds: 11 }]],
+    ["invalid measurement", 2, [{ index: 0 }, { index: 1, avgHeartRate: 180, maxHeartRate: 140 }]],
+    ["negative distance", 1, [{ index: 0, distanceM: -1 }]],
+  ] as const)("discards the whole lap list for %s and preserves the rest byte-for-byte", (_name, numLaps, rows) => {
+    const base = activity();
+    const result = normalized(activity({ sessions: [{ ...base.sessions[0], numLaps }],
+      laps: rows.map(row => ({ ...base.laps[0], ...row })) }));
+    expect(result.detail).toEqual({ ...normalized().detail, laps: [] });
+    expect(result.evidence.normalizedSha256).toBe(normalized(activity({ laps: [] })).evidence.normalizedSha256);
+  });
+
+  it("drops non-scalar SDK laps as a unit and still enforces the hard lap limit", () => {
+    expect(projectDeviceLaps([{ messageIndex: 0 }, { messageIndex: 1, totalDistance: [5] }])).toEqual([]);
+    expect(projectDeviceLaps([{ messageIndex: 0, totalDistance: 5 }])).toEqual([{ index: 0, distanceM: 5 }]);
+    const laps = Array.from({ length: fitLimits.laps + 1 }, () => ({}));
+    expect(normalizeFitProjection(activity({ laps }))).toEqual({ status: "held", code: "limit" });
   });
 
   it("enforces record and encoded output ceilings before returning success", () => {

@@ -48,7 +48,19 @@ it.each(["CI", "GITHUB_ACTIONS", "VERCEL", "NODE_ENV", "P08B_LOCAL_FIT_SDK"])(
 
 describe.runIf(optedIn)("P08b local SDK end-to-end", () => {
   async function checkRunProfile() {
-    const { decodeRunOriginal } = await import("../../../../tools/garmin-private-worker/ordinaryFitDecode.mts");
+    const { decodeRunOriginal, decodeAddedOriginal } = await import("../../../../tools/garmin-private-worker/ordinaryFitDecode.mts");
+    const clocks = { start: utc, elapsed: 10.25, timer: 8.25, meters: 22.21 };
+    const signal = new AbortController().signal;
+    for (const [kind, sport, subtype] of [
+      ["pilates", 4, 44], ["strength", 10, 20], ["hiit", 62, 0], ["cycling", 2, 0], ["treadmill_run", 1, 1],
+    ] as const) {
+      const file = acquisition({ sport, subtype, profile: 21210, missingLap: true });
+      expect(await decodeAddedOriginal(file.bytes, Date.now() + 5000, signal, { ...clocks, kind }))
+        .toMatchObject({ state: "verified", detail: { laps: [] } });
+    }
+    const road = acquisition({ profile: 21184, missingLap: true });
+    expect(await decodeRunOriginal(road.bytes, Date.now() + 5000, signal, { ...clocks, kind: "outdoor_run" }, true))
+      .toMatchObject({ state: "verified", detail: { laps: [] } });
     const input = acquisition({ structured: true, profile: 21210, subtype: 45 });
     expect(await inspectGarminOriginal(input)).toMatchObject({ code: "unsupported-fit" });
     const result = await decodeRunOriginal(input.bytes, Date.now() + 5000, new AbortController().signal,
@@ -151,7 +163,9 @@ describe.runIf(optedIn)("P08b local SDK end-to-end", () => {
       { ...source, environment: "unknown" as const }]) {
       expect(await decodeGarminOriginal(acquisition(), context)).toEqual({ status: "held", code: "activity" });
     }
-    for (const options of [{ sport: 2 }, { subtype: 3 }, { fileType: 6 }]) {
+    expect(await decodeGarminOriginal(acquisition({ sport: 2 }), source))
+      .toEqual({ status: "held", code: "activity", reason: "cycling" });
+    for (const options of [{ subtype: 3 }, { fileType: 6 }]) {
       expect(await decodeGarminOriginal(acquisition(options), source)).toEqual({ status: "held", code: "activity" });
     }
   });

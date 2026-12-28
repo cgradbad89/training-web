@@ -81,6 +81,19 @@ export function pauseDurationAgrees(session: DetailSession, pairedMs: number, re
     : pairedMs <= reportedMs + DETAIL_CLOCK_TOLERANCE_MS;
 }
 
+/** Shared by FIT ingestion and strict stored-detail validation. */
+export function deviceLapsIssue(laps: readonly DeviceLap[], sessionIndex?: number): string | undefined {
+  const indices = new Set<number>();
+  for (const lap of laps) {
+    if (!onlyFields(lap, [...summaryFields, "lapIndex", "sessionIndex", "distanceM", "derivedEndMs"])) return "lap fields";
+    if (!validSummary(lap) || !validCount(lap.lapIndex) || indices.has(lap.lapIndex) ||
+        (lap.sessionIndex !== undefined && lap.sessionIndex !== sessionIndex) ||
+        (lap.distanceM !== undefined && !nonnegative(lap.distanceM)) ||
+        (lap.derivedEndMs !== undefined && (!instant(lap.derivedEndMs) || lap.derivedEndMs < lap.startMs))) return "lap";
+    indices.add(lap.lapIndex);
+  }
+}
+
 /** Validate references and reported boundaries without assigning any record to a lap or pause. */
 export function structureIssue(detail: Omit<NormalizedDetail, "records">): string | undefined {
   const { sessions, laps, events, pauseIntervals, coverage } = detail;
@@ -99,14 +112,8 @@ export function structureIssue(detail: Omit<NormalizedDetail, "records">): strin
       !zones.thresholds.every((n, i, a) => nonnegative(n) && (!i || n > a[i - 1])) ||
       !zones.secondsByBin.every(nonnegative))) return "session zones";
   }
-  const indices = new Set<number>();
-  for (const lap of laps) {
-    if (!onlyFields(lap, [...summaryFields, "lapIndex", "sessionIndex", "distanceM", "derivedEndMs"])) return "lap fields";
-    if (!validSummary(lap) || !validCount(lap.lapIndex) || indices.has(lap.lapIndex) || !knownSession(lap.sessionIndex) ||
-        (lap.distanceM !== undefined && !nonnegative(lap.distanceM)) ||
-        (lap.derivedEndMs !== undefined && (!instant(lap.derivedEndMs) || lap.derivedEndMs < lap.startMs))) return "lap";
-    indices.add(lap.lapIndex);
-  }
+  const lapIssue = deviceLapsIssue(laps, sessionForPauses?.sessionIndex);
+  if (lapIssue) return lapIssue;
   if (!ordered(events) || events.some(e =>
     !onlyFields(e, ["ordinal", "tMs", "type", "eventType", "sessionIndex"]) || !label(e.type) || !label(e.eventType) || !knownSession(e.sessionIndex))) return "event";
   const byOrdinal = new Map(events.map(event => [event.ordinal, event]));

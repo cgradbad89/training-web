@@ -134,7 +134,7 @@ function data(local: number, fields: number[][], values: number[]) {
 
 type FixtureOptions = {
   distance?: number; sport?: number; subtype?: number; reportedSessions?: number;
-  secondSession?: boolean; reverseRecords?: boolean; ambiguousPause?: boolean;
+  secondSession?: boolean; reverseRecords?: boolean; ambiguousPause?: boolean; missingLap?: boolean;
   pauseTimes?: readonly [stop: number, resume: number, terminal?: number];
   repeatRecords?: number; structured?: boolean; routeLess?: boolean; fileType?: number; profile?: number;
 };
@@ -142,10 +142,10 @@ type FixtureOptions = {
 export function syntheticFit({
   distance = 2221, sport = 1, subtype = 0, reportedSessions = 1, secondSession = false,
   reverseRecords = false, ambiguousPause = false, repeatRecords, structured = false, routeLess = false, fileType = 4,
-  profile = 21222, pauseTimes = [3, 5],
+  profile = 21222, pauseTimes = [3, 5], missingLap = false,
 }: FixtureOptions = {}) {
   const summary = (index: number) => data(0, sessionFields,
-    [index, start, start, sport, subtype, 10250, 8250, routeLess ? absent : distance, 1, 1]);
+    [index, start, start, sport, subtype, 10250, 8250, routeLess ? absent : distance, missingLap ? 0 : 1, 1]);
   const timer = (time: number, type: number, group = 0) => data(2, eventFields, [start + time, 0, type, group]);
   const denseRecord = data(3, recordFields,
     [start, 0, -(2 ** 30), 0, 0, 2480, 2475, 4200, 0, 82, 64, 0, 11350, 2330, 860, 740]);
@@ -162,7 +162,8 @@ export function syntheticFit({
   id[id.length - 1] = fileType;
   return fitFrame(Buffer.concat([
     id, definition(0, 18, sessionFields), ...sessionRows,
-    definition(1, 19, lapFields), data(1, lapFields, [1, start, start, 10250, 8250, routeLess ? absent : distance]),
+    ...(missingLap ? [] : [definition(1, 19, lapFields),
+      data(1, lapFields, [1, start, start, 10250, 8250, routeLess ? absent : distance])]),
     definition(2, 21, eventFields), timer(0, 0),
     definition(4, 999, unknown), data(4, unknown, [1]),
     definition(3, 20, recordFields),

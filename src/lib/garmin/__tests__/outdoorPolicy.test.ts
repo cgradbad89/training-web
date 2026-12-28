@@ -4,6 +4,7 @@ import { supportsFitProfile } from "../fitLimits.mjs";
 import type { FitIntakeEvidence } from "../fitIntake";
 import { assessRun, type RunObservation, assessProjection, distinctPosition, plausibleLeg, routeSupported } from "../outdoorPolicy";
 import { digest } from "../routineContracts.server";
+import { encodeRunDetail, parseStoredDetail } from "../d27Detail.server";
 import { decodeOwnerOriginal } from "../../../../tools/garmin-private-worker/ordinaryFitDecode.mts";
 import type { FitActivityProjection } from "../fitNormalization";
 
@@ -47,7 +48,7 @@ function assess(part: Partial<Projection> = {}, obs = observed, structured = fal
       records: input.records.length,
       events: 0,
       sessions: input.sessions.length,
-      laps: 0,
+      laps: input.laps.length,
     },
   });
 }
@@ -184,6 +185,24 @@ describe("all runs", () => {
     return assessRun(input, true, { ...observed, kind: "trail_run", ...change },
       { counts: { sessions: input.sessions.length, records: input.records.length } } as FitIntakeEvidence);
   }
+  it.each([
+    ["missing", []],
+    ["discarded", [{ ...session, index: 4 }]],
+  ] as const)("falls through legacy road staging to all-runs for %s laps", (_label, laps) => {
+    const part = { sessions: [{ ...session, firstLapIndex: 0, numLaps: 1 }], laps };
+    expect(assess(part)).toEqual({ state: "uncertain", reason: "original" });
+    const input = { ...part, manual: false, reportedSessions: 1, records, events: [] };
+    const outcome = assessRun(input, false, { ...observed, kind: "outdoor_run" },
+      { counts: { sessions: 1, records: records.length, laps: laps.length } } as FitIntakeEvidence);
+    expect(outcome).toMatchObject({ state: "verified", route: "verified", detail: { laps: [] } });
+    if (outcome.state !== "verified") throw Error("unexpected refusal");
+    const bytes = encodeRunDetail({ kind: "outdoor_run", structured: outcome.structured,
+      route: outcome.route, distanceSource: outcome.distanceSource, sourceDate: "2026-03-02",
+      sourceTime: "12:00:00", sourceTimeZone: "America/New_York" }, outcome.detail);
+    expect(parseStoredDetail(bytes.toString(), { id: "100", startMs: start }))
+      .toMatchObject({ v: 3, detail: { laps: [] } });
+  });
+
   it("preserves structured device laps and leaves missing measurements absent", () => {
     const lap = { index: 7, startTime, elapsedSeconds: 300, timerSeconds: 300, distanceM: 900 };
     const result = run({ laps: [lap] }, { meters: 920 });
