@@ -429,7 +429,7 @@ function Workouts() {
   } = useAppData();
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [selectedWorkout, setSelectedWorkout] = useState<HealthWorkout | null>(null);
+  const [selection, setSelectedWorkout] = useState<HealthWorkout | null>(null);
   const [scope, setScope] = useState(annual);
   const [chart, setChart] = useState(recent);
   const [columns, setColumns] = useState(workoutColumns);
@@ -479,6 +479,12 @@ function Workouts() {
         .map((w) => applyOverride(w, overrides[w.workoutId] ?? null)),
     [nonRunWorkouts, overrides]
   );
+
+  // Re-resolve even an excluded Garmin selection when history is refreshed.
+  const selectedWorkout = selection?.sourceProvider === "garmin"
+    ? (overrides[selection.workoutId]?.isExcluded ? excludedWorkouts : allWorkouts).find(row =>
+      row.workoutId === selection.workoutId && row.sourceProvider === "garmin" && row.publicationStatus === "published")
+    : selection;
 
   const duplicatePairs = useMemo(
     () => detectDuplicatePairs(allWorkouts),

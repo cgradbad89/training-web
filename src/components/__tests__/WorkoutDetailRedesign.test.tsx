@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   removeManual: vi.fn(),
 }));
 
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: null, authorizationStatus: "signed-out" }) }));
 vi.mock("@/services/hrStream", () => ({ fetchHRStream: h.fetchHRStream }));
 vi.mock("@/services/workoutOverrides", () => ({
   excludeWorkout: h.excludeWorkout,

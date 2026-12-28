@@ -12,6 +12,7 @@ import {
 } from "recharts";
 import {
   formatElapsedMMSS,
+  HR_STREAM_MAX_STEP_SEC,
   HR_CHART_MIN_HR,
   HR_CHART_MAX_HR,
   type HRChartDatum,
@@ -19,6 +20,7 @@ import {
 
 interface WorkoutHRChartProps {
   data: HRChartDatum[];
+  recorded?: boolean;
 }
 
 function HRTooltip({
@@ -28,7 +30,7 @@ function HRTooltip({
   active?: boolean;
   payload?: { payload: HRChartDatum }[];
 }) {
-  if (!active || !payload?.length) return null;
+  if (!active || !payload?.length || payload[0].payload.hr == null) return null;
   const d = payload[0].payload;
   return (
     <div className="bg-card border border-border rounded-lg px-3 py-2 shadow-md text-sm">
@@ -40,12 +42,23 @@ function HRTooltip({
 
 /**
  * Full-workout heart-rate line for NON-ROUTE workouts (HIIT/OTF/strength),
- * sourced from the hrStream subcollection. RAW HR (no smoothing — interval
+ * from native samples or a complete settled projection. RAW HR (no smoothing — interval
  * spikes are the point). Y-axis uses the fixed [40, 220] domain to match
  * RunOverlayChart's HR domain. Receives the same qualified samples used by
  * the caller to decide whether the trace is available.
  */
-export default function WorkoutHRChart({ data }: WorkoutHRChartProps) {
+export default function WorkoutHRChart({ data, recorded }: WorkoutHRChartProps) {
+  // Break the path at long recording gaps without counting a separator as a sample.
+  const points = React.useMemo(() => {
+    if (!recorded) return data;
+    const rows: { timeSec: number; hr: number | null }[] = [];
+    data.forEach((point, i) => {
+      if (i && point.timeSec - data[i - 1].timeSec > HR_STREAM_MAX_STEP_SEC)
+        rows.push({ timeSec: point.timeSec, hr: null });
+      rows.push(point);
+    });
+    return rows;
+  }, [data, recorded]);
   if (data.length < 2) return null;
 
   return (
@@ -63,7 +76,7 @@ export default function WorkoutHRChart({ data }: WorkoutHRChartProps) {
       </div>
       <ResponsiveContainer width="100%" height={220}>
         <ComposedChart
-          data={data}
+          data={points}
           margin={{ left: 4, right: 8, top: 8, bottom: 0 }}
         >
           <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
@@ -86,11 +99,11 @@ export default function WorkoutHRChart({ data }: WorkoutHRChartProps) {
           />
           <Tooltip content={<HRTooltip />} />
           <Line
-            type="monotone"
+            type={recorded ? "linear" : "monotone"}
             dataKey="hr"
             stroke="var(--color-chart-hr)"
             strokeWidth={2}
-            dot={false}
+            dot={recorded && data.length < 50 ? { r: 2 } : false}
             connectNulls={false}
             isAnimationActive={false}
           />

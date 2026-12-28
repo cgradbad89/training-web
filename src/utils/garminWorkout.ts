@@ -1,6 +1,7 @@
 import { consistentZone } from "@/lib/garmin/activityIdentity";
 import { runLimits } from "@/lib/garmin/runLimits";
 import type { HealthWorkout, MeasurementAvailability, ProviderWorkoutSummary } from "@/types/healthWorkout";
+import { publishedDetailIdentity } from "./workoutAnalysisRevision";
 import type { DetailProjection } from "@/types/workoutDetail";
 import { garminAddedKinds, garminRunKinds, isAddedKind, isRunKind, type GarminAddedKind, type GarminRunKind } from "@/lib/garmin/activityKinds";
 import { qualifyRun, type QualifiedRun, type RunWire } from "./effectiveRunHistory";
@@ -128,6 +129,16 @@ export function qualifyRunKind(row: RunKindWire): QualifiedRunKind {
     ...qualifyRun(row), ...local, activityType, displayType, name: displayType, distanceMilesRecorded: true,
     garminRunKind: kind, structured, routeEvidence: route, distanceSource, hasRoute: route === "verified",
   };
+}
+
+/** Only the D27 owner endpoint accepts UUIDs bound to immutable SHA-256 generations. */
+export function settledGarminIdentity(workout: HealthWorkout) {
+  const identity = publishedDetailIdentity(workout);
+  if (workout.sourceProvider === "garmin" && identity &&
+      typeof identity.workoutId === "string" && typeof identity.activeGeneration === "string" &&
+      /^[a-f0-9]{64}$/.test(identity.activeGeneration) &&
+      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(identity.workoutId))
+    return identity;
 }
 
 /** The one check of a stored Garmin summary, for every reader and the inventory. */

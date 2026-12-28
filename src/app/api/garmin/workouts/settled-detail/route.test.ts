@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { expect, it, vi } from "vitest";
-import { decoded, id, startMs, sourceDate, sourceTimeZone } from "@/lib/garmin/__tests__/publicationFixtures";
+import { decoded, fitStart, id, startMs, sourceDate, sourceTimeZone } from "@/lib/garmin/__tests__/publicationFixtures";
 import { encodeCompactWorkout } from "@/lib/garmin/compactWorkoutEnvelope.server";
-import { serializeNormalizedFitDetail } from "@/lib/garmin/fitNormalization";
-import { encodeRunDetail, parseStoredDetail, workoutSummary } from "@/lib/garmin/d27Detail.server";
+import { normalizeAddedKind, serializeNormalizedFitDetail } from "@/lib/garmin/fitNormalization";
+import { encodeAddedDetail, encodeRunDetail, parseStoredDetail, workoutSummary } from "@/lib/garmin/d27Detail.server";
 import { qualifyRunKind, type RouteEvidence, type RunKindWire } from "@/utils/garminWorkout";
 import { GET } from "./route";
 
@@ -33,7 +33,7 @@ const wire: RunKindWire = {
   kind: "trail_run", schema: 3, structured: true, route: "verified", sourceDate, sourceTime: "10:00:00", sourceTimeZone,
 };
 
-async function request(raw: string, summary: object, parentSummary = summary, suffix = "") {
+async function request(raw: string, summary: object, parentSummary = summary, suffix = "", status = 200) {
   const parent = { publicationStatus: "published", sourceProvider: "garmin", activeGeneration,
     publicationRevision: 1, d27Summary: parentSummary };
   const receipt = { ...candidate, outcome: "published", object: { sha256: activeGeneration }, summary };
@@ -41,7 +41,7 @@ async function request(raw: string, summary: object, parentSummary = summary, su
   h.getAll.mockResolvedValue([{ get: (key: keyof typeof parent) => parent[key], updateTime }, { data: () => receipt, updateTime }]);
   h.read.mockResolvedValue(raw);
   const response = await GET(new Request("https://app.invalid/api/garmin/workouts/settled-detail?id=" + workoutId + suffix));
-  expect(response.status).toBe(200);
+  expect(response.status).toBe(status);
   return response.json();
 }
 
@@ -100,3 +100,26 @@ it("withholds both routes if the parent no longer agrees with the detail", async
   expect(projection.geometry).toEqual({ status: "unavailable" });
   expect(projection.altitudeRoute).toEqual({ status: "unavailable" });
 });
+
+it.each([["pilates", 10, 44], ["strength", 10, 20], ["hiit", 62, 0], ["cycling", 2, 0]] as const)(
+  "settles v2 %s HR without positions or device laps", async (kind, sport, subSport) => {
+    const result = normalizeAddedKind({
+      manual: false, reportedSessions: 1, events: [], laps: [],
+      sessions: [{ startTime: fitStart, sport, subSport, timerSeconds: 600, elapsedSeconds: 600 }],
+      records: [115, 188, 120].map((heartRate, ordinal) => ({ timestamp: fitStart + ordinal, ordinal, heartRate })),
+    }, kind);
+    if (result.status !== "mapped") throw Error("Invalid added fixture");
+    const raw = encodeAddedDetail(kind, result.detail).toString();
+    const summary = workoutSummary(parseStoredDetail(raw, candidate), workoutId, activeGeneration, 1, wire.importedMs);
+    const { projection, laps } = await request(raw, summary);
+    expect(laps).toEqual([]);
+    expect(projection.geometry.status).toBe("unavailable");
+    expect(projection.hrStream).toEqual({ status: "available", values: [115, 188, 120].map((hr, i) => ({
+      hr, timestamp: new Date(startMs + i * 1000).toISOString(),
+    })) });
+    expect(JSON.stringify(projection)).not.toMatch(/claim|sha256|objectKey|calories/i);
+    await request(raw, summary, { ...summary, activeGeneration: "f".repeat(64) }, "", 409);
+    const broken = structuredClone(result.detail);
+    broken.coverage.hr.validCount++;
+    await request(encodeAddedDetail(kind, broken).toString(), summary, summary, "", 409);
+  });
