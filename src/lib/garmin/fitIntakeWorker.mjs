@@ -119,7 +119,7 @@ function fitCrc(bytes) {
 
 // Wire framing and allocation preflight. This deliberately extracts no
 // measurements. The SDK must still independently verify and decode the FIT.
-function scanFit(fit, ordinals, allRuns) {
+function scanFit(fit, ordinals, source) {
   const header = fit[0];
   const protocolVersion = fit[1];
   const end = fit.length - 2;
@@ -128,7 +128,8 @@ function scanFit(fit, ordinals, allRuns) {
   valid(header === 12 || header === 14, "unsupported-fit");
   valid(fitProtocolVersions.includes(protocolVersion), "unsupported-fit");
   const fitProfileVersion = fit.readUInt16LE(2);
-  valid(supportsFitProfile(fitProfileVersion, allRuns), "unsupported-fit");
+  // Only legacy outdoor and standalone inspection retain the narrow version list.
+  valid(supportsFitProfile(fitProfileVersion, !!(source?.run || source?.routine?.kind)), "unsupported-fit");
   valid(end > header && header + fit.readUInt32LE(4) === end);
   if (header === 14) {
     const crc = fit.readUInt16LE(12);
@@ -196,7 +197,7 @@ try {
   const archive = Buffer.from(bytes);
   const { fit, compressedBytes } = extractFit(archive);
   const ordinals = source ? { records: [], events: [] } : undefined;
-  const preflight = scanFit(fit, ordinals, !!source?.run);
+  const preflight = scanFit(fit, ordinals, source);
   const evidence = {
     ...preflight,
     archiveBytes: archive.length,
