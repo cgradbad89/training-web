@@ -8,7 +8,7 @@ import { day } from "./providerResponses";
 import { classifyGarminActivity, classifyGarminRunKind, isBackfillKind } from "./activityKinds";
 import { routineEasternDay } from "./routineManualAdmission.server";
 import { runBackfillFloor } from "./runLimits";
-import { initialDailyState, isBackfillWorkout, maxClaimAttempts, runImportPolicy, type BackfillState, type Candidate, type DailySyncState, type SkipReason, type SyncState } from "./scheduledSync.server";
+import { addBudgetReserve, rollCalendar, syncLimits, initialDailyState, isBackfillWorkout, maxClaimAttempts, runImportPolicy, type BackfillState, type Candidate, type DailySyncState, type SkipReason, type SyncState } from "./scheduledSync.server";
 
 export type Claim = {
   type?: string;
@@ -44,6 +44,24 @@ function parseBackfill(raw: unknown): BackfillState {
     data.fromDate <= data.throughDate && data.throughDate <= routineEasternDay(data.armedMs) &&
     (data.nextDate === null || (day(data.nextDate) && data.nextDate >= data.fromDate && data.nextDate <= data.throughDate)));
   return data;
+}
+
+/** One exact imported activity, one check. No discovery or claim mutation. */
+export function reserveMetricAttempt(s: SyncState, now: number, attempts: number, lease: string) {
+  rollCalendar(s, now);
+  requireR1(s.firstSettled && !s.paused && !s.active &&
+    Number.isInteger(attempts) && attempts >= 0 && attempts < maxClaimAttempts &&
+    s.manualChecks < syncLimits.dailyManualChecks && now - s.lastManual >= syncLimits.manualCooldown &&
+    s.dayAcquisitions < syncLimits.dailyAcquisitions && s.monthAcquisitions < syncLimits.monthlyAcquisitions &&
+    s.estimatedMicros + syncLimits.acquisitionReserve <= syncLimits.stop &&
+    s.storageBytes + syncLimits.bytesPerAcquisition <= syncLimits.storageCeiling);
+  s.manualChecks++;
+  s.lastManual = now;
+  s.dayAcquisitions++;
+  s.monthAcquisitions++;
+  s.storageBytes += syncLimits.bytesPerAcquisition;
+  addBudgetReserve(s, syncLimits.acquisitionReserve);
+  s.active = { id: lease, until: now + syncLimits.elapsed };
 }
 
 export function scheduledSyncStore(db: Firestore, ownerUid: string) {
@@ -183,6 +201,24 @@ export function scheduledSyncStore(db: Firestore, ownerUid: string) {
         return result;
       }, { maxAttempts: 1 });
     },
+    // A spent attempt survives interruption. The imported claim remains terminal.
+    // A lost response never permits a resend under the same reviewed operation.
+    reserveMetric(key: string, row: Candidate, operation: string, lease: string, current: () => boolean) {
+      const attempts = owner.collection("d27").doc("metrics-" + key);
+      return db.runTransaction(async tx => {
+        const [head, source, journal] = await tx.getAll(control, claimRef(key), attempts);
+        const claim = checkClaim(source.data() as Claim, row);
+        const history = journal.data();
+        if (history) exact(history, "operations");
+        const previous: string[] = history ? history.operations : [];
+        requireR1(current() && claim?.state === "imported" && (!claim.type || claim.type === row.type) &&
+          Array.isArray(previous) && previous.every(value => /^[a-f0-9]{64}$/.test(value)) && !previous.includes(operation) && /^[a-f0-9]{64}$/.test(operation));
+        const state = parseState(head.data());
+        reserveMetricAttempt(state, Date.now(), Math.max(claim.attempts ?? 1, 1) + previous.length, lease);
+        tx.set(control, state);
+        tx.set(attempts, { operations: [...previous, operation] });
+      }, { maxAttempts: 1 });
+    },
     async existingClaim(key: string, row: Candidate) {
       const data = (await claimRef(key).get()).data() as Claim | undefined;
       return checkClaim(data, { ...row, startMs: data?.startMs ?? row.startMs });
@@ -202,6 +238,12 @@ export function scheduledSyncStore(db: Firestore, ownerUid: string) {
       }, { maxAttempts: 1 });
     },
     /** When the added kinds were first turned on. The first call stores it and nothing changes it later. */
+    async metricActivation() {
+      const data = (await addedKindsRef.get()).data();
+      exact(data, "schema fromMs");
+      requireR1(data?.schema === "garmin-d27-added-kinds/v1" && Number.isSafeInteger(data.fromMs) && data.fromMs > 0);
+      return data.fromMs as number;
+    },
     addedKindsFrom(now: number) {
       return db.runTransaction(async tx => {
         const data = (await tx.get(addedKindsRef)).data() as { schema: string; fromMs: number } | undefined;

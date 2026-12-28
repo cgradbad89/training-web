@@ -277,7 +277,7 @@ type Ports = {
 
 // Another attempt today cannot change these.
 const settledForToday = new Set<string>(["credential_expired", "budget_limit", "storage_limit"]);
-function addBudgetReserve(state: SyncState, reserve: number) {
+export function addBudgetReserve(state: SyncState, reserve: number) {
   const previous = state.estimatedMicros;
   state.estimatedMicros += reserve;
   if (previous < syncLimits.warning && state.estimatedMicros >= syncLimits.warning)

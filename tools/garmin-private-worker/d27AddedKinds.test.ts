@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { makeZip, syntheticFit } from "@/lib/garmin/__tests__/fitFixtures";
+import { reacquireMetric, verifiedArchive } from "../garmin-hosted/d27MetricEvidence.mts";
 import { createHash, createHmac } from "node:crypto";
 import * as firestore from "@google-cloud/firestore";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +14,7 @@ import type { Candidate } from "@/lib/garmin/scheduledSync.server";
 import { addedKinds, addedWires, kindStart, outdoorWire, typeKeys } from "@/lib/garmin/__tests__/addedKindFixtures";
 import { memoryStore } from "@/services/__tests__/memoryStore";
 import { classifyGarminActivity } from "@/lib/garmin/activityKinds";
-import { claimAfterSkip, ineligible } from "@/lib/garmin/scheduledSync.server";
+import { claimAfterSkip, ineligible, initialSyncState } from "@/lib/garmin/scheduledSync.server";
 import { isOtfOrHiit } from "@/utils/duplicateDetection";
 import { selectRuns } from "@/utils/runSelection";
 import { computeTrainingLoadV2, resolveDisplayLoad } from "@/utils/trainingLoad";
@@ -64,21 +66,26 @@ const policy = { accountLineage: "fixture", bindingRevision: "one",
   accountDigest: createHmac("sha256", continuityKey).update(JSON.stringify(account)).digest("hex") };
 const row = (type: string): Candidate => ({ id: activity, startMs: start, type });
 
-async function acquire(type: string, detail = detailReply(type), addedFromMs: number | { allRuns: boolean } | undefined = start) {
+function fakeProvider(detail: string, file: string | Buffer = "invented file") {
   const paths: string[] = [];
-  const reply = (contentType: string, text: string) => ({ status: 200, close: vi.fn(),
+  const reply = (contentType: string, text: string | Buffer) => ({ status: 200, close: vi.fn(),
     headers: { get: (name: string) => name === "content-type" ? contentType : null },
     body: (async function* () { yield Buffer.from(text); })() });
-  const result = await trace.run("garmin_token", () => acquireScheduled({ enabled: () => true, now: () => now, policy }, {
-    credential: () => ({ role: "import", accountLineage: "fixture", version: "one", apiKey: "invented", continuityKey: Buffer.from(continuityKey) }),
+  const provider = {
+    credential: () => ({ role: "import" as const, accountLineage: "fixture", version: "one", apiKey: "invented", continuityKey: Buffer.from(continuityKey) }),
     sendOnce: async (request: GarminTransportRequest) => {
       const { pathname } = new URL(request.url);
       paths.push(pathname);
       if (request.method === "POST") return reply("text/plain", token);
       if (pathname.endsWith("/workouts")) return reply("application/json", "[]");
-      return pathname.startsWith("/download-service/") ? reply("application/x-zip-compressed", "invented file") : reply("application/json", detail);
+      return pathname.startsWith("/download-service/") ? reply("application/x-zip-compressed", file) : reply("application/json", detail);
     },
-  }, row(type), new AbortController().signal, async () => {}, addedFromMs));
+  };
+  return { provider, paths, context: { enabled: () => true, now: () => now, policy } };
+}
+async function acquire(type: string, detail = detailReply(type), addedFromMs: number | { allRuns: boolean } | undefined = start, energyKinds?: string[]) {
+  const { provider, paths, context } = fakeProvider(detail);
+  const result = await trace.run("garmin_token", () => acquireScheduled(context, provider, row(type), new AbortController().signal, async () => {}, addedFromMs, energyKinds));
   return { result, paths };
 }
 const decodes = (value: AddedOutcome) => vi.spyOn(decoder, "decodeAddedOriginal").mockResolvedValue(value);
@@ -104,6 +111,114 @@ it.each([
   const parsed = parseStoredDetail(result.bytes.toString(), row(type));
   expect(parsed).toMatchObject({ kind, detail: { laps: [] } });
   expect(workoutSummary(parsed, "w", result.sha256, 1, now)).toMatchObject({ kind, startMs: start, timerSeconds: timer });
+});
+
+const sdk = process.env.P08B_LOCAL_FIT_SDK === "1" && !process.env.CI && !process.env.GITHUB_ACTIONS && !process.env.VERCEL;
+it.runIf(sdk).each([
+  ["pilates", "pilates", 4, 44], ["strength", "strength_training", 10, 20], ["cycling", "cycling", 2, 0],
+  ["hiit", "hiit", 62, 0], ["treadmill_run", "treadmill_running", 1, 1], ["trail_run", "trail_running", 1, 3],
+  ["outdoor_run", "running", 1, 0],
+] as const)("checks %s through pinned FIT, API, immutable publication and both repair sources", async (kind, type, sport, subtype) => {
+  const file = makeZip(syntheticFit({ start: fitStart, sport, subtype, kcal: [496, 62], missingLap: true }));
+  const api = detailReply(type, { summary: { elapsedDuration: 10.25, duration: 8.25, distance: 22.21,
+    calories: 496, bmrCalories: 62 } });
+  const { provider, paths, context } = fakeProvider(api, file);
+  const signal = new AbortController().signal;
+  const result = await acquireScheduled(context, provider, row(type), signal, async () => {},
+    { allRuns: true, addedFromMs: start }, [kind]);
+  expect(paths).toHaveLength(3);
+  if (result.state !== "normalized") throw Error("unexpected rejection " + result.reason);
+  const raw = result.bytes.toString();
+  const published = parseStoredDetail(raw, row(type));
+  expect(published).toMatchObject({ kind, energy: { totalKcal: 496, restingKcal: 62, api: "matched" } });
+  const workoutId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const object = { key: "k", generation: "1", sha256: result.sha256, bytes: result.bytes.length };
+  const summary = workoutSummary(published, workoutId, result.sha256, 1, now, true);
+  const record = { claim: "c".repeat(64), id: activity, startMs: start, object, summary };
+  const { inventory, docs } = seedInventory();
+  await inventory.publishGarmin(record, () => true, true, published);
+  const parent = docs.get("users/owner/healthWorkouts/" + workoutId)!;
+  expect(garminParentWorkout(workoutId, parent).calories).toBe(434);
+  const stored = parseStoredDetail(JSON.stringify(JSON.parse(raw).base), row(type));
+  const request = { operation: "a".repeat(64), stored, row: row(type),
+    target: { workoutId, date: "2027-01-04", typeKey: type, energy: "acquire" as const, expectedActiveKcal: 434 },
+    record: { ...record, outcome: "published", fingerprint: "fixture" } };
+  const state = { ...initialSyncState(now), paused: false };
+  const store = { metricActivation: async () => start, read: async () => state,
+    reserveMetric: vi.fn(async (_key, _row, _op, lease) => { state.active = { id: lease, until: now + 120000 }; }),
+    update: async (fn: (s: typeof state) => void) => fn(state) };
+  const repaired = await reacquireMetric(request, store as never, context, provider, signal);
+  expect(repaired).toEqual(published.energy);
+  expect(store.reserveMetric).toHaveBeenCalledOnce();
+  expect(paths).toHaveLength(6);
+  expect(state.active).toBeNull();
+  const archiveSha256 = createHash("sha256").update(file).digest("hex");
+  const original = await verifiedArchive({ ...request, target: { ...request.target, energy: "original", archiveSha256 } },
+    file, signal);
+  expect(original).toEqual({ ...published.energy, api: "absent" });
+  expect(paths).toHaveLength(6);
+});
+
+const sessionKcal = { totalKcal: 496, restingKcal: 62, fitProfileVersion: 21222, fitSha256: "e".repeat(64) };
+it.each([
+  ["pilates", "pilates"], ["strength", "strength_training"], ["hiit", "hiit"],
+  ["cycling", "cycling"], ["treadmill_run", "treadmill_running"],
+] as const)("publishes qualified %s energy once, bound to v4 bytes", async (kind, type) => {
+  const value = assess(kind);
+  if (value.state !== "verified") throw Error();
+  decodes({ ...value, energy: sessionKcal });
+  const detail = detailReply(type, { summary: { calories: 496, bmrCalories: 62 } });
+  const off = await acquire(type, detail);
+  const { result, paths } = await acquire(type, detail, start, [kind]);
+  expect(paths).toEqual(off.paths);
+  if (result.state !== "normalized" || off.result.state !== "normalized") throw Error();
+  const raw = result.bytes.toString();
+  expect(JSON.stringify(JSON.parse(raw).base)).toBe(off.result.bytes.toString());
+  expect(createHash("sha256").update(raw).digest("hex")).toBe(result.sha256);
+  const parsed = parseStoredDetail(raw, row(type));
+  expect(parsed.energy).toMatchObject({ kind, api: "matched" });
+  const claim = "c".repeat(64), workoutId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const summary = workoutSummary(parsed, workoutId, result.sha256, 1, now);
+  const { docs, inventory } = seedInventory();
+  const object = { key: "k", generation: "1", sha256: result.sha256, bytes: result.bytes.length };
+  const record = { claim, id: activity, startMs: start, object, summary };
+  await inventory.publishGarmin(record, () => true, false, parsed);
+  const first = structuredClone([...docs]);
+  expect(await inventory.publishGarmin(record, () => true)).toBe("published");
+  expect(structuredClone([...docs])).toEqual(first);
+  const parent = docs.get("users/owner/healthWorkouts/" + workoutId)!;
+  expect(garminParentWorkout(workoutId, parent)).toMatchObject({ calories: 434, availability: { calories: "measured" } });
+  expect(qualifyGarminWorkout(summary).calories).toBeNull();
+  expect((await inventory.view()).rows).toHaveLength(2);
+  const envelope = JSON.parse(raw);
+  for (const corrupt of [{ ...envelope, extra: 1 }, { ...envelope, base: envelope },
+    { ...envelope, energy: { ...envelope.energy, restingKcal: 600 } },
+    { ...envelope, energy: { ...envelope.energy, kind: "wrong" } }])
+    expect(() => parseStoredDetail(JSON.stringify(corrupt), row(type))).toThrow();
+});
+
+it.each([
+  { calories: "496", bmrCalories: 62 }, { calories: -1, bmrCalories: 62 },
+  { calories: 496, bmrCalories: 99 }, { calories: 496 }, { calories: 49, bmrCalories: 62 },
+  { calories: null, bmrCalories: [] }, { calories: { activityId: null }, bmrCalories: false },
+])("keeps the old eligible bytes when API energy is malformed or conflicts %#", async summary => {
+  const value = assess("pilates");
+  if (value.state !== "verified") throw Error();
+  decodes({ ...value, energy: sessionKcal });
+  const { result } = await acquire("pilates", detailReply("pilates", { summary }), start, ["pilates"]);
+  if (result.state !== "normalized") throw Error();
+  expect(result.bytes).toEqual(encodeAddedDetail("pilates", value.detail));
+});
+
+it("keeps measured zero and withholds edited energy", async () => {
+  const value = assess("pilates");
+  if (value.state !== "verified") throw Error();
+  decodes({ ...value, energy: { ...sessionKcal, totalKcal: 62 } });
+  for (const isEdited of [true, false]) {
+    const { result } = await acquire("pilates", detailReply("pilates", { metadata: { isEdited } }), start, ["pilates"]);
+    if (result.state !== "normalized") throw Error();
+    expect(JSON.parse(result.bytes.toString()).v).toBe(isEdited ? 2 : 4);
+  }
 });
 
 describe("treadmill, strength and Pilates import", () => {
