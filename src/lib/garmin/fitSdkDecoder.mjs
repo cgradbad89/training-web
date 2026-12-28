@@ -53,6 +53,15 @@ function numericFields(row, fields) {
   return projection;
 }
 
+// Keep wire counts intact. An unreadable optional lap field invalidates only the lap list.
+export function projectDeviceLaps(messages) {
+  try {
+    return messages.map(row => numericFields(row, summaryFields));
+  } catch {
+    return [];
+  }
+}
+
 async function pinnedDecoder() {
   const installed = JSON.parse(await readFile(new URL("package.json", sdkRoot), "utf8"));
   if (installed.name !== "@garmin/fitsdk" || installed.version !== version) return;
@@ -112,7 +121,7 @@ export async function decodeFit(fit, intake, ordinals, source) {
       records: recordMesgs.map((row, i) => ({ ...numericFields(row, recordFields), ordinal: ordinals.records[i] })),
       events: eventMesgs.map((row, i) => ({ ...numericFields(row, eventFields), ordinal: ordinals.events[i] })),
       sessions: sessionMesgs.map(row => numericFields(row, sessionFields)),
-      laps: lapMesgs.map(row => numericFields(row, summaryFields)),
+      laps: projectDeviceLaps(lapMesgs),
     };
     if (source.run) {
       const { assessProjection, assessRun } = await import("./outdoorPolicy.ts");

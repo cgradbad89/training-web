@@ -24,8 +24,8 @@ import { screenOrdinaryActivity } from "./ownerAssessment.mts";
 import * as decoder from "./ordinaryFitDecode.mts";
 import { trace } from "./d27Trace.mts";
 
-// The FIT SDK is not installed here, so each fixture is the decoder's projection
-// of an invented file. The bounded decoder thread itself is not exercised.
+// These fixtures use the decoder's projection of an invented file. The
+// optional SDK suite separately exercises the bounded decoder thread.
 type Kind = (typeof addedKinds)[number] | "hiit" | "cycling";
 const codes = { treadmill_run: [1, 1], strength: [10, 20], pilates: [10, 44], hiit: [62, 0], cycling: [2, 0] } as const;
 const manual = "manual_f4137838-6438-49da-84ba-90c7de96838a";
@@ -91,6 +91,20 @@ const seedInventory = () => memoryStore(firestore, "owner", [{ id: manual, data:
 
 beforeEach(() => { vi.spyOn(console, "warn").mockImplementation(() => {}); trace.begin(); });
 afterEach(() => vi.restoreAllMocks());
+
+it.each([
+  ["pilates", "pilates", 4, 44], ["strength", "strength_training", 10, 20],
+  ["hiit", "hiit", 62, 0], ["cycling", "cycling", 2, 0], ["treadmill_run", "treadmill_running", 1, 1],
+] as const)("imports %s with one declared lap and no lap messages", async (kind, type, sport, subSport) => {
+  const outcome = assess(kind, projection(kind, { sport, subSport, firstLapIndex: 0, numLaps: 1 }));
+  expect(outcome).toMatchObject({ state: "verified", detail: { laps: [] } });
+  decodes(outcome);
+  const { result } = await acquire(type);
+  if (result.state !== "normalized") throw Error("missing normalized recording");
+  const parsed = parseStoredDetail(result.bytes.toString(), row(type));
+  expect(parsed).toMatchObject({ kind, detail: { laps: [] } });
+  expect(workoutSummary(parsed, "w", result.sha256, 1, now)).toMatchObject({ kind, startMs: start, timerSeconds: timer });
+});
 
 describe("treadmill, strength and Pilates import", () => {
   it.each(addedKinds)("takes %s from screen to stored record and back", async kind => {

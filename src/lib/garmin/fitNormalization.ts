@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DetailChannel, DetailEvent, DetailRecord, DetailSession, DeviceLap, NormalizedDetail } from "@/types/workoutDetail";
 import {
-  coverageIssue, DETAIL_CLOCK_TOLERANCE_MS, isWithinSessionPause, pauseDurationAgrees, recordIssue, structureIssue,
+  coverageIssue, DETAIL_CLOCK_TOLERANCE_MS, deviceLapsIssue, isWithinSessionPause, pauseDurationAgrees, recordIssue, structureIssue,
 } from "../../utils/normalizedWorkoutDetail.ts";
 import { garminRunKinds, type GarminRunKind, type GarminAddedKind } from "./activityKinds.ts";
 import { fitLimits, fitNonRun } from "./fitLimits.mjs";
@@ -264,6 +264,27 @@ function outdoorSubtype(subSport: number | undefined) {
   return subSport === 2 ? "street" : subSport === 0 ? "generic" : undefined;
 }
 
+/** A session stands on its own. Preserve a complete device list or discard it as a unit. */
+function mapDeviceLaps(input: FitActivityProjection, session: DetailSession, running: boolean): DeviceLap[] {
+  const { firstLapIndex, numLaps } = input.sessions[0];
+  if (numLaps !== undefined && numLaps !== input.laps.length) return [];
+  const hasLapRange = firstLapIndex !== undefined && numLaps !== undefined;
+  const laps: DeviceLap[] = [];
+  for (const [i, lap] of input.laps.entries()) {
+    if (lap.index === undefined || (firstLapIndex !== undefined && lap.index !== firstLapIndex + i)) return [];
+    const fields = mapSummary(lap, running);
+    if (!fields) return [];
+    laps.push(withoutMissing({
+      ...fields,
+      lapIndex: lap.index,
+      sessionIndex: hasLapRange ? session.sessionIndex : undefined,
+      distanceM: lap.distanceM,
+      derivedEndMs: fields.startMs + durationMs(fields.elapsedSeconds)!,
+    }));
+  }
+  return deviceLapsIssue(laps, session.sessionIndex) ? [] : laps;
+}
+
 function normalizeSingleSession(input: FitActivityProjection, sport: "running" | NonRun, subtype?: string):
   { status: "mapped"; detail: NormalizedDetail } | Failure {
   const source = input.sessions[0];
@@ -281,23 +302,7 @@ function normalizeSingleSession(input: FitActivityProjection, sport: "running" |
   const endMs = session.startMs + durationMs(session.elapsedSeconds)!;
   const inSession = (tMs: number) => tMs >= session.startMs - DETAIL_CLOCK_TOLERANCE_MS && tMs <= endMs + DETAIL_CLOCK_TOLERANCE_MS;
 
-  const laps: DeviceLap[] = [];
-  const hasLapRange = source.firstLapIndex !== undefined && source.numLaps !== undefined;
-  if (hasLapRange && (source.numLaps !== input.laps.length ||
-      input.laps.some((lap, i) => lap.index !== source.firstLapIndex! + i))) return held("measurements");
-  for (const lap of input.laps) {
-    const fields = mapSummary(lap, running);
-    if (!fields) return held("clock");
-    // A missing index cannot establish membership, even in a single session.
-    if (lap.index === undefined) return held("measurements");
-    laps.push(withoutMissing({
-      ...fields,
-      lapIndex: lap.index,
-      sessionIndex: hasLapRange ? session.sessionIndex : undefined,
-      distanceM: lap.distanceM,
-      derivedEndMs: fields.startMs + durationMs(fields.elapsedSeconds)!,
-    }));
-  }
+  const laps = mapDeviceLaps(input, session, running);
 
   const events: DetailEvent[] = [];
   const sessionTimerGroup = input.events.every(event => event.event !== 0 || (event.group ?? 0) === 0);

@@ -153,7 +153,11 @@ export function assessProjection(
   )
     return uncertain("route");
   const normalized = normalizeFitProjection({ ...input, environment: "outdoor" });
-  if (normalized.status !== "normalized") return uncertain("original");
+  // V1 staging requires one retained lap per wire message. Let the all-runs
+  // decoder reuse this projection for v3 if the device list was incomplete.
+  if (normalized.status !== "normalized" || normalized.detail.laps.length !== input.laps.length ||
+      normalized.detail.laps.length !== intake.counts.laps ||
+      (s.numLaps !== undefined && normalized.detail.laps.length !== s.numLaps)) return uncertain("original");
   return {
     state: "eligible",
     fit: {
