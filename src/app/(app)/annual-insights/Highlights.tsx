@@ -8,8 +8,9 @@ import { toLocalIsoDate } from "@/utils/dates";
 import { friendlyWorkoutLabel } from "@/utils/resolveActivityTitle";
 import { observedDuration } from "@/utils/reporting/annualActivity";
 import { formatDuration, formatPaceLabel } from "@/utils/pace";
+import { officialFinish } from "@/utils/raceConfirmation";
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
-import { annualIntensity, raceGoalTime, type AnnualGoals, type HealthPeriod, consistency, display, efficiencyPoints, source, type Report } from "./annualAnalysis";
+import { annualIntensity, raceGoalSeconds, raceGoalTime, type AnnualGoals, type HealthPeriod, consistency, display, efficiencyPoints, source, type Report } from "./annualAnalysis";
 import type { ShowEvidence } from "./Comparisons";
 import styles from "./annual.module.css";
 
@@ -85,7 +86,11 @@ export function Highlights({
           )}
           {races.map((race) => {
             const goal = raceGoalTime(race);
-            const finish = race.result?.trim();
+            const goalSeconds = raceGoalSeconds(race);
+            const official = officialFinish(race);
+            const entered = race.result?.trim();
+            const unavailable = entered ? "Official result unavailable" : "Result unavailable";
+            const delta = official.state === "confirmed" && goalSeconds !== null ? official.seconds - goalSeconds : null;
             return (
               <div key={race.id} className={styles.row}>
                 <div className={styles.race}>
@@ -100,14 +105,29 @@ export function Highlights({
                   </Link>
                   <small>
                     {race.raceDate} · {RACE_DISTANCE_LABELS[race.raceDistance]}
-                    {race.targetPaceSecondsPerMile && race.targetPaceSecondsPerMile > 0
+                    {race.targetPaceSecondsPerMile && Number.isFinite(race.targetPaceSecondsPerMile) && race.targetPaceSecondsPerMile > 0
                       ? " · Target " + formatPaceLabel(race.targetPaceSecondsPerMile) + " /mi" : null}
                   </small>
-                  {!finish && <span>{race.raceDate > today ? "Upcoming" : race.raceDate === today ? "Today" : "Result unavailable"}</span>}
+                  {official.state !== "confirmed" && (
+                    <span>{race.raceDate > today ? "Upcoming" : race.raceDate === today ? "Today" : unavailable}</span>
+                  )}
                 </div>
                 <div className={styles.race}>
-                  {finish && <><small>Official finish</small><strong>{finish}</strong></>}
+                  {official.state === "confirmed" && (
+                    <>
+                      <small>Official finish</small>
+                      <strong>{formatDuration(official.seconds)}</strong>
+                      <small>{official.basis} · {official.status}</small>
+                    </>
+                  )}
+                  {official.state === "invalid" && <small>Saved confirmation is invalid</small>}
                   {goal && <span>Goal {goal}</span>}
+                  {delta !== null && (
+                    <span className={delta < 0 ? "text-success" : delta > 0 ? "text-danger" : "text-textPrimary"}>
+                      {delta === 0 ? "Met goal" : `${formatDuration(Math.abs(delta))} ${delta < 0 ? "faster" : "slower"} than goal`}
+                    </span>
+                  )}
+                  {entered && <><span>Entered result {entered}</span><small>Owner-entered · not verified</small></>}
                 </div>
               </div>
             );

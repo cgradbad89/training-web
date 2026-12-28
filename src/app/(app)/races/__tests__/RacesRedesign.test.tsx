@@ -3,6 +3,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Race } from "@/types/race";
 import type { HealthWorkout } from "@/types/healthWorkout";
+import { confirmedRaceFixture, correctRaceFixture } from "@/utils/__tests__/fixtures/raceConfirmationFixture";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -168,6 +169,21 @@ describe("Races redesign (TW-03B-09)", () => {
     const autumn = container.querySelector<HTMLElement>("#race-autumn")!;
     expect(autumn.textContent).toContain("No run linked yet");
     expect(autumn.textContent).toContain("Entered result22:40");
+  });
+
+  it("uses the validated current finish for both past race tiles and distance summaries", async () => {
+    const { race: saved } = confirmedRaceFixture({ id: "confirmed", date: "2026-06-01", seconds: 7800, availableAt: "2026-06-02T12:00:00Z" });
+    correctRaceFixture(saved, { finishSeconds: 7542, timeBasis: "gun", timingReconciliation: "Synthetic result corrected using official timing." }, "2026-06-03T12:00:00Z");
+    saved.result = "1:55:00";
+    h.races = [saved, baseRace({ id: "invalid", raceDate: "2026-07-01", confirmationHistory: null })];
+    await mount();
+    clickContaining("Past · 2");
+    const card = container.querySelector<HTMLElement>("#race-confirmed")!;
+    expect(card.textContent).toContain("Official finish2:05:42Gun time · Verified result");
+    expect(card.textContent).toContain("Recorded run2:10:00");
+    expect(card.textContent).toContain("Entered result1:55:00Owner-entered · not verified");
+    expect(container.querySelector("#race-invalid")?.textContent).toContain("Saved confirmation is invalid");
+    expect(container.querySelector('section[aria-label="Results by distance"]')?.textContent).toContain("2:05:42Official finish");
   });
 
   it("labels each result's source in results by distance", async () => {
