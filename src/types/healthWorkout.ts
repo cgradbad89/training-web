@@ -1,3 +1,4 @@
+import type { GarminHrDrift } from "@/utils/garminHrDrift";
 import type { GarminRunKind } from "@/lib/garmin/activityKinds";
 import type { DistanceSource, RouteEvidence, SourceLocalStart } from "@/utils/garminWorkout";
 import type { BestEffortsMap } from "@/utils/bestEfforts";
@@ -126,6 +127,8 @@ export interface HealthWorkout extends WorkoutSourceFields, Partial<SourceLocalS
   avgPaceSecPerMile: number | null;
   avgSpeedMPS: number | null;
   hrDriftPct: number | null;
+  /** Qualified D27 evidence for Training Quality only. Keep the native field separate. */
+  garminHrDrift?: GarminHrDrift;
   cadenceSPM: number | null;
   efficiencyRaw: number | null;
   efficiencyScore: number | null;
