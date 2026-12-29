@@ -1,8 +1,10 @@
-import type { HealthWorkout } from "@/types/healthWorkout";
+import type { HealthWorkout, ProviderWorkoutSummary } from "@/types/healthWorkout";
 import type { Race } from "@/types/race";
 import { isManualActivity } from "@/types/healthWorkout";
 import type { WorkoutOverride } from "@/types/workoutOverride";
 import { localDateCutoff, toLocalIsoDate } from "@/utils/dates";
+import { settledGarminIdentity } from "@/utils/garminWorkout";
+import { withoutUnverifiedWorkoutCaches } from "@/utils/workoutAnalysisRevision";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { activityDayKey, sumRunMiles } from "@/utils/weekActivitySummary";
 import type { DateRange } from "./contracts";
@@ -24,14 +26,36 @@ function inRange(day: string, range: DateRange): boolean {
   return day >= range.start && day <= range.end;
 }
 
+function usableMeasurements(record: HealthWorkout) {
+  return positive(record.durationSeconds) && (!record.isRunLike || positive(record.distanceMiles));
+}
+
+// The reader has already matched the stored parent to its summary. Check the
+// resulting direct publication before owner edits can mask missing evidence.
+function annualParent(record: HealthWorkout & Partial<Pick<ProviderWorkoutSummary, "availability">>) {
+  if (!(record.startDate instanceof Date) || !Number.isFinite(record.startDate.getTime())) return false;
+  if (record.sourceProvider !== "garmin") {
+    // A direct summary cannot fall back to native history if its provider is lost.
+    return !("availability" in record) && !(record.sourceName === "Garmin" && record.activeGeneration !== undefined);
+  }
+  const { availability } = record;
+  return !!settledGarminIdentity(record) && record.sourceName === "Garmin" &&
+    record.entrySource === undefined && record.sourceBundle === undefined &&
+    availability?.durationSeconds === "measured" && availability.elapsedSeconds === "measured" &&
+    positive(record.elapsedSeconds ?? 0) && record.durationSeconds <= (record.elapsedSeconds ?? 0) &&
+    usableMeasurements(record) &&
+    (!record.isRunLike || (availability.distanceMeters === "measured" && positive(record.distanceMeters ?? 0)));
+}
+
 export function annualWorkoutRecords(workouts: HealthWorkout[], overrides: Record<string, WorkoutOverride>) {
-  const effective = selectEffectiveWorkouts(workouts, overrides).filter((record) =>
-    (record.sourceProvider !== "garmin" || (record.publicationStatus==="published"&&
-      /^[a-f0-9]{64}$/.test(record.activeGeneration??"")&&record.publicationRevision===1&&
-      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(record.workoutId)&&
-      "availability" in record&&record.durationSeconds>0&&(!record.isRunLike||record.distanceMiles>0))) && Number.isFinite(record.startDate.getTime()));
+  // AppData supplies current parents, not a revision log. No second authority
+  // can disambiguate two snapshots. Count before dropping withdrawn or invalid
+  // rows so an older publication cannot become current by elimination.
   const counts = new Map<string, number>();
-  for (const record of effective) counts.set(record.workoutId, (counts.get(record.workoutId) ?? 0) + 1);
+  for (const record of workouts) counts.set(record.workoutId, (counts.get(record.workoutId) ?? 0) + 1);
+  const effective = selectEffectiveWorkouts(workouts.filter(annualParent), overrides)
+    .filter(record => record.sourceProvider !== "garmin" || usableMeasurements(record))
+    .map(record => record.sourceProvider === "garmin" ? withoutUnverifiedWorkoutCaches(record) : record);
   const duplicates = effective.filter((record) => counts.get(record.workoutId) !== 1);
   const records = effective.filter((record) => counts.get(record.workoutId) === 1);
   records.sort((a, b) => b.startDate.getTime() - a.startDate.getTime() || a.workoutId.localeCompare(b.workoutId));
