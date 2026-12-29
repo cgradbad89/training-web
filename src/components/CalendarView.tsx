@@ -320,7 +320,7 @@ export function CalendarView({
             <select value={category} onChange={(event) => {
               clearPendingReturn();
               setCategory(event.currentTarget.value as CalendarCategory);
-            }} className="min-h-11 min-w-0 max-w-full rounded-xl border border-border bg-card px-3 text-textPrimary">
+            }} className="min-h-11 min-w-0 max-w-full rounded-xl border border-border bg-card px-[min(0.75rem,10px)] text-textPrimary">
               {Object.entries(CALENDAR_CATEGORIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
@@ -353,8 +353,10 @@ export function CalendarView({
           }}
           onWheel={clearPendingReturnOnScroll} onTouchMove={clearPendingReturnOnScroll}
           className="@container min-w-0 overflow-auto rounded-xl border border-border p-1.5 sm:p-3">
-          <div className="grid min-w-[15.5rem] grid-cols-7 gap-1 @min-[34rem]:gap-2">
-            {DAYS.map((label) => <div key={label} className="py-1 text-center text-[10px] font-medium text-textSecondary">{label}</div>)}
+          {/* Compact columns share the width of the widest code or status.
+              Keep any overflow inside the dates region as text grows. */}
+          <div className="grid w-max min-w-full grid-cols-7 gap-1 @min-[34rem]:w-full @min-[34rem]:gap-2">
+            {DAYS.map((label) => <div key={label} className="py-1 text-center text-xs font-medium text-textSecondary">{label}</div>)}
             {Array.from({ length: cellCount }, (_, index) => {
               const date = addDays(first, index);
               const key = toLocalIsoDate(date);
@@ -372,7 +374,7 @@ export function CalendarView({
                     aria-current={key === today ? "date" : undefined} onClick={() => openDay(key, dayKey)}
                     className={`flex min-h-8 w-full flex-wrap items-center justify-center rounded px-0.5 py-1 text-xs font-semibold @min-[34rem]:justify-start ${key === today ? "text-primary" : "text-textPrimary"}`}>
                     {date.getDate()}
-                    {key === today && <span className="ml-1 hidden text-[10px] font-semibold uppercase @min-[34rem]:inline">Today</span>}
+                    {key === today && <span className="hidden text-xs font-semibold @min-[34rem]:inline @min-[34rem]:ml-1">Today</span>}
                   </button>
                   <div className="flex flex-col gap-0.5">
                     {(view === "month" ? items.slice(0, 3) : items).map((item) => renderItem(item, false))}
