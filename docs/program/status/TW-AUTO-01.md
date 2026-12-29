@@ -1,0 +1,23 @@
+# TW-AUTO-01 framework checkpoint
+
+- Workstream: TW-AUTO-01
+- Milestone: Framework validation and review delivery
+- Updated UTC: 2026-12-29T18:35:00+00:00
+- Updated Eastern: 2026-12-29T13:35:00-05:00
+- Objective: establish autonomous engineering skills, program coordination and launch specifications
+- Scope and authorization: developer tooling/documentation, local synthetic validation, task branch review; no app or production changes
+- Owner: TW-AUTO-01 dedicated framework session
+- Branch: codex/tw-auto-01
+- Worktree: ~/Desktop/Apps/training-web-worktrees/tw-auto-01
+- Base SHA: 8a25566c228f72c6e1813f47e4c8628f294a14fb
+- Last verified implementation SHA: baseline 8a25566c228f72c6e1813f47e4c8628f294a14fb, framework currently uncommitted
+- Engineering status: Tested
+- Operational status: Awaiting owner decision
+- Work completed: reconciled refs and evidence, five skills, program records, three goal specs, 17 synthetic policy scenarios, local Git visibility and visual report; both pinned hosted probes passed
+- Changed paths: .agents/skills/tw-*/SKILL.md, docs/program/, tools/program/verify.py
+- Tests and actual results: framework checks, browser interactions, both pinned hosted import probes, validate and post-build suite passed; 7,346 app passed / 171 skipped / 0 failed, 111 worker passed, lint 92 warnings / 0 errors; production build passed
+- Evidence references: framework VALIDATION.md, isolated temporary validation logs, GitHub PR #191 #192 #193
+- Remaining limitations: fresh-session skill discovery and pilot unobserved; no direct live data access; review checks pending
+- Dependencies and blockers: fresh main and staged diff recheck before review delivery
+- Owner decisions: review framework, merge, pilot activation and subsequent separate visual/live approvals
+- Next executable action: explicit diff review, authorized commit/push/PR, exact head checks and owner handoff

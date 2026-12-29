@@ -1,0 +1,23 @@
+# HISTORY workstream checkpoint
+
+- Workstream: GAR-HISTORY-FINAL
+- Milestone: HIS-01
+- Updated UTC: 2026-12-29T18:27:43+00:00
+- Updated Eastern: 2026-12-29T13:27:43-05:00
+- Objective: Reconcile safeguard readiness
+- Scope and authorization: Framework baseline only; downstream goal not launched. Future routine only after explicit launch.
+- Owner: GAR-HISTORY-FINAL designated writer; session assignment pending John
+- Branch: codex/gar-history-final (reserved proposal, not created)
+- Worktree: training-web-worktrees/gar-history-final (proposed)
+- Base SHA: 8a25566c228f72c6e1813f47e4c8628f294a14fb
+- Last verified implementation SHA: 8a25566c228f72c6e1813f47e4c8628f294a14fb
+- Engineering status: Proposed
+- Operational status: Awaiting owner decision
+- Work completed: PR #193 open at 610c435; reconciliation and first group evidence available
+- Changed paths: docs/program/status/HISTORY.md
+- Tests and actual results: No downstream tests; prior evidence referenced, framework checks separate.
+- Evidence references: GAR-HISTORY-01 and GAR-HISTORY-02 reports, PR #193
+- Remaining limitations: Owner approval, fresh source and live evidence absent; later report unknown
+- Dependencies and blockers: Framework review and synchronization; verify latest refs, authority and writer
+- Owner decisions: Approve framework and explicitly launch; separate live approvals only if needed
+- Next executable action: Confirm #193 current review and ownership before offline work
