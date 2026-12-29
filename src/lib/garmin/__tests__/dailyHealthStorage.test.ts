@@ -101,6 +101,39 @@ describe("private D27 run claims", () => {
     };
     return { docs, store, ports, settle: () => settleRun(key, row, signal, ports) };
   }
+  it("charges an interrupted repair once while keeping the imported claim terminal", async () => {
+    const { store, docs } = setup({ state: "imported", type: row.type, attempts: 1 });
+    const initial = { ...initialSyncState(Date.now()), paused: false, firstSettled: true };
+    docs.set(ownerRoot("owner") + "/d27/control", initial);
+    const reserve = () => store.reserveMetric(key, row, key, "a".repeat(36), () => true);
+    await reserve();
+    await store.update(s => { s.active = null; s.lastManual = 0; });
+    await expect(reserve()).rejects.toThrow();
+    expect((await store.read()).dayAcquisitions).toBe(1);
+    expect(await store.claim(key, row)).toMatchObject({ state: "imported", attempts: 1 });
+  });
+
+  it.each([true, false])("recovers the same optional metric bytes after both lost replies (energy=%s)", async enabled => {
+    const { ports, store, settle } = setup();
+    await stageRun(store, key, row);
+    const bytes = Buffer.from(JSON.stringify(enabled ? { v: 4, energy: { totalKcal: 50 } } : { v: 3 }));
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const object = { key, generation: "1", sha256, bytes: bytes.length };
+    ports.acquire.mockResolvedValueOnce({ state: "normalized", bytes: Buffer.from(bytes), sha256 });
+    ports.objects.create.mockRejectedValueOnce(Error("lost create reply"));
+    await expect(settle()).rejects.toThrow("lost create reply");
+    expect(await store.claim(key, row)).toMatchObject({ state: "awaiting_object", sha256 });
+    ports.objects.find.mockResolvedValueOnce(object as never);
+    ports.publish.mockRejectedValueOnce(Error("lost publish reply"));
+    await expect(settle()).rejects.toThrow("lost publish reply");
+    expect(await store.claim(key, row)).toMatchObject({ state: "prepared", object });
+    await settle();
+    expect(ports.publish.mock.calls[0]).toEqual(ports.publish.mock.calls[1]);
+    expect(ports.acquire).toHaveBeenCalledOnce();
+    expect(ports.objects.create).toHaveBeenCalledOnce();
+    expect(ports.reserve).toHaveBeenCalledOnce();
+  });
+
   it("retries only eligible old skips once and preserves replacement fields", async () => {
     for (const reason of ["identity_changed", "manual_or_structured", "outdoor_unverified"] as const) {
       const { store } = setup({ state: "skipped", reason });

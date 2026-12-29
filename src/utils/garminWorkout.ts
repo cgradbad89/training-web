@@ -1,3 +1,4 @@
+import { projectMetrics } from "./garminMetrics";
 import { consistentZone } from "@/lib/garmin/activityIdentity";
 import { runLimits } from "@/lib/garmin/runLimits";
 import type { HealthWorkout, MeasurementAvailability, ProviderWorkoutSummary } from "@/types/healthWorkout";
@@ -159,5 +160,5 @@ export function garminParentWorkout(id: string, data: Record<string, unknown>) {
     summary.workoutId !== id || summary.activeGeneration !== data.activeGeneration ||
     summary.publicationRevision !== data.publicationRevision)
     throw Error("Invalid Garmin workout");
-  return qualifyGarminWorkout(summary);
+  return projectMetrics(qualifyGarminWorkout(summary), summary.kind ?? "outdoor_run", data.d27Metrics);
 }

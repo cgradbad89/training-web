@@ -45,7 +45,7 @@ export function readToken(bytes: Uint8Array, now: number): { text: string; expir
 // numeric lexeme for activityId. All containers are depth- and byte-bounded.
 // nullableActivityId names the one place an activityId may be null, as keys from
 // the root with "[]" for a list item. Without it every activityId must be an ID.
-export function parseProviderJson(text: string, nullableActivityId?: readonly string[]): unknown {
+export function parseProviderJson(text: string, nullableActivityId?: readonly string[], activityDetail = false): unknown {
   const token = /[ \t\r\n]*("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|[\[\]{},:])/y;
   let position = 0;
   let current = "";
@@ -65,7 +65,7 @@ export function parseProviderJson(text: string, nullableActivityId?: readonly st
   };
   // rest is what remains of nullableActivityId below this value, if it lies on it.
   const step = (rest: readonly string[] | undefined, key: string) => rest?.[0] === key ? rest.slice(1) : undefined;
-  const valueAt = (depth: number, key?: string, rest?: readonly string[]): unknown => {
+  const valueAt = (depth: number, key?: string, rest?: readonly string[], energy = false): unknown => {
     if (depth > 48 || !current) throw new GarminFailure("response");
     if (current === "{") {
       const result: Record<string, unknown> = Object.create(null);
@@ -76,7 +76,8 @@ export function parseProviderJson(text: string, nullableActivityId?: readonly st
           const name: string = JSON.parse(take());
           if (Object.hasOwn(result, name)) throw new GarminFailure("response");
           expect(":");
-          result[name] = valueAt(depth + 1, name, step(rest, name));
+          result[name] = valueAt(depth + 1, name, step(rest, name), energy ||
+            (activityDetail && depth === 1 && key === "summaryDTO" && (name === "calories" || name === "bmrCalories")));
         } while (comma());
       }
       expect("}");
@@ -86,13 +87,13 @@ export function parseProviderJson(text: string, nullableActivityId?: readonly st
       const result: unknown[] = [];
       advance();
       if (currentAt() !== "]") {
-        do { result.push(valueAt(depth + 1, undefined, step(rest, "[]"))); } while (comma());
+        do { result.push(valueAt(depth + 1, undefined, step(rest, "[]"), energy)); } while (comma());
       }
       expect("]");
       return result;
     }
     const raw = take();
-    if (key === "activityId") {
+    if (key === "activityId" && !energy) {
       if (raw === "null" && rest?.length === 0) return null;
       try {
         return activityId(raw);
@@ -102,7 +103,10 @@ export function parseProviderJson(text: string, nullableActivityId?: readonly st
     }
     try {
       const value: unknown = JSON.parse(raw);
-      if (typeof value === "number" && !Number.isFinite(value)) throw new Error();
+      if (typeof value === "number" && !Number.isFinite(value)) {
+        if (energy) return null;
+        throw new Error();
+      }
       return value;
     } catch {
       throw new GarminFailure("response");
@@ -184,7 +188,10 @@ function documentedNumbers<Key extends string>(record: Record<string, unknown>, 
   for (const key of keys) {
     const value = record[key];
     if (value == null) continue;
-    if (typeof value !== "number") throw new GarminFailure("response");
+    if (typeof value !== "number") {
+      if (key === "calories" || key === "bmrCalories") continue;
+      throw new GarminFailure("response");
+    }
     result[key] = value;
   }
   return result;
@@ -206,11 +213,12 @@ export type GarminActivityDetail = Readonly<{
   lastUpdateDate?: string;
   isOriginal?: boolean;
   manualActivity?: boolean;
+  energyUnverified?: true;
   summaryDTO: Readonly<Partial<Record<(typeof detailNumbers)[number], number>>>;
 }>;
 
 export function readActivityDetail(bytes: Uint8Array, expected: GarminActivityId): GarminActivityDetail {
-  const row = providerObject(parseProviderJson(utf8(bytes)));
+  const row = providerObject(parseProviderJson(utf8(bytes), undefined, true));
   if (row.activityId !== expected) throw new GarminFailure("response");
   const summary = providerObject(row.summaryDTO);
   const metadata = row.metadataDTO == null ? undefined : providerObject(row.metadataDTO);
@@ -224,6 +232,9 @@ export function readActivityDetail(bytes: Uint8Array, expected: GarminActivityId
     lastUpdateDate: metadata?.lastUpdateDate == null ? undefined : timestamp(metadata.lastUpdateDate, "T"),
     isOriginal: typeof metadata?.isOriginal === "boolean" ? metadata.isOriginal : undefined,
     manualActivity: typeof metadata?.manualActivity === "boolean" ? metadata.manualActivity : undefined,
+    ...((["calories", "bmrCalories"].some(key => Object.hasOwn(summary, key) && !Number.isFinite(summary[key])) ||
+      metadata?.isEdited === true || metadata?.edited === true || row.isEdited === true)
+      ? { energyUnverified: true as const } : {}),
     summaryDTO: documentedNumbers(summary, detailNumbers),
   };
 }

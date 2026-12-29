@@ -67,11 +67,13 @@ export function memoryStore(firestore: Pick<typeof import("@google-cloud/firesto
     const write = (method: "set" | "update" | "create") => (ref: DocumentReference, ...args: unknown[]) => {
       (batch[method] as (...all: unknown[]) => unknown)(ref, ...args);
       apply.push(() => {
+        const deleted = Object.entries(args[0] as object).filter(([, v]) => v?.constructor?.name === "DeleteTransform");
         const fields = Object.entries(args[0] as object).filter(([, v]) => !/Transform$/.test(v?.constructor?.name ?? ""))
           // Firestore returns every stored instant as a Timestamp.
           .map(([k, v]) => [k, v instanceof Date ? Timestamp.fromDate(v) : v]);
         docs.set(ref.path, { ...(method === "create" || !args[1] && method === "set" ? {} : docs.get(ref.path)),
           ...Object.fromEntries(fields) });
+        for (const [key] of deleted) delete docs.get(ref.path)![key];
       });
     };
     const result = await run({

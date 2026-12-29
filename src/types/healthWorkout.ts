@@ -138,6 +138,7 @@ export interface HealthWorkout extends WorkoutSourceFields, Partial<SourceLocalS
   bestEfforts?: BestEffortsMap;
   /** Training Load V2 (Banister HR-reserve) score; null when HR/duration can't
    *  yield a score (UI renders "—"). Written by computeAndStoreTrainingLoad. */
+  trainingLoadPublicationBasis?: string;
   trainingLoadV2?: number | null;
   /** Which V2 model produced trainingLoadV2: per-second "streamed" integral or
    *  the avg-HR baseline ("avg-hr-fallback"). */

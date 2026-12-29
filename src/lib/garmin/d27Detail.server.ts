@@ -1,3 +1,4 @@
+import { validEnergy, type ActivityEnergy } from "@/utils/garminMetrics";
 import { createHash } from "node:crypto";
 import type { NormalizedDetail } from "@/types/workoutDetail";
 import { recordIssue, structureIssue } from "@/utils/normalizedWorkoutDetail";
@@ -8,7 +9,7 @@ import { decodeCompactWorkout } from "./compactWorkoutEnvelope.server";
 import { serializeNormalizedFitDetail } from "./fitNormalization";
 import { binary, readBounded, type Google } from "./ownerCloud.server";
 import { ownerBucket } from "./routineOwnerAuthority.server";
-import { exact, requireR1 } from "./routineContracts.server";
+import { digest, exact, requireR1 } from "./routineContracts.server";
 import { syncLimits, type Candidate } from "./scheduledSync.server";
 
 export const d27Prefix = "r1/owner/d27/";
@@ -18,6 +19,17 @@ const hex = /^[a-f0-9]{64}$/;
 const generationPattern = /^[1-9][0-9]{0,29}$/;
 
 export type StoredDetail = { key: string; generation: string; sha256: string; bytes: number };
+/** Original prepare order and Firestore map readback order are equivalent
+ * only for the exact same four immutable object values. */
+export function matchesPublication(record: { object: StoredDetail; id: string; startMs: number; claim: string },
+  fingerprint: string, settlement?: string) {
+  const { object, claim, id, startMs } = record;
+  exact(object, "key generation sha256 bytes");
+  const { key, generation, bytes, sha256 } = object;
+  return [object, { key, generation, bytes, sha256 }, { bytes, generation, key, sha256 }].some(o =>
+    (settlement === undefined || digest(o) === settlement) && fingerprint === digest([claim, id, startMs, o]));
+}
+
 function objectKey(claim: string) {
   requireR1(hex.test(claim));
   return d27Prefix + claim + ".json";
@@ -135,8 +147,19 @@ function parseRunDetail(envelope: StoredRunEnvelope, candidate: Pick<Candidate, 
   return { v: 3 as const, ...metadata, correctedDistanceM, detail };
 }
 
-export function parseStoredDetail(raw: string, candidate: Pick<Candidate, "id" | "startMs">) {
+// v4 wraps one existing object, never another v4. No new summary or publication schema.
+export function parseStoredDetail(raw: string, candidate: Pick<Candidate, "id" | "startMs">):
+  ReturnType<typeof parseBase> & { energy?: ActivityEnergy } {
   const envelope = JSON.parse(raw);
+  if (envelope?.v !== 4) return parseBase(envelope, candidate);
+  exact(envelope, "v base energy");
+  const result = parseBase(envelope.base, candidate);
+  requireR1(JSON.stringify(envelope) === raw && validEnergy(envelope.energy, result.kind) &&
+    !("distanceSource" in result && result.distanceSource === "corrected"));
+  return { ...result, energy: envelope.energy };
+}
+
+function parseBase(envelope: ReturnType<typeof JSON.parse>, candidate: Pick<Candidate, "id" | "startMs">) {
   if (envelope?.v === 3) return parseRunDetail(envelope, candidate);
   if (envelope?.v === 2) return parseAddedDetail(envelope, candidate);
   exact(envelope, "v compact normalized");

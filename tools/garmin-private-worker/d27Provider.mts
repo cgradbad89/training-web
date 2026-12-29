@@ -1,3 +1,4 @@
+import { validEnergy, type SessionEnergy, type MetricKind } from "../../src/utils/garminMetrics";
 import { createHash } from "node:crypto";
 import { GarminFailure } from "../../src/lib/garmin/execution";
 import { activityId, parseProviderJson, readActivityDetail, readToken, utf8 } from "../../src/lib/garmin/providerResponses";
@@ -156,7 +157,8 @@ export async function discoverScheduled(context: ProviderContext, provider: Prov
 
 export type { Acquisition } from "../../src/lib/garmin/scheduledSync.server";
 export async function acquireScheduled(context: ProviderContext, provider: ProviderPort,
-  candidate: Candidate, parent: AbortSignal, check: () => Promise<void>, window?: number | EligibilityWindow): Promise<Acquisition> {
+  candidate: Candidate, parent: AbortSignal, check: () => Promise<void>, window?: number | EligibilityWindow,
+  energyKinds: readonly string[] = []): Promise<Acquisition> {
   const legacy = typeof window === "object" && window.allRuns && candidate.type === "";
   const reason = ineligible(legacy ? { ...candidate, type: "running" } : candidate, window);
   let run = typeof window === "object" && window.allRuns ? classifyGarminRunKind(candidate.type) : null;
@@ -197,8 +199,26 @@ export async function acquireScheduled(context: ProviderContext, provider: Provi
     if (token.expiresAt < deadline) throw new SyncFailure("access_token_expired");
     exchangingKey = false;
     const detail = await consume("detail");
+    const source = readActivityDetail(detail, id);
+    function stage(bytes: Buffer, kind: MetricKind, fit?: SessionEnergy): Acquisition {
+      const { calories, bmrCalories } = source.summaryDTO;
+      const absent = calories === undefined && bmrCalories === undefined;
+      if (fit && energyKinds.includes(kind) && !source.energyUnverified &&
+          source.isOriginal === true && source.manualActivity === false &&
+          (absent || (calories === fit.totalKcal && bmrCalories === fit.restingKcal))) {
+        const energy = { ...fit, policy: "fit-original-session-kcal/v1", kind, api: absent ? "absent" : "matched" };
+        if (validEnergy(energy, kind)) {
+          const wrapped = Buffer.from(JSON.stringify({ v: 4, base: JSON.parse(bytes.toString()), energy }));
+          if (wrapped.length <= syncLimits.bytesPerAcquisition) {
+            bytes.fill(0);
+            bytes = wrapped;
+          } else wrapped.fill(0);
+        }
+      }
+      return { state: "normalized", bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+    }
     if (legacy) {
-      candidate = { ...candidate, type: readActivityDetail(detail, id).typeKey };
+      candidate = { ...candidate, type: source.typeKey };
       const reason = ineligible(candidate, window);
       if (reason) return { state: "skipped", reason };
       run = classifyGarminRunKind(candidate.type);
@@ -207,7 +227,7 @@ export async function acquireScheduled(context: ProviderContext, provider: Provi
     if (run) {
       const screen = screenRunActivity(id, candidate.startMs, detail, candidate.type);
       if (screen.state === "refused") return { state: "skipped", reason: screen.reason };
-      const { elapsedDuration: elapsed, duration: timer, distance: meters } = readActivityDetail(detail, id).summaryDTO;
+      const { elapsedDuration: elapsed, duration: timer, distance: meters } = source.summaryDTO;
       if (!elapsed || !timer || !meters) return { state: "skipped", reason: "file_mismatch" };
       if (elapsed > runLimits.elapsedSeconds || meters > runLimits.distanceMeters)
         return { state: "skipped", reason: "over_limit" };
@@ -221,13 +241,13 @@ export async function acquireScheduled(context: ProviderContext, provider: Provi
       if (outcome.state === "eligible") {
         if ((outcome.fit.detail.sessions[0].recordedDistanceM ?? 0) > runLimits.distanceMeters)
           return { state: "skipped", reason: "over_limit" };
-        return roadBytes(outcome.fit);
+        return roadBytes(outcome.fit, outcome.energy, stage);
       }
       const { structured, route, distanceSource } = outcome;
       const bytes = encodeRunDetail({ ...screen.local, kind: run, structured, route, distanceSource,
         correctedDistanceM: distanceSource === "corrected" ? meters : undefined }, outcome.detail);
       if (bytes.length > syncLimits.bytesPerAcquisition) return { state: "skipped", reason: "over_limit" };
-      return { state: "normalized", bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+      return stage(bytes, run, distanceSource === "file" ? outcome.energy : undefined);
     }
     if (!kind) return { state: "skipped", reason: "other_activity_type" };
     let screened = screenOrdinaryActivity(id, candidate.startMs, { detail, associated: Buffer.alloc(0) }, candidate.type);
@@ -238,7 +258,7 @@ export async function acquireScheduled(context: ProviderContext, provider: Provi
       reason: screened.state === "ineligible" ? "manual_or_structured" : "identity_changed",
     };
     if (screened !== "fit") throw new SyncFailure("provider_unavailable");
-    const { elapsedDuration: elapsed, duration: timer, distance: meters } = readActivityDetail(detail, id).summaryDTO;
+    const { elapsedDuration: elapsed, duration: timer, distance: meters } = source.summaryDTO;
     if (kind !== "outdoor_run") {
       const refused = { state: "skipped", reason: "recording_unverified" } as const;
       if (!elapsed || !timer || (kind === "treadmill_run" && !meters)) return refused;
@@ -249,7 +269,7 @@ export async function acquireScheduled(context: ProviderContext, provider: Provi
       if (outcome.state !== "verified") return refused;
       const bytes = encodeAddedDetail(kind, outcome.detail);
       if (bytes.length > syncLimits.bytesPerAcquisition) return refused;
-      return { state: "normalized", bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+      return stage(bytes, kind, outcome.energy);
     }
     if (!elapsed || !timer || !meters) return { state: "skipped", reason: "outdoor_unverified" };
     const outcome = await decodeOwnerOriginal(await consume("fit"), deadline, signal, {
@@ -257,19 +277,20 @@ export async function acquireScheduled(context: ProviderContext, provider: Provi
     });
     signal.throwIfAborted();
     if (outcome.state !== "eligible") return { state: "skipped", reason: "outdoor_unverified" };
-    return roadBytes(outcome.fit);
+    return roadBytes(outcome.fit, outcome.energy, stage);
   } catch (error) {
     throw providerFailure(error, exchangingKey);
   } finally {
     for (const buffer of responses) buffer.fill(0);
   }
 
-  function roadBytes(fit: import("../../src/lib/garmin/stagingCodec").GarminNormalizedResult): Acquisition {
+  function roadBytes(fit: import("../../src/lib/garmin/stagingCodec").GarminNormalizedResult,
+    energy: SessionEnergy | undefined, stage: (bytes: Buffer, kind: MetricKind, fit?: SessionEnergy) => Acquisition): Acquisition {
     const normalized = serializeNormalizedFitDetail(fit.detail);
     const compact = encodeCompactWorkout({ workoutId: id, startMs: candidate.startMs },
       { workoutId: id, environment: "outdoor", manual: false, structured: false }, fit);
     const bytes = Buffer.from(JSON.stringify({ v: 1, compact: compact.toString("base64"), normalized }));
     if (bytes.length > syncLimits.bytesPerAcquisition) return { state: "skipped", reason: "outdoor_unverified" };
-    return { state: "normalized", bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+    return stage(bytes, "outdoor_run", energy);
   }
 }

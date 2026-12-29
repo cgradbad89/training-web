@@ -122,6 +122,16 @@ describe("Run Detail settled Garmin detail under standing writes", () => {
     expect(container.querySelector('[aria-label="Device laps"]')?.textContent).toContain("Lap 1");
   });
 
+  it.each([0, 434])("updates %i active kcal without refetching immutable detail", async calories => {
+    h.settled.mockResolvedValue(detail());
+    await render();
+    appData.value.workouts = [{ ...summary, calories }];
+    await render();
+    expect(container.textContent).toContain("Active calories " + calories + " kcal");
+    expect(container.textContent).not.toContain("Active energy unavailable");
+    expect(h.settled).toHaveBeenCalledOnce();
+  });
+
   it("keeps the verified summary when the detail request fails", async () => {
     h.settled.mockRejectedValue(new Error("synthetic outage"));
     await render();
