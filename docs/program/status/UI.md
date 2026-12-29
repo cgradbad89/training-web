@@ -1,23 +1,23 @@
 # UI workstream checkpoint
 
 - Workstream: TW-UI-FINAL
-- Milestone: UI-01
-- Updated UTC: 2026-12-29T18:27:43+00:00
-- Updated Eastern: 2026-12-29T13:27:43-05:00
-- Objective: Reconcile UI acceptance backlog
-- Scope and authorization: Framework baseline only; downstream goal not launched. Future routine only after explicit launch.
-- Owner: TW-UI-FINAL designated writer; session assignment pending John
-- Branch: codex/tw-ui-final (reserved proposal, not created)
-- Worktree: training-web-worktrees/tw-ui-final (proposed)
-- Base SHA: 8a25566c228f72c6e1813f47e4c8628f294a14fb
-- Last verified implementation SHA: 8a25566c228f72c6e1813f47e4c8628f294a14fb
-- Engineering status: Proposed
-- Operational status: Awaiting owner decision
-- Work completed: Merged Annual, Quality and Health identified; known 320px issue retained
-- Changed paths: docs/program/status/UI.md
-- Tests and actual results: No downstream tests; prior evidence referenced, framework checks separate.
-- Evidence references: PRs #187 #190 #192; prototype register and Dec 29 handoff
-- Remaining limitations: Physical device and visual acceptance; later audit unknown
-- Dependencies and blockers: Framework review and synchronization; verify latest refs, authority and writer
-- Owner decisions: Approve framework and explicitly launch; separate live approvals only if needed
-- Next executable action: Confirm writer and fresh baseline, consume any later audit
+- Milestone: UI-01 complete, UI-02 and UI-03 in progress
+- Updated UTC: 2026-12-29T20:01:59+00:00
+- Updated Eastern: 2026-12-29T15:01:59-05:00
+- Objective: Complete approved UI engineering and prepare synthetic visual acceptance.
+- Scope and authorization: John launched this Goal and superseded TW-UI-ACCEPTANCE-01. Isolated synthetic work and gated task branch delivery with one review PR only.
+- Owner: Exclusive TW-UI-FINAL session assigned by John, including this record.
+- Branch: codex/tw-ui-final (first publishing checkpoint, verify upstream on resume)
+- Worktree: ~/Desktop/Apps/training-web-worktrees/tw-ui-final
+- Base SHA: 4580c71f169c57f71aa00e24253490ab776bb8a7
+- Last verified implementation SHA: 4580c71f169c57f71aa00e24253490ab776bb8a7 (framework baseline)
+- Engineering status: In progress
+- Operational status: Awaiting owner visual and physical-device review. No production access.
+- Work completed: Reconciled approved design, 18 workflows and pending decisions. Fixed the fixture export dependency on node:buffer and the missing snapshotEqual adapter. Browser Back lost an edited run. Confirmed 200% label collisions and overflow in Plans, Settings, Dashboard, Coach and Annual charts.
+- Changed paths: docs/program/status/UI.md, docs/ui-redesign/TW-UI-FINAL.md, src/lib/{intensityMinutes,ringSet,dailyHealthQualification,garmin/dailyHealthSync}.ts, tools/fixture-preview/{fixture.test,src/fixture/firestore}.ts
+- Tests and actual results: Offline npm ci, export (214 verified files), 3 boundary tests, 28 HTTP responses, 114 focused tests and pinned D27 probes passed. Node 24 npm run validate passed (typecheck, 92 lint warnings, 7347 passed and 171 skipped of 7518, 111 worker passes, default build with bundled Geist over loopback). Post-build npm test repeated 7347 passed, 171 skipped, 0 failed. git diff --check clean.
+- Evidence references: docs/ui-redesign/TW-UI-FINAL.md contains baseline, cause, reproducer, before/after results. Temporary synthetic captures in /private/tmp/tw-ui-final-4580/before. Chromium 159 scanned 195 light layouts with no document overflow, no rejected requests and no page exceptions. Inner layout defects remain.
+- Remaining limitations: Physical iPhone Safari, real sign-in, material visual decisions and live behavior remain separate.
+- Dependencies and blockers: No competing writer identified. Avoid shared instructions, Garmin history and concurrent storage work.
+- Owner decisions: No implementation decision pending. John retains scope, design, merge, release, permissions and operations.
+- Next executable action: Publish first gated correction, complete navigation and reflow fixes, then verify detail, edit and reporting flows.

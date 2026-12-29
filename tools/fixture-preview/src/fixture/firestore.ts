@@ -14,8 +14,10 @@ type Constraint =
 type Reference = { path: string; constraints: readonly Constraint[] };
 let rows: ReadonlyMap<string, Fields> | undefined;
 let deniedWrites = 0;
+let generation = 0;
 
 export function startRecords() {
+  generation++;
   rows = generateRecords();
   deniedWrites = 0;
 }
@@ -64,6 +66,7 @@ function source(path: string) {
 
 function snapshot(path: string, value?: Fields) {
   return {
+    generation, path,
     id: path.split("/").at(-1) ?? "",
     exists: () => value !== undefined,
     data: () => value && structuredClone(value),
@@ -71,6 +74,12 @@ function snapshot(path: string, value?: Fields) {
   };
 }
 type Snapshot = ReturnType<typeof snapshot>;
+
+// Generated records are immutable within a session. Never equate a new session's
+// document with the previous one, even when the synthetic IDs are reused.
+export function snapshotEqual(a: Snapshot, b: Snapshot) {
+  return a.generation === b.generation && a.path === b.path;
+}
 
 function scalar(value: unknown): string | number | boolean | undefined {
   if (value instanceof Date) return +value;
