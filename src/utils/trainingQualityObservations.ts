@@ -2,6 +2,8 @@ import { MANUAL_ACTIVITY_SOURCE_NAME, type HealthWorkout } from "@/types/healthW
 import { garminRunKinds, isRunKind } from "@/lib/garmin/activityKinds";
 import { addWeeks, toLocalIsoDate, weekStart, weeksBetweenMondays } from "./dates";
 import { buildEfficiencyBaseline, computeEfficiencyScore } from "./efficiencyScore";
+import { driftReasons, validGarminHrDrift } from "./garminHrDrift";
+import { settledGarminIdentity } from "./garminWorkout";
 import { hasValidHrAnchors } from "./hrReserve";
 import { parentRouteCachesStale } from "./routeCacheFreshness";
 import { selectRuns } from "./runSelection";
@@ -122,11 +124,17 @@ export function buildQualityObservations({ workouts, anchors, complete, correcte
     const efficiencyReason = !complete ? "History incomplete" : excluded ??
       (score ? score.reason : "Pace or heart rate unavailable");
 
-    // Revisioned parents have no approved drift channel. A native value
-    // survives a zone-settings change, even if it must be shown separately.
+    // Neither drift source depends on zone settings. Never accept a native
+    // scalar on a revisioned parent, even when no Garmin channel is present.
     const nativeDrift = !issue && Number.isFinite(run.hrDriftPct) ? run.hrDriftPct : null;
-    const driftReason = corrected ? "Corrected run" : run.sourceProvider === "garmin" ? "No published drift" :
+    const drift = run.garminHrDrift;
+    const verified = drift && settledGarminIdentity(run) && validGarminHrDrift(drift, run) ? drift : null;
+    const garminReason = !validClock ? "Check recording times" : outdoorIssue ??
+      (!verified ? "No published drift" : "reason" in verified ? driftReasons[verified.reason] : null);
+    const driftReason = unfinished ? "Run unfinished" : corrected ? "Corrected run" :
+      run.sourceProvider === "garmin" ? garminReason :
       issue ?? (nativeDrift === null ? "No valid stored drift" : outdoorIssue);
+    const driftPct = verified && "driftPct" in verified ? verified.driftPct : nativeDrift;
 
     return {
       run, measured, easy, screen, setting, corrected, unfinished, separateScore,
@@ -140,7 +148,7 @@ export function buildQualityObservations({ workouts, anchors, complete, correcte
       },
       durability: {
         candidate: !unfinished && Number.isFinite(run.distanceMiles) && run.distanceMiles >= 6,
-        reason: driftReason, valuePct: driftReason ? null : nativeDrift, nativeDrift,
+        reason: driftReason, valuePct: driftReason ? null : driftPct, nativeDrift,
       },
     };
   });

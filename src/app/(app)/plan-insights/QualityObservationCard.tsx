@@ -162,7 +162,9 @@ export function QualityObservationCard({ kind, rows, complete, range, weeks, sel
             Zero means expected speed per heartbeat, before the score’s cadence adjustment.</p>
         </> : <>
           <p>All recorded runs of 6+ mi count. Only comparable outdoor runs with stored HR drift are plotted.
-            Indoor and unknown settings are listed separately. Direct Garmin drift is unavailable.</p>
+            Indoor and unknown settings are listed separately.</p>
+          <p>Garmin runs need an uninterrupted timer, at least 80% HR coverage in each half
+            and no HR gap over 2 minutes. Only recorded readings count.</p>
           <p>Positive drift means second-half average HR rose relative to the first half. Zero means no change.
             Pace is whole-run context. Hills, pauses and changes in effort can affect drift.</p>
         </>}
