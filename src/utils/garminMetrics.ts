@@ -70,7 +70,7 @@ export function validMetrics(value: unknown, workout: HealthWorkout, kind: Metri
     m.startMs === +workout.startDate && m.elapsedSeconds === workout.elapsedSeconds &&
     m.timerSeconds === workout.durationSeconds &&
     closed(m, "v publication startMs timerSeconds elapsedSeconds" + (m.energy ? " energy" : "") + (m.load ? " load" : "")) &&
-    !!(m.energy || m.load) && (!m.energy || validEnergy(m.energy, kind)) &&
+    !!(m.energy || m.load) && (!m.energy || (workout.distanceSource !== "corrected" && validEnergy(m.energy, kind))) &&
     (!m.load || (validLoad(m.load, workout.durationSeconds) &&
       m.load.basis === trainingLoadPublicationBasis({ ...workout, activityType: m.load.activityType },
         m.load.maxHr, m.load.restingHr)));

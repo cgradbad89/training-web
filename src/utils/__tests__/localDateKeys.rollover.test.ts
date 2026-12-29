@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { vo2HistoryCutoffISO, VO2_HISTORY_DAYS } from "@/utils/vo2History";
 import { normalizePurchaseDate } from "@/services/shoes";
+import { buildPersonalRecordsByYear } from "@/utils/personalRecords";
 import { computeAllPRs } from "@/utils/prComputation";
 import { buildAggregatedStats, AGGREGATED_STATS_VERSION } from "@/utils/aggregatedStats";
 import { toLocalIsoDate } from "@/utils/dates";
@@ -45,14 +46,16 @@ describe("F8 — other UTC-derived keys", () => {
     expect(normalizePurchaseDate(ts)).toBe("2026-12-31");
   });
 
-  it("computeAllPRs logs the local date of the winning run (Dec 31 20:00 local)", () => {
+  it("keeps the winning run on Dec 31 local without logging its details", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    computeAllPRs([run("late", new Date(2026, 11, 31, 20, 0), 4, 2000)]);
-    const dates = log.mock.calls
-      .map((c) => (c[1] as { date?: string } | undefined)?.date)
-      .filter(Boolean);
-    expect(dates.length).toBeGreaterThan(0);
-    expect(new Set(dates)).toEqual(new Set(["2026-12-31"]));
+    const runs = [run("late", new Date(2026, 11, 31, 20, 0), 4, 2000)];
+    expect(computeAllPRs(runs)).toContainEqual(expect.objectContaining({ workoutId: "late" }));
+    expect(log).not.toHaveBeenCalled();
+    const dates = buildPersonalRecordsByYear(runs, 2026).prs.flatMap(
+      (pr) => pr ? [toLocalIsoDate(pr.date)] : []
+    );
+    expect(dates).toEqual(["2026-12-31"]);
+    expect(buildPersonalRecordsByYear(runs, 2027).prs.every((pr) => pr === null)).toBe(true);
   });
 
   it("training-load display window starts on the LOCAL date 111 days before now", () => {

@@ -114,6 +114,58 @@ describe("Run Detail settled Garmin detail under standing writes", () => {
     expect(h.native).not.toHaveBeenCalled();
   });
 
+  it("derives the Garmin holder from complete effective history and retires it on exclusion or truncation", async () => {
+    h.settled.mockResolvedValue(detail());
+    const badges = () => container.querySelector('[aria-label="Personal records"]');
+    try {
+      await render();
+      expect(badges()?.textContent).toContain("1 Mile PR");
+      appData.value.overrides = { [workoutId]: { isExcluded: true } };
+      await render();
+      expect(badges()).toBeNull();
+      appData.value.overrides = {};
+      appData.value.workoutsHistoryComplete = false;
+      await render();
+      expect(badges()).toBeNull();
+      expect(h.native).not.toHaveBeenCalled();
+    } finally {
+      appData.value.overrides = {};
+      appData.value.workoutsHistoryComplete = true;
+    }
+  });
+
+  it("uses recorded positions for the map and splits without inventing altitude or mile HR", async () => {
+    const row = detail();
+    row.projection!.geometry = { status: "available", values: points.map(({ index, lat, lng, timestamp, speed, hr }) =>
+      ({ index, lat, lng, timestamp, speed, hr })) };
+    row.projection!.altitudeRoute = { status: "unavailable" };
+    h.settled.mockResolvedValue(row);
+    await render();
+    await press("Show route map");
+    expect(container.querySelector('[data-points="20"]')).toBeTruthy();
+    await press("Splits & Laps");
+    expect(container.querySelector('[aria-label="Device laps"]')?.textContent).toContain("143 bpm");
+    const splits = container.querySelector('[aria-label="App mile splits"]')!;
+    expect(splits.querySelector("tbody tr")).toBeTruthy();
+    expect(splits.textContent).not.toMatch(/140 bpm|143 bpm/);
+    expect(h.native).not.toHaveBeenCalled();
+  });
+
+  it("uses the independent HR stream without GPS and skips long gaps", async () => {
+    const row = detail();
+    row.projection!.altitudeRoute = { status: "unavailable" };
+    row.projection!.hrStream = { status: "available", values: [0, 60, 300, 360].map(seconds =>
+      ({ timestamp: new Date(start + seconds * 1000).toISOString(), hr: 140 })) };
+    h.settled.mockResolvedValue(row);
+    await render();
+    await press("Performance");
+    const zones = container.querySelector('[aria-label="Heart Rate Zones"]')!;
+    expect(zones.textContent).toContain("2:00 covered");
+    expect(zones.textContent).toContain("max HR 185 bpm, resting 60 bpm");
+    expect(container.querySelector('[aria-label="Pace Zones"]')).toBeNull();
+    expect(h.native).not.toHaveBeenCalled();
+  });
+
   it("withholds route points when the projection reports a distance break", async () => {
     h.settled.mockResolvedValue(detail([{ ordinal: 4, reset: true, afterMissing: false }]));
     await render();
