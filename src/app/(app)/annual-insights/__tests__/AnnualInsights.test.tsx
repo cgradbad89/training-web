@@ -1,3 +1,6 @@
+import { outdoorWire, storedParent } from "@/lib/garmin/__tests__/addedKindFixtures";
+import { garminParentWorkout } from "@/utils/garminWorkout";
+import { canonicalizePerformanceValue } from "@/utils/performanceEvidence";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -613,6 +616,27 @@ describe("Annual race results and goals", () => {
   function raceRow(id: string) {
     return link("/races#race-" + encodeURIComponent(id))!.parentElement!.parentElement!;
   }
+
+  it("drills into one corrected Garmin timer while retaining the linked official finish and goal", async () => {
+    const { race: saved, revision, workout } = confirmed(7542);
+    const startMs = +workout.startDate;
+    const wire = { ...outdoorWire, publicationRevision: 2, startMs, importedMs: startMs + 9000000,
+      timerSeconds: 7600, elapsedSeconds: 7700, distanceMeters: 21097.5 };
+    const run = garminParentWorkout(wire.workoutId, { ...storedParent(wire), publicationRevision: 2 });
+    saved.actualRunId = revision.details.linkedWorkoutId = wire.workoutId;
+    revision.observations.race.actualRunId = wire.workoutId;
+    revision.observations.workout!.workoutId = wire.workoutId;
+    revision.snapshotToken = canonicalizePerformanceValue(revision.observations);
+    service.races.mockResolvedValue([saved]);
+    service.workouts.mockResolvedValue([run]);
+    await render();
+    expect(metric("Observed runs")).toBe("1");
+    expect(raceRow(saved.id).textContent).toContain("2:05:42");
+    expect(raceRow(saved.id).textContent).toContain("4:18 faster than goal");
+    await click(button("View runs"));
+    expect(dialog().querySelectorAll(`a[href="/runs/${wire.workoutId}"]`)).toHaveLength(1);
+    expect(dialog().textContent).toContain("Garmin · 2:06:40");
+  });
 
   it.each([
     ["chip", "verified", "Chip time · Verified result"],
