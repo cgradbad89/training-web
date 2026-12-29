@@ -3,6 +3,8 @@ import { eachDate, resolveGoalForDate, shiftDate, weekdayKey, type HealthGoalDoc
 import { garminMergeEnabled, healthSourceLabel } from "@/lib/ringSet";
 import { recordedHealthValue } from "@/utils/reporting/healthEvidence";
 import { attainment, previousDates, sleepDifference, change, duration, fields, meanClock, measurements, reading, series, sleepClock, stats, type Field, type Ledger, type WeightUnit } from "./analysis";
+import { GarminRecoveryDayPanels, RecordedDurations, Score } from "./GarminRecoveryPanels";
+import { availableDay, readGarminRecoveryValue, supportsGarmin, type GarminRecoveryDayStatus } from "./garminRecovery";
 import { HealthPlot } from "./HealthPlot";
 import styles from "./health.module.css";
 
@@ -13,9 +15,12 @@ function quantity(value: number | undefined, units: string, digits = 0) {
 type Evidence = { records: Ledger; goals: HealthGoalDoc[] | null; today: string };
 type Period = Evidence & { failed?: boolean; retained: boolean; start: string; end: string };
 
-export function HealthOverviewEvidence({ failed, records, start, end, today, goals, retained, onRecovery }: Period & {
+export function HealthOverviewEvidence({ children, empty, failed, records, start, end, today, goals, retained, onRecovery }: Period & {
+  children?: React.ReactNode;
+  empty?: React.ReactNode;
   onRecovery: (date: string) => void;
 }) {
+  if (empty !== undefined) return <>{empty}{children}</>;
   const dates = eachDate(start, end);
   const single = start === end;
   const sleep = series(records, dates, "sleep_total_hours", goals);
@@ -68,6 +73,7 @@ export function HealthOverviewEvidence({ failed, records, start, end, today, goa
       {!failed && <p>Averages include measured zeros. Goal met uses each night’s target. Changes compare complete adjacent periods (pp = percentage points).</p>}
       <p>Nightly HRV, Fitness Age and activity load are unavailable in this history.</p>
     </div>
+    {children}
     {!failed && !single && (night || resting) && <div className={styles.panel}>
       <h2>Health trends</h2>
       <HealthPlot {...{ records, goals, dates, today }} fields={["sleep_total_hours", "resting_hr"]} onInspect={onRecovery} />
@@ -119,7 +125,8 @@ function Consistency({ dates, records }: { dates: string[]; records: Ledger }) {
   </div>;
 }
 
-export function HealthRecovery({ dayFailed, analysisFailed, date, interval, controls, earliest, latest, records, readStatus, dateInputRef, goals, onDate, onTrends }: Omit<Evidence, "today"> & {
+export function HealthRecovery({ dayStatus, dayFailed, analysisFailed, date, interval, controls, earliest, latest, records, readStatus, dateInputRef, goals, onDate, onTrends }: Omit<Evidence, "today"> & {
+  dayStatus?: (date: string) => GarminRecoveryDayStatus;
   dayFailed?: boolean; analysisFailed?: boolean;
   interval: { start: string; end: string } | null;
   controls: React.ReactNode;
@@ -128,12 +135,19 @@ export function HealthRecovery({ dayFailed, analysisFailed, date, interval, cont
   dateInputRef: RefObject<HTMLInputElement | null>;
   onDate: (date: string) => void; onTrends: () => void;
 }) {
-  const record = records.get(date);
+  const garminEnabled = garminMergeEnabled();
+  const supported = supportsGarmin(date, garminEnabled);
+  const day = { date, records, garminEnabled, today: latest,
+    dayStatus: dayStatus ?? (() => dayFailed || readStatus === "error" ? "failed" : readStatus) };
+  const status = day.dayStatus(date);
+  const record = supported ? availableDay(day, date) : records.get(date);
+  const value = (field: "sleep_total_hours" | "sleep_awake_mins" | "sleep_score") =>
+    readGarminRecoveryValue(record, date, field, garminEnabled);
   const goal = goals ? resolveGoalForDate(goals, "sleep_total_hours", date) : undefined;
   const dates = interval ? eachDate(interval.start, interval.end) : [];
   const result = stats(series(records, dates, "sleep_total_hours", goals));
   const awake = stats(series(records, dates, "sleep_awake_mins", null));
-  const hours = reading(record, "sleep_total_hours");
+  const hours = supported ? value("sleep_total_hours") : reading(record, "sleep_total_hours");
   const clock = sleepClock(record);
   const plot = { dates, records, goals, today: latest };
   return <section aria-label="Recovery" className={styles.stack}>
@@ -146,25 +160,38 @@ export function HealthRecovery({ dayFailed, analysisFailed, date, interval, cont
           <button type="button" disabled={date >= latest} onClick={() => onDate(shiftDate(date,1))} aria-label="Next wake date">→</button>
         </div>
       </div>
-      <p>{healthSourceLabel(date, date, garminMergeEnabled())} · {date}{date === latest && " · Partial day, sleep shown by wake date"}</p>
-      {dayFailed ? <p>Couldn&apos;t load sleep and resting HR.</p> : <>
-      {(readStatus !== "loaded" || !record) && <p role="status">{readStatus === "pending" ? "Loading health records for this date."
-        : readStatus === "error" ? "The health records for this date could not be refreshed."
-        : readStatus === "unloaded" ? "This date is outside the health history currently loaded." : "No health record for this wake date."}</p>}
-      <dl className={styles.stats} data-summary="">
-        <div><dt>Sleep duration</dt><dd>{hours === undefined ? "Unavailable" : duration(hours)}</dd><dd>{hours !== undefined && goal !== undefined && sleepDifference(hours - goal)}</dd></div>
-        <div><dt>Awake time</dt><dd>{quantity(recordedHealthValue(record?.sleep_awake_mins), "min")}</dd></div>
-        <div><dt>Bedtime</dt><dd>{clock.bed ?? "Unavailable"}</dd>{clock.inferred && <dd>Inferred · {clock.start?.toLocaleDateString("en-US")}</dd>}</div>
-        <div><dt>Wake time</dt><dd>{clock.wake ?? "Unavailable"}</dd></div>
-      </dl>
-      <div className={styles.row}>
-        <span>{goal === undefined ? "Sleep goal unavailable" : "Sleep goal for this wake date · " + duration(goal)}</span>
-        <span>Resting HR · {quantity(reading(record, "resting_hr"), "bpm")}</span>
-      </div>
-      </>}
       <nav aria-label="Jump to recovery section" className={styles.controls}>
-        <a href="#sleep-analysis">Sleep</a><a href="#consistency">Consistency</a><a href="#heart">Heart</a><a href="#nights">Wake dates</a>
+        <a href="#recovery-sleep">Main sleep</a><a href="#recovery-stress">Stress</a><a href="#recovery-battery">Body Battery</a>
+        <a href="#sleep-analysis">Analysis</a><a href="#consistency">Consistency</a><a href="#heart">Heart</a><a href="#nights">Wake dates</a>
       </nav>
+    </div>
+    <div className={styles.dayGrid}>
+      <section id="recovery-sleep" aria-label="Main sleep" tabIndex={-1} className={styles.panel}>
+        <h2>Main sleep</h2>
+        <p>{healthSourceLabel(date, date, garminEnabled)} · {date}{date === latest && " · Partial day, sleep shown by wake date"}</p>
+        {supported && status === "retained" && <p>Retained readings may be stale.</p>}
+        {!supported && <p>Garmin sleep stages and Body Battery are unavailable {garminEnabled ? "before Nov 30, 2026" : "while Garmin is disabled"}.</p>}
+        {dayFailed || (supported && status === "failed") ? <p>Couldn&apos;t load sleep and resting HR.</p> : <>
+        {(!supported || status !== "retained") && (readStatus !== "loaded" || !record) && <p role="status">{readStatus === "pending" ? "Loading health records for this date."
+          : readStatus === "error" ? "The health records for this date could not be refreshed."
+          : readStatus === "unloaded" ? "This date is outside the health history currently loaded." : "No health record for this wake date."}</p>}
+        <dl className={styles.row}>
+          <div><dt>Sleep score</dt><dd className={styles.score}><Score value={value("sleep_score")} /></dd></div>
+          <div><dt>Sleep duration</dt><dd className={styles.score}>{hours === undefined ? "Unavailable" : duration(hours)}</dd><dd>{hours !== undefined && goal !== undefined && sleepDifference(hours - goal)}</dd></div>
+        </dl>
+        <dl className={styles.row}>
+          <div><dt>Bedtime</dt><dd>{clock.bed ?? "Unavailable"}</dd>{clock.inferred && <dd>Inferred · {clock.start?.toLocaleDateString("en-US")}</dd>}</div>
+          <div><dt>Wake time</dt><dd>{clock.wake ?? "Unavailable"}</dd></div>
+          <div><dt>Awake time</dt><dd>{quantity(supported ? value("sleep_awake_mins") : recordedHealthValue(record?.sleep_awake_mins), "min")}</dd></div>
+        </dl>
+        {supported && <RecordedDurations day={day} sleep />}
+        <div className={styles.row}>
+          <span>{goal === undefined ? "Sleep goal unavailable" : "Sleep goal for this wake date · " + duration(goal)}</span>
+          <span>Resting HR · {quantity(reading(record, "resting_hr"), "bpm")}</span>
+        </div>
+        </>}
+      </section>
+      <GarminRecoveryDayPanels {...day} />
     </div>
     <div id="sleep-analysis" tabIndex={-1} className={styles.panel}>
       <div className={styles.row}><h2>Sleep analysis</h2>
@@ -186,7 +213,7 @@ export function HealthRecovery({ dayFailed, analysisFailed, date, interval, cont
     <div className={styles.panel} id="heart" tabIndex={-1}>
       <h2>Resting heart rate</h2>
       <HealthPlot {...plot} fields={["resting_hr"]} onInspect={onDate} />
-      <p>Unavailable in this history · Nightly HRV, sleep stages and Body Battery.</p>
+      <p>Unavailable in this history · Nightly HRV.</p>
     </div>
     <div className={styles.panel} id="nights" tabIndex={-1}>
       <div className={styles.row}><h2>Wake dates</h2><button type="button" onClick={onTrends}>View sleep trends</button></div>
