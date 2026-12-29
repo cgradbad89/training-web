@@ -1,0 +1,23 @@
+# UI workstream checkpoint
+
+- Workstream: TW-UI-FINAL
+- Milestone: UI-01
+- Updated UTC: 2026-12-29T18:27:43+00:00
+- Updated Eastern: 2026-12-29T13:27:43-05:00
+- Objective: Reconcile UI acceptance backlog
+- Scope and authorization: Framework baseline only; downstream goal not launched. Future routine only after explicit launch.
+- Owner: TW-UI-FINAL designated writer; session assignment pending John
+- Branch: codex/tw-ui-final (reserved proposal, not created)
+- Worktree: training-web-worktrees/tw-ui-final (proposed)
+- Base SHA: 8a25566c228f72c6e1813f47e4c8628f294a14fb
+- Last verified implementation SHA: 8a25566c228f72c6e1813f47e4c8628f294a14fb
+- Engineering status: Proposed
+- Operational status: Awaiting owner decision
+- Work completed: Merged Annual, Quality and Health identified; known 320px issue retained
+- Changed paths: docs/program/status/UI.md
+- Tests and actual results: No downstream tests; prior evidence referenced, framework checks separate.
+- Evidence references: PRs #187 #190 #192; prototype register and Dec 29 handoff
+- Remaining limitations: Physical device and visual acceptance; later audit unknown
+- Dependencies and blockers: Framework review and synchronization; verify latest refs, authority and writer
+- Owner decisions: Approve framework and explicitly launch; separate live approvals only if needed
+- Next executable action: Confirm writer and fresh baseline, consume any later audit
