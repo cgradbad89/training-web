@@ -117,7 +117,7 @@ describe("signed stored HR drift", () => {
       expect(observe({ distanceMiles: 7, hrDriftPct: 1, ...changes }).durability.nativeDrift).toBeNull();
     }
   });
-  it("separates native indoor and unknown drift and never takes direct Garmin drift", () => {
+  it("separates native indoor and unknown drift and ignores unverified Garmin scalars", () => {
     for (const changes of [{ displayType: "Treadmill Run", activityType: "treadmill_running" }, { displayType: "Run" }]) {
       expect(observe({ ...changes, distanceMiles: 6, hrDriftPct: 2 }).durability)
         .toMatchObject({ candidate: true, nativeDrift: 2, valuePct: null });

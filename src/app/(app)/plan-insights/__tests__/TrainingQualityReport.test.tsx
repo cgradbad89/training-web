@@ -1,6 +1,9 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { outdoorWire, storedParent } from "@/lib/garmin/__tests__/addedKindFixtures";
+import { garminParentWorkout, qualifyGarminWorkout } from "@/utils/garminWorkout";
+import { driftMethod, garminDriftBasis } from "@/utils/garminHrDrift";
 import { researchRun } from "@/utils/__tests__/fixtures/workoutRaceResearchFixture";
 import { HR_ZONE_MODEL_VERSION } from "@/utils/zones";
 import * as model from "@/utils/efficiencyScore";
@@ -143,4 +146,33 @@ it("retires selections on changed anchors, corrections or a different generation
   expect(points()).toHaveLength(2);
   expect(card().querySelector("a")!.getAttribute("href")).toBe("/runs/latest");
   expect(card().textContent).toContain("Unverified publication");
+});
+
+it("plots only verified Garmin readings alongside Apple and explains missing measurements without fetching detail", () => {
+  const startMs = Date.parse("2026-12-29T13:00:00Z");
+  const wire = { ...outdoorWire, startMs, importedMs: startMs + 7200000,
+    distanceMeters: 6 * 1609.344, timerSeconds: 3600, elapsedSeconds: 3600 };
+  const parent = storedParent(wire);
+  const basis = garminDriftBasis(qualifyGarminWorkout(wire));
+  const first = { records: 360, samples: 360, coveredMs: 1800000, avgBpm: 140 };
+  const common = { method: driftMethod, basis };
+  const read = (d27HrDrift: unknown) => garminParentWorkout(wire.workoutId, { ...parent, d27HrDrift });
+  const fetch = vi.spyOn(globalThis, "fetch");
+  for (const [driftPct, avgBpm, label] of [[0, 140, "0.0%"], [-10, 126, "−10.0%"], [10, 154, "+10.0%"]] as const) {
+    const direct = read({ ...common, driftPct, first, second: { ...first, avgBpm }, maxGapMs: 5000 });
+    render({ workouts: [workouts[0], direct] });
+    expect(card().textContent).toContain("2 of 2 runs of 6+ mi with drift");
+    expect(card().querySelector("[aria-live]")!.textContent).toContain(label);
+    expect(points()[1].getAttribute("aria-label")).toContain("Garmin");
+    expect(card().querySelector("a")?.getAttribute("href")).toBe("/runs/" + wire.workoutId);
+    expect(card("efficiency").querySelector("[aria-live]")).toBeNull();
+  }
+  for (const [reason, text] of [["pause", "Paused run"], ["gap", "Gap in HR readings"], ["missing", "No usable HR readings"],
+    ["coverage", "Insufficient HR coverage"], ["timing", "Check recording times"]]) {
+    render({ workouts: [read({ ...common, reason })] });
+    expect(card().textContent).toContain(text);
+    expect(card().textContent).toContain("0 of 1 run of 6+ mi with drift");
+    expect(card().textContent).not.toContain("0.0%");
+  }
+  expect(fetch).not.toHaveBeenCalled();
 });

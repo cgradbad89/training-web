@@ -1,3 +1,4 @@
+import { validGarminHrDrift } from "./garminHrDrift";
 import { projectMetrics } from "./garminMetrics";
 import { consistentZone } from "@/lib/garmin/activityIdentity";
 import { runLimits } from "@/lib/garmin/runLimits";
@@ -153,6 +154,11 @@ export function qualifyGarminWorkout(row: GarminWire): QualifiedRun | QualifiedA
   return qualifyAdded(row);
 }
 
+function parentMillis(value: unknown) {
+  if (value instanceof Date) return +value;
+  if (value && typeof value === "object" && "toMillis" in value && typeof value.toMillis === "function") return value.toMillis();
+}
+
 /** Read one published Garmin `healthWorkouts` parent. Throws on anything else. */
 export function garminParentWorkout(id: string, data: Record<string, unknown>) {
   const summary = data.d27Summary as GarminWire | undefined;
@@ -160,5 +166,14 @@ export function garminParentWorkout(id: string, data: Record<string, unknown>) {
     summary.workoutId !== id || summary.activeGeneration !== data.activeGeneration ||
     summary.publicationRevision !== data.publicationRevision)
     throw Error("Invalid Garmin workout");
-  return projectMetrics(qualifyGarminWorkout(summary), summary.kind ?? "outdoor_run", data.d27Metrics);
+  const base = projectMetrics(qualifyGarminWorkout(summary), summary.kind ?? "outdoor_run", data.d27Metrics);
+  const workout: typeof base & Pick<HealthWorkout, "garminHrDrift"> = base;
+  if (data.d27HrDrift !== undefined && data.workoutId === id && data.source === "garmin" &&
+      data.sourceName === workout.sourceName && parentMillis(data.startDate) === +workout.startDate &&
+      parentMillis(data.endDate) === +workout.endDate &&
+      !data.entrySource && data.isRunLike === true && data.activityType === workout.activityType &&
+      data.displayType === workout.displayType && data.durationSeconds === workout.durationSeconds &&
+      data.distanceMeters === workout.distanceMeters && data.distanceMiles === workout.distanceMiles &&
+      validGarminHrDrift(data.d27HrDrift, workout)) workout.garminHrDrift = data.d27HrDrift;
+  return workout;
 }
