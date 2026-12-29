@@ -2,7 +2,7 @@ import type { WorkoutSourceFields } from "@/types/healthWorkout";
 import type { DetailProjection } from "@/types/workoutDetail";
 import { workoutCalculationBasis } from "./workoutCalculationCache";
 import { requiresPublishedDetail, workoutPublicationBasis } from "./workoutAnalysisRevision";
-import { type UserSettings } from "@/types/userSettings";
+import type { UserSettings } from "@/types/userSettings";
 
 /**
  * Training Load — TRIMP-inspired effort score.

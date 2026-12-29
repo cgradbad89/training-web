@@ -598,6 +598,8 @@ Each enabled routine check rereads seven dates and stages eligible runs before a
 
 ## Section 6 — Known Sharp Edges
 
+**D27 hosted type imports (GAR-METRICS-03A).** Node’s native `--experimental-transform-types` preserves a side-effect import for `import { type T }`. In the shared training load path this loaded `userSettings.ts` and then `firebase/firestore`, which the Web install supplies but the hosted lock omits. Use `import type { T }` for type-only declarations and keep runtime values in mixed imports. The [Quality Gate probe](tools/garmin-hosted/check-d27-runtime.mjs) checks the syntax of both service entrypoints and imports the shared detail, publisher settlement and worker provider modules offline under the pinned hosted runtime. [Local instructions](CLAUDE.md#d27-hosted-runtime-imports).
+
 **C07 and C08.** Manual drafts keep the same ID until confirmed. Guarded retries verify the server before resubmitting. Plan and session completion and AutoMatch use transactions. Offline completion cannot queue. Keep the screen open and retry after reconnecting.
 
 **One server Firestore copy (D27):** Next keeps `firebase-admin` external by default but would compile a direct `@google-cloud/firestore` import into each route. The client then rejects a `FieldValue` or `FieldPath` from `firebase-admin/firestore` before sending the commit, while reads and plain writes still work and single-copy emulator tests pass. `serverExternalPackages` in `next.config.ts` keeps both on the installed copy. `src/services/workoutFirestoreCopy.test.ts` covers it.

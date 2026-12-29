@@ -1,0 +1,10 @@
+FROM docker.io/library/node@sha256:987aaf3d2df4ec9686fff519d7a4f88b30843b1eed8576c14a045db49fcced96
+WORKDIR /app
+ENV NODE_DISABLE_COMPILE_CACHE=1 NODE_ENV=production
+COPY --chown=node:node package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+COPY --chown=node:node src src
+COPY --chown=node:node tools tools
+COPY --chown=node:node check-d27-runtime.mjs ./
+USER node
+ENTRYPOINT ["node", "--experimental-transform-types", "--disable-warning=ExperimentalWarning", "--import", "./tools/garmin-hosted/bootstrap.mjs", "./check-d27-runtime.mjs"]
