@@ -159,7 +159,7 @@ it("plots only verified Garmin readings alongside Apple and explains missing mea
   const read = (d27HrDrift: unknown) => garminParentWorkout(wire.workoutId, { ...parent, d27HrDrift });
   const fetch = vi.spyOn(globalThis, "fetch");
   for (const [driftPct, avgBpm, label] of [[0, 140, "0.0%"], [-10, 126, "−10.0%"], [10, 154, "+10.0%"]] as const) {
-    const direct = read({ ...common, driftPct, first, second: { ...first, avgBpm }, maxGapMs: 5000 });
+    const direct = read({ ...common, driftPct, first, second: { ...first, records: 361, samples: 361, avgBpm }, maxGapMs: 5000 });
     render({ workouts: [workouts[0], direct] });
     expect(card().textContent).toContain("2 of 2 runs of 6+ mi with drift");
     expect(card().querySelector("[aria-live]")!.textContent).toContain(label);

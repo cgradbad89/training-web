@@ -1,23 +1,23 @@
 # GARMIN workstream checkpoint
 
 - Workstream: GAR-INTEGRATION-FINAL
-- Milestone: GAR-01
-- Updated UTC: 2026-12-29T18:27:43+00:00
-- Updated Eastern: 2026-12-29T13:27:43-05:00
-- Objective: Reconcile integration status
-- Scope and authorization: Framework baseline only; downstream goal not launched. Future routine only after explicit launch.
-- Owner: GAR-INTEGRATION-FINAL designated writer; session assignment pending John
-- Branch: codex/gar-integration-final (reserved proposal, not created)
-- Worktree: training-web-worktrees/gar-integration-final (proposed)
-- Base SHA: 8a25566c228f72c6e1813f47e4c8628f294a14fb
-- Last verified implementation SHA: 8a25566c228f72c6e1813f47e4c8628f294a14fb
-- Engineering status: Proposed
-- Operational status: Awaiting owner decision
-- Work completed: Publisher rollout and active calorie allowlist reported; natural evidence remains separate
-- Changed paths: docs/program/status/GARMIN.md
-- Tests and actual results: No downstream tests; prior evidence referenced, framework checks separate.
-- Evidence references: PRs #188 #189 #191; GAR-DRIFT-02 report and management handoff
-- Remaining limitations: No new production verification; GAR-METRICS-05C and GAR-DRIFT-03 reports not located
-- Dependencies and blockers: Framework review and synchronization; verify latest refs, authority and writer
-- Owner decisions: Approve framework and explicitly launch; separate live approvals only if needed
-- Next executable action: Confirm assignment and reconcile exact merged/deployed refs
+- Milestone: GAR-01–03
+- Updated UTC: 2026-12-29T21:01:00Z
+- Updated Eastern: 2026-12-29T16:01:00-05:00
+- Objective: Reconcile releases, qualify measurements offline and prepare owner decisions.
+- Scope and authorization: John authorized synthetic engineering, gated branch publication and one review PR. No live access, historical operations, merge or deployment.
+- Owner: Exclusive GAR-INTEGRATION-FINAL session assigned by John, including this file.
+- Branch: codex/gar-integration-final
+- Worktree: ~/Desktop/Apps/training-web-worktrees/gar-integration-final
+- Base SHA: 4580c71f169c57f71aa00e24253490ab776bb8a7
+- Last verified implementation SHA: 4580c71f169c57f71aa00e24253490ab776bb8a7 before this checkpoint. Resolve the checkpoint commit via git log -1 -- docs/program/status/GARMIN.md.
+- Engineering status: Local candidate. Confirm publication by comparing HEAD and origin/codex/gar-integration-final.
+- Operational status: Earlier publisher serving and outdoor energy enabled per reports. GAR-13 and GAR-14 separately awaiting natural evidence and read authorization.
+- Work completed: Reconciled PRs and sanitized reports, reproduced and fixed impossible drift coverage, prepared independent readback procedures.
+- Changed paths: src/utils/garminHrDrift.ts, d27HrDrift.test.ts, TrainingQualityReport.test.tsx, docs/garmin/GAR-INTEGRATION-FINAL.md and this record.
+- Tests and actual results: 130 original focused passes. New regression failed before fix. Chart fixture lacked a terminal sample. Corrected and reran 131 passing. Pinned offline publisher and worker probes both passed. Node 24 validate passed with 92 lint warnings, 0 errors, 7347 passed / 171 skipped of 7518, 111 worker passes and the default Next build. Post-build npm test matched. Pinned SDK baseline passed 164/164.
+- Evidence references: [Integration review](../../garmin/GAR-INTEGRATION-FINAL.md), GAR-DRIFT-02 and GAR-METRICS-05B reports.
+- Remaining limitations: No independent natural publication observation. No native equivalence claim.
+- Dependencies and blockers: Keep #195 intensity/UI and #193 migration paths independent.
+- Owner decisions: No expansion, operations or release without separate approval.
+- Next executable action: Verify checkpoint publication, then GAR-04–12.
