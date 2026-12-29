@@ -1,3 +1,5 @@
+import { outdoorWire, storedParent } from "@/lib/garmin/__tests__/addedKindFixtures";
+import { garminParentWorkout } from "@/utils/garminWorkout";
 import { mpsToSecPerMile } from "@/utils/pace";
 import { expect, it, describe } from "vitest";
 import type { HealthWorkout } from "@/types/healthWorkout";
@@ -199,18 +201,12 @@ describe("comparison source rule", () => {
   const anySource = [...running, ...training];
   const apple = (date: string, patch: Partial<HealthWorkout> = {}) => run(date, 5, 3000, patch);
   const manual = (date: string) => run(date, 3, 1500, { entrySource: "manual", sourceName: "Manual Entry" });
-  // Shaped to pass the published Garmin run filter in annualWorkoutRecords.
-  const garmin = (date: string, patch: Partial<HealthWorkout> = {}) =>
-    run(date, 4, 2200, {
-      workoutId: "00000000-0000-4000-8000-0000" + date.replaceAll("-", ""),
-      sourceProvider: "garmin",
-      sourceName: "Garmin",
-      publicationStatus: "published",
-      activeGeneration: "a".repeat(64),
-      publicationRevision: 1,
-      availability: {},
-      ...patch,
-    } as Partial<HealthWorkout>);
+  const garmin = (date: string) => {
+    const startMs = +new Date(date + "T12:00:00");
+    const wire = { ...outdoorWire, startMs, importedMs: startMs + 3600000, publicationRevision: 2,
+      timerSeconds: 2200, elapsedSeconds: 2300, distanceMeters: 4 * 1609.344 };
+    return garminParentWorkout(wire.workoutId, { ...storedParent(wire), publicationRevision: wire.publicationRevision });
+  };
   const prior = annualCalendarRange("2025", "");
 
   it.each([
@@ -237,8 +233,7 @@ describe("comparison source rule", () => {
     expect(current.pace.value).toBe(seconds / miles);
   });
 
-  // Direct Garmin records reach this page only as runs. Other Garmin workouts
-  // arrive through Apple Health, under Garmin Connect's source identity.
+  // These fixtures represent Garmin Connect sessions mirrored by Apple Health.
   const session = (id: string, activityType: string, patch: Partial<HealthWorkout> = {}) =>
     run(id.slice(0, 10), 0, 1200, { workoutId: id, isRunLike: false, activityType, ...patch });
   const pair = (day: string, source: string, patch: Partial<HealthWorkout> = {}) => [
