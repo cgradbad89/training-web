@@ -5,7 +5,7 @@ import { Shield, BotMessageSquare } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
-import { TrainingQualityReport } from "./TrainingQualityReport";
+import { TrainingQualityReport, type QualityReturn } from "./TrainingQualityReport";
 import { SessionsToReview } from "./SessionsToReview";
 import { PlanInsightsSkeleton } from "./PlanInsightsSkeleton";
 import { PlanPerformanceActions } from "./PlanPerformanceActions";
@@ -61,6 +61,8 @@ type PlanInsightsReturn = {
   earlierOpen: boolean;
   disclosures: string[];
   filters: typeof defaultFilters;
+  quality?: QualityReturn;
+  sessionEpoch?: number;
 };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -83,9 +85,16 @@ function SectionHeader({
 export default function PlanInsightsPage() {
   const racePerformanceEnabled = isRacePerformanceDisplayEnabled();
   const { user, sessionEpoch, isSessionCurrent } = useAuth();
-  const [quality, setQuality] = useState(false);
-  const pageActive = usePathname() === "/plan-insights" && !quality;
   const uid = user?.uid ?? null;
+  const [saved] = useState(() => {
+    const entry = readActivityReportReturn<PlanInsightsReturn>("/plan-insights", uid);
+    return entry?.scope.sessionEpoch === undefined || entry.scope.sessionEpoch === sessionEpoch ? entry : undefined;
+  });
+  // Decide before enabling either Plan-only hydration path, including on Back.
+  const [quality, setQuality] = useState(!!saved?.scope.quality);
+  const [returning, setReturning] = useState(saved?.scope.quality);
+  const planDisclosures = useRef(saved?.scope.quality ? saved.scope.disclosures : []);
+  const pageActive = usePathname() === "/plan-insights" && !quality;
   const router = useRouter();
 
   function askCoach(question: string) {
@@ -103,6 +112,8 @@ export default function PlanInsightsPage() {
     restingHr,
     workoutsLoading,
     workoutsHistoryComplete,
+    workoutsFullReconciliationVersion,
+    workoutsMutationVersion,
     sourceHasLoaded,
     workoutsResolution,
     overridesResolution,
@@ -114,6 +125,17 @@ export default function PlanInsightsPage() {
   // Apply overrides and drop excluded workouts — same processing the old
   // per-page fetch did inline before setting local state.
   const workouts = useMemo(() => selectEffectiveWorkouts(rawWorkouts, overrides), [rawWorkouts, overrides]);
+  const corrections = useMemo(() => {
+    const ids = new Set<string>();
+    const revisions = [];
+    for (const [id, edit] of Object.entries(overrides)) {
+      if (edit.distanceMilesOverride != null || edit.durationSecondsOverride != null || edit.runTypeOverride != null) {
+        ids.add(id);
+        revisions.push([id, edit.updatedAt]);
+      }
+    }
+    return { ids, version: JSON.stringify(revisions) };
+  }, [overrides]);
   const plans = useMemo(() => allPlans.filter(isRunningPlan), [allPlans]);
   // Read-only performance sections handle their own prerequisites. A plan
   // refresh/error must not replace already-usable race and training evidence.
@@ -149,7 +171,6 @@ export default function PlanInsightsPage() {
   // Plan Insights is keyed off a user-selected race. By default we pick the
   // user's goal race (race.isActive); falling back to the soonest upcoming
   // race, then the most recent past race.
-  const [saved] = useState(() => readActivityReportReturn<PlanInsightsReturn>("/plan-insights", uid));
   const [selectedRaceId, setSelectedRaceId] = useState(saved?.scope.raceId ?? null);
   const [earlierOpen, setEarlierOpen] = useState(saved?.scope.earlierOpen ?? false);
   const [reviewFocus, setReviewFocus] = useState<string | null>(null);
@@ -451,6 +472,7 @@ export default function PlanInsightsPage() {
   useEffect(() => {
     if (
       !saved ||
+      saved.scope.quality ||
       restored.current ||
       loading ||
       racesResolution === "loading" ||
@@ -491,7 +513,28 @@ export default function PlanInsightsPage() {
     setReviewFocus("week-" + index);
   }
 
-  function rememberRecording(focusKey: string) {
+  function openDisclosures() {
+    return Array.from(document.querySelectorAll<HTMLDetailsElement>("details[open][data-disclosure]"),
+      d => d.dataset.disclosure!);
+  }
+
+  useEffect(() => {
+    if (quality || loading || plansResolution === "loading" || racesResolution === "loading") return;
+    document.querySelectorAll<HTMLDetailsElement>("details[data-disclosure]").forEach(el => {
+      if (planDisclosures.current.includes(el.dataset.disclosure!)) el.open = true;
+    });
+    planDisclosures.current = [];
+  }, [quality, loading, plansResolution, racesResolution]);
+
+  function changeView(next: boolean) {
+    if (next === quality) return;
+    if (next) planDisclosures.current = openDisclosures();
+    setReturning(undefined);
+    setQuality(next);
+  }
+
+  function rememberRecording(focusKey: string, state?: QualityReturn, panel?: HTMLElement | null) {
+    if (!isSessionCurrent(sessionEpoch)) return;
     rememberActivityReportReturn<PlanInsightsReturn>(
       uid,
       {
@@ -500,12 +543,12 @@ export default function PlanInsightsPage() {
         weeks: [...expandedWeeks],
         earlierOpen,
         filters,
-        disclosures: Array.from(
-          document.querySelectorAll<HTMLDetailsElement>("details[open][data-disclosure]"),
-          (d) => d.dataset.disclosure!,
-        ),
+        disclosures: state ? planDisclosures.current : openDisclosures(),
+        quality: state,
+        sessionEpoch,
       },
       focusKey,
+      panel,
     );
   }
 
@@ -1053,11 +1096,11 @@ export default function PlanInsightsPage() {
         >
           Plan Insights
         </h1>
-        <div role="group" aria-label="Plan Insights view" className="inline-flex max-w-full rounded-xl border border-border bg-surface p-1">
+        <div role="group" aria-label="Plan Insights view" className={styles.viewSwitch + " inline-flex max-w-full rounded-xl border border-border bg-surface p-1"}>
           {["Plan", "Training quality"].map((name, i) => {
             const selected = quality === (i === 1);
             return <button key={name} type="button" aria-pressed={selected}
-              onClick={() => setQuality(i === 1)}
+              onClick={() => changeView(i === 1)}
               className={"rounded-lg px-3 py-2.5 text-sm font-semibold " +
                 (selected ? "bg-card text-primary shadow-sm" : "text-textSecondary")}>
               {name}
@@ -1066,9 +1109,14 @@ export default function PlanInsightsPage() {
         </div>
       </header>
       {quality ? (
-        activityReady && settingsResolution === "success"
-          ? <TrainingQualityReport workouts={workouts} maxHr={maxHr} restingHr={restingHr} complete={completeHistory} />
-          : <p role="status">Training quality needs workout history, corrections and heart rate settings. Check the connection and reload.</p>
+        activityReady && sourceHasLoaded.settings && settingsResolution === "success"
+          ? <TrainingQualityReport workouts={workouts} maxHr={maxHr} restingHr={restingHr} complete={completeHistory}
+              historyVersion={JSON.stringify([uid, sessionEpoch, workoutsFullReconciliationVersion, workoutsMutationVersion, corrections.version])}
+              correctedIds={corrections.ids} remember={rememberRecording} saved={returning} position={saved?.position}
+              onReturnHandled={() => setReturning(undefined)} />
+          : <p role="status">{[workoutsResolution, overridesResolution, settingsResolution].includes("error")
+              ? "Training quality needs workout history, corrections and heart rate settings. Check the connection and reload."
+              : "Loading workout history, corrections and heart rate settings…"}</p>
       ) : (<>
         <div className={styles.controls + " mb-4"}>
           <button
