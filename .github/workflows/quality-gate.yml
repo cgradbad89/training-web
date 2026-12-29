@@ -34,3 +34,6 @@ jobs:
 
       - name: Type-check, lint, test, and build
         run: npm run validate
+
+      - name: Check offline D27 publisher and worker imports
+        run: node tools/garmin-hosted/check-d27-runtime.mjs
