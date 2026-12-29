@@ -1,6 +1,6 @@
 import { Timestamp } from "@google-cloud/firestore";
 import { randomUUID } from "node:crypto";
-import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { digest, exact, requireR1 } from "../../src/lib/garmin/routineContracts.server";
@@ -35,7 +35,7 @@ export function pairIncludes(id: string, data: Record<string, unknown>, workoutI
 
 // Paths in a file must never authorize arbitrary document writes. Child paths
 // are relative to a single native parent. Other documents have a closed list.
-function validateRun(run: RemovedRun, e: ReplaceEvidence) {
+export function validateRun(run: RemovedRun, e: ReplaceEvidence) {
   const { workoutId: id, parent, startMs, endMs, inventoryRow } = run;
   requireR1(typeof id === "string" && nativeId.test(id) && inventoryRow.ownerID === e.ownerUid &&
     inventoryRow.workoutID === id && inventoryRow.kind === "native" && parent.sourceName === "Connect" &&
@@ -71,9 +71,7 @@ function serialize(backup: ReplacementBackup) {
 }
 
 export function readBackup(file: string, evidence: ReplaceEvidence): ReplacementBackup {
-  const stat = lstatSync(file);
-  requireR1(stat.isFile() && (stat.mode & 0o777) === 0o600);
-  const { checksum, ...saved } = JSON.parse(readFileSync(file, "utf8"));
+  const { checksum, ...saved } = JSON.parse(privateRead(file));
   requireR1(checksum === digest(saved));
   const backup = decodeBackupValue(saved, (s, ns) => new Timestamp(s, ns)) as ReplacementBackup;
   exact(backup, "schema createdAt ownerUid runs");
@@ -81,6 +79,20 @@ export function readBackup(file: string, evidence: ReplaceEvidence): Replacement
     Array.isArray(backup.runs) && new Set(backup.runs.map(run => run.workoutId)).size === backup.runs.length);
   for (const run of backup.runs) validateRun(run, evidence);
   return backup;
+}
+
+export function privateDirectory(directory: string) {
+  const stat = lstatSync(directory);
+  requireR1(stat.isDirectory() && stat.uid === process.getuid!() && (stat.mode & 0o777) === 0o700);
+}
+
+export function privateRead(file: string) {
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    requireR1(stat.isFile() && stat.nlink === 1 && stat.uid === process.getuid!() && (stat.mode & 0o777) === 0o600);
+    return readFileSync(fd, "utf8");
+  } finally { closeSync(fd); }
 }
 
 function flush(path: string, bytes?: string) {
@@ -91,12 +103,18 @@ function flush(path: string, bytes?: string) {
   } finally { closeSync(fd); }
 }
 
-export function saveBackup(directory: string, backup: ReplacementBackup, evidence: ReplaceEvidence) {
+export function createPrivateFile(file: string, bytes: string) {
+  const directory = dirname(file);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  requireR1(lstatSync(directory).isDirectory());
-  const file = join(directory, "apple-replace-" + backup.createdAt + ".json");
-  flush(file, serialize(backup));
+  privateDirectory(directory);
+  flush(file, bytes);
   flush(directory);
+  requireR1(privateRead(file) === bytes);
+}
+
+export function saveBackup(directory: string, backup: ReplacementBackup, evidence: ReplaceEvidence) {
+  const file = join(directory, "apple-replace-" + backup.createdAt + ".json");
+  createPrivateFile(file, serialize(backup));
   requireR1(isDeepStrictEqual(readBackup(file, evidence), backup));
   return file;
 }

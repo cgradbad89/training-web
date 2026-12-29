@@ -1,22 +1,26 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { DocumentReference, QueryDocumentSnapshot, Transaction } from "@google-cloud/firestore";
+import type { DocumentReference, DocumentSnapshot, QueryDocumentSnapshot, Transaction } from "@google-cloud/firestore";
 import { requireR1 } from "../../src/lib/garmin/routineContracts.server";
 import type { SyncState } from "../../src/lib/garmin/scheduledSync.server";
 import { standingInventoryMatches, type OwnerInventory } from "../../src/services/ownerWorkoutInventory.server";
 import { standingOverride } from "../../src/services/ownerWorkoutOverride.server";
+import type { RunningShoe } from "../../src/types/shoe";
 import { stripUndefined } from "../../src/utils/stripUndefined";
 import {
   encodeBackupValue, groupCopies, isHiddenCopy, planLinks, newYorkDay, raceWorkoutIds, skipCause,
   type RemovedRun, type ReplaceEvidence, type ReplacementBackup, type SkipCause,
 } from "../../src/utils/appleRunReplacement";
 import { candidate, checkpoint, pairIncludes, readBackup, saveBackup, validateEvidence } from "./d29Backup.mts";
+import { approvedRecovery, compareSelection, prepareRecovery, verifyRecovery, type Selection } from "./d29Recovery.mts";
+import { checkDecisions, moveShoe, shoeSelection, sourceRule } from "./d29Shoes.mts";
 
-export type Mode = "dry" | "remove" | "link" | "undo";
+export type Mode = "dry" | "prepare" | "verify" | "remove" | "link" | "undo";
 type Context = {
   inventory: OwnerInventory;
   evidence: ReplaceEvidence;
-  control: () => Promise<Pick<SyncState, "active" | "firstSettled">>;
+  control: () => Promise<Pick<SyncState, "active" | "firstSettled"> &
+    { waiting?: number; retryable?: number; nextDate?: string | null }>;
   directory: string;
   log: (message: string) => void;
 };
@@ -32,16 +36,7 @@ function planWeeks(plan: Record<string, unknown>): Week[] {
   return weeks;
 }
 
-function shoeSelection(id: string, manual: Record<string, unknown>, automatic: Record<string, unknown>) {
-  const selection = manual[id];
-  const auto = (automatic.assignments as Record<string, RemovedRun["automaticShoe"]>)?.[id] ?? null;
-  const removed = (automatic.removedAt as Record<string, string>)?.[id] ?? null;
-  requireR1((selection == null || typeof selection === "string") &&
-    (auto === null || (typeof auto.shoeId === "string" && typeof auto.ruleId === "string")) &&
-    (removed === null || typeof removed === "string"));
-  return { manualShoe: { present: Object.hasOwn(manual, id), shoeId: selection ?? null },
-    automaticShoe: auto, automaticRemovedAt: removed };
-}
+const readShoe = (d: QueryDocumentSnapshot) => ({ ...d.data(), id: d.id } as RunningShoe);
 
 function miles(meters: unknown) {
   return typeof meters === "number" ? (meters / 1609.344).toFixed(2) + " mi" : "miles missing";
@@ -75,7 +70,7 @@ function describe(run: RemovedRun) {
 
 // listDocuments also includes missing intermediate parents. Descend through
 // those references so an unfamiliar nested collection cannot be orphaned.
-async function descendants(parent: DocumentReference): Promise<SavedDoc[]> {
+async function descendants(parent: DocumentReference, observe?: (path: string, doc: DocumentSnapshot) => void): Promise<SavedDoc[]> {
   const result: SavedDoc[] = [];
   async function visit(ref: DocumentReference) {
     for (const collection of await ref.listCollections()) {
@@ -87,8 +82,10 @@ async function descendants(parent: DocumentReference): Promise<SavedDoc[]> {
       for (let i = 0; i < refs.length; i += 20) {
         const batch = refs.slice(i, i + 20);
         const docs = await parent.firestore.runTransaction(tx => tx.getAll(...batch), readOnly);
-        for (const doc of docs) if (doc.exists)
+        for (const doc of docs) if (doc.exists) {
+          observe?.(doc.ref.path, doc);
           result.push({ path: doc.ref.path.slice(parent.path.length + 1), data: doc.data()! });
+        }
         await Promise.all(batch.map(visit));
       }
     }
@@ -97,7 +94,7 @@ async function descendants(parent: DocumentReference): Promise<SavedDoc[]> {
   return result.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) {
+export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string, confirmation?: string) {
   const { inventory, evidence, log } = ctx;
   const { db } = inventory;
   const { ownerUid: uid } = evidence;
@@ -109,17 +106,44 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
   const get = (path: string) => db.runTransaction(async tx => (await tx.get(doc(path))).data(), readOnly);
   const all = (name: string) => db.runTransaction(async tx => (await tx.get(collection(name))).docs, readOnly);
   const manualRef = doc("shoeAssignments/manual"), automaticRef = doc("shoeAssignments/automatic");
-  const current = () => inventory.session.ownerID === uid;
+  let approval: Selection | undefined;
+  const current = () => inventory.session.ownerID === uid && (mode !== "remove" ||
+    isDeepStrictEqual(approvedRecovery(file!, evidence, confirmation), approval));
   async function idle() {
     const control = await ctx.control();
+    if (mode !== "dry") requireR1(control.active === null && control.waiting === 0 &&
+      control.retryable === 0 && control.nextDate === null);
     requireR1(control.firstSettled && (!control.active || control.active.until <= Date.now()));
   }
 
-  async function select() {
-    const { rows } = await inventory.view();
+  async function select(): Promise<Selection> {
+    const { rows, version, reviews, lease, draining } = await inventory.view();
+    const strict = mode !== "dry";
+    if (strict) requireR1(!reviews && lease <= Date.now() && draining <= Date.now() &&
+      !rows.some(row => row.kind === "reservation"));
+    const revisions: Record<string, string> = {};
+    const track = (path: string, d: DocumentSnapshot) => {
+      if (strict && d.exists) {
+        requireR1(d.updateTime);
+        revisions[path] = d.updateTime.seconds + ":" + d.updateTime.nanoseconds;
+      }
+    };
+    const read = async (ref: DocumentReference) => {
+      const snapshot = await db.runTransaction(tx => tx.get(ref), readOnly);
+      track(ref.path, snapshot);
+      return snapshot.data();
+    };
+    const get = (path: string) => read(doc(path));
+    const dependencies = async (name: string) => {
+      const docs = await all(name);
+      for (const d of docs) track(root + name + "/" + d.id, d);
+      return docs;
+    };
+    const guard = strict ? await read(db.doc("garminEnrollmentWriteGuards/" + uid)) : undefined;
+    const shoes = strict ? (await dependencies("shoes")).map(readShoe) : [];
     const byId = new Map(rows.map(row => [row.workoutID, row]));
-    const races = raceWorkoutIds((await all("halfMarathonRaces")).map(d => d.data()));
-    const plans = await all("plans"), dismissed = await all("dismissedDuplicates");
+    const races = raceWorkoutIds((await dependencies("halfMarathonRaces")).map(d => d.data()));
+    const plans = await dependencies("plans"), dismissed = await all("dismissedDuplicates");
     const manual = await get("shoeAssignments/manual") ?? {}, automatic = await get("shoeAssignments/automatic") ?? {};
     let aggregate = await get("insights/aggregatedStats"), performance = await get("performanceState/current");
     const counts: Record<SkipCause, number> = { not_run: 0, has_route: 0, other_source: 0, outside_range: 0, race_linked: 0 };
@@ -140,11 +164,20 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
       }
       if (cause) {
         counts[cause]++;
+        if (strict && (cause === "race_linked" || cause === "has_route")) {
+          log("Protected copy, review required " + id);
+          throw Error("Protected selection");
+        }
         if (cause === "race_linked") log("race_linked " + newYorkDay(startMs) + " " + id);
         continue;
       }
+      track(ref.path, snapshot);
+      requireR1(!guard || (typeof guard.workoutRef === "string" && guard.workoutRef.toLowerCase() !== id.toLowerCase()));
       const matches = (name: string, field: string) => db.runTransaction(async tx =>
-        (await tx.get(collection(name).where(field, "==", id))).docs.map(pair), readOnly);
+        (await tx.get(collection(name).where(field, "==", id))).docs.map(d => {
+          track(root + name + "/" + d.id, d);
+          return pair(d);
+        }), readOnly);
       const related: SavedDoc[] = [];
       const feature = await get("performanceFeatures/" + id);
       if (feature) related.push({ path: "performanceFeatures/" + id, data: feature });
@@ -164,15 +197,30 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
 
       const run: RemovedRun = { workoutId: id, startMs, endMs, inventoryRow: row, parent,
         override: await get("workoutOverrides/" + id) ?? null, receipts: await matches("ownerWorkoutReceipts", "original.workoutID"),
-        subdocs: await descendants(ref), related, ...shoeSelection(id, manual, automatic),
+        subdocs: await descendants(ref, track), related, ...shoeSelection(id, manual, automatic),
         planEntries: plans.flatMap(plan => planWeeks(plan.data()).flatMap(week =>
-          week.entries.filter(entry => entry.matchedWorkoutId === id).map(entry => ({ planId: plan.id, entryId: entry.id })))),
-        dismissedPairs: dismissed.filter(d => pairIncludes(d.id, d.data(), id)).map(pair), linkedTo: null };
+          week.entries.filter(entry => entry.matchedWorkoutId === id).map(entry => ({ planId: plan.id, entryId: entry.id, original: entry })))),
+        dismissedPairs: dismissed.filter(d => pairIncludes(d.id, d.data(), id)).map(d => {
+          track(root + "dismissedDuplicates/" + d.id, d);
+          return pair(d);
+        }), linkedTo: null };
       log("Selected " + describe(run));
       runs.push(run);
     }
     log("Selected " + runs.length + " | skipped " + JSON.stringify(counts));
-    return runs;
+    if (strict) {
+      for (const group of groupCopies(runs)) {
+        const { groups, issues } = planLinks(group, [group[0]], new Set());
+        for (const issue of issues) log(issue.reason + " " + issue.workoutIds.join(", "));
+        requireR1(!issues.length && groups.length === 1);
+        checkDecisions(groups[0].primary, group);
+        for (const run of group) Object.assign(run, sourceRule(run, shoes));
+      }
+      const end = await inventory.view();
+      requireR1(end.version === version && !end.reviews && end.lease <= Date.now() && end.draining <= Date.now());
+      await idle();
+    }
+    return { runs, revisions, version };
   }
 
   // Compare every item in a batch before changing any of them. An absent
@@ -188,6 +236,7 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
         batch.push(item);
       }
       await idle();
+      requireR1(current());
       await db.runTransaction(async tx => {
         const parent = await tx.get(doc("healthWorkouts/" + run.workoutId));
         requireR1(restore ? isDeepStrictEqual(parent.data(), run.parent) : !parent.exists);
@@ -197,7 +246,11 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
           const saved = before[index];
           if (saved.exists) {
             requireR1(isDeepStrictEqual(saved.data(), item.data));
-            if (!restore) tx.delete(refs[index]);
+            if (!restore) {
+              const time = saved.updateTime;
+              requireR1(time && approval?.revisions[refs[index].path] === time.seconds + ":" + time.nanoseconds);
+              tx.delete(refs[index]);
+            }
           } else if (restore) tx.create(refs[index], stripUndefined(item.data));
         }
       }, single);
@@ -226,50 +279,21 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
       ...runs.map(r => doc("healthWorkouts/" + r.workoutId)));
     requireR1(originals.every(d => !d.exists) && copy.get("sourceProvider") === "garmin" &&
       copy.get("publicationStatus") === "published" && copy.get("isRunLike") === true);
-  }
-
-  async function moveShoe(runs: RemovedRun[], target: string) {
-    const [primary] = runs;
-    const shoe = primary.manualShoe.present ? primary.manualShoe.shoeId : primary.automaticShoe?.shoeId;
-    await idle();
-    await db.runTransaction(async tx => {
-      await checkTarget(tx, runs, target);
-      const [manualDoc, autoDoc] = await tx.getAll(manualRef, automaticRef);
-      const manual = { ...manualDoc.data() }, auto = autoDoc.data() ?? {};
-      const assignments = { ...auto.assignments }, removedAt = { ...auto.removedAt };
-      if (shoe !== undefined) requireR1(!Object.hasOwn(manual, target) || manual[target] === shoe);
-      if (primary.automaticRemovedAt) requireR1(!removedAt[target] || removedAt[target] === primary.automaticRemovedAt);
-      // All old keys move together. If none remain, verify the prior commit.
-      if (runs.every(({ workoutId: id }) => !Object.hasOwn(manual, id) && !assignments[id] && !removedAt[id])) {
-        requireR1((shoe === undefined || manual[target] === shoe) &&
-          (!primary.automaticRemovedAt || removedAt[target] === primary.automaticRemovedAt));
-        return;
-      }
-      for (const run of runs) {
-        const id = run.workoutId;
-        requireR1(isDeepStrictEqual(shoeSelection(id, manual, auto), {
-          manualShoe: run.manualShoe, automaticShoe: run.automaticShoe, automaticRemovedAt: run.automaticRemovedAt ?? null,
-        }));
-        delete manual[id];
-        delete assignments[id];
-        delete removedAt[id];
-      }
-      if (shoe !== undefined) manual[target] = shoe;
-      if (primary.automaticRemovedAt) removedAt[target] = primary.automaticRemovedAt;
-      if (shoe !== undefined || runs.some(r => r.manualShoe.present)) tx.set(manualRef, stripUndefined(manual));
-      if (runs.some(r => r.automaticShoe || r.automaticRemovedAt))
-        tx.set(automaticRef, stripUndefined({ ...auto, assignments, removedAt }));
-    }, single);
+    const races = raceWorkoutIds((await tx.get(collection("halfMarathonRaces"))).docs.map(d => d.data()));
+    requireR1(!races.has(target) && runs.every(r => !races.has(r.workoutId)));
+    return copy.data()!;
   }
 
   // planLinks permits at most one distinct entry. Check every plan in the
   // write transaction, including links to hidden copies and the target.
-  async function movePlans(runs: RemovedRun[], target: string) {
+  async function moveMetadata(runs: RemovedRun[], target: string) {
     const [expected] = runs.flatMap(r => r.planEntries);
     const ids = new Set(runs.map(r => r.workoutId));
     await idle();
     return db.runTransaction(async tx => {
-      await checkTarget(tx, runs, target);
+      const parent = await checkTarget(tx, runs, target);
+      const [manual, automatic, edit] = await tx.getAll(manualRef, automaticRef, doc("workoutOverrides/" + target));
+      const shoes = (await tx.get(collection("shoes"))).docs.map(readShoe);
       const plans = (await tx.get(collection("plans"))).docs;
       let found = false;
       let changed: Week[] | undefined;
@@ -279,6 +303,9 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
           const match = entry.matchedWorkoutId;
           if (!match || (match !== target && !ids.has(match))) continue;
           if (found || plan.id !== expected?.planId || entry.id !== expected.entryId) return false;
+          if ("original" in expected && !isDeepStrictEqual(entry, {
+            ...expected.original as object, matchedWorkoutId: match,
+          })) return false;
           found = true;
           if (match !== target) {
             changed = weeks.map(w => ({ ...w, entries: w.entries.map(e =>
@@ -286,8 +313,12 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
           }
         }
       }
+      if (found !== !!expected) return false;
+      const moved = moveShoe(runs, target, parent, edit.data(), shoes, manual.data() ?? {}, automatic.data() ?? {});
+      if (moved?.manual) tx.set(manualRef, stripUndefined(moved.manual));
+      if (moved?.auto) tx.set(automaticRef, stripUndefined(moved.auto));
       if (changed) tx.update(doc("plans/" + expected.planId), stripUndefined({ weeks: changed }));
-      return found === !!expected;
+      return true;
     }, single);
   }
 
@@ -321,25 +352,54 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
   }
 
   await idle();
-  if (mode === "dry" || mode === "remove") {
-    requireR1(!file);
-    const runs = await select();
-    if (mode === "dry" || !runs.length) return summary(runs, log);
+  if (mode === "dry" || mode === "prepare") {
+    requireR1(!file && !confirmation);
+    const selection = await select();
+    summary(selection.runs, log);
+    if (mode === "dry") return;
+    const path = prepareRecovery(ctx.directory, evidence, selection);
+    log("Private recovery prepared. Stop for independent verification: " + path);
+    return path;
+  }
+  if (mode === "verify") {
+    requireR1(file && !confirmation);
+    const fresh = await select();
+    const review = verifyRecovery(file, evidence, fresh, log);
+    summary(fresh.runs, log);
+    log("Verified. STOP for owner approval. Review code (15 minutes): " + review);
+    return review;
+  }
+  if (mode === "remove") {
+    requireR1(file && confirmation);
+    approval = approvedRecovery(file, evidence, confirmation);
+    compareSelection(approval, await select(), log);
+    const { runs } = approval;
     const backup: ReplacementBackup = { schema: "apple-run-replacement/v1",
       createdAt: new Date().toISOString(), ownerUid: uid, runs };
     const path = saveBackup(ctx.directory, backup, evidence);
     log("Verified backup " + path);
+    const remaining = { ...approval, revisions: { ...approval.revisions } };
     for (const run of runs) {
       try {
-        await idle();
+        compareSelection(remaining, await select(), log);
+        requireR1(current() && isDeepStrictEqual(readBackup(path, evidence), backup));
         await inventory.removeNative(run, current);
         log("Removed " + describe(run));
         await changeBatch(run, children(run), false);
         await changeBatch(run, pairs(run), false);
         await changeBatch(run, run.related ?? [], false);
         await verifyGone(run);
+        // Discount only this command's acknowledged deletes for the next
+        // fresh comparison, including a dismissed pair shared by two copies.
+        const deleted = ["healthWorkouts/" + run.workoutId, "workoutOverrides/" + run.workoutId,
+          ...run.receipts.map(r => "ownerWorkoutReceipts/" + r.id),
+          ...[...children(run), ...pairs(run), ...run.related ?? []].map(d => d.path)];
+        for (const key of deleted) delete remaining.revisions[root + key];
+        remaining.runs = remaining.runs.slice(1).map(r => ({ ...r, dismissedPairs:
+          r.dismissedPairs.filter(p => !run.dismissedPairs.some(old => old.id === p.id)) }));
+        remaining.version++;
       } catch {
-        log("Stopped at " + run.workoutId + ". Before importing, run undo with the same evidence and " + path);
+        log("Stopped at " + run.workoutId + ". Reconcile before import or conditional undo with " + path);
         throw Error("Removal incomplete");
       }
     }
@@ -381,6 +441,8 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
   }
 
   const state = await inventory.view();
+  requireR1(!state.reviews && state.lease <= Date.now() && state.draining <= Date.now() &&
+    !state.rows.some(row => row.kind === "reservation"));
   const parents = new Map((await all("healthWorkouts")).map(d => [d.id, d.data()]));
   const copies = state.rows.filter(row => row.kind === "publication" &&
     parents.get(row.workoutID)?.sourceProvider === "garmin" && parents.get(row.workoutID)?.isRunLike === true)
@@ -392,11 +454,10 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string) 
     const runs = [primary, ...duplicates];
     await idle();
     requireR1(runs.every(r => !parents.has(r.workoutId)));
-    if (!await movePlans(runs, target)) {
+    if (!await moveMetadata(runs, target)) {
       log("Plan conflict " + primary.workoutId + " -> " + target + ". Already matched elsewhere or entry changed. Retry after review.");
       continue;
     }
-    await moveShoe(runs, target);
     await carryOverride(primary, target);
     await inventory.view();
     checkpoint(file, backup, evidence, runs, target);
