@@ -77,3 +77,34 @@ describe("eight local Monday weeks",()=>{
     expect(build(run({publicationStatus:"withdrawn"})).eligibleRuns).toBe(0);
   });
 });
+
+describe("Training quality coverage parity", () => {
+  it("preserves both clocks for excessive zone time and missing recorded duration", () => {
+    const result = build(run({ durationSeconds: 200 }), run({ durationSeconds: NaN }), run({ durationSeconds: 0 }));
+    expect(result).toMatchObject({ measuredSeconds: 1200, eligibleSeconds: 200, measuredRuns: 3, eligibleRuns: 3, easyShare: 0.75 });
+  });
+
+  it("keeps the approved 22-run example, including the load-only Dec 7 week", () => {
+    // Offset from Nov 9, recorded minutes, V2 load, then measured band minutes.
+    const examples = [
+      [1,40,60,40,0,0], [3,50,126,19,16,12], [6,77,137,58,13,4],
+      [8,41,60,41,0,0], [10,39,93], [13,85,156,63,15,3],
+      [15,45,74,36,6,1], [18,33,47,33,0,0], [20,92,173,67,18,5],
+      [22,45,68,45,0,0], [24,49,126,18,17,11], [27,81,137,73,7,1],
+      [29,35,54], [32,40,62], [34,95,174],
+      [36,44,61,44,0,0], [38,52,118,22,19,10], [41,88,166,61,18,5],
+      [43,40,59,40,0,0], [45,45], [48,100,183,77,16,5], [50,42,63,42,0,0],
+    ];
+    const workouts = examples.map(([offset, minutes, load, easy, moderate, hard]) => run({
+      workoutId: String(offset), startDate: new Date(2026, 10, 9 + offset, 8), durationSeconds: minutes * 60,
+      trainingLoadV2: load ?? null, zoneBreakdown: easy === undefined ? undefined : cache([0, easy*60, moderate*60, hard*60, 0]),
+    }));
+    const report = buildTrainingQuality(workouts, anchors, new Date(2026, 11, 29, 12));
+    expect(report).toMatchObject({ eligibleRuns: 22, measuredRuns: 17, totalLoad: 2197, eligibleSeconds: 75480, measuredSeconds: 58860 });
+    expect(report.weeks[4]).toMatchObject({ weekStart: "2026-12-07", load: 290, measuredRuns: 0 });
+    const totals = (["runsWithLoad", "easySeconds", "moderateSeconds", "hardSeconds"] as const)
+      .map(key => report.weeks.reduce((sum, week) => sum + week[key], 0));
+    expect(totals).toEqual([21, 46740, 8700, 3420]);
+    expect(Math.round(report.easyShare! * 100)).toBe(79);
+  });
+});

@@ -13,7 +13,9 @@ const h = vi.hoisted(() => ({
   sessionEpoch: 1,
   pathname: "/plan-insights",
   isSessionCurrent: vi.fn((epoch: number) => epoch === 1),
-  rawRoute: vi.fn(), mileSplits: vi.fn(),
+  rawRoute: vi.fn(), mileSplits: vi.fn(), delta: vi.fn(), physiology: vi.fn(),
+  vo2: vi.fn(async () => ({ entries: [], docsRead: 0 })),
+  stream: vi.fn(async () => ({ samples: [], chunks: 0 })),
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { uid: "u1" }, sessionEpoch: h.sessionEpoch, isSessionCurrent: h.isSessionCurrent }) }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => null, useRouter: () => ({ push: vi.fn() }), usePathname: () => h.pathname }));
@@ -33,16 +35,23 @@ vi.mock("next/link", () => ({
     if (href) window.history.pushState(null, "", href);
   }}>{children}</a>,
 }));
-vi.mock("@/services/healthWorkouts", () => ({ fetchHealthWorkouts: h.workouts, fetchHealthWorkoutsInRange: vi.fn() }));
+vi.mock("@/services/healthWorkouts", () => ({ fetchHealthWorkouts: h.workouts, fetchHealthWorkoutsInRange: h.delta }));
 vi.mock("@/services/plans", () => ({ fetchPlans: h.plans }));
 vi.mock("@/services/races", () => ({ fetchRaces: h.races }));
 vi.mock("@/services/workoutOverrides", () => ({ fetchAllOverrides: h.overrides }));
 vi.mock("@/services/userSettings", () => ({ fetchUserSettings: h.settings }));
 // Keep the real hydration hook, but never initialize a Firestore read for optional evidence.
 vi.mock("@/services/physiologyEvidenceFirestore", () => ({
-  fetchVo2EvidenceWindow: async () => ({ entries: [], docsRead: 0 }),
-  fetchHrStreamBounded: async () => ({ samples: [], chunks: 0 }),
+  fetchVo2EvidenceWindow: h.vo2,
+  fetchHrStreamBounded: h.stream,
 }));
+vi.mock("@/hooks/usePhysiologyEvidence", async importOriginal => {
+  const actual = await importOriginal<typeof import("@/hooks/usePhysiologyEvidence")>();
+  return { ...actual, usePhysiologyEvidence(args: Parameters<typeof actual.usePhysiologyEvidence>[0]) {
+    h.physiology(args.enabled);
+    return actual.usePhysiologyEvidence(args);
+  } };
+});
 vi.mock("@/services/fastFinishSplits", () => ({ hydrateFastFinishSplits: h.hydrate }));
 vi.mock("@/utils/routeCache", () => ({ getRouteCacheEpoch: () => 0, getRoutePoints: h.rawRoute }));
 vi.mock("@/utils/mileSplitsCache", () => ({ getMileSplits: h.mileSplits }));
@@ -559,4 +568,133 @@ it("defaults to Plan and switches to quality without extra reads or race cutoff"
   expect(reads()).toEqual(before);
   await act(async () => plan.click());
   expect(container.querySelector('[aria-label="Training quality"]')).toBeNull();
+});
+
+describe("Training quality activity return and readiness", () => {
+  const views = () => container.querySelectorAll<HTMLButtonElement>('[aria-label="Plan Insights view"] button');
+  const quality = () => act(async () => views()[1].click());
+  const card = () => container.querySelector<HTMLElement>('[data-kind="durability"]')!;
+  const latest = () => card().querySelector<HTMLAnchorElement>("a")!;
+  const readings = () => card().querySelectorAll<HTMLButtonElement>('[role="group"] button');
+  function recorded(id: string, day: number, hrDriftPct: number) {
+    return { ...run(), workoutId: id, displayType: "Outdoor Run", sourceName: "Synthetic Watch",
+      startDate: new Date(2026, 9, day, 10), endDate: new Date(2026, 9, day, 11), hrDriftPct };
+  }
+  const rows = [recorded("new", 20, 1.5), recorded("old/id", 19, 0)];
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 21, 12));
+    h.workouts.mockResolvedValue(rows);
+  });
+  async function back(link: HTMLAnchorElement, change?: () => void) {
+    await act(async () => link.click());
+    await act(async () => root.render(<div>Run Detail</div>));
+    window.history.back();
+    change?.();
+    await act(async () => root.render(<AppDataProvider uid="u1"><Page /></AppDataProvider>));
+    await flush();
+  }
+
+  it("keeps reads and provider versions fixed on point, disclosure, focus and coverage changes", async () => {
+    await mount();
+    const snapshot = () => [...[h.workouts, h.plans, h.races, h.overrides, h.settings, h.delta, h.hydrate, h.rawRoute,
+      h.mileSplits, h.vo2, h.stream].map(fn => fn.mock.calls.length),
+      appData.workoutsMutationVersion, appData.workoutsFullReconciliationVersion];
+    const before = snapshot();
+    const original = appData.workouts;
+    await quality();
+    await act(async () => { readings()[0].focus(); readings()[0].click(); card().querySelector("summary")!.click(); });
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!.click());
+    const filter = container.querySelector("dialog select") as HTMLSelectElement;
+    await act(async () => { filter.value = "missing"; filter.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(snapshot()).toEqual(before);
+    expect(appData.workouts).toBe(original);
+    expect(window.history.state?.activityReportReturn).toBeUndefined();
+  });
+
+  it("restores the selected recording, focus, disclosures and Plan scope without enabling physiology", async () => {
+    vi.stubEnv("NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV", "production");
+    h.plans.mockResolvedValue([{ id: "linked", name: "Test", isActive: true, status: "active", startDate: "2026-10-12",
+      weeks: [1, 2].map(weekNumber => ({ weekNumber, entries: [] })) }]);
+    h.races.mockResolvedValue([race(), race({ id: "other", isActive: false, raceDate: "2026-10-18", linkedPlanId: "linked" })]);
+    await mount();
+    const picker = () => container.querySelector<HTMLSelectElement>("#race-picker")!;
+    await act(async () => { picker().value = "other"; picker().dispatchEvent(new Event("change", { bubbles: true })); });
+    const filters = () => container.querySelectorAll<HTMLSelectElement>("#intensity select");
+    const week = () => container.querySelector<HTMLButtonElement>('[data-activity-return="week-0"]')!;
+    await act(async () => { filters()[2].value = "Duration"; filters()[2].dispatchEvent(new Event("change", { bubbles: true })); });
+    await act(async () => week().click());
+    const expanded = week().getAttribute("aria-expanded");
+    await quality();
+    expect(readings()).toHaveLength(2);
+    await act(async () => { readings()[0].click(); card().querySelector("details")!.open = true; });
+    expect(latest().getAttribute("href")).toBe("/runs/old%2Fid");
+    await back(latest(), () => { h.physiology.mockClear(); h.hydrate.mockClear(); });
+    expect(h.physiology.mock.calls.every(([enabled]) => !enabled)).toBe(true);
+    expect(h.hydrate).not.toHaveBeenCalled();
+    expect(views()[1].getAttribute("aria-pressed")).toBe("true");
+    expect(readings()[0].getAttribute("aria-pressed")).toBe("true");
+    expect(card().querySelector("details")!.open).toBe(true);
+    expect(document.activeElement).toBe(latest());
+    await act(async () => views()[0].click());
+    expect(picker().value).toBe("other");
+    expect(filters()[2].value).toBe("Duration");
+    expect(week().getAttribute("aria-expanded")).toBe(expanded);
+  });
+
+  it("restores a coverage filter and its scroll panel without a transient fast-finish request", async () => {
+    await mount();
+    await quality();
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!.click());
+    const select = () => container.querySelector<HTMLSelectElement>("dialog select")!;
+    await act(async () => { select().value = "missing"; select().dispatchEvent(new Event("change", { bubbles: true })); });
+    const panel = () => container.querySelector<HTMLElement>("[data-activity-report-scroll]")!;
+    panel().scrollTop = 70;
+    await back(panel().querySelector("a")!, () => h.hydrate.mockClear());
+    expect(select().value).toBe("missing");
+    expect(panel().scrollTop).toBe(70);
+    expect(document.activeElement).toBe(panel().querySelector("a"));
+    expect(h.hydrate).not.toHaveBeenCalled();
+  });
+
+  it.each(["uid", "epoch", "fresh"])("does not restore a retired %s scope", async mode => {
+    await mount();
+    await quality();
+    await back(latest(), () => {
+      const saved = window.history.state.activityReportReturn;
+      if (mode === "uid") saved.uid = "retired";
+      if (mode === "epoch") saved.scope.sessionEpoch = -1;
+      window.history.replaceState(mode === "fresh" ? null : { activityReportReturn: saved }, "", "/plan-insights");
+    });
+    expect(views()[0].getAttribute("aria-pressed")).toBe("true");
+    expect(card()).toBeNull();
+  });
+
+  it.each(["workouts", "settings", "overrides"] as const)("hides retained evidence during a pending and failed %s refresh", async source => {
+    await mount();
+    await quality();
+    expect(card().textContent).toContain("+1.5%");
+    let reject!: (reason: Error) => void;
+    h[source].mockReturnValueOnce(new Promise((_, no) => { reject = no; }));
+    const refresh = { workouts: appData.refreshWorkouts, settings: appData.refreshSettings, overrides: appData.refreshOverrides }[source];
+    let result!: Promise<void>;
+    await act(async () => { result = refresh(); });
+    expect(card()).toBeNull();
+    expect(container.textContent).not.toContain("Zone coverage");
+    await act(async () => { reject(new Error("synthetic unavailable")); await result.catch(() => {}); });
+    expect(container.textContent).toContain("Check the connection");
+    expect(container.textContent).not.toContain("+1.5%");
+    expect(container.textContent).not.toContain("Zone coverage");
+  });
+
+  it("withholds all three correction types supplied by AppData while retaining their recorded membership", async () => {
+    h.workouts.mockResolvedValue([...rows, recorded("third", 18, 2)]);
+    h.overrides.mockResolvedValue({ new: { distanceMilesOverride: 7 }, "old/id": { durationSecondsOverride: 3500 },
+      third: { runTypeOverride: "Outdoor Run" } });
+    await mount();
+    await quality();
+    expect(readings()).toHaveLength(0);
+    expect(card().querySelectorAll("li")).toHaveLength(3);
+    expect([...card().querySelectorAll("li")].every(row => row.textContent?.includes("Corrected run"))).toBe(true);
+  });
 });
