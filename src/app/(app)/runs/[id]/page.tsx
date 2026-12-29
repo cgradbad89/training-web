@@ -225,8 +225,8 @@ function getDriftBadgeLevel(
 }
 
 function parseDuration(s: string): number | null {
+  if (!/^\d+:(?:[0-5]?\d:)?[0-5]?\d(?:\.\d+)?$/.test(s.trim())) return null;
   const parts = s.split(":").map(Number);
-  if (parts.some(isNaN)) return null;
   if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
   if (parts.length === 2) return parts[0] * 60 + parts[1];
   return null;
@@ -1510,12 +1510,15 @@ export default function RunDetailPage() {
 
     const limited = guardedManualActivity();
     const errors: FieldErrors = {};
-    if (limited && changes.distanceMilesOverride != null &&
-      !(changes.distanceMilesOverride > 0 && changes.distanceMilesOverride <= MAX_OVERRIDE_MILES)) {
-      errors.distance = `Distance must be more than 0 and no more than ${MAX_OVERRIDE_MILES}.`;
+    if (changes.distanceMilesOverride != null &&
+      (!Number.isFinite(distance) || changes.distanceMilesOverride < 0 ||
+        (limited && (changes.distanceMilesOverride === 0 || changes.distanceMilesOverride > MAX_OVERRIDE_MILES)))) {
+      errors.distance = limited
+        ? `Distance must be more than 0 and no more than ${MAX_OVERRIDE_MILES}.`
+        : "Distance cannot be negative.";
     }
     if (changes.durationSecondsOverride !== undefined && formDuration && (duration === null ||
-      (limited && !(Number.isSafeInteger(duration) && duration > 0 && duration <= MAX_OVERRIDE_SECONDS)))) {
+      !Number.isFinite(duration) || (limited && (!Number.isSafeInteger(duration) || duration <= 0 || duration > MAX_OVERRIDE_SECONDS)))) {
       errors.duration = "Enter the duration in a format like 45:30.";
     }
     setFieldErrors(errors);
@@ -1801,12 +1804,13 @@ export default function RunDetailPage() {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="text-xs text-textSecondary block mb-1">
+              <label htmlFor="edit-run-distance" className="text-xs text-textSecondary block mb-1">
                 Distance (mi)
               </label>
               <input
                 type="number"
                 step="0.01"
+                id="edit-run-distance"
                 value={formDistance}
                 onChange={(e) => { setFormDistance(e.target.value); setFieldErrors(({ duration }) => ({ duration })); }}
                 placeholder={workout.distanceMiles.toFixed(2)}
@@ -1822,11 +1826,12 @@ export default function RunDetailPage() {
               </span>
             </div>
             <div>
-              <label className="text-xs text-textSecondary block mb-1">
+              <label htmlFor="edit-run-duration" className="text-xs text-textSecondary block mb-1">
                 Duration (H:MM:SS or M:SS)
               </label>
               <input
                 type="text"
+                id="edit-run-duration"
                 value={formDuration}
                 onChange={(e) => { setFormDuration(e.target.value); setFieldErrors(({ distance }) => ({ distance })); }}
                 placeholder={formatDuration(workout.durationSeconds)}
@@ -1844,15 +1849,16 @@ export default function RunDetailPage() {
           </div>
 
           {workout.isRunLike && (
-            <div>
-              <label className="text-xs text-textSecondary block mb-1.5">
+            <fieldset>
+              <legend className="text-xs text-textSecondary block mb-1.5">
                 Run Type
-              </label>
+              </legend>
               <div className="flex gap-2 flex-wrap">
                 {["Run", "Treadmill Run", "OTF", "Long Run"].map((type) => (
                   <button
                     key={type}
                     type="button"
+                    aria-pressed={formRunType === type}
                     onClick={() => setFormRunType(type)}
                     className={`min-h-9 px-3 py-1.5 text-xs font-semibold rounded-full transition-colors ${
                       formRunType === type
@@ -1864,11 +1870,11 @@ export default function RunDetailPage() {
                   </button>
                 ))}
               </div>
-            </div>
+            </fieldset>
           )}
 
           <div>
-            <label className="text-xs text-textSecondary block mb-1">
+            <label htmlFor="edit-run-shoe" className="text-xs text-textSecondary block mb-1">
               Shoe
             </label>
             {assignableShoes.length === 0 ? (
@@ -1880,6 +1886,7 @@ export default function RunDetailPage() {
               </p>
             ) : (
               <select
+                id="edit-run-shoe"
                 value={selectedShoeId ?? ""}
                 onChange={(e) => setSelectedShoeId(e.target.value || null)}
                 className="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-textPrimary focus:outline-none focus:ring-2 focus:ring-primary"

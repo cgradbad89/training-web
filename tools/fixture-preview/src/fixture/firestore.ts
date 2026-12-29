@@ -99,8 +99,13 @@ function compare(a: ReturnType<typeof scalar>, b: ReturnType<typeof scalar>) {
 }
 
 function matches(row: Snapshot, clause: Extract<Constraint, { type: "where" }>) {
-  const actual = field(row, clause.field);
-  if (actual === undefined) return false;
+  const stored = field(row, clause.field);
+  if (stored === undefined) return false;
+  // Generated workout timestamps are ISO strings. Date-bounded readers use
+  // millisecond comparisons. Keep calendar-only keys as strings.
+  const actual = (clause.value instanceof Date || clause.value instanceof Timestamp) &&
+    typeof stored === "string" && /^\d{4}-\d{2}-\d{2}T/.test(stored)
+    ? Date.parse(stored) : stored;
   const expected = scalar(clause.value);
   const difference = compare(actual, expected);
   switch (clause.operator) {
