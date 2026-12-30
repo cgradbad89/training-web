@@ -266,7 +266,7 @@ describe("delayed workout full-reconciliation AutoMatch integration", () => {
       uid,
       workoutDeltaStartDate(newestDate),
       undefined,
-      { serverOnly: true }
+      { serverOnly: true, onHistory: expect.any(Function) }
     );
     expect(latest?.workouts.map((workout) => workout.workoutId)).not.toContain(
       delayedWorkout.workoutId

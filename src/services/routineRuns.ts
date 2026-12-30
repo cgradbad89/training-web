@@ -96,6 +96,11 @@ export function watchRuns(uid: string, refresh: (live: boolean) => void) {
     document.removeEventListener("visibilitychange", resume);
   };
 }
+// The provider owns invalidation after it has verified request ownership.
+// Changing generation inside the read would hide the failure from that guard.
+export function markRoutineHistoryIncomplete() {
+  incomplete = true;
+}
 export function invalidateRoutineRuns() {
   generation++;
   incomplete = true;
@@ -155,7 +160,7 @@ async function snapshot(uid: string, from: number, through: number, id?: string)
       page.version < version ||
       (current !== null && page.version !== current) ||
       !Array.isArray(page.rows) ||
-      page.rows.length > 20 ||
+      page.rows.length > 20 || offset + page.rows.length > 3200 ||
       (page.next !== null && (page.next !== offset + 20 || page.rows.length !== 20 || page.next > 3200))
     )
       throw Error("Stale run history");
@@ -196,13 +201,15 @@ export async function combinedRuns(
   through = Number.MAX_SAFE_INTEGER,
 ): Promise<HealthWorkout[]> {
   if (!routineEnabled()) return native;
+  const revision = generation;
   try {
     const runs = await snapshot(uid, from, through);
+    if (revision !== generation) throw Error("Stale run history");
     const rows = joinRuns(native, runs);
     if (from === 0 && through === Number.MAX_SAFE_INTEGER) incomplete = false;
     return rows;
   } catch (error) {
-    incomplete = true;
+    if (revision === generation) incomplete = true;
     throw error;
   }
 }

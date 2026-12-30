@@ -1279,15 +1279,23 @@ export default function ShoesPage() {
   const [usageSource, setUsageSource] = useState<string | null>(saved?.scope.source ?? null);
   const returnFallback = useRef<HTMLSelectElement>(null);
   const restored = useRef(false);
-  const { workouts, overrides, plans, workoutsLoading, workoutsHistoryComplete, workoutsResolution, overridesResolution, refreshWorkouts, refreshOverrides } = useAppData();
+  const { workouts, overrides, plans, workoutsLoading, workoutsHistoryComplete, withdrawnWorkoutIds, workoutsResolution, overridesResolution, refreshWorkouts, refreshOverrides } = useAppData();
   const { shoes, assignments, manual, automatic, loading: shoesLoading, retry, error, shoesFailed, assignmentsFailed } = useShoeData();
   const [older, setOlder] = useState<{ uid: string; workouts: HealthWorkout[] } | null>(null);
-  const [historyAttempt, setHistoryAttempt] = useState(0);
   const [historyError, setHistoryError] = useState(false);
+
+  // A complete reconciliation supersedes this fallback, including rows
+  // absent from the latest snapshot. Never reuse it on a later truncation.
+  if (workoutsHistoryComplete && (older || historyError)) {
+    setOlder(null);
+    setHistoryError(false);
+  }
+  const needsArchive = !routineEnabled() && workoutsHistoryComplete === false &&
+    workoutsResolution !== "error" && !workoutsLoading;
 
   // The shared list has a cap. Include older saved assignments in lifetime mileage.
   useEffect(() => {
-    if (routineEnabled() || !uid || workoutsLoading || workoutsHistoryComplete !== false || older?.uid === uid) return;
+    if (!needsArchive || !uid || older?.uid === uid || historyError) return;
     let current = true;
     fetchHealthWorkouts(uid, { serverOnly: true }).then((all) => {
       if (current) setOlder({ uid, workouts: all });
@@ -1297,20 +1305,22 @@ export default function ShoesPage() {
       setHistoryError(true);
     });
     return () => { current = false; };
-  }, [uid, older, workoutsLoading, workoutsHistoryComplete, historyAttempt]);
+  }, [uid, older, needsArchive, historyError]);
 
   const activities = useMemo(() => {
     const complete = new Map(
-      (!routineEnabled() && older && older.uid === uid ? older.workouts : []).map((run) => [run.workoutId, run]),
+      (!routineEnabled() && !workoutsHistoryComplete && older?.uid === uid ? older.workouts : [])
+        .filter(run => !withdrawnWorkoutIds?.has(run.workoutId))
+        .map(run => [run.workoutId, run]),
     );
     for (const run of workouts) complete.set(run.workoutId, run);
     return selectEffectiveWorkouts([...complete.values()].sort((a, b) => b.startDate.getTime() - a.startDate.getTime()), overrides);
-  }, [workouts, older, uid, overrides]);
+  }, [workouts, older, uid, overrides, workoutsHistoryComplete, withdrawnWorkoutIds]);
   const activeRunningPlan = useMemo(() => findActiveRunningPlan(plans), [plans]);
   // Without assignments or runs, a shoe's mileage and run count are unknown, not zero.
   const activityUnavailable = assignmentsFailed || (workoutsResolution === "error" && activities.length === 0);
   const loading = shoesLoading || workoutsLoading ||
-    (workoutsHistoryComplete === false && older?.uid !== uid && !historyError);
+    (needsArchive && older?.uid !== uid && !historyError);
   const [editingShoe, setEditingShoe] = useState<RunningShoe | null | "new">(null);
   const [editingRule, setEditingRule] = useState<{ rule: ShoeAutoAssignRule | null; shoe: RunningShoe | null } | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<RunningShoe | null>(null);
@@ -1335,7 +1345,7 @@ export default function ShoesPage() {
   const years = [...new Set([now.getFullYear(), Number(year), ...activities.filter((run) => run.isRunLike)
     .map((run) => run.startDate.getFullYear())])].filter((value) => Number.isInteger(value) && value > 0)
     .sort((a, b) => b - a);
-  const usageReady = workoutsResolution === "success" && overridesResolution === "success" && !error;
+  const usageReady = workoutsResolution === "success" && overridesResolution === "success" && !error && !(needsArchive && historyError);
   const yearRuns = activities.filter((run) => run.isRunLike && run.startDate <= now &&
     String(run.startDate.getFullYear()) === year);
   const rotation = shoeRotation(activities, assignments, now);
@@ -1448,8 +1458,8 @@ export default function ShoesPage() {
           if (workoutsResolution === "error") void refreshWorkouts();
           if (overridesResolution === "error") void refreshOverrides();
         }} />}
-      {historyError && <LoadErrorNotice message="Older activities could not be loaded. Displayed mileage may be incomplete."
-        onRetry={() => { setHistoryError(false); setHistoryAttempt(value => value + 1); }} />}
+      {needsArchive && historyError && <LoadErrorNotice message="Older activities could not be loaded. Displayed mileage may be incomplete."
+        onRetry={() => setHistoryError(false)} />}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div role="group" className={segmentGroupClass} aria-label="Shoe inventory">
           {(["active", "retired", "all"] as const).map((value) => (
@@ -1555,7 +1565,7 @@ export default function ShoesPage() {
       {pending && <RuleActionModal
         pending={pending}
         count={activityUnavailable ? null : ruleRuns.size}
-        miles={historyError ? null : ruleMiles}
+        miles={needsArchive && historyError ? null : ruleMiles}
         onConfirm={(action) => handleRuleAction(pending, action)}
         onClose={() => setPending(null)}
       />}

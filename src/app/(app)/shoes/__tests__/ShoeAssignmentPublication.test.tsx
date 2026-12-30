@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   overrides: {}, plans: [], overridesResolution: "success" as "loading" | "success",
   workouts: [] as HealthWorkout[], shoes: [] as RunningShoe[], persisted: {} as Record<string, string | null>,
   save: vi.fn(), subscribe: vi.fn(), refresh: vi.fn(), autoSave: vi.fn(), change: vi.fn(),
+  archive: vi.fn(), complete: true, withdrawn: new Set<string>(),
   automatic: {} as RuleShoeAssignments,
   publish: () => {},
 
@@ -32,12 +33,13 @@ vi.mock("next/link", () => ({
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({
   workouts: h.workouts, overrides: h.overrides, plans: h.plans, maxHr: 185, restingHr: 60,
-  workoutsLoading: false, workoutsHistoryComplete: true, workoutsResolution: "success", overridesResolution: h.overridesResolution, settingsResolution: "success", userSettings: null,
+  workoutsLoading: false, workoutsHistoryComplete: h.complete, withdrawnWorkoutIds: h.withdrawn, workoutsResolution: "success", overridesResolution: h.overridesResolution, settingsResolution: "success", userSettings: null,
   patchTrainingLoad: vi.fn(), patchOverrides: vi.fn(), refreshWorkouts: h.refresh,
 }) }));
 vi.mock("@/hooks/useEnrichTrainingLoads", () => ({ useEnrichTrainingLoads: vi.fn() }));
 vi.mock("@/utils/routeCache", () => ({ prefetchRoutes: vi.fn() }));
 vi.mock("@/hooks/useUnsavedChanges", () => ({ useUnsavedChanges: vi.fn() }));
+vi.mock("@/services/healthWorkouts", () => ({ fetchHealthWorkouts: h.archive }));
 vi.mock("@/services/shoes", () => ({
   subscribeShoes: h.subscribe, persistNewShoeAssignments: h.autoSave, changeShoeRule: h.change, saveShoeRule: vi.fn(),
   saveManualAssignments: h.save, createShoe: vi.fn(), updateShoe: vi.fn(), deleteShoe: vi.fn(),
@@ -72,6 +74,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2026, 9, 5, 12));
   window.history.replaceState(null, "", "/");
   h.overridesResolution = "success";
+  h.complete = true; h.withdrawn = new Set(); h.archive.mockReset();
   h.uid = "A"; h.epoch = h.currentEpoch = 1;
   h.workouts = [{ workoutId: "run", isRunLike: true, hasRoute: false, activityType: "HKWorkoutActivityTypeRunning", displayType: "Outdoor Run", startDate: new Date(2026, 9, 5, 8), distanceMiles: 3, durationSeconds: 1800, avgPaceSecPerMile: 600, avgHeartRate: 140 } as HealthWorkout];
   h.shoes = ["A", "B"].map(id => ({ id, name: `Shoe ${id}`, brand: "", model: "", startMileageOffset: 0, isRetired: false, addedAt: "2026-01-01" }));
@@ -450,4 +453,21 @@ it("retries automatic assignment immediately after a failed write",async () => {
   expect(retry).toBeTruthy();
   await act(async () => retry!.click());
   expect(h.autoSave).toHaveBeenCalledTimes(2);
+});
+
+it("does not restore withdrawn or fully reconciled runs from the Shoes archive", async () => {
+  h.complete = false;
+  h.persisted.older = "A";
+  h.archive.mockResolvedValue([h.workouts[0], { ...h.workouts[0], workoutId: "older", distanceMiles: 4 }]);
+  await render("shoes");
+  expect(cardText("Shoe A")).toContain("7.0 mi");
+  h.workouts = [];
+  h.withdrawn = new Set(["run"]);
+  await render("shoes");
+  expect(cardText("Shoe A")).toContain("4.0 mi");
+  h.complete = true;
+  h.withdrawn = new Set();
+  await render("shoes");
+  expect(cardText("Shoe A")).toContain("0.0 mi");
+  expect(h.archive).toHaveBeenCalledExactlyOnceWith("A", { serverOnly: true });
 });

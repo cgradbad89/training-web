@@ -106,8 +106,8 @@ describe("workout override intent transactions", () => {
     await expect(fetchAllOverrides(uid)).rejects.toThrow("Synthetic offline read");
     expect(store.getDocs).not.toHaveBeenCalled();
   });
-  it("rejects an unconfirmed result from the authoritative reader", async () => {
-    store.getDocsFromServer.mockResolvedValue({ docs: [], metadata: { fromCache: true } });
+  it.each(["fromCache", "hasPendingWrites"])("rejects %s results from the authoritative reader", async flag => {
+    store.getDocsFromServer.mockResolvedValue({ docs: [], metadata: { [flag]: true } });
     await expect(fetchAllOverrides(uid)).rejects.toThrow("not confirmed");
   });
 

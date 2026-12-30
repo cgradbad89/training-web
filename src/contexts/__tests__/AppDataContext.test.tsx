@@ -294,6 +294,7 @@ describe("AppDataProvider", () => {
 
     expect(h.fetchHealthWorkouts).toHaveBeenCalledWith("u1", {
       limitCount: 1000,
+      onHistory: expect.any(Function),
       serverOnly: true,
     });
     expect(latest?.workouts).toEqual([]);
@@ -334,6 +335,7 @@ describe("AppDataProvider", () => {
     await mount();
     expect(h.fetchHealthWorkouts).toHaveBeenCalledWith("u1", {
       limitCount: 1000,
+      onHistory: expect.any(Function),
       serverOnly: true,
     });
     expect(latest?.workoutsHistoryComplete).toBe(true);
@@ -349,6 +351,42 @@ describe("AppDataProvider", () => {
     await mount();
 
     expect(latest?.workoutsHistoryComplete).toBe(false);
+  });
+
+  it("revokes completeness when a focus delta evicts older history", async () => {
+    const records = Array.from({ length: 1001 }, (_, i) => ({ workoutId: String(i), startDate: new Date(i) }));
+    h.fetchHealthWorkouts.mockResolvedValue(records.slice(0, 999));
+    h.fetchHealthWorkoutsInRange.mockResolvedValue(records.slice(999));
+    vi.spyOn(Date, "now").mockReturnValue(1000);
+    await mount();
+    expect(latest?.workoutsHistoryComplete).toBe(true);
+    vi.mocked(Date.now).mockReturnValue(32000);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(latest?.workouts).toHaveLength(1000);
+    expect(latest?.workoutsHistoryComplete).toBe(false);
+    act(() => latest!.removeWorkout("999"));
+    expect(latest?.workoutsHistoryComplete).toBe(false);
+  });
+
+  it("keeps a batched local eviction incomplete until a full reconciliation", async () => {
+    const rows = Array.from({ length: 999 }, (_, i) => ({ workoutId: String(i), startDate: new Date(i) }));
+    h.fetchHealthWorkouts.mockResolvedValue(rows);
+    await mount();
+    const publish = (id: number) => latest!.publishWorkout({
+      ...latest!.workouts[0], workoutId: String(id), startDate: new Date(id),
+    });
+    act(() => {
+      publish(999);
+      publish(1000);
+      latest!.removeWorkout("999");
+      latest!.removeWorkout("1000");
+    });
+    expect(latest!.workouts).toHaveLength(998);
+    expect(latest!.workoutsHistoryComplete).toBe(false);
+    expect(h.fetchHealthWorkouts).toHaveBeenCalledOnce();
+    await act(async () => latest!.refreshWorkouts());
+    expect(latest!.workouts).toHaveLength(999);
+    expect(latest!.workoutsHistoryComplete).toBe(true);
   });
 
   it("refreshWorkouts re-fetches and replaces the workouts array", async () => {
@@ -442,7 +480,7 @@ describe("AppDataProvider", () => {
     expect(h.fetchHealthWorkoutsInRange).toHaveBeenCalledWith(
       "u1",
       workoutDeltaStartDate(newest),
-      undefined, { serverOnly: true }
+      undefined, { serverOnly: true, onHistory: expect.any(Function) }
     );
     expect(latest?.workouts.map((workout) => workout.workoutId)).toEqual([
       "w2",
@@ -945,6 +983,7 @@ describe("AppDataProvider", () => {
     await mount();
     expect(h.fetchHealthWorkouts).toHaveBeenCalledWith("u1", {
       limitCount: 1000,
+      onHistory: expect.any(Function),
       serverOnly: true,
     });
 
@@ -956,6 +995,7 @@ describe("AppDataProvider", () => {
 
     expect(h.fetchHealthWorkouts).toHaveBeenCalledWith("u2", {
       limitCount: 1000,
+      onHistory: expect.any(Function),
       serverOnly: true,
     });
     expect(h.fetchPlans).toHaveBeenCalledWith("u2");
@@ -1038,6 +1078,7 @@ describe("AppDataProvider", () => {
     expect(h.fetchHealthWorkouts).toHaveBeenCalledTimes(2);
     expect(h.fetchHealthWorkouts).toHaveBeenLastCalledWith("u2", {
       limitCount: 1000,
+      onHistory: expect.any(Function),
       serverOnly: true,
     });
 
