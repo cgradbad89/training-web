@@ -1,23 +1,23 @@
 # UI workstream checkpoint
 
-- Workstream: TW-UI-FINAL-R2
-- Milestone: Combined integration acceptance corrections F1–F3
-- Updated UTC: 2026-12-30T01:02:58+00:00
-- Updated Eastern: 2026-12-29T20:02:58-05:00
-- Objective: Resolve the three presentation findings from TW-GAR-INTEGRATION-03 on the existing UI review.
-- Scope and authorization: John authorized scoped presentation, tests, synthetic compatibility, documentation and gated delivery only through PR #195.
-- Owner: Exclusive TW-UI-FINAL writer, including the Run Detail presentation sections. Garmin and History remain separate.
+- Workstream: TW-UI-FINAL-R3
+- Milestone: F4 · Efficiency explanation and release-candidate validation
+- Updated UTC: 2026-12-30T02:33:13+00:00
+- Updated Eastern: 2026-12-29T21:33:13-05:00
+- Objective: Resolve clipped help in Runs and Run Detail while preserving R2 presentation and all calculations.
+- Scope and authorization: John authorized the scoped UI correction, tests, isolated validation, evidence and gated update to existing PR #195.
+- Owner: TW-UI-FINAL writer. Garmin and History retain their branches.
 - Branch: codex/tw-ui-final tracking origin/codex/tw-ui-final
 - Worktree: ~/Desktop/Apps/training-web-worktrees/tw-ui-final
 - Base SHA: 4580c71f169c57f71aa00e24253490ab776bb8a7
-- Last verified implementation SHA: 9a3cc93f4fc2320bda2ef504d2b4b9e0093d0135 (R1 remote). Resolve this checkpoint and R2 via git log -1 -- docs/program/status/UI.md and compare to PR #195.
-- Engineering status: Tested locally, prepared for review on #195. The exact delivery and check results belong to the PR and external acceptance record.
-- Operational status: Awaiting owner review. No live authority or release.
-- Work completed: Metric reflow, neutral totals, field-specific correction labels and accurate GPS split explanations. Recreated the prior combined tree e695387b2e3217446c7c52924463302adbd37df5 in an independent clone. Verified the R2 delta in separate stock, mixed and distance-only archives.
-- Changed paths: Run Detail, Runs, shared detail styles, MileSplitsTable, Personal, Annual and Plan Insights, runMeasurementNote, seven regression test files and both UI records. Compare against 9a3cc93.
-- Tests and actual results: 220 focused UI passes. Combined 1817 passed with 21 skipped, 264 operational passes, typecheck passed. Pinned offline D27 passed. 48 of 288 metric cases failed before and zero after. All 612 mixed layouts and 684 stock layouts passed. 252 R1 control cases matched the archive. Both UI suites passed 7374 with 171 skipped of 7545 in 517 files. Typecheck, lint (92 warnings), build, 111 worker tests, framework and whitespace checks passed.
-- Evidence references: docs/ui-redesign/TW-UI-FINAL.md and separate owner-local TW-UI-FINAL-R2 package. Original, R1 and integration-03 retained.
-- Remaining limitations: Physical Safari, gestures, safe areas, VoiceOver, system text and hardware keyboard need owner verification. Synthetic evidence cannot confirm live behavior.
-- Dependencies and blockers: #196 at 6d5a5db72d749b577af06d87f4d47edbd4d41367 shares Run Detail, Runs and TrainingQualityReport.test.tsx. Reversing its patches exactly recovered UI files. No conflicts. #193 excluded. Shared CLAUDE test counts require later coordinator reconciliation.
-- Owner decisions: Review the observed reflow and wording, perform device verification, then decide on integration and release separately.
-- Next executable action: Match remote #195 to the R2 commit and check both hosted results in the owner report. Revalidate the integrated tree after any revision. Stop at owner review.
+- Last verified implementation SHA: 0c93782269ee441d52d7404eebfb419cb0fb0151 (R2 remote). Derive R3 from git log -1 -- docs/program/status/UI.md and verify against #195.
+- Engineering status: Local gates passed. Prepared for review on #195. Verify remote identity and hosted results in PR and external R3 evidence.
+- Operational status: Awaiting owner decision. No release or live verification authorized.
+- Work completed: Replayed both prior candidates, measured tooltip bounds, implemented responsive placement and keyboard, pointer and touch access. Isolated combination with #196 only.
+- Changed paths: src/components/runs/EfficiencyScoreBadge.tsx, src/components/runs/__tests__/EfficiencyScoreBadge.test.tsx, docs/program/status/UI.md and docs/ui-redesign/TW-UI-FINAL.md.
+- Tests and actual results: Prior 184/288 clipped, R2 192/288. Initial correction 0/288. Focused UI 92 passed. Final 0/288, all 2268 matrix entries passed. See engineering evidence for full validation and skips.
+- Evidence references: TW-GAR-INTEGRATION-03-R1, docs/ui-redesign/TW-UI-FINAL.md, owner-local TW-UI-FINAL-R3 comparison and matrix. Earlier packages preserved.
+- Remaining limitations: Physical iPhone Safari, gestures, safe areas, system text, hardware keyboard and VoiceOver require owner verification. Synthetic behavior only.
+- Dependencies and blockers: #196 at 6d5a5db72d749b577af06d87f4d47edbd4d41367. R2 combined tree d3e0061b0f24afc5e0aa499d262327c3e1d9ea95. No R3 path overlap. #193 excluded. Shared CLAUDE.md counts reserved for coordinator.
+- Owner decisions: Review layout and interactions, verify physical device, decide integration and release separately.
+- Next executable action: Compare PR and evidence pins, revalidate after any revision and obtain owner disposition.
