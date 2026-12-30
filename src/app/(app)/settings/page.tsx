@@ -402,12 +402,12 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="mx-auto flex min-w-0 max-w-4xl flex-col gap-4">
+    <div className="@container mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-4">
       <header>
         <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Settings</h1>
         <p className="mt-1 text-sm text-textSecondary">Integrations, athlete profile, preferences and data.</p>
       </header>
-      <nav aria-label="Settings sections" className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-card p-1 sm:grid-cols-4">
+      <nav aria-label="Settings sections" className="grid grid-cols-1 gap-1 rounded-xl border border-border bg-card p-1 @min-[13rem]:grid-cols-2 @min-[36rem]:grid-cols-4">
         {SETTINGS_SECTIONS.map(({ id, label }) => {
           const params = new URLSearchParams(searchParams.toString());
           params.set("tab", id);

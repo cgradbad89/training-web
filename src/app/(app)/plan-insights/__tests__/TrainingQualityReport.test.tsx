@@ -58,7 +58,9 @@ it("keeps both denominators, method labels, missing runs and exact clocks in the
   expect(el.textContent).toContain("Nov 9 – Dec 29, 2026");
   expect(el.textContent).toContain("Runs with zones1 of 2");
   expect(el.textContent).toContain("45m / 1h 10m");
-  expect(el.textContent).toContain("Zone time exceeds recorded");
+  expect(el.textContent).toContain("Zone time exceeds run time");
+  expect(el.textContent).toContain("Zone time / run time");
+  expect(el.textContent).not.toContain("recorded time");
   open();
   const dialog = el.querySelector("dialog")!;
   expect(dialog.querySelectorAll("li")).toHaveLength(2);

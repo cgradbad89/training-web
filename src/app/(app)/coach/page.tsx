@@ -142,7 +142,7 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent, prefilledQuestion }: C
       </header>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)] lg:items-start">
-        <section aria-label="Ask Coach" className="min-w-0 space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-5">
+        <section aria-label="Ask Coach" className="min-w-0 space-y-4 rounded-2xl border border-border bg-card p-[min(1rem,16px)] sm:p-5">
           <h2 className="text-base font-semibold text-textPrimary">Training questions</h2>
           {!hasAsked && (
             <div>
@@ -159,10 +159,10 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent, prefilledQuestion }: C
                       questionRef.current?.focus()
                     }}
                     disabled={asking}
-                    className="group inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-left text-sm text-textPrimary transition-colors hover:border-primary/40 hover:bg-primary/5 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-primary"
+                    className="group inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-[min(1.5rem,22px)] border border-border bg-surface px-[min(0.875rem,14px)] py-1 text-left text-sm text-textPrimary transition-colors hover:border-primary/40 hover:bg-primary/5 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-primary"
                   >
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-                    {q}
+                    <ChevronRight className="size-[min(0.875rem,16px)] shrink-0 text-primary" aria-hidden="true" />
+                    <span className="min-w-0 wrap-anywhere">{q}</span>
                   </button>
                 ))}
               </div>
@@ -226,7 +226,7 @@ function CoachChat({ uid, sessionEpoch, isSessionCurrent, prefilledQuestion }: C
             Ask
           </button>}
         </section>
-        <aside aria-label="Included context" className="min-w-0 rounded-2xl border border-border bg-card p-4 sm:p-5">
+        <aside aria-label="Included context" className="min-w-0 rounded-2xl border border-border bg-card p-[min(1rem,16px)] sm:p-5">
           <h2 className="mb-3 text-base font-semibold text-textPrimary">Included context</h2>
           <CoachContextNotice />
         </aside>

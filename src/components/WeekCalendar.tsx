@@ -72,7 +72,8 @@ export function EventPill({ event, onClick, returnKey, statusLabel, compactLabel
   const Icon = running ? Footprints : Dumbbell;
   // Compact pills switch on the calendar grid's own width (TW-03B-10), so 200 %
   // text on a tablet uses the compact codes instead of splitting words.
-  const labelClass = compactLabel ? "hidden truncate @min-[34rem]:block" : "truncate";
+  const labelClass = compactLabel ? "hidden truncate @min-[34rem]:block"
+    : statusLabel ? "min-w-0 whitespace-normal [overflow-wrap:anywhere]" : "truncate";
   return (
     <button
       type="button"
@@ -109,13 +110,13 @@ export function EventPill({ event, onClick, returnKey, statusLabel, compactLabel
           {!statusLabel && workoutStatus && <RunStatusIcon status={workoutStatus} size={12} />}
           {event.kind === "actual-run" && <Footprints aria-label="Actual run" size={12} className={compactLabel ? "hidden shrink-0 @min-[34rem]:block" : "shrink-0"} />}
           {event.kind === "actual-workout" && <Dumbbell aria-label="Actual workout" size={12} className={compactLabel ? "hidden shrink-0 @min-[34rem]:block" : "shrink-0"} />}
-          {compactLabel && <span className="w-full truncate text-center text-[10px] leading-tight @min-[34rem]:hidden">
+          {compactLabel && <span className="w-full whitespace-nowrap text-center text-xs leading-tight @min-[34rem]:hidden">
             {compactLabel}<span className="block opacity-90">{compactStatus}</span>
           </span>}
           <span className={labelClass}>
             {actual && `${time} · `}{event.label}
             {event.kind === "planned-running" && event.distanceMiles != null && ` · ${event.distanceMiles.toFixed(1)} mi`}
-            {statusLabel && <span className="block text-[10px] opacity-90">{statusLabel}</span>}
+            {statusLabel && <span className="block text-xs opacity-90">{statusLabel}</span>}
           </span>
         </>
       )}

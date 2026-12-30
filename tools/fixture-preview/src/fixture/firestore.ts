@@ -14,8 +14,10 @@ type Constraint =
 type Reference = { path: string; constraints: readonly Constraint[] };
 let rows: ReadonlyMap<string, Fields> | undefined;
 let deniedWrites = 0;
+let generation = 0;
 
 export function startRecords() {
+  generation++;
   rows = generateRecords();
   deniedWrites = 0;
 }
@@ -64,6 +66,7 @@ function source(path: string) {
 
 function snapshot(path: string, value?: Fields) {
   return {
+    generation, path,
     id: path.split("/").at(-1) ?? "",
     exists: () => value !== undefined,
     data: () => value && structuredClone(value),
@@ -71,6 +74,12 @@ function snapshot(path: string, value?: Fields) {
   };
 }
 type Snapshot = ReturnType<typeof snapshot>;
+
+// Generated records are immutable within a session. Never equate a new session's
+// document with the previous one, even when the synthetic IDs are reused.
+export function snapshotEqual(a: Snapshot, b: Snapshot) {
+  return a.generation === b.generation && a.path === b.path;
+}
 
 function scalar(value: unknown): string | number | boolean | undefined {
   if (value instanceof Date) return +value;
@@ -90,8 +99,13 @@ function compare(a: ReturnType<typeof scalar>, b: ReturnType<typeof scalar>) {
 }
 
 function matches(row: Snapshot, clause: Extract<Constraint, { type: "where" }>) {
-  const actual = field(row, clause.field);
-  if (actual === undefined) return false;
+  const stored = field(row, clause.field);
+  if (stored === undefined) return false;
+  // Generated workout timestamps are ISO strings. Date-bounded readers use
+  // millisecond comparisons. Keep calendar-only keys as strings.
+  const actual = (clause.value instanceof Date || clause.value instanceof Timestamp) &&
+    typeof stored === "string" && /^\d{4}-\d{2}-\d{2}T/.test(stored)
+    ? Date.parse(stored) : stored;
   const expected = scalar(clause.value);
   const difference = compare(actual, expected);
   switch (clause.operator) {

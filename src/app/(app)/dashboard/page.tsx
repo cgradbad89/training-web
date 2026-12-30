@@ -884,7 +884,7 @@ function HealthHeroTile({
         </div>
         <RingControls period={mode} setPeriod={setMode} display={valueMode} setDisplay={setValueMode} future={isFutureWeek} />
       </div>
-      <div className={rings.length === 4 ? "grid grid-cols-2 gap-y-4 sm:grid-cols-4" : "flex flex-wrap justify-center gap-y-4"}>
+      <div className="flex flex-wrap justify-center gap-y-4">
         {rings.map(ring => {
           const { metric, measuredDays, expectedDays, value, goal } = ring;
           const average = mode === "week" && valueMode === "avg" && metric !== "intensity_minutes";
@@ -907,8 +907,8 @@ function HealthHeroTile({
             </span>
             {metric === "intensity_minutes" && !future && <span className="text-xs text-textSecondary">Week to date</span>}
           </>;
-          const classes = "flex min-w-0 flex-col items-center gap-1 rounded-xl p-1 text-center text-sm " +
-            (rings.length === 5 ? "w-1/2 sm:w-1/3 lg:w-1/5" : "");
+          const classes = "flex min-w-[min(100%,6.75rem)] flex-col items-center gap-1 rounded-xl p-1 text-center text-sm " +
+            (rings.length === 5 ? "w-1/2 sm:w-1/3 lg:w-1/5" : "w-1/2 sm:w-1/4");
           return metric === "intensity_minutes" ? <div key={metric} className={classes}>{content}</div>
             : <button type="button" key={metric} onClick={() => onMetricClick(metric)} className={classes + " hover:bg-surface"}>{content}</button>;
         })}

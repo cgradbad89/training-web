@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AuthProvider } from "@/contexts/AuthContext";
+import { HistoryTraversalProvider } from "@/hooks/useHistoryTraversal";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -33,7 +34,9 @@ export default function RootLayout({
         <meta name="training-deployment-sha" content={deploymentSha} />
       </head>
       <body className="min-h-full flex flex-col bg-gray-50 text-gray-900">
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          <HistoryTraversalProvider>{children}</HistoryTraversalProvider>
+        </AuthProvider>
       </body>
     </html>
   );

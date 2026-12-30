@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { usePlanNavigation } from "@/contexts/PlanNavigationContext";
+import { PlanDiscardDialog } from "@/components/ui/redesign/PlanDiscardDialog";
 import AppLayout from "../layout";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
@@ -124,6 +125,36 @@ describe("authenticated app layout training-data scope", () => {
     click("#leave");
     expect(h.push).toHaveBeenCalledExactlyOnceWith("/settings?tab=athlete-profile");
     expect(window.history.pushState).toBe(historyPush);
+  });
+
+  it("restores More on repeated cancellation of a guarded secondary destination", () => {
+    h.pathname = "/plans";
+    h.push.mockClear();
+    const media = vi.spyOn(window, "matchMedia").mockImplementation((query) => (
+      Object.assign(new EventTarget(), { media: query, matches: false }) as MediaQueryList
+    ));
+    function Draft() {
+      const guard = usePlanNavigation(true, false);
+      return <PlanDiscardDialog isOpen={guard.showNavWarning} title="Discard draft?"
+        message="Unsaved edits" confirmLabel="Leave" onCancel={guard.cancelNav} onConfirm={guard.confirmNav} />;
+    }
+    act(() => root.render(<AppLayout><Draft /></AppLayout>));
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+    for (const escape of [true, false]) {
+      act(() => trigger.click());
+      const link = container.querySelector<HTMLAnchorElement>('dialog a[href="/annual-insights"]')!;
+      act(() => { link.focus(); link.click(); });
+      const discard = container.querySelector<HTMLDialogElement>('dialog[aria-label="Discard draft?"]')!;
+      expect(discard.open).toBe(true);
+      act(() => {
+        if (escape) discard.dispatchEvent(new Event("cancel", { cancelable: true }));
+        else discard.querySelector("button")!.click();
+      });
+      expect(document.activeElement).toBe(trigger);
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      expect(h.push).not.toHaveBeenCalled();
+    }
+    media.mockRestore();
   });
 
   it("makes the plan leave confirmation reachable after selecting a More destination", () => {

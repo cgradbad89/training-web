@@ -208,7 +208,7 @@ describe("RunAnalysisSection — click-to-expand runs table", () => {
     clickButton("Show runs");
     expect(tableRows()).toHaveLength(1);
 
-    clickButton("Short"); // preset → [0,5]
+    clickButton("0–5 mi"); // preset → [0,5]
     expect(tableRows()).toHaveLength(0);
     expect(findButton("Show runs")).toBeUndefined();
   });
