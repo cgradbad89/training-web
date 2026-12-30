@@ -91,6 +91,13 @@ it.each(Object.entries(denied))("isolates %s and all its handlers before request
   }
 });
 
+it("never selects hosted clients for next dev even with complete platform markers", () => {
+  for (const tier of ["production", "preview"]) {
+    expect(deployment({ VERCEL: "1", VERCEL_ENV: tier, VERCEL_TARGET_ENV: tier,
+      VERCEL_GIT_COMMIT_REF: "main" }, true)).toBe("closed");
+  }
+});
+
 it("requires matching server evidence despite client flags, NODE_ENV, partial or mixed targets", () => {
   const live = { VERCEL: "1", VERCEL_ENV: "production" };
   expect(deployment(live)).toBe("production");

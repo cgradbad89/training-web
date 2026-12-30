@@ -1,3 +1,4 @@
+import { buildDeployment } from "@/lib/deployment";
 import { garminParentWorkout } from "@/utils/garminWorkout";
 import { standingWorkoutWrites } from "./workoutAuthorityMode";
 import { combinedRuns, routineById, routineEnabled, routineGeneration, markRoutineHistoryIncomplete } from "./routineRuns";
@@ -202,7 +203,12 @@ export const docToHealthWorkout = withProviderWorkoutSummary<HealthWorkout>((id,
 });
 
 function readWorkoutDocument(id: string, data: Record<string, unknown>): HealthWorkout {
-  if (standingWorkoutWrites() && data.sourceProvider === "garmin") return garminParentWorkout(id, data);
+  if (data.sourceProvider === "garmin") {
+    // Only the generated Firestore adapter supplies a symbol in place of a
+    // database. A real SDK client still requires standing D27 authority.
+    const generated = buildDeployment() === "preview" && typeof db === "symbol";
+    if (standingWorkoutWrites() || generated) return garminParentWorkout(id, data);
+  }
   return docToHealthWorkout(id, data);
 }
 

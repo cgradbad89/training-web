@@ -18,7 +18,7 @@ const markers = {
   private: /BEGIN PRIVATE KEY|fixture-secret-canary/,
 };
 const forbidden = mode === "preview" ? markers : {
-  private: markers.private, fixtures: /tw-generated-reviewer|fixture-apple-river-a|Start synthetic session|training:synthetic-session/,
+  private: markers.private, fixtures: /tw-generated-reviewer|fixture-apple-river-a|00000000-0000-4000-8000-000000000003|fixture-closed-|Start synthetic session|training:synthetic-session/,
 };
 const violations = new Set();
 let generatedSession = false;

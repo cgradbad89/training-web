@@ -3,13 +3,14 @@
 export type Deployment = "production" | "preview" | "local" | "closed";
 
 export function deployment(env: Record<string, string | undefined>, devServer = false): Deployment {
+  // A dev server must never compile live clients from inherited hosting flags.
+  if (devServer) {
+    return Object.keys(env).some(key => key === "VERCEL" || key.startsWith("VERCEL_")) ? "closed" : "local";
+  }
   const { VERCEL: platform, VERCEL_ENV: tier, VERCEL_TARGET_ENV: target } = env;
   if (platform === "1" && (target === undefined || target === tier)) {
     if (tier === "preview") return "preview";
     if (tier === "production" && (env.VERCEL_GIT_COMMIT_REF ?? "main") === "main") return "production";
-  }
-  if (devServer && !Object.keys(env).some(key => key === "VERCEL" || key.startsWith("VERCEL_"))) {
-    return "local";
   }
   return "closed";
 }

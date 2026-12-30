@@ -37,6 +37,7 @@ it("never initializes Preview clients or falls back to ambient credentials", asy
 
 it("defers client initialization to auth and connects both emulators once", async () => {
   vi.stubEnv("TW_BUILD_DEPLOYMENT", "local");
+  vi.stubEnv("NEXT_PUBLIC_USE_PROD_FIRESTORE", "true");
   vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "demo-training");
   const client = await import("../firebase");
   expect(sdk.app).not.toHaveBeenCalled();
@@ -44,6 +45,28 @@ it("defers client initialization to auth and connects both emulators once", asyn
   expect(sdk.app).toHaveBeenCalledOnce();
   expect(sdk.dbEmulator).toHaveBeenCalledWith(client.db, "localhost", 8080);
   expect(sdk.authEmulator).toHaveBeenCalledOnce();
+});
+
+it("requires separate loopback hosts for local Admin and never adopts a live project", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("TW_BUILD_DEPLOYMENT", "local");
+  const project = "demo-training";
+  vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", project);
+  vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", JSON.stringify({
+    project_id: project, private_key: "mock", client_email: "fixture@example.invalid",
+  }));
+  const admin = await import("../firebaseAdmin");
+  expect(admin.getAuth).toThrow();
+  vi.stubEnv("FIREBASE_AUTH_EMULATOR_HOST", "127.0.0.1:9099");
+  admin.getAuth();
+  vi.stubEnv("FIRESTORE_EMULATOR_HOST", "remote.invalid:8080");
+  expect(admin.getFirestore).toThrow();
+  vi.stubEnv("FIRESTORE_EMULATOR_HOST", "localhost:8080");
+  admin.getFirestore();
+  expect(sdk.admin).toHaveBeenCalledOnce();
+  vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "malignant-metro");
+  expect(admin.getAuth).toThrow();
+  expect(admin.getFirestore).toThrow();
 });
 
 it("uses only explicit production configuration and checks admission even after caching", async () => {
