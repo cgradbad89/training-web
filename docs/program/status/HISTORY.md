@@ -1,26 +1,30 @@
 # HISTORY workstream checkpoint
 
-- Workstream: GAR-HISTORY-FINAL
-- Milestone: HIS-12
-- Updated UTC: 2026-12-30T08:47:00+00:00
-- Updated Eastern: 2026-12-30T03:47:00-05:00
-- Objective: Prepare historical migration and verify continuity offline
-- Scope and authorization: Owner launched offline engineering and one review PR. Only #193 approved for merge. No live operations.
-- Owner: GAR-HISTORY-FINAL, continuing sole history writer from GAR-HISTORY-02
-- Branch: codex/gar-history-final
-- Worktree: training-web-worktrees/gar-history-final
-- Base SHA: 92e9da7314fa3f61e53fdddcbe3f1c6fdcb57581
-- Last verified implementation SHA: 17d965297647c649290a2bd9c465b113694e26d1
+- Workstream: GAR-HISTORY-TARGETED-01
+- Milestone: Decision 1, scoped engineering and preparation
+- Updated UTC: 2026-12-30T09:34:47+00:00
+- Updated Eastern: 2026-12-30T04:34:47-05:00
+- Objective: Enforce one bounded delegation, verify the reviewed inventory and return for a separate destructive decision.
+- Scope and authorization: John authorized #197 and one engineering merge, then bounded inspection, separate preparation and verification for 48 hours from receipt. No workout or control writes.
+- Owner: Existing GAR-HISTORY-FINAL desktop session, sole designated operator
+- Branch: codex/gar-history-targeted-01
+- Worktree: training-web-worktrees/gar-history-targeted-01
+- Base SHA: 69a02da3345c088c859f1b454fbd16e97e5fa965
+- Last verified implementation SHA: 69a02da3345c088c859f1b454fbd16e97e5fa965
 - Engineering status: Tested
-- Operational status: Awaiting owner decision
-- Work completed: Merged #193 after integrating #194. Reproduced the retained union, prepared private decisions and tested continuity with invented records.
-- Changed paths: tools/garmin-hosted/d29HistoryContinuity.test.ts, docs/garmin/GAR-HISTORY-FINAL.md, docs/program/status/HISTORY.md
-- Tests and actual results: Node 24.19, synthetic Firebase and OS outbound denial. Focused 294/294 including six new tests. Validate and post-build each 7,435 passed, 171 skipped, 0 failed (7,606 across 518 files). Worker 111 passed, 0 skipped or failed. Build, typecheck, lint (92 warnings, 0 errors), direct test lint and typecheck, pinned D27 publisher and worker, framework and diff checks passed.
-- Evidence references: #193, GAR-HISTORY-01 retained evidence, private owner package offline only, [handoff](../../garmin/GAR-HISTORY-FINAL.md), [merged checks](https://github.com/cgradbad89/training-web/actions/runs/52712651100). Derive the subsequent review head from Git and check its PR separately.
-- Remaining limitations: Partial historical source coverage. No new live qualification. No GAR-HISTORY-03 report located.
-- Dependencies and blockers: HIS-05 and HIS-06 dormant. Require fresh exact approvals and a named operator.
-- Owner decisions: Review engineering separately. Approve only scoped inspection first if pursuing the pilot.
-- Next executable action: Publish the tested branch and verify both checks on its exact head. Owner review only. On restart resolve the remote PR head and read the checkpoint before any action.
+- Operational status: In progress
+- Work completed: #197 merged with the exact approved tree. Single-use delegation, local approval interlock and isolated tests prepared. Derive this engineering commit from Git.
+- Changed paths: .agents/skills/tw-garmin-safety/SKILL.md, PRD.md, docs/garmin/GAR-R1-03-D27.md, docs/garmin/GARMIN_DATA_CONTRACTS.md, docs/program/DECISIONS.md, docs/program/PROGRAM.md, docs/program/status/HISTORY.md, tools/garmin-hosted/d29TargetedApproval.mts, tools/garmin-hosted/d29TargetedApproval.test.ts
+- Tests and actual results: Isolated Node 24 baseline 7,435 passed and 171 skipped. Focused 156/156 passed including 24 new tests. Validate and post-build each 7,459 passed, 171 skipped, 0 failed, 7,630 across 519 files. Worker 111 passed, no skips. Build, typecheck, lint (92 warnings, 0 errors), direct fixture typecheck and lint, D27 probes, framework and whitespace passed. Shared CLAUDE.md count reserved for coordinator.
+- Evidence references: [Single-use procedure](../../garmin/GAR-R1-03-D27.md#gar-history-targeted-01-single-use-delegation), [contract](../../garmin/GARMIN_DATA_CONTRACTS.md#targeted-approval-evidence), [history preparation](../../garmin/GAR-HISTORY-FINAL.md) and private owner evidence.
+- Remaining limitations: Local guard checks consistency. The operator must authenticate the actual owner message, call the interlock separately and independently reconcile observed state. No runtime, app, UI, credential or service contract changes.
+- Dependencies and blockers: Require verified encrypted custody and coordination before live preparation. A merge cannot establish current identity, state, sources or proof.
+- Owner decisions: Decision 1 confirmed. No Decision 2. Per-command human stops are superseded only as specified in the linked exception.
+- Next executable action: Verify integrated delivery, then check the private clock, scope and evidence. Stop at a complete Decision 2 card or report blocking exceptions. Never infer consent from an earlier goal.
+
+## Previous offline checkpoint
+
+[PR #197](https://github.com/cgradbad89/training-web/pull/197) preserved the previous results at `bb940575dde4bc0e47b3960718ad1c93e986335e`. The table records that historical scope. The targeted exception above supersedes earlier authorization guidance only for the named run.
 
 | Milestone | Evidence and outcome |
 |---|---|

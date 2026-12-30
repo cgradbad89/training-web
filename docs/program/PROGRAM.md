@@ -23,6 +23,8 @@ Read [AGENTS.md](../../AGENTS.md), [CLAUDE.md](../../CLAUDE.md), [PRD.md](../../
 
 A single named production operator is required for each separately authorized live window. Confirm with John and other workstreams before entering it. A calendar/Markdown claim is advisory; ownership and authorization must be explicitly confirmed. Live operations stay dormant unless separately authorized. Scope for one historical group cannot authorize another.
 
+For the explicitly launched [GAR-HISTORY-TARGETED-01 exception](../garmin/GAR-R1-03-D27.md#gar-history-targeted-01-single-use-delegation) only, the designated history session may act under two bounded owner decisions. Each group needs explicit inclusion in the reviewed manifest. A pilot pass releases only listed subsequent groups inside the grant. No other writer or goal inherits it.
+
 ## Ownership and coordination
 
 John designates a single program coordinator (initially the framework review owner) for PROGRAM, ROADMAP, DECISIONS, RELEASES and HANDOFF. UI, Garmin and History each have one designated branch writer for their own status file and explicitly claimed implementation paths. See [environment inventory](ENVIRONMENT.md). New writer requires explicit handoff including current commit, dirty state, pending actions and scope. A session ending unexpectedly leaves ownership uncertain until reconciled; never infer inactivity from timestamps or worktree existence.
