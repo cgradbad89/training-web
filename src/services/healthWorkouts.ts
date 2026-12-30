@@ -403,9 +403,12 @@ export async function fetchAutoMatchCandidatesThroughDate(
   // A saturated initial page should always provide a listener cursor. If it
   // does not, re-read page 1 rather than silently accepting an incomplete set.
   while (true) {
-    const snap = await getDocs(
+    const snap = await getDocsFromServer(
       autoMatchCandidateQuery(uid, earliestDueDayStart, cursor)
     );
+    if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) {
+      throw Error("Unconfirmed AutoMatch candidates");
+    }
     const page = visibleWorkoutDocuments(snap.docs);
     appendPage(page);
 
@@ -455,7 +458,14 @@ export function onHealthWorkoutsSnapshot(
 
   return onSnapshot(
     q,
+    { includeMetadataChanges: true },
     (snap) => {
+      // AutoMatch writes completions. Invalidate a stale pool, then allow a
+      // metadata-only server confirmation to deliver the same documents.
+      if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) {
+        onData([]);
+        return;
+      }
       const workouts = visibleWorkoutDocuments(snap.docs);
       onData(workouts, snap.docs[snap.docs.length - 1], snap.docs.length);
     },

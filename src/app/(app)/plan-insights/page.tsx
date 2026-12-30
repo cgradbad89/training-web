@@ -492,8 +492,9 @@ export default function PlanInsightsPage() {
       activePlan !== null &&
       reportMatches !== null &&
       activityReady &&
-      hasUnsafePlanMileageMembership(activePlan, reportRuns, actualVsPlannedWeeks, reportMatches),
-    [activePlan, activityReady, reportRuns, actualVsPlannedWeeks, reportMatches],
+      (!!adherence?.ambiguousMembership ||
+        hasUnsafePlanMileageMembership(activePlan, reportRuns, actualVsPlannedWeeks, reportMatches, raceDateCutoff)),
+    [activePlan, activityReady, reportRuns, actualVsPlannedWeeks, reportMatches, adherence, raceDateCutoff],
   );
   const canReportMileage = completeHistory && !hasUnsafeMileage;
   // Default-expanded week: the current plan week (same date math as

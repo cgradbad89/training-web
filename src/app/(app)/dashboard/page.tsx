@@ -82,6 +82,7 @@ import { ExpandablePrescription } from "@/components/ui/redesign/ExpandablePresc
 import { MeasurementValue } from "@/components/ui/redesign/ReportingPrimitives";
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
 import { recordedHealthValue } from "@/utils/reporting/healthEvidence";
+import { planMileageCredits } from "@/utils/planAdherence";
 import { recordedRunMiles } from "@/utils/reporting/recordedRunMiles";
 import { RunActivityModal } from "@/components/runs/RunActivityModal";
 import {
@@ -494,7 +495,7 @@ interface PlanProgressCardProps {
    */
   overrides?: Record<string, WorkoutOverride>;
   weekStart: Date;
-  weekEnd: Date;
+  mileageReady: boolean;
   onRunDetailNavigate: (focusKey: string) => void;
   plansState: SourceState;
   /** Recorded runs never arrived, so no planned session has a known result. */
@@ -503,7 +504,7 @@ interface PlanProgressCardProps {
 
 type RunStatus = "met" | "partial" | "missed" | "upcoming";
 
-function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd, onRunDetailNavigate, plansState, actualsUnavailable }: PlanProgressCardProps) {
+function PlanProgressCard({ activePlan, workouts, overrides, weekStart, mileageReady, onRunDetailNavigate, plansState, actualsUnavailable }: PlanProgressCardProps) {
   // matchPlanToActual filters isRunLike internally and locks each run to at
   // most one planned entry via its usedGlobal Set. The Plans page and the
   // dashboard's WeekCalendar tile already call it with the same {plan,
@@ -541,11 +542,13 @@ function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd,
       ? activePlan.weeks[weekIndex]
       : null;
 
-  // Weekly mileage display — sum of ALL actual runs this week (unchanged
-  // metric, independent of plan matching).
-  const weekRuns = workouts.filter((w) => w.isRunLike && isInWeek(w, weekStart, weekEnd));
-  const actualMiles = weekRuns.reduce((s, w) => s + w.distanceMiles, 0);
+  // Only plan progress uses assignment weeks. Week Score, activity lists
+  // and the Run distance card retain the recorded calendar week.
+  const credits = planMileageCredits(activePlan, workouts, matchMap);
+  const weekRuns = credits.weeks[weekIndex] ?? [];
   const measuredRuns = weekRuns.filter((run) => recordedRunMiles(run) != null).length;
+  const available = mileageReady && !credits.ambiguous && (measuredRuns > 0 || !weekRuns.length);
+  const actualMiles = available ? weekRuns.reduce((s, w) => s + w.distanceMiles, 0) : 0;
   const plannedMiles = planWeek
     ? planWeek.entries.reduce((s, e) => s + e.distanceMiles, 0)
     : 0;
@@ -556,10 +559,10 @@ function PlanProgressCard({ activePlan, workouts, overrides, weekStart, weekEnd,
       {planWeek && plannedMiles > 0 && (
         <div className="mt-2">
           <div className="flex flex-wrap justify-between gap-1 mb-1">
-            <span className="text-xs text-textSecondary">Weekly mileage</span>
+            <span className="text-xs text-textSecondary">Plan mileage</span>
             <span className="text-xs text-textSecondary tabular-nums">
-              {measuredRuns ? actualMiles.toFixed(1) : "—"} of {plannedMiles.toFixed(1)} mi
-              {measuredRuns < weekRuns.length && ` · ${measuredRuns}/${weekRuns.length} runs measured`}
+              {available ? actualMiles.toFixed(1) : "—"} of {plannedMiles.toFixed(1)} mi
+              {available && measuredRuns < weekRuns.length && ` · ${measuredRuns}/${weekRuns.length} runs measured`}
             </span>
           </div>
           <div className="h-2 bg-surface rounded-full overflow-hidden border border-border">
@@ -1228,6 +1231,7 @@ export default function DashboardPage() {
     maxHr,
     restingHr,
     workoutsLoading,
+    workoutsHistoryComplete,
     workoutsResolution,
     plansLoading,
     plansResolution,
@@ -1700,7 +1704,8 @@ export default function DashboardPage() {
           <ThisWeekRunsCard workouts={activeWorkouts} weekStart={selectedWeekStart} onRunDetailNavigate={rememberWeekReturn} failed={workoutsFailed}>
             {activityReady && <RunningStatsCard workouts={activeWorkouts} weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} />}
             <PlanProgressCard key={weekFromIso} activePlan={activePlan} workouts={activeWorkouts} overrides={overrides}
-              weekStart={selectedWeekStart} weekEnd={selectedWeekEnd} onRunDetailNavigate={rememberWeekReturn}
+              weekStart={selectedWeekStart} onRunDetailNavigate={rememberWeekReturn}
+              mileageReady={activityReady && workoutsHistoryComplete && workoutsResolution === "success" && overridesResolution === "success"}
               plansState={plansState} actualsUnavailable={actualsUnavailable} />
           </ThisWeekRunsCard>
         </Card>

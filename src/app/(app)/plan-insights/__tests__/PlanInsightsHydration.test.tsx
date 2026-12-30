@@ -60,6 +60,8 @@ vi.mock("@/utils/bestEffortExtraction", async importOriginal => {
   return { ...actual, buildBestEffortSegments: vi.fn(actual.buildBestEffortSegments) };
 });
 
+import { PlanCompletionSummary } from "@/components/PlanCompletionSummary";
+import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import PlanInsightsPage from "../page";
 import { currentFixture } from "@/utils/__tests__/fixtures/currentPerformanceFixture";
 import { AppDataProvider, useAppData, type AppDataContextValue } from "@/contexts/AppDataContext";
@@ -720,19 +722,84 @@ describe("Plan Insights verified mileage", () => {
   it("withholds totals when the same raw match reaches two weeks through a duplicate entry ID", async () => {
     const sunday = observed("shared", "2026-10-18", 5);
     const plan = setReport({ workouts: [sunday], entries: [planEntry("duplicate", 0, 1, 5), planEntry("duplicate", 1, 1, 7)] });
-    expect(buildPlanAdherence(plan, [sunday], { maxHr: 185 }).weeks.map((row) => row.actualMiles)).toEqual([5, 5]);
+    expect(buildPlanAdherence(plan, [sunday], { maxHr: 185 }).weeks.map((row) => row.actualMiles)).toEqual([0, 0]);
     await mount();
     expect(report().textContent).toContain("assignments across plan weeks need review");
     expect(chart().map((row) => row.actual)).toEqual([null, null]);
     expect(mileageCell(1)).toBe("5.0 / —");
     expect(mileageCell(2)).toBe("7.0 / —");
     expect(report().querySelector('a[href="/runs/shared"]')).toBeNull();
+    await showCompletion(plan);
+    expect(container.textContent).toContain("assignments need review");
+    expect(container.querySelector('[aria-label="Weekly chart input"]')).toBeNull();
   });
 
-  it("withholds a match-plus-bonus repeat when the matched entry is outside the race report", async () => {
+  it("reports the same corrected cross-week credit and genuine bonus in Plan Insights and completion", async () => {
+    const primary = observed("sunday", "2026-10-18", 2, { sourceProvider: "apple" });
+    const plan = setReport({ entries: [planEntry("monday", 1, 1, 5)], workouts: [
+      primary, observed("garmin-extra", "2026-10-15", 3, { sourceProvider: "garmin" }),
+      observed("gone", "2026-10-19", 8, { publicationStatus: "withdrawn" }),
+      observed("excluded", "2026-10-19", 6),
+    ] });
+    h.overrides.mockResolvedValue({
+      sunday: { workoutId: "sunday", distanceMilesOverride: 4, durationSecondsOverride: 2400 },
+      excluded: { workoutId: "excluded", isExcluded: true },
+    });
+    await mount();
+    expect(chart().map(row => row.actual)).toEqual([3, 4]);
+    expect(mileageCell(2)).toContain("5.0 / 4.0");
+    expect(currentProgress()).toContain("4.0 / 5.0 mi");
+    expect(report().textContent).toContain("7.0 / 5.0 mi");
+    expect(report().querySelector('a[href="/runs/sunday"]')).toBeTruthy();
+    expect(primary.distanceMiles).toBe(2);
+    await showCompletion(plan);
+    expect(container.textContent).toContain("Mileage7.0 / 5.0");
+    expect(container.textContent).toContain("Runs1 / 1");
+    expect(completionChart()).toEqual([3, 4]);
+  });
+
+  const completionChart = () => JSON.parse(container.querySelector('[aria-label="Weekly chart input"]')!.textContent!)
+    .map((point: { actual: number }) => point.actual);
+  async function showCompletion(plan: RunningPlan) {
+    const completed: RunningPlan = { ...plan, status: "completed", isActive: false };
+    const rows = selectEffectiveWorkouts(appData.workouts, appData.overrides);
+    await act(async () => root.render(<AppDataProvider uid="u1">
+      <PlanCompletionSummary plan={completed} activities={rows} />
+    </AppDataProvider>));
+  }
+
+  it("reports the Sunday recording as four miles only in Monday's week across both views", async () => {
+    const plan = setReport({ workouts: [observed("early", "2026-10-18", 4)] });
+    await mount();
+    expect(chart().map(row => row.actual)).toEqual([0, 4]);
+    expect(currentProgress()).toContain("4.0 / 7.0 mi");
+    await showCompletion(plan);
+    expect(completionChart()).toEqual([0, 4]);
+    expect(container.textContent).toContain("Mileage4.0 / 12.0");
+  });
+
+  it("withholds incomplete completed-plan totals even with an observed match", async () => {
+    const plan = setReport({ workouts: [observed("early", "2026-10-18", 4),
+      ...Array.from({ length: 999 }, (_, i) => observed("other-" + i, "2026-10-12", 0, { isRunLike: false }))] });
+    await mount();
+    await showCompletion(plan);
+    expect(container.textContent).toContain("Completion totals are unavailable");
+    expect(container.querySelector('[aria-label="Weekly chart input"]')).toBeNull();
+  });
+
+  it("withholds duplicate recording identities from both summary charts", async () => {
+    const run = observed("repeat", "2026-10-18", 4);
+    const plan = setReport({ workouts: [run, { ...run }] });
+    await mount();
+    expect(chart().map(row => row.actual)).toEqual([null, null]);
+    await showCompletion(plan);
+    expect(container.textContent).toContain("assignments need review");
+  });
+
+  it("withholds a cross-week match when the matched entry is outside the race report", async () => {
     const sunday = observed("boundary", "2026-10-18", 5);
     const plan = setReport({ raceDate: "2026-10-18", workouts: [sunday] });
-    expect(buildPlanAdherence(plan, [sunday], { maxHr: 185 }).weeks.map((row) => row.actualMiles)).toEqual([5, 5]);
+    expect(buildPlanAdherence(plan, [sunday], { maxHr: 185 }).weeks.map((row) => row.actualMiles)).toEqual([0, 5]);
     await mount();
     expect(report().textContent).toContain("assignments across plan weeks need review");
     expect(chart().map((row) => row.actual)).toEqual([null, null]);

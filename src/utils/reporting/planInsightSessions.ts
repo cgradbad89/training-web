@@ -58,14 +58,14 @@ export function reviewPlanSessions(
 }
 
 
-/** Check the assignments the legacy mileage calculation uses before the table
- * drops duplicate entry IDs or sessions outside the reporting cutoff. An
- * assignment outside its week may also be counted in the run's recorded week. */
+/** An adjacent-week match is safe when the report actually shows that
+ * assignment. A cutoff can hide the session or exclude its recording. */
 export function hasUnsafePlanMileageMembership(
   plan: RunningPlan,
   runs: HealthWorkout[],
   weeks: ActualVsPlannedWeek[],
   matches: ReadonlyMap<string, PlanMatch | null>,
+  raceEnd: Date | null = null,
 ): boolean {
   if (new Set(runs.map((run) => run.workoutId)).size !== runs.length) return true;
 
@@ -79,13 +79,19 @@ export function hasUnsafePlanMileageMembership(
     const { start, end } = period;
     const first = toLocalIsoDate(start);
     const last = toLocalIsoDate(end);
-    return week.entries.some((entry) => {
+    return week.entries.some((entry, rowIndex) => {
       if (entry.runType === "rest") return false;
       const match = matches.get(entry.id);
       if (!match) return false;
       const id = match.activity.workoutId;
       const date = toLocalIsoDate(match.activity.startDate);
-      if (claimed.has(id) || date < first || date > last) return true;
+      if (claimed.has(id)) return true;
+      if (date < first || date > last) {
+        const row = period.rows[rowIndex];
+        if (row?.workoutId !== id || row.conflictingEntryId ||
+            toLocalIsoDate(row.date) < first || toLocalIsoDate(row.date) > last ||
+            (raceEnd && date > toLocalIsoDate(raceEnd))) return true;
+      }
       claimed.add(id);
       return false;
     });

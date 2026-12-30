@@ -46,6 +46,7 @@ vi.mock("@/services/autoMatch", async () => {
 vi.mock("@/contexts/AppDataContext", () => ({
   useAppData: () => ({
     overrides: h.overrides,
+    overridesResolution: "success",
     refreshPlans: h.refreshPlans,
     plans: h.plans,
     plansLoading: h.plansLoading,
@@ -445,5 +446,17 @@ describe("AutoMatchRunner — AppDataContext wiring", () => {
     });
 
     expect(h.autoMatchCrossTrainingSessions).toHaveBeenCalledTimes(2);
+  });
+
+  it("invalidates a candidate withdrawn during the plan read and accepts later confirmation", async () => {
+    let resolvePlans!: (value: WorkoutPlan[]) => void;
+    h.fetchPlans.mockImplementationOnce(() => new Promise(resolve => { resolvePlans = resolve; }));
+    await mount();
+    await act(async () => { emit!([nonRunWorkout("w1")]); });
+    expect(h.fetchPlans).toHaveBeenCalledWith("u1", { serverOnly: true });
+    await act(async () => { emit!([]); resolvePlans([workoutPlan({})]); });
+    expect(h.autoMatchCrossTrainingSessions).not.toHaveBeenCalled();
+    await act(async () => { emit!([nonRunWorkout("w1")]); });
+    expect(h.autoMatchCrossTrainingSessions).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDocs,
+  getDocsFromServer,
   getDoc,
   setDoc,
   deleteDoc,
@@ -24,8 +25,12 @@ function stripUndefined<T extends object>(obj: T): T {
 
 const plansPath = (uid: string) => `users/${uid}/plans`;
 
-export async function fetchPlans(uid: string): Promise<Plan[]> {
-  const snap = await getDocs(collection(db, plansPath(uid)));
+export async function fetchPlans(uid: string, options: { serverOnly?: boolean } = {}): Promise<Plan[]> {
+  const ref = collection(db, plansPath(uid));
+  const snap = await (options.serverOnly ? getDocsFromServer(ref) : getDocs(ref));
+  if (options.serverOnly && (snap.metadata.fromCache || snap.metadata.hasPendingWrites)) {
+    throw Error("Unconfirmed plan snapshot");
+  }
   return snap.docs.map((d) => normalizePlanDocument(d.id, d.data()));
 }
 

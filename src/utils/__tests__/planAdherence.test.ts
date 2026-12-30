@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { matchPlanToActual } from "@/utils/planMatching";
 import { buildPlanAdherence } from "@/utils/planAdherence";
 import { type RunningPlan, type PlannedRunEntry } from "@/types/plan";
 import { type HealthWorkout } from "@/types/healthWorkout";
@@ -341,5 +342,59 @@ describe("buildPlanAdherence — week window is Mon→Sun LOCAL (was UTC-midnigh
     });
 
     expect(r.weeks.map((w) => w.weekNumber)).toEqual([1, 2]);
+  });
+});
+
+describe("plan mileage across local week boundaries", () => {
+  const opts = { maxHr: 185 };
+  function adjacent(startDate: string, sunday = false): RunningPlan {
+    return { ...makePlan(), startDate, weeks: [
+      { weekNumber: 1, entries: sunday ? [runEntry(0, 7, 4, "sunday")] : [] },
+      { weekNumber: 2, entries: sunday ? [] : [runEntry(1, 1, 4, "monday")] },
+    ] };
+  }
+  const miles = (plan: RunningPlan, rows: HealthWorkout[]) =>
+    buildPlanAdherence(plan, rows, opts).weeks.map(w => w.actualMiles);
+
+  it.each([
+    ["2026-03-02", "2026-03-08", "2026-03-09"],
+    ["2026-10-26", "2026-11-01", "2026-11-02"],
+    ["2026-12-28", "2027-01-03", "2027-01-04"],
+  ])("moves only plan credit in either direction across the week starting %s", (start, sunday, monday) => {
+    const early = run(sunday + "T23:59:59.999", 4, 1800);
+    const late = run(monday + "T00:00:00", 4, 2100);
+    const plan = adjacent(start);
+    expect(miles(plan, [early])).toEqual([0, 4]);
+    expect(miles(adjacent(start, true), [late])).toEqual([4, 0]);
+    expect(miles(plan, [early, late])).toEqual([4, 4]);
+    expect(buildPlanAdherence(plan, [early], opts).weeks.map(w => w.avgPaceSecPerMile)).toEqual([450, null]);
+    expect(buildPlanAdherence(plan, [early], { ...opts, throughDate: early.startDate }).totalActualMiles).toBe(0);
+  });
+
+  it("keeps an independent bonus, prefers the exact day and rejects a two-day offset", () => {
+    const plan = adjacent("2026-03-02");
+    const sunday = run("2026-03-08T21:00", 4, 2000);
+    const extra = run("2026-03-08T22:00", 2, 900);
+    const monday = run("2026-03-09T00:15", 3, 1500);
+    expect(miles(plan, [sunday, extra])).toEqual([2, 4]);
+    expect(miles(plan, [sunday, extra, monday])).toEqual([6, 3]);
+    expect(miles(plan, [run("2026-03-07T23:59", 4, 1800)])).toEqual([4, 0]);
+  });
+
+  it("credits eligible adjacent runs outside both plan ends without importing other bonus miles", () => {
+    const plan = adjacent("2026-03-02");
+    plan.weeks[0].entries = [runEntry(0, 1, 4, "first")];
+    plan.weeks[1].entries = [runEntry(1, 7, 4, "last")];
+    const rows = ["2026-02-28", "2026-03-01", "2026-03-16", "2026-03-17"].map(date => run(date + "T12:00", 4, 1800));
+    expect(miles(plan, rows)).toEqual([4, 4]);
+    expect(buildPlanAdherence(plan, rows, opts).totalCompletedRuns).toBe(2);
+  });
+
+  it.each([[3.39, 0], [3.4, 1]])("counts a %s-mile match once, independent of the inclusive 85%% target", (distance, hit) => {
+    const plan = adjacent("2026-03-02");
+    const rows = [run("2026-03-08T23:30", distance, 1800)];
+    expect(matchPlanToActual(plan, rows).get("monday")?.quality).toBe(hit ? "full" : "partial");
+    const result = buildPlanAdherence(plan, rows, opts);
+    expect(result).toMatchObject({ totalActualMiles: distance, totalCompletedRuns: 1, weeksHitTarget: hit });
   });
 });

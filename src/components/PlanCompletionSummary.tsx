@@ -95,7 +95,8 @@ function SummaryShell({
     <div className="border-b border-border bg-surface/40">
       <button
         onClick={onToggle}
-        className="w-full px-6 py-3 flex items-center gap-2 text-left"
+        aria-expanded={expanded}
+        className="w-full px-3 sm:px-6 py-3 flex flex-wrap items-center gap-2 text-left [overflow-wrap:anywhere]"
       >
         {expanded ? (
           <ChevronDown className="w-4 h-4 text-textSecondary shrink-0" />
@@ -110,7 +111,7 @@ function SummaryShell({
         )}
       </button>
       {expanded && (
-        <div className="px-6 pb-5 flex flex-col gap-4">{children}</div>
+        <div className="@container px-3 sm:px-6 pb-5 flex flex-col gap-4 [overflow-wrap:anywhere]">{children}</div>
       )}
     </div>
   );
@@ -133,7 +134,7 @@ export function PlanCompletionSummary({
   // Real stored HR anchors (users/{uid}/settings/prefs), same 185/60
   // fallback-if-missing as every other load display in the app — no
   // separate DEFAULT_MAX_HR constant here.
-  const { maxHr, restingHr } = useAppData();
+  const { maxHr, restingHr, workoutsHistoryComplete, workoutsResolution, overridesResolution } = useAppData();
 
   if (plan.status !== "completed") return null;
 
@@ -142,6 +143,18 @@ export function PlanCompletionSummary({
       maxHr,
       restingHr,
     });
+    if (!workoutsHistoryComplete || workoutsResolution !== "success" ||
+        overridesResolution !== "success" || result.ambiguousMembership) {
+      return (
+        <SummaryShell completedAt={plan.completedAt} expanded={expanded} onToggle={() => setExpanded(v => !v)}>
+          <p role="status" className="text-sm text-textSecondary">
+            {result.ambiguousMembership
+              ? "Completion totals are unavailable because workout assignments need review."
+              : "Completion totals are unavailable until workout history and corrections are complete."}
+          </p>
+        </SummaryShell>
+      );
+    }
     const chartData = result.weeks.map((w) => ({
       label: w.label,
       planned: w.plannedMiles,
@@ -160,7 +173,7 @@ export function PlanCompletionSummary({
         expanded={expanded}
         onToggle={() => setExpanded((v) => !v)}
       >
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 @min-[19rem]:grid-cols-2 @min-[30rem]:grid-cols-3 gap-4">
           <StatTile
             label="Runs"
             value={`${result.totalCompletedRuns} / ${result.totalPlannedRuns}`}
