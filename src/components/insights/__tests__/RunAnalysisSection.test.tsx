@@ -70,16 +70,41 @@ function clickButton(prefix: string) {
   });
 }
 
-/** The distance-preset button whose text starts with `label`. */
+/** The distance-preset button with this exact range. */
 function presetButton(label: string): HTMLButtonElement {
   const btn = Array.from(container.querySelectorAll("button")).find((b) =>
-    (b.textContent ?? "").startsWith(`${label} ·`)
+    b.textContent === label
   ) as HTMLButtonElement | undefined;
   if (!btn) throw new Error(`preset button "${label}" not found`);
   return btn;
 }
 
 describe("RunAnalysisSection", () => {
+  it("keeps both endpoints in each shortcut and counts missing measurements separately", () => {
+    const miles = [0, 4.99, 5, 5.01, 9.99, 10, 10.01, 15, 15.01];
+    render(weeklyRuns(miles.length).map((run, i) => ({
+      ...run, distanceMiles: miles[i], durationSeconds: miles[i] * 540,
+      avgHeartRate: miles[i] === 5 ? null : 140, cadenceSPM: null,
+    })));
+    const status = () => container.querySelector('[role="status"]')!.textContent;
+    expect(container.textContent).toContain("Both endpoints are included");
+    clickButton("0–5 mi");
+    expect(status()).toBe("3 runs · Pace 2/3 · HR 2/3 · Cadence 0/3");
+    clickButton("5–10 mi");
+    expect(status()).toBe("4 runs · Pace 4/4 · HR 3/4 · Cadence 0/4");
+    clickButton("10–15 mi");
+    expect(status()).toBe("3 runs · Pace 3/3 · HR 3/3 · Cadence 0/3");
+  });
+
+  it("uses the singular for one match and the plural for none", () => {
+    render(weeklyRuns(1, { distanceMiles: 5 }));
+    clickButton("5–10 mi");
+    expect(container.textContent).toContain("1 run · Pace 1/1");
+    clickButton("10–15 mi");
+    expect(container.textContent).toContain("0 runs · Pace 0/0");
+    expect(container.textContent).toContain("Not enough runs");
+  });
+
   it("renders the empty state when fewer than 3 buckets have data, but keeps the controls", () => {
     render(weeklyRuns(1)); // one run → one non-null point → empty
     expect(container.textContent).toContain(
@@ -115,15 +140,15 @@ describe("RunAnalysisSection", () => {
   it("marks a distance quick-filter active only on an exact range match", () => {
     render(weeklyRuns(12));
     // Default [3,5] matches no preset → none active.
-    expect(presetButton("Short").getAttribute("aria-pressed")).toBe("false");
-    expect(presetButton("Mid").getAttribute("aria-pressed")).toBe("false");
-    expect(presetButton("Long").getAttribute("aria-pressed")).toBe("false");
+    expect(presetButton("0–5 mi").getAttribute("aria-pressed")).toBe("false");
+    expect(presetButton("5–10 mi").getAttribute("aria-pressed")).toBe("false");
+    expect(presetButton("10–15 mi").getAttribute("aria-pressed")).toBe("false");
 
-    // Clicking Short sets the range to exactly [0,5] → Short active, others not.
-    clickButton("Short");
-    expect(presetButton("Short").getAttribute("aria-pressed")).toBe("true");
-    expect(presetButton("Mid").getAttribute("aria-pressed")).toBe("false");
-    expect(presetButton("Long").getAttribute("aria-pressed")).toBe("false");
+    // Only the selected range becomes active.
+    clickButton("0–5 mi");
+    expect(presetButton("0–5 mi").getAttribute("aria-pressed")).toBe("true");
+    expect(presetButton("5–10 mi").getAttribute("aria-pressed")).toBe("false");
+    expect(presetButton("10–15 mi").getAttribute("aria-pressed")).toBe("false");
   });
 
   it("renders the pace-only 'higher = faster' caption, distinct from other metrics", () => {

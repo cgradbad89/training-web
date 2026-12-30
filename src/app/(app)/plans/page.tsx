@@ -713,7 +713,7 @@ function PlansContent() {
   }
 
   return (
-    <div className={`flex flex-col gap-4 ${pageView === "plans" ? "md:min-h-[38rem]" : "h-[calc(100vh-4rem)] overflow-hidden"}`}>
+    <div className={`flex flex-col gap-4 ${pageView === "plans" ? "md:min-h-[38rem]" : "min-h-[calc(100dvh-4rem)]"}`}>
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold tracking-tight text-textPrimary sm:text-3xl">Plans &amp; Goals</h1>
         {pageView === "plans" && (

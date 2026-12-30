@@ -60,18 +60,12 @@ const WINDOW_OPTIONS: ReadonlyArray<{ value: TrendWindow; label: string }> = [
   { value: "ytd", label: "YTD" },
 ];
 
-// Fixed distance-bucket presets (do not invent other boundaries). The default
-// [3,5] range matches none of these, so no quick-filter is active on mount.
-const DISTANCE_PRESETS: ReadonlyArray<{
-  key: string;
-  label: string;
-  min: number;
-  max: number;
-}> = [
-  { key: "short", label: "Short", min: 0, max: 5 },
-  { key: "mid", label: "Mid", min: 5, max: 10 },
-  { key: "long", label: "Long", min: 10, max: 15 },
-];
+// Inclusive slider shortcuts. The default [3,5] matches none of them.
+const DISTANCE_PRESETS = [
+  { min: 0, max: 5 },
+  { min: 5, max: 10 },
+  { min: 10, max: 15 },
+] as const;
 
 const SLIDER_MIN = 0;
 const SLIDER_MAX = 15;
@@ -620,12 +614,12 @@ export function RunAnalysisSection({
       </div>
 
       {/* Distance quick-filters */}
-      <div className="flex flex-wrap gap-2 mb-3">
+      <div role="group" aria-label="Distance range presets" className="flex flex-wrap gap-2 mb-2">
         {DISTANCE_PRESETS.map((preset) => {
           const active = isPresetActive(preset.min, preset.max);
           return (
             <button
-              key={preset.key}
+              key={preset.min}
               type="button"
               aria-pressed={active}
               onClick={() => applyPreset(preset.min, preset.max)}
@@ -635,11 +629,15 @@ export function RunAnalysisSection({
                   : "bg-surface text-textSecondary hover:text-textPrimary"
               }`}
             >
-              {preset.label} · {preset.min}–{preset.max} mi
+              {preset.min}–{preset.max} mi
             </button>
           );
         })}
       </div>
+
+      <p className="mb-3 text-xs text-textSecondary">
+        Both endpoints are included. A 5 mi run matches either of the first two ranges.
+      </p>
 
       {/* Dual-handle mileage slider */}
       <div className="mb-5">
@@ -680,7 +678,11 @@ export function RunAnalysisSection({
         </div>
       </div>
 
-      <p className={s.note}>{population.length} runs · Pace {pairs.length}/{population.length} · HR {population.filter(w=>(w.avgHeartRate??0)>0).length}/{population.length} · Cadence {population.filter(w=>(w.cadenceSPM??0)>0).length}/{population.length}</p>
+      <p className={s.note} role="status">
+        {population.length} {population.length === 1 ? "run" : "runs"} · Pace {pairs.length}/{population.length}
+        {" · "}HR {population.filter(w => (w.avgHeartRate ?? 0) > 0).length}/{population.length}
+        {" · "}Cadence {population.filter(w => (w.cadenceSPM ?? 0) > 0).length}/{population.length}
+      </p>
       {points.length>0 && <details data-disclosure="analysis">
         <summary>Inspect period values</summary>
         <div className={s.table}><table><thead><tr><th>Starting</th>{selectedMetrics.map(m=><th key={m}>{METRIC_OPTIONS.find(o=>o.value===m)?.label}</th>)}</tr></thead>

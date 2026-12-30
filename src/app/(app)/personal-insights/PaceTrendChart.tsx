@@ -28,6 +28,13 @@ export interface PaceTrendDatum {
   long: number | null;
 }
 
+// Match the weekly evidence table and buildPaceTrendsByDistanceBucket.
+const bands = [
+  { key: "short", label: "1 to <3 mi", color: "var(--color-chart-orange)" },
+  { key: "medium", label: "3 to <6 mi", color: "var(--color-chart-primary)" },
+  { key: "long", label: "6+ mi", color: "var(--color-chart-success)" },
+] as const;
+
 export function PaceTrendChart({ data }: { data: PaceTrendDatum[] }) {
   const fontSize = usePlotText();
   return (
@@ -58,43 +65,24 @@ export function PaceTrendChart({ data }: { data: PaceTrendDatum[] }) {
           labelStyle={{ color: 'var(--color-textSecondary)' }}
           itemStyle={{ color: 'var(--color-textPrimary)' }}
         />
-        <Line
-          isAnimationActive={false}
-          type="linear"
-          dataKey="short"
-          stroke="var(--color-chart-orange)"
-          strokeWidth={2}
-          dot={{ r: 3 }}
-          connectNulls={false}
-          name="short"
-        />
-        <Line
-          isAnimationActive={false}
-          type="linear"
-          dataKey="medium"
-          stroke="var(--color-chart-primary)"
-          strokeWidth={2}
-          dot={{ r: 3 }}
-          connectNulls={false}
-          name="medium"
-        />
-        <Line
-          isAnimationActive={false}
-          type="linear"
-          dataKey="long"
-          stroke="var(--color-chart-success)"
-          strokeWidth={2}
-          dot={{ r: 3 }}
-          connectNulls={false}
-          name="long"
-        />
+        {bands.map(band => (
+          <Line key={band.key} dataKey={band.key} name={band.label}
+            stroke={band.color} strokeWidth={2} dot={{ r: 3 }}
+            type="linear" isAnimationActive={false} connectNulls={false} />
+        ))}
       </LineChart>
     </ResponsiveContainer>
     <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs">
-      <span data-legend="" className="inline-flex items-center gap-1"><i className="w-3 shrink-0 border-t-2" style={{ borderColor: "var(--color-chart-orange)" }} />Short (1–3 mi)</span>
-      <span data-legend="" className="inline-flex items-center gap-1"><i className="w-3 shrink-0 border-t-2" style={{ borderColor: "var(--color-chart-primary)" }} />Medium (3–6 mi)</span>
-      <span data-legend="" className="inline-flex items-center gap-1"><i className="w-3 shrink-0 border-t-2" style={{ borderColor: "var(--color-chart-success)" }} />Long (6+ mi)</span>
+      {bands.map(band => (
+        <span key={band.key} data-legend="" className="inline-flex items-center gap-1">
+          <i className="w-3 shrink-0 border-t-2" style={{ borderColor: band.color }} />
+          {band.label}
+        </span>
+      ))}
     </div>
+    <p className="mt-2 text-center text-xs text-textSecondary">
+      Each eligible run belongs to one distance category. New categories start at 3 and 6 mi.
+    </p>
     </>
   );
 }

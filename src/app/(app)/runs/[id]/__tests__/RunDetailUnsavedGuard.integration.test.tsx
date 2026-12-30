@@ -5,6 +5,7 @@
 import React, { act, useContext, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HistoryTraversalProvider } from "@/hooks/useHistoryTraversal";
 import { PlanNavigationContext, type PlanLeaveGuard } from "@/contexts/PlanNavigationContext";
 import type { HealthWorkout } from "@/types/healthWorkout";
 import type { WorkoutOverride, WorkoutOverrideFields } from "@/types/workoutOverride";
@@ -160,7 +161,7 @@ const registeredGuard = () => h.guardRef!.current as PlanLeaveGuard | null;
 
 async function renderPage() {
   await act(async () => {
-    root.render(<AppLayout><RunDetailPage /><GuardProbe /></AppLayout>);
+    root.render(<HistoryTraversalProvider><AppLayout><RunDetailPage /><GuardProbe /></AppLayout></HistoryTraversalProvider>);
   });
   await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
 }
@@ -270,6 +271,25 @@ describe("Run Detail unsaved-changes guard", () => {
     await click(container.querySelector(SHELL_SHOES_LINK));
     expect(dialog()).toBeNull();
     expect(h.push).toHaveBeenCalledExactlyOnceWith("/shoes");
+  });
+
+  it("rejects invalid corrections before writing and accepts a corrected retry", async () => {
+    h.saveOverrideFields.mockReset().mockResolvedValue(savedOverride({ distanceMilesOverride: 5.2 }));
+    await renderPage();
+    await openEditPanel();
+    const duration = panel().querySelector<HTMLInputElement>("#edit-run-duration")!;
+    await type(distanceInput(), "-2");
+    for (const value of ["-1:00", "1:70", "1::20"]) {
+      await type(duration, value);
+      await click(button("Save Changes"));
+      expect(distanceInput().getAttribute("aria-invalid")).toBe("true");
+      expect(duration.getAttribute("aria-invalid")).toBe("true");
+      expect(h.saveOverrideFields).not.toHaveBeenCalled();
+    }
+    await type(distanceInput(), "5.2");
+    await type(duration, "");
+    await click(button("Save Changes"));
+    expect(h.saveOverrideFields).toHaveBeenCalledOnce();
   });
 
   it("holds a shell link, a peer run link and a matched-run row once a distance is typed", async () => {
@@ -461,6 +481,63 @@ describe("Run Detail unsaved-changes guard", () => {
       h.readRun.mockImplementation(async () => h.workouts[0]);
       await shareRevision(1);
     });
+  });
+
+  it("protects the exact browser traversal, keeps edits on Cancel and resumes only on Leave", async () => {
+    const traverseTo = vi.fn(() => ({ finished: Promise.resolve() }));
+    const nav = Object.assign(new EventTarget(), { traverseTo });
+    vi.stubGlobal("navigation", nav);
+    const back = async (sameDocument = true) => {
+      const event = Object.assign(new Event("navigate", { cancelable: true }), {
+        navigationType: "traverse", destination: { key: "runs-entry", sameDocument },
+      });
+      await act(async () => { nav.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    try {
+      await renderPage();
+      await openEditPanel();
+      expect(await back()).toBe(false);
+      await type(distanceInput(), "5.25");
+      expect(await back(false)).toBe(false);
+      expect(await back()).toBe(true);
+      await click(button("Cancel", dialog()!));
+      expect(distanceInput().value).toBe("5.25");
+      expect(traverseTo).not.toHaveBeenCalled();
+      expect(await back()).toBe(true);
+      await click(button("Leave", dialog()!));
+      expect(traverseTo).toHaveBeenCalledExactlyOnceWith("runs-entry");
+      expect(await back()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("restores the editor URL and state before a legacy popstate can discard it", async () => {
+    const original = location.href;
+    const originalState = history.state;
+    try {
+      history.replaceState({ editor: true }, "", "/runs/run-1");
+      await renderPage();
+      await openEditPanel();
+      await type(distanceInput(), "5.25");
+      const back = vi.spyOn(history, "back").mockImplementation(() => {});
+      const pop = async () => {
+        history.replaceState({}, "", "/runs");
+        await act(async () => { window.dispatchEvent(new PopStateEvent("popstate")); });
+      };
+      await pop();
+      expect(location.pathname).toBe("/runs/run-1");
+      expect(history.state).toEqual({ editor: true });
+      await click(button("Cancel", dialog()!));
+      expect(distanceInput().value).toBe("5.25");
+      expect(back).not.toHaveBeenCalled();
+      await pop();
+      await click(button("Leave", dialog()!));
+      expect(back).toHaveBeenCalledOnce();
+    } finally {
+      history.replaceState(originalState, "", original);
+    }
   });
 
   it("never replaces history.pushState (stuck-address regression)", async () => {

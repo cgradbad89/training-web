@@ -64,7 +64,7 @@ import { ExcludedItemsModal } from "@/components/ExcludedItemsModal";
 import { ExportModal } from "@/components/ExportModal";
 import { applyOverride } from "@/types/workoutOverride";
 import { withPersistedOverride } from "@/types/workoutOverride";
-import {computeAllPRs,buildPRBadgeMap} from "@/utils/prComputation";
+import { effectivePRBadges } from "@/utils/prComputation";
 import {routineEnabled} from "@/services/routineRuns";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import {
@@ -201,11 +201,11 @@ function YearStats({ runs, reveal }: { runs: HealthWorkout[]; reveal: (run: Heal
         {longest && <button className="min-h-9 font-semibold text-primary" onClick={() => reveal(longest)}>
           Longest · {formatMiles(longest.distanceMiles)} mi ↗
         </button>}
-        <span><span className="sr-only">Average recorded distance</span><span aria-hidden="true">Avg distance</span> · {average === null ? "—" : formatMiles(average) + " mi"}</span>
+        <span><span className="sr-only">Average distance</span><span aria-hidden="true">Avg distance</span> · {average === null ? "—" : formatMiles(average) + " mi"}</span>
         <span>Avg HR · {avgHR ? Math.round(avgHR) + " bpm" : "—"}</span>
       </div>
       <div className={s.coverage} role="group" aria-label="Measurement coverage">
-        <span>Distance recorded for {measured} of {count} {count === 1 ? "run" : "runs"}</span>
+        <span>Distance available for {measured} of {count} {count === 1 ? "run" : "runs"}</span>
         <span>Pace available for {stats.paceCount} of {count} {count === 1 ? "run" : "runs"}</span>
         <span>Heart rate recorded for {hrVals.length} of {count} {count === 1 ? "run" : "runs"}</span>
       </div>
@@ -594,6 +594,7 @@ function Runs() {
   // plans, and HR anchors are shared the same way. See AppDataContext.tsx.
   const {
     workouts,
+    workoutsHistoryComplete,
     overrides,
     plans,
     userSettings,
@@ -614,12 +615,13 @@ function Runs() {
   const rawRuns = useMemo(() => workouts.filter((w) => w.isRunLike), [workouts]);
   const allRuns = useMemo(
     () => {
-      const rows=selectEffectiveWorkouts(rawRuns,overrides);
-      if(!routineEnabled())return rows;
-      const badges=buildPRBadgeMap(computeAllPRs(rows));
-      return rows.map(row=>({...row,prBadges:badges.get(row.workoutId)??[]}));
+      const rows = selectEffectiveWorkouts(rawRuns, overrides);
+      if (!routineEnabled() && !rawRuns.some(w => w.sourceProvider === "garmin")) return rows;
+      const badges = effectivePRBadges(rows, workoutsHistoryComplete &&
+        workoutsResolution === "success" && overridesResolution === "success");
+      return rows.map(row => ({ ...row, prBadges: badges.get(row.workoutId) ?? [] }));
     },
-    [rawRuns, overrides]
+    [rawRuns, overrides, workoutsHistoryComplete, workoutsResolution, overridesResolution]
   );
   const activeRunningPlan = useMemo<RunningPlan | null>(
     () => findActiveRunningPlan(plans),

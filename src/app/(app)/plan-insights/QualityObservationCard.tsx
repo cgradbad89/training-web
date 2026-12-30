@@ -26,6 +26,13 @@ export function recordingDate(row: QualityObservation) {
   return row.sequence > 1 ? date + " · Run " + row.sequence : date;
 }
 
+// Keep the analysis reasons stable while describing the effective clock.
+export function qualityReason(reason: string) {
+  if (reason === "Zone time exceeds recorded time") return "Zone time exceeds run time";
+  if (reason === "Recorded duration unavailable") return "Duration unavailable";
+  return reason;
+}
+
 export function distance({ run }: QualityObservation) {
   const n = recordedRunMiles(run);
   return n === null ? "Distance unavailable" : miles(n);
@@ -105,7 +112,7 @@ function explanation(rows: QualityObservation[], candidates: QualityObservation[
   const { reason, priorCount } = row.efficiency;
   if (reason === "Building baseline") return "Building baseline. The latest candidate has " + priorCount + " prior runs with pace and HR. At least five are required.";
   if (reason === "Flat baseline") return "Prior efforts are too similar for an effort adjustment. Run Detail uses a flat baseline.";
-  return "Latest candidate · " + reason + ". Review the runs below for details.";
+  return "Latest candidate · " + (reason && qualityReason(reason)) + ". Review the runs below for details.";
 }
 
 export function QualityObservationCard({ kind, rows, complete, range, weeks, selectedKey, select, remember, expanded }: {
@@ -155,8 +162,8 @@ export function QualityObservationCard({ kind, rows, complete, range, weeks, sel
       <details open={expanded} data-quality-review={kind}>
         <summary>{n ? "Review " + count + " & method" : "How runs qualify"}</summary>
         {easy ? <>
-          <p>Predominantly easy runs need 90%+ of recorded duration measured and 90%+ of that time in Z1–2.
-            Zone time cannot exceed recorded time. These display rules cannot confirm continuous sampling.</p>
+          <p>Predominantly easy runs need 90%+ of run time measured and 90%+ of that time in Z1–2.
+            Zone time cannot exceed run time. These display rules cannot confirm continuous sampling.</p>
           <p>Only confirmed outdoor runs without known corrections or structured efforts are compared. The baseline
             uses the prior 60 days at all efforts. At least five runs need pace and HR at varied efforts.
             Zero means expected speed per heartbeat, before the score’s cadence adjustment.</p>
@@ -179,7 +186,7 @@ export function QualityObservationCard({ kind, rows, complete, range, weeks, sel
                   <strong>{date} · {distance(row)}</strong>
                   <small>{source(row)}</small>
                   {easy && <small>{duration(row.measured)} of {duration(row.recorded)} measured · {duration(row.easy)} easy</small>}
-                  {reason && <small>{reason}{reason === "Building baseline" && " · " + row.efficiency.priorCount + " prior runs"}
+                  {reason && <small>{qualityReason(reason)}{reason === "Building baseline" && " · " + row.efficiency.priorCount + " prior runs"}
                     {!easy && row.durability.nativeDrift !== null && " · HR drift " + signed(row.durability.nativeDrift)}</small>}
                 </div>
                 {valuePct !== null && <button type="button" aria-pressed={selected?.row === row} onClick={() => select(row.key)}>

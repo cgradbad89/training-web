@@ -117,7 +117,8 @@ const sdk = process.env.P08B_LOCAL_FIT_SDK === "1" && !process.env.CI && !proces
 it.runIf(sdk).each([
   ["pilates", "pilates", 4, 44], ["strength", "strength_training", 10, 20], ["cycling", "cycling", 2, 0],
   ["hiit", "hiit", 62, 0], ["treadmill_run", "treadmill_running", 1, 1], ["trail_run", "trail_running", 1, 3],
-  ["outdoor_run", "running", 1, 0],
+  ["outdoor_run", "running", 1, 0], ["track_run", "track_running", 1, 0], ["ultra_run", "ultra_run", 1, 0],
+  ["indoor_run", "indoor_running", 1, 0], ["virtual_run", "virtual_run", 1, 0], ["other_run", "obstacle_run", 1, 0],
 ] as const)("checks %s through pinned FIT, API, immutable publication and both repair sources", async (kind, type, sport, subtype) => {
   const file = makeZip(syntheticFit({ start: fitStart, sport, subtype, kcal: [496, 62], missingLap: true }));
   const api = detailReply(type, { summary: { elapsedDuration: 10.25, duration: 8.25, distance: 22.21,
@@ -130,7 +131,9 @@ it.runIf(sdk).each([
   if (result.state !== "normalized") throw Error("unexpected rejection " + result.reason);
   const raw = result.bytes.toString();
   const published = parseStoredDetail(raw, row(type));
-  expect(published).toMatchObject({ kind, energy: { totalKcal: 496, restingKcal: 62, api: "matched" } });
+  expect(JSON.parse(raw).v).toBe(4);
+  expect(published).toMatchObject({ kind, energy: { totalKcal: 496, restingKcal: 62, api: "matched",
+    policy: "fit-original-session-kcal/v1", fitProfileVersion: 21222, fitSha256: expect.stringMatching(/^[a-f0-9]{64}$/) } });
   const workoutId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
   const object = { key: "k", generation: "1", sha256: result.sha256, bytes: result.bytes.length };
   const summary = workoutSummary(published, workoutId, result.sha256, 1, now, true);

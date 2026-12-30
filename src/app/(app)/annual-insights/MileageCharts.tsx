@@ -129,9 +129,7 @@ function Chart({ series, kind, open }: { series: Series[]; kind: "monthly" | "cu
               const pos = 50 + (j - (series.length - 1) / 2) * (76 / series.length) + "%";
               if (v === null || pt.monthly.value === null)
                 return j === 0 ? (
-                  <span className={styles.missing} key={s.year} aria-hidden="true">
-                    —
-                  </span>
+                  <span className={styles.missing} key={s.year} aria-hidden="true" />
                 ) : null;
               return (
                 <span
@@ -228,7 +226,7 @@ export function MileageCharts({
         </p>
         {series.map((s) => (
           <table key={s.year} className={styles.comparison}>
-            <caption>{s.year} · recorded miles</caption>
+            <caption>{s.year} · running miles</caption>
             <thead>
               <tr>
                 <th scope="col">Through</th>

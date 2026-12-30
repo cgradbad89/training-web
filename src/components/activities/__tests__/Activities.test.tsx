@@ -358,7 +358,7 @@ it("divides by recorded distance observations while preserving weighted pace and
   h.rows.push(missing);
   await show();
   const summary = q('[data-part="summary"]').textContent;
-  for (const fact of ["5.00 mi", "10.00 mi", "8:36 /mi", "1:51:00", "Distance recorded for 2 of 3 runs",
+  for (const fact of ["5.00 mi", "10.00 mi", "8:36 /mi", "1:51:00", "Distance available for 2 of 3 runs",
     "Pace available for 2 of 3 runs", "Heart rate recorded for 0 of 3 runs"]) expect(summary).toContain(fact);
   expect(ids()).toHaveLength(3);
   expect(runDistances([missing])).toEqual({ measured: 0, totalMiles: 0, average: null });

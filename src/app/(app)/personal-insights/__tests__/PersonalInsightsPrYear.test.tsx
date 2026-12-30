@@ -84,6 +84,7 @@ beforeEach(() => {
   h.searchParams = new URLSearchParams("tab=performance");
   h.aggregatedStats = { loading: false, error: null, data: null };
   h.appData.workouts = [];
+  h.appData.overrides = {};
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -177,7 +178,7 @@ describe("recorded effort evidence", () => {
       [2, "10K", "5.94", "48:11", "long"],
     ] as const) {
       expect(rows[i].textContent).toContain(label + " · Approximate match");
-      expect(rows[i].textContent).toContain(distance + " mi recorded");
+      expect(rows[i].textContent).toContain(distance + " mi · ");
       expect(rows[i].textContent).toContain(time);
       expect(rows[i].querySelector("a")?.getAttribute("href")).toBe("/runs/" + id);
     }
@@ -191,13 +192,46 @@ describe("recorded effort evidence", () => {
     expect(text()).toContain("24:30");
   });
 
+  it.each([
+    [3, 1800, 5.25, 2520, "Distance and time corrected"],
+    [3, 2520, 5.25, null, "Distance corrected"],
+    [5.25, 1800, null, 2520, "Time corrected"],
+    [5.25, 2520, 5.25, 2520, null],
+  ] as const)("attributes only changed fields for %s mi in %s s", (miles, seconds, distance, time, note) => {
+    vi.setSystemTime(new Date(2027, 0, 2));
+    h.appData.workouts = [run("edit", new Date(2026, 11, 26, 8), miles, seconds)];
+    h.appData.overrides = { edit: { distanceMilesOverride: distance, durationSecondsOverride: time } };
+    mount();
+    click("Previous year");
+    const row = container.querySelectorAll('[aria-label="Race-distance records"] li')[1];
+    expect(row.textContent).toContain("5.25 mi · 8:00/mi");
+    expect(row.textContent).toContain("42:00");
+    expect(row.textContent).not.toMatch(/recorded/);
+    if (note) expect(row.textContent).toContain(note);
+    else expect(row.textContent).not.toContain("corrected");
+    expect(text()).toContain("Distance alone cannot verify an official result.");
+    expect(text()).not.toContain("raw recordings");
+  });
+
+  it.each([
+    [{ entrySource: "manual" }, "Manual entry"],
+    [{ sourceProvider: "garmin", distanceSource: "corrected" }, "Garmin corrected distance"],
+  ] as const)("identifies the source for %o", (source, label) => {
+    vi.setSystemTime(new Date(2027, 0, 2));
+    h.appData.workouts = [{ ...run("one", new Date(2026, 11, 26, 8), 5, 2400), ...source }];
+    mount();
+    click("Previous year");
+    expect(container.querySelectorAll('[aria-label="Race-distance records"] li')[1].textContent).toContain(label);
+  });
+
   it("does not guess between identical measurements with distinct recording IDs", () => {
     vi.setSystemTime(new Date(2027, 0, 2));
     h.appData.workouts = ["one", "two"].map(id => run(id, new Date(2026, 8, 14, 8), 5, 2161));
     mount();
     click("Previous year");
     const row = container.querySelectorAll('[aria-label="Race-distance records"] li')[1];
-    expect(row.textContent).toContain("5.00 mi recorded");
+    expect(row.textContent).toContain("5.00 mi · ");
+    expect(row.textContent).not.toMatch(/recorded|corrected/i);
     expect(row.textContent).not.toContain("Approximate match");
     expect(row.textContent).toContain("Recording unresolved");
     expect(row.querySelector("a")).toBeNull();

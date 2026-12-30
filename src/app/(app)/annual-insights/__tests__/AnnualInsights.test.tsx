@@ -207,7 +207,9 @@ describe("Annual Insights entry point", () => {
     await render();
     expect(select("Year").value).toBe("2028");
     expect(text()).toContain("2028-01-01 to 2028-02-29 · 60 days");
-    expect(metric("Recorded distance")).toBe("9.00 mi");
+    expect(metric("Running distance")).toBe("9.00 mi");
+    expect(text()).toContain("Totals include applicable corrections");
+    expect(text()).not.toMatch(/Recorded distance|Recorded duration|Longest recorded run|Fastest recorded pace/);
     expect(text()).toContain("No baseline recordings");
     const february = chart(1).querySelectorAll("button")[1];
     expect(february.getAttribute("aria-label")).toContain("7.00 mi");
@@ -219,11 +221,12 @@ describe("Annual Insights entry point", () => {
     await choose("Month", "02");
     await click(button("Selected activities"));
     expect(text()).toContain("2028-02-01 to 2028-02-29 · 29 days");
-    expect(metric("Recorded distance")).toBe("7.00 mi");
+    expect(metric("Running distance")).toBe("7.00 mi");
     expect(metric("Observed runs")).toBe("3");
-    expect(metric("Longest recorded run")).toBe("4.00 mi");
+    expect(metric("Longest run")).toBe("4.00 mi");
     expect(metric("Weighted pace")).toBe("10:43 /mi");
     expect(text()).toContain("2 of 3 runs");
+    expect(dialog().querySelector('a[href="/runs/leap%2Frun"]')?.parentElement?.textContent).toContain("Distance corrected");
     expect(dialog().querySelector('a[href="/runs/leap%2Frun"]')?.textContent).toBe("leap/run");
     expect(dialog().querySelector('a[href="/runs/manual%20run"]')?.parentElement?.textContent).toContain(
       "Manual Entry",
@@ -283,7 +286,7 @@ describe("Annual Insights entry point", () => {
     service.workouts.mockResolvedValue([activity("recorded run", "2028-02-05T15:00:00")]);
     await render();
     expect(text()).toContain("Race records unavailable");
-    expect(metric("Recorded distance")).toBe("5.00 mi");
+    expect(metric("Running distance")).toBe("5.00 mi");
     expect(link("/runs/recorded%20run")).toBeTruthy();
   });
 
@@ -294,7 +297,7 @@ describe("Annual Insights entry point", () => {
       activity("prior December", "2027-12-31T15:00:00", { distanceMiles: 3 }),
     ]);
     await render();
-    expect(metric("Recorded distance")).toBe("5.00 mi");
+    expect(metric("Running distance")).toBe("5.00 mi");
     expect(text()).toContain("2027-01-01 to 2027-02-28 · 59 days");
     expect(container.querySelector("table tbody tr")?.lastElementChild?.textContent).toBe("0.00 mi");
     await act(async () => {
@@ -302,7 +305,7 @@ describe("Annual Insights entry point", () => {
       select("Year").dispatchEvent(new Event("change", { bubbles: true }));
     });
     await render();
-    expect(metric("Recorded distance")).toBe("8.00 mi");
+    expect(metric("Running distance")).toBe("8.00 mi");
     expect(text()).toContain("2027-01-01 to 2027-12-31 · 365 days");
     expect(text()).toContain("No baseline recordings");
   });
@@ -329,7 +332,7 @@ describe("Annual Insights entry point", () => {
     await render();
     expect(text()).toContain("conflicting IDs");
     expect(metric("Observed runs")).toBe("1");
-    expect(metric("Recorded distance")).toBe("5.00 mi");
+    expect(metric("Running distance")).toBe("5.00 mi");
     expect(link("/runs/duplicate")).toBeNull();
     expect(link("/runs/unique")).toBeTruthy();
   });
@@ -438,7 +441,7 @@ describe("Annual presentation over bounded evidence", () => {
     ]);
     service.overrides.mockResolvedValue({ b: correction("b", { distanceMilesOverride: 3.234 }) });
     await render();
-    expect(metric("Recorded distance")).toBe("4.47 mi");
+    expect(metric("Running distance")).toBe("4.47 mi");
     expect(chart(0).querySelectorAll("button")).toHaveLength(3);
     expect(chart(0).querySelectorAll("button")[2].getAttribute("aria-label")).toContain("4.47 mi");
     expect(chart(1).querySelectorAll("button")[1].getAttribute("aria-label")).toContain("—");
@@ -452,7 +455,7 @@ describe("Annual presentation over bounded evidence", () => {
     await render();
     expect(chart(0).querySelectorAll("button")).toHaveLength(1);
     expect(chart(0).querySelector("button")?.getAttribute("aria-label")).toContain("3.23 mi");
-    expect(metric("Recorded distance")).toBe("3.23 mi");
+    expect(metric("Running distance")).toBe("3.23 mi");
     expect(link("/runs/today")).toBeNull();
   });
 
@@ -569,7 +572,7 @@ it("reconciles 82.56 mi in the summary, endpoint, tooltip, table and scoped evid
   ]);
   await render();
   const end = chart(0).querySelectorAll("button")[1];
-  expect(metric("Recorded distance")).toBe("82.56 mi");
+  expect(metric("Running distance")).toBe("82.56 mi");
   expect(end.getAttribute("aria-label")).toContain("82.56 mi");
   expect(container.querySelector("details table tbody tr:last-child")?.textContent).toContain("82.56 mi");
   await act(async () => end.focus());
@@ -597,7 +600,7 @@ it("keeps workout results visible on a partial Garmin failure and retries the fa
   service.workouts.mockResolvedValue([activity("run", "2028-02-13T12:00:00")]);
   health.mockResolvedValueOnce({ metrics: [], garminStatus: "failed" });
   await render();
-  expect(metric("Recorded distance")).toBe("5.00 mi");
+  expect(metric("Running distance")).toBe("5.00 mi");
   expect(text()).toContain("Couldn’t load health");
   expect(text()).not.toContain("No health data for this period");
   await click(button("Retry"));

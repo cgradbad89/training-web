@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MileSplitsTable } from "@/components/MileSplitsTable";
-import type { MileSplit } from "@/utils/mileSplits";
+import { computeMileSplits, type MileSplit } from "@/utils/mileSplits";
 import type { TargetHeartRate } from "@/types/plan";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
@@ -42,6 +42,27 @@ afterEach(() => {
 });
 
 describe("MileSplitsTable hrTarget flag", () => {
+  it("explains why corrected distance can change app miles while device laps remain original", () => {
+    const route = Array.from({ length: 361 }, (_, index) => ({
+      index, lat: 0, lng: index / 4000, speed: 2.7, hr: null,
+      timestamp: new Date(index * 10_000).toISOString(),
+    }));
+    const original = computeMileSplits(route, null, 6);
+    const corrected = computeMileSplits(route, null, 5);
+    expect(original.map(s => Math.round(s.paceSecPerMile))).toEqual(Array(6).fill(600));
+    expect(corrected.map(s => Math.round(s.paceSecPerMile))).toEqual(Array(5).fill(720));
+    render();
+    act(() => root.render(<MileSplitsTable splits={corrected} routeLoading={false} hasRoute />));
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(5);
+    expect(container.textContent).toContain("12:00 /mi");
+    expect(container.textContent).toContain("corrected distance when GPS coverage is sufficient");
+    expect(container.textContent).toContain("Device laps stay as recorded");
+    expect(container.textContent).not.toContain("stay fixed");
+    act(() => root.render(<MileSplitsTable splits={[]} routeLoading={false} hasRoute={false} />));
+    expect(container.textContent).toContain("no GPS data");
+    expect(container.querySelector("table")).toBeNull();
+  });
+
   it("renders identically with no hrTarget, null, or a target nobody exceeds", () => {
     render();
     const baseline = container.innerHTML;

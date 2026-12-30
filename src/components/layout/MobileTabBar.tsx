@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { MoreHorizontal } from "lucide-react";
+import { flushSync } from "react-dom";
 import {
   PRIMARY_MOBILE_ITEMS,
   SECONDARY_MOBILE_ITEMS,
@@ -83,7 +84,13 @@ export function MobileTabBar({ pathname, renderLink, main }: NavigationProps & {
   }, [open, main]);
 
   function selectDestination(href: string, following: boolean) {
-    if (following && href !== pathname) pendingDestination.current = href;
+    if (!following) {
+      // Close the native sheet and restore More before the discard dialog
+      // captures its opener. Otherwise Cancel targets the now-hidden link.
+      flushSync(() => setOpenPathname(null));
+      return;
+    }
+    if (href !== pathname) pendingDestination.current = href;
     setOpenPathname(null);
   }
 

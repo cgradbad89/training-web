@@ -222,7 +222,8 @@ it("opens the actual run from the selected week, preserves corrected and origina
   await click(byKey("run:apple-corrected"));
   await showCurrentPage();
   expect(window.location.pathname).toBe("/runs/apple-corrected");
-  expect(host.textContent).toContain("Recorded 4.75 mi");
+  expect(host.textContent).toContain("Corrected distance5.00mi");
+  expect(host.textContent).toContain("Before your edit4.75 mi · 45:00");
   expect(host.textContent).toContain("Apple Watch");
   expect(host.textContent).toContain("No shoe selected");
   await click(button("Comparisons"));
@@ -238,7 +239,8 @@ it("opens the actual run from the selected week, preserves corrected and origina
   await click(byKey("planned-running-run-plan-matched"));
   await click(dialog()?.querySelector('a[href="/runs/apple-corrected"]'));
   await showCurrentPage();
-  expect(host.textContent).toContain("Recorded 4.75 mi");
+  expect(host.textContent).toContain("Corrected distance5.00mi");
+  expect(host.textContent).toContain("Before your edit4.75 mi · 45:00");
   await goBack();
   expect(document.activeElement).toBe(byKey("planned-running-run-plan-matched"));
   expect(fetch).not.toHaveBeenCalled();

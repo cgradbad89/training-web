@@ -18,6 +18,20 @@ const mockWorkout = (
 });
 
 describe("buildPaceTrendsByDistanceBucket", () => {
+  it.each([
+    [0.99, null], [1, "short"], [2.99, "short"], [3, "medium"],
+    [5, "medium"], [5.99, "medium"], [6, "long"], [10, "long"],
+  ] as const)("places %s miles in exactly the displayed pace category", (miles, category) => {
+    const date = new Date(2024, 6, 17, 12);
+    const [week] = buildPaceTrendsByDistanceBucket([
+      mockWorkout(date.toISOString(), miles, miles * 600),
+    ], 1, date);
+    for (const key of ["short", "medium", "long"] as const) {
+      if (key === category) expect(week[key]).toBeCloseTo(600);
+      else expect(week[key]).toBeNull();
+    }
+  });
+
   it("handles insufficient data for a bucket", () => {
     // Only a short run exists
     const workouts = [mockWorkout("2024-07-15T10:00:00Z", 2.0, 1200)];
