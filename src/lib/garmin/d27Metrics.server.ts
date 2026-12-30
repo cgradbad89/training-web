@@ -53,7 +53,8 @@ export function deriveMetrics(summary: GarminWire, input: VerifiedMetricsInput,
   const publication = workoutPublicationBasis(qualifyGarminWorkout(summary))!;
   const { startMs, timerSeconds, elapsedSeconds } = summary;
   const metrics: GarminMetrics = { v: 1, publication, startMs, timerSeconds, elapsedSeconds };
-  if (validEnergy(input.energy, summary.kind ?? "outdoor_run")) metrics.energy = input.energy;
+  if (!("distanceSource" in summary && summary.distanceSource === "corrected") &&
+      validEnergy(input.energy, summary.kind ?? "outdoor_run")) metrics.energy = input.energy;
   try {
     const load = score(summary, input.detail, prefs, override);
     if (load) metrics.load = load;

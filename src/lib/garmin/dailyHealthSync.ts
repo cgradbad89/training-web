@@ -1,6 +1,6 @@
 import { GARMIN_DAILY_HEALTH_CUTOVER, type GarminDailyHealth } from "@/types/garminDailyHealth";
 import type { DailyHealthMetric } from "@/types/dailyHealth";
-import { metricNumber, weightedIntensity } from "../dailyHealthQualification";
+import { metricNumber } from "../dailyHealthQualification";
 import { normalizeGarminHealthDay, optionalDailyFields, validDailyField } from "./dailyHealthNormalization";
 import { dailyHealthWindowDays } from "./dailyHealthEndpoints";
 import { GarminFailure } from "./execution";
@@ -135,10 +135,7 @@ export function parseGarminDailySleep(payload: unknown): Map<string, Partial<Gar
   }));
 }
 
-/** Garmin counts a vigorous minute twice. Undefined when either part is missing. */
-export function intensityRingMinutes(moderate?: number, vigorous?: number): number | undefined {
-  return moderate == null || vigorous == null ? undefined : weightedIntensity(moderate, vigorous);
-}
+export { intensityRingMinutes } from "../intensityMinutes";
 
 /** One record per date with at least one value, inside the requested window. */
 export function combineDailyHealth(summary: ReadonlyMap<string, Day>, sleep: ReadonlyMap<string, Day>,

@@ -212,8 +212,12 @@
   min-width: 0;
 }
 
+/* A row of touching dashes looks like a measured series on narrow charts. */
 .missing {
-  bottom: 0.25rem;
+  bottom: 0.5rem;
+  width: min(55%, 0.65rem);
+  height: 2px;
+  background: currentColor;
 }
 .hint {
   min-height: 1.5rem;

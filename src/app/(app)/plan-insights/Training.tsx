@@ -195,7 +195,7 @@ export function Trends({
       {longest ? (
         <dl className={styles.stats}>
           <div>
-            <dt>Recorded</dt>
+            <dt>Distance</dt>
             <dd>{total.toFixed(1)} mi</dd>
           </div>
           <div>

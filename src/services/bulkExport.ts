@@ -1,6 +1,7 @@
 import { collection, getDocs, orderBy, query } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { getRoutePoints } from "@/utils/routeCache";
+import { hasViewableRoute } from "@/utils/routeAvailability";
 import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
 import { fetchRoutePoints } from "@/services/routes";
 import { computeMileSplits, type MileSplit } from "@/utils/mileSplits";
@@ -14,7 +15,7 @@ export async function fetchSplitsForRuns(
   const result: Record<string, MileSplit[]> = {};
   
   // We only need to fetch splits for runs that have a route
-  const runsWithRoute = runs.filter((r) => r.hasRoute);
+  const runsWithRoute = runs.filter(hasViewableRoute);
   
   let completed = 0;
   if (onProgress) {

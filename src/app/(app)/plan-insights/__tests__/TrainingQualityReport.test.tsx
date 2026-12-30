@@ -58,7 +58,9 @@ it("keeps both denominators, method labels, missing runs and exact clocks in the
   expect(el.textContent).toContain("Nov 9 – Dec 29, 2026");
   expect(el.textContent).toContain("Runs with zones1 of 2");
   expect(el.textContent).toContain("45m / 1h 10m");
-  expect(el.textContent).toContain("Zone time exceeds recorded");
+  expect(el.textContent).toContain("Zone time exceeds run time");
+  expect(el.textContent).toContain("Zone time / run time");
+  expect(el.textContent).not.toContain("recorded time");
   open();
   const dialog = el.querySelector("dialog")!;
   expect(dialog.querySelectorAll("li")).toHaveLength(2);
@@ -159,7 +161,7 @@ it("plots only verified Garmin readings alongside Apple and explains missing mea
   const read = (d27HrDrift: unknown) => garminParentWorkout(wire.workoutId, { ...parent, d27HrDrift });
   const fetch = vi.spyOn(globalThis, "fetch");
   for (const [driftPct, avgBpm, label] of [[0, 140, "0.0%"], [-10, 126, "−10.0%"], [10, 154, "+10.0%"]] as const) {
-    const direct = read({ ...common, driftPct, first, second: { ...first, avgBpm }, maxGapMs: 5000 });
+    const direct = read({ ...common, driftPct, first, second: { ...first, records: 361, samples: 361, avgBpm }, maxGapMs: 5000 });
     render({ workouts: [workouts[0], direct] });
     expect(card().textContent).toContain("2 of 2 runs of 6+ mi with drift");
     expect(card().querySelector("[aria-live]")!.textContent).toContain(label);

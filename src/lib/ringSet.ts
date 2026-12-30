@@ -2,7 +2,7 @@ import type { HealthMetric } from "@/services/healthMetrics";
 import { GARMIN_DAILY_HEALTH_CUTOVER as cutover } from "@/types/garminDailyHealth";
 import { weekToDateWindow } from "@/utils/dates";
 import { recordedHealthValue } from "@/utils/reporting/healthEvidence";
-import { intensityRingMinutes } from "./garmin/dailyHealthSync";
+import { intensityRingMinutes } from "./intensityMinutes";
 import {
   dailyRingProgress, eachDate, goalVersionForDate, resolveGoalForDate, RING_METRICS,
   type HealthGoalDoc, type RingMetric,

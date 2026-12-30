@@ -39,6 +39,7 @@ import {
 } from "@/utils/reporting/annualActivity";
 import { reportingDateCount } from "@/utils/reporting/presentation";
 import { MileageCharts } from "./MileageCharts";
+import { runMeasurementNote } from "@/components/insights/runMeasurementNote";
 import { recordedRunMiles } from "@/utils/reporting/recordedRunMiles";
 import { selectRuns } from "@/utils/runSelection";
 import { detectDuplicatePairs, detectGarminMirrorGroups } from "@/utils/duplicateDetection";
@@ -181,6 +182,7 @@ function AnnualInsights() {
     () => (activityReady ? annualWorkoutRecords(workouts, overrides) : null),
     [activityReady, workouts, overrides],
   );
+  const originals = useMemo(() => new Map(workouts.map(w => [w.workoutId, w])), [workouts]);
   const raceHistory = useMemo(() => (racesReady ? annualRaceRecords(races) : []), [racesReady, races]);
   const years = observedAnnualYears(now, workoutHistory?.records ?? [], raceHistory);
   if (!years.includes(year)) years.push(year);
@@ -402,7 +404,7 @@ function AnnualInsights() {
               </div>
             </div>
             <p>
-              Available recordings · {report.range.start} to {report.range.end} · {report.weeks} calendar weeks
+              Totals include applicable corrections · {report.range.start} to {report.range.end} · {report.weeks} calendar weeks
             </p>
             {report.limited && (
               <p role="status">Historical coverage is incomplete. This range reaches the reader limit.</p>
@@ -422,7 +424,7 @@ function AnnualInsights() {
               <>
                 <dl className={styles.metrics}>
                   <Metric
-                    label="Recorded distance"
+                    label="Running distance"
                     evidence={observed.miles.samples.length + " of " + report.runs.length + " runs"}
                   >
                     {display("miles", observed.miles.value)}
@@ -434,7 +436,7 @@ function AnnualInsights() {
                     {report.runs.length}
                   </Metric>
                   <Metric
-                    label="Recorded duration"
+                    label="Run time"
                     evidence={observed.time.samples.length + " of " + report.runs.length + " runs"}
                   >
                     {display("time", observed.time.value)}
@@ -445,7 +447,7 @@ function AnnualInsights() {
                   >
                     {display("pace", observed.pace.value)}
                   </Metric>
-                  <Metric label="Longest recorded run">
+                  <Metric label="Longest run">
                     {report.longest ? (
                       <RunLink record={report.longest} prefix="longest" remember={rememberReturn}>
                         {display("longest", observed.longest.value)}
@@ -578,25 +580,29 @@ function AnnualInsights() {
             </p>
           )}
           <ul className={styles.evidence}>
-            {members.map((r) => (
-              <li key={r.workoutId}>
-                {r.isRunLike ? (
-                  <RunLink record={r} prefix="run" remember={rememberReturn}>
-                    {recordTitle(r)}
-                  </RunLink>
-                ) : (
-                  <b>{recordTitle(r)}</b>
-                )}
-                <p>
-                  {toLocalIsoDate(r.startDate)} · {activitySourceLabel(r)} ·{" "}
-                  {r.durationSeconds > 0 && Number.isFinite(r.durationSeconds)
-                    ? formatDuration(r.durationSeconds)
-                    : "Duration unavailable"}
-                  {r.isRunLike && " · " + display("miles", recordedRunMiles(r))}
-                  {r.avgHeartRate && r.avgHeartRate > 0 ? " · " + r.avgHeartRate + " bpm" : null}
-                </p>
-              </li>
-            ))}
+            {members.map((r) => {
+              const note = r.isRunLike && runMeasurementNote(r, originals.get(r.workoutId));
+              return (
+                <li key={r.workoutId}>
+                  {r.isRunLike ? (
+                    <RunLink record={r} prefix="run" remember={rememberReturn}>
+                      {recordTitle(r)}
+                    </RunLink>
+                  ) : (
+                    <b>{recordTitle(r)}</b>
+                  )}
+                  <p>
+                    {toLocalIsoDate(r.startDate)} · {activitySourceLabel(r)} ·{" "}
+                    {r.durationSeconds > 0 && Number.isFinite(r.durationSeconds)
+                      ? formatDuration(r.durationSeconds)
+                      : "Duration unavailable"}
+                    {r.isRunLike && " · " + display("miles", recordedRunMiles(r))}
+                    {r.avgHeartRate && r.avgHeartRate > 0 ? " · " + r.avgHeartRate + " bpm" : null}
+                    {note && <small className="block">{note}</small>}
+                  </p>
+                </li>
+              );
+            })}
           </ul>
           <div className={styles.links}>
             <Link

@@ -173,6 +173,19 @@ describe("D27 reader compatibility", () => {
     expect(deriveGarminHrDrift(qualifyGarminWorkout({ ...v3, distanceSource: "corrected" } as const), recording())).toBeUndefined();
   });
 
+  it("rejects impossible coverage even when both halves meet the percentage thresholds", () => {
+    const d = measured(recording(step, [], summary, 10));
+    // Without a following record, the last observation can add no time.
+    const second = { ...d.second, records: 180, samples: 180 };
+    expect(validGarminHrDrift({ ...d, second }, run)).toBe(false);
+    expect(validGarminHrDrift({ ...d, second: { ...second, coveredMs: 1790000 } }, run)).toBe(true);
+
+    // A dense second half cannot compensate for an impossible first-half gap bound.
+    const dense = measured();
+    const first = { ...d.first };
+    expect(validGarminHrDrift({ ...dense, first, maxGapMs: 7000 }, run)).toBe(false);
+  });
+
   it("ignores malformed, stale or newer drift and never falls back to an unverified scalar", () => {
     const d = measured();
     const d27Metrics = deriveMetrics(summary, { detail: recording() });

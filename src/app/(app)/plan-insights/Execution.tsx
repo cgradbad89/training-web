@@ -134,7 +134,7 @@ export function PlanProgress({
           <small>Elapsed · full + partial</small>
         </div>
         <div>
-          <dt>Recorded / scheduled</dt>
+          <dt>Actual / scheduled</dt>
           <dd>
             {upcoming ? (
               "Not started"
