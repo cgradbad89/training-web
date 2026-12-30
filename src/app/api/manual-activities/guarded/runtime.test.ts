@@ -1,4 +1,5 @@
 // @vitest-environment node
+import "@/lib/__tests__/productionDeployment";
 import { afterEach, expect, it, vi } from "vitest";
 const h=vi.hoisted(()=>({auth:vi.fn(),db:vi.fn(),post:vi.fn(),get:vi.fn()}));
 vi.mock("@/lib/hubOwnerAuth",()=>({verifyHubOwner:h.auth}));

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import "@/lib/__tests__/productionDeployment";
 import { Buffer } from "node:buffer";
 import { createHash, createHmac, generateKeyPairSync, sign } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";

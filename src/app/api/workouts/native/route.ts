@@ -1,3 +1,4 @@
+import { permitsServices, serviceDenied } from "@/lib/deployment.server";
 import { workoutAuthority } from "@/services/workoutAuthority.server";
 import { standingWorkoutWrites } from "@/services/workoutAuthorityMode";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
@@ -15,6 +16,7 @@ export const dynamic = "force-dynamic";
 // MEA only. No default Admin credentials, legacy writer or browser fallback.
 // Every ambiguous response means lookup of the identical persisted operation.
 export async function POST(request: Request) {
+  if (!permitsServices()) return serviceDenied();
   const reply = (status: number, data: unknown = { kind:"unknown" }) =>
     Response.json(data,{ status, headers: { "cache-control":"private, no-store" } });
   try {

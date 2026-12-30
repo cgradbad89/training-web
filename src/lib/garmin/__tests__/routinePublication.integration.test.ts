@@ -1,4 +1,5 @@
 // @vitest-environment node
+import "@/lib/__tests__/productionDeployment";
 import { mileageScope, includeMileage } from "../routineMileage.server";
 import { deriveTrainingWeek } from "@/lib/hubTrainingWeek";
 import { readTraining265Summary } from "@/lib/training265/summary";

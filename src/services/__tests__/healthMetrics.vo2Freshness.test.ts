@@ -5,6 +5,7 @@ import {
   VO2_FRESHNESS_LOOKUP_LIMIT,
 } from "../healthMetrics";
 
+vi.mock("@/lib/firebase", () => ({ db: { name: "fixture" } }));
 vi.mock("firebase/firestore", async (importOriginal) => {
   const actual = await importOriginal<typeof import("firebase/firestore")>();
   return {

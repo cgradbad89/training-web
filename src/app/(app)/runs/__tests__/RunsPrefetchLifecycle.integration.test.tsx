@@ -1,3 +1,4 @@
+import "@/lib/__tests__/productionDeployment";
 import { qualifyRun, joinRuns } from "@/utils/effectiveRunHistory";
 import { PilotRunSource } from "@/components/runs/PilotRun";
 import React, { act } from "react";

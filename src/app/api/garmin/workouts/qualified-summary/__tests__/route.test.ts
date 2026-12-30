@@ -1,4 +1,5 @@
 // @vitest-environment node
+import "@/lib/__tests__/productionDeployment";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { GET, dynamic } from "../route";

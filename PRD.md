@@ -1027,6 +1027,8 @@ A night Garmin has not confirmed is left out until a later pull.
 
 ## Section 8 — External Services & Keys
 
+**TW-INFRA-02.** Next derives the internal `TW_BUILD_DEPLOYMENT` constant from platform identity and the development phase. Do not configure this value externally. The proxy and API handlers recheck the runtime. Firebase clients initialize on first auth use. Admin uses a named, explicit certificate and never adopts a default app. Platform scope and IAM controls require independent verification before hosted review.
+
 **[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Protected host inputs include GARMIN_OWNER_TRUST, GARMIN_OWNER_PROJECT_NUMBER and issuer-only GARMIN_OWNER_ROLE. D22 removes the outdoor source public key and facts secret. Qualify the licensed decoder for the worker and independent outdoor issuer. See the linked record for Vercel OIDC, Google identities, signed Secret Manager records, role access and the six server switches. Leave all switches and Garmin sharing to Apple Health off.
 
 **[GAR-R1-03-D25C supervised cutover](docs/garmin/GAR-R1-02.md#d25c-owner-supervised-cutover)** — The owner verifies the exact release and writer drain, then signs status with a distinct offline key. The initial root-approved inventory preserves existing overlapping native history and protects every occupied interval against a new Garmin reservation. The first import remains separately authorized.
@@ -1080,6 +1082,6 @@ Hosted Training 265 requires `TRAINING_265_HOSTED_ENABLED`, `TRAINING_265_OWNER_
 
 - Local dev uses the Firebase Local Emulator Suite by default to save quota.
 - Run `npm run dev:emulators` in one terminal, and `npm run dev` in another.
-- To bypass the emulator and connect local dev to production Firestore, set `NEXT_PUBLIC_USE_PROD_FIRESTORE=true` in `.env.local`.
-- Production builds (`NODE_ENV !== 'development'`) always use real Firestore, regardless of env vars. This is enforced in code, not just by convention.
+- Next development uses both emulators. The former public Firestore bypass no longer grants live access. A local Admin operation needs a demo project and the corresponding loopback emulator.
+- TW-INFRA-02 requires matching production build and runtime identity for hosted services. Preview and unclassified builds deny service access. See [Preview isolation](docs/preview-isolation.md).
 - To refresh emulator data from production: `npm run snapshot:export` (reads prod, ~few seconds), then with emulators running, `npm run snapshot:import` (writes to emulator only, safe).

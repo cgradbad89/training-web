@@ -1,3 +1,4 @@
+import { permitsServices, serviceDenied } from "@/lib/deployment.server";
 import { NextRequest } from 'next/server'
 import { createTextStreamResponse } from 'ai'
 import { getCoachResponseStream } from './coachStream'
@@ -13,6 +14,7 @@ const PRIVATE_NO_STORE = 'private, no-store'
 class CoachRequestTooLargeError extends Error {}
 
 export async function POST(req: NextRequest) {
+  if (!permitsServices()) return serviceDenied();
   const contentType = req.headers.get('Content-Type')
   if (contentType?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
     return jsonError('Content-Type must be application/json', 415)

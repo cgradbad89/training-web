@@ -1,4 +1,5 @@
 // @vitest-environment node
+import "@/lib/__tests__/productionDeployment";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { POST } from "./route";

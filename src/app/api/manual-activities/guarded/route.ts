@@ -1,3 +1,4 @@
+import { permitsServices, serviceDenied } from "@/lib/deployment.server";
 import { workoutAuthority } from "@/services/workoutAuthority.server";
 import { standingWorkoutWrites } from "@/services/workoutAuthorityMode";
 import { standingWorkoutWrite } from "@/services/workoutWriteBarrier.server";
@@ -20,6 +21,7 @@ const disabledPost = createManualActivityRoute();
 
 // Host-selected and disabled without current guarded writer authority.
 export async function GET(request: Request) {
+  if (!permitsServices()) return serviceDenied();
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5000)]);
   if (standingWorkoutWrites()) {
     const authority = await Promise.resolve().then(() => workoutAuthority(signal)).catch(() => undefined);
@@ -53,6 +55,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!permitsServices()) return serviceDenied();
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5000)]);
   if (standingWorkoutWrites()) {
     const authority = await Promise.resolve().then(() => workoutAuthority(signal)).catch(() => undefined);

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { HistoryTraversalProvider } from "@/hooks/useHistoryTraversal";
+import { buildDeployment } from "@/lib/deployment";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -24,6 +25,7 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const mode = buildDeployment();
   const deploymentSha = process.env.VERCEL_GIT_COMMIT_SHA ?? "local";
   return (
     <html
@@ -34,9 +36,11 @@ export default function RootLayout({
         <meta name="training-deployment-sha" content={deploymentSha} />
       </head>
       <body className="min-h-full flex flex-col bg-gray-50 text-gray-900">
-        <AuthProvider>
-          <HistoryTraversalProvider>{children}</HistoryTraversalProvider>
-        </AuthProvider>
+        {mode === "production" || mode === "local" ? (
+          <AuthProvider>
+            <HistoryTraversalProvider>{children}</HistoryTraversalProvider>
+          </AuthProvider>
+        ) : <main>Training services are unavailable in this environment.</main>}
       </body>
     </html>
   );

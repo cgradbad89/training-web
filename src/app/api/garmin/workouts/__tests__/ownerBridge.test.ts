@@ -1,5 +1,6 @@
 // @vitest-environment node
 
+import "@/lib/__tests__/productionDeployment";
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "../route";

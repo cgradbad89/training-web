@@ -1,4 +1,5 @@
 /** @vitest-environment node */
+import "@/lib/__tests__/productionDeployment";
 import { randomInt } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -400,6 +401,8 @@ describe("Training 265 summary HTTP boundary", () => {
   });
 
   it("accepts the real loopback browser origin when Next normalizes the URL hostname", async () => {
+    vi.unstubAllEnvs();
+    vi.stubEnv("TW_BUILD_DEPLOYMENT", "local");
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("NEXT_PUBLIC_TRAINING_265_SYNTHETIC", "true");
     vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "demo-training-265");

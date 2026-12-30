@@ -1,3 +1,4 @@
+import { permitsServices, serviceDenied } from "@/lib/deployment.server";
 import { workoutAuthority } from "@/services/workoutAuthority.server";
 import { standingWorkoutWrites } from "@/services/workoutAuthorityMode";
 import { guardedWorkoutWeb } from "@/services/ownerWorkoutWeb.server";
@@ -10,6 +11,7 @@ const disabledPost = derivedRoute();
 
 // Host-selected and disabled without current guarded writer authority.
 export async function POST(request: Request) {
+  if (!permitsServices()) return serviceDenied();
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5000)]);
   if (standingWorkoutWrites()) {
     try {
