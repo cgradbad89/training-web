@@ -1,5 +1,6 @@
 "use client";
 
+import { buildDeployment } from "@/lib/deployment";
 import { RoutineGarminControls } from "./RoutineGarminControls";
 import { ScheduledGarminControls } from "./ScheduledGarminControls";
 import { standingWorkoutWrites } from "@/services/workoutAuthorityMode";
@@ -386,6 +387,7 @@ export default function SettingsPage() {
       ? "Could not load Settings data."
       : null;
   const recomputing = recomputeStatus.state === "running";
+  const preview = buildDeployment() === "preview";
   const standing = standingWorkoutWrites() && isAuthorizedTrainingUser(user?.email,user?.emailVerified);
   const routine = routineEnabled() && isAuthorizedTrainingUser(user?.email,user?.emailVerified);
   const garminPreview = process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_GARMIN_SETTINGS_PREVIEW === "true";
@@ -425,7 +427,7 @@ export default function SettingsPage() {
 
       <div hidden={section !== "integrations"}>
         <div className="space-y-4">
-          {user && (standing || routine || garminPreview || garminOwnerPilot) ? (
+          {!preview && user && (standing || routine || garminPreview || garminOwnerPilot) ? (
             <Card>
               <SectionTitle icon={Activity} title="Garmin" subtitle={!standing && !routine && garminOwnerPilot ? "One-time workout import" : "Workout synchronization"} />
               {standing ? <ScheduledGarminControls key={user.uid+"-"+sessionEpoch} user={user} refresh={refreshWorkouts} /> :
@@ -433,7 +435,7 @@ export default function SettingsPage() {
                 <GarminWorkoutControls key={user.uid} user={user} oneShot={garminOwnerPilot} />}
             </Card>
           ) : null}
-          {user && training265Enabled ? (
+          {!preview && user && training265Enabled ? (
             <Card>
               <SectionTitle icon={Watch} title="Training 265" subtitle="Pair and manage Training 265 watches" />
               <Training265Controls key={user.uid} user={user} />
@@ -463,6 +465,7 @@ export default function SettingsPage() {
             />
             <div className="flex flex-col sm:flex-row gap-3">
               <input
+                readOnly={preview}
                 id="max-heart-rate"
                 type="number"
                 inputMode="numeric"
@@ -476,7 +479,7 @@ export default function SettingsPage() {
               <button
                 type="button"
                 onClick={handleSuggestMaxHr}
-                disabled={suggestingHr || !suggestionRuns}
+                disabled={preview || suggestingHr || !suggestionRuns}
                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary/10 px-4 text-sm font-semibold text-primary transition-colors hover:bg-primary/20 disabled:opacity-50"
               >
                 {suggestingHr ? <LoadingSpinner size="sm" /> : <Sparkles size={16} />}
@@ -495,6 +498,7 @@ export default function SettingsPage() {
                 </span>
                 <button
                   type="button"
+                  disabled={preview}
                   onClick={() => setMaxHeartRate(String(suggestedMaxHeartRate))}
                   className="min-h-11 rounded-lg px-1 text-sm font-semibold text-primary hover:underline"
                 >
@@ -510,6 +514,7 @@ export default function SettingsPage() {
                 tooltip="Your heart rate at complete rest, in beats per minute (e.g. measured first thing in the morning). Used with your max heart rate to compute heart-rate reserve for the Training Load score. Defaults to 60 bpm if left blank."
               />
               <input
+                readOnly={preview}
                 id="resting-heart-rate"
                 type="number"
                 inputMode="numeric"
@@ -539,6 +544,7 @@ export default function SettingsPage() {
               tooltip={isRacePerformanceDisplayEnabled() ? "Your owner-entered reference pace for pace-based training zones. Race-based threshold suggestions are unavailable until the method is validated." : "Roughly the fastest pace you could hold for about an hour (near 10-mile to half-marathon race effort). Used as the reference point for pace-based training zones. The suggested value comes from your predicted 10-mile pace; override it if you have a more accurate number."}
             />
             <input
+              readOnly={preview}
               id="threshold-pace"
               type="text"
               value={thresholdPace}
@@ -559,6 +565,7 @@ export default function SettingsPage() {
                 </span>
                 <button
                   type="button"
+                  disabled={preview}
                   onClick={() =>
                     setThresholdPace(formatPace(thresholdSuggestion.paceSecPerMile))
                   }
@@ -593,6 +600,7 @@ export default function SettingsPage() {
                 tooltip="The name shown for your profile within the app."
               />
               <input
+                readOnly={preview}
                 id="display-name"
                 type="text"
                 value={displayName}
@@ -608,6 +616,7 @@ export default function SettingsPage() {
                 tooltip="Your default goal pace, used to pre-fill pace targets when planning runs. This is a planning default, not a fitness measurement."
               />
               <input
+                readOnly={preview}
                 id="default-target-pace"
                 type="text"
                 value={defaultTargetPace}
@@ -656,12 +665,14 @@ export default function SettingsPage() {
 
       {editing && <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
         <p className="min-w-0 text-sm text-textSecondary">
-          Review suggestions in the fields before saving. Saving changed heart-rate anchors updates existing workout training loads.
+          {preview
+            ? "Generated settings are read only. Changes cannot be saved."
+            : "Review suggestions in the fields before saving. Saving changed heart-rate anchors updates existing workout training loads."}
         </p>
         <button
           type="button"
           onClick={handleSave}
-          disabled={saving || recomputing}
+          disabled={preview || saving || recomputing}
           className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-[color:var(--tw-card)] transition-colors hover:bg-primary/90 disabled:opacity-50"
         >
           {saving || recomputing ? (

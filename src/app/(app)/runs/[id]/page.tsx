@@ -1,5 +1,6 @@
 "use client";
 
+import { buildDeployment } from "@/lib/deployment";
 import React, { useState, useEffect, useMemo, useRef, useCallback, useLayoutEffect } from "react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
@@ -807,6 +808,9 @@ export default function RunDetailPage() {
         }
       }
 
+      // Everything below this point is enrichment or cache persistence.
+      if (buildDeployment() === "preview") return;
+
       // Weather backfill: a GPS run with no stored weather gets its start
       // conditions fetched and persisted. Failures are swallowed.
       // Shares in-tab de-duplication with the background runner and saves only
@@ -1019,6 +1023,10 @@ export default function RunDetailPage() {
         // closest still-running superset); any run viewed also self-heals its
         // own ID in Wave 1 above. Gates the narrow cluster query so first-view
         // membership is complete.
+        if (buildDeployment() === "preview") {
+          setClusterBackfillDone(true);
+          return;
+        }
         backfillRouteClusterIds(uid, recent, { isCurrent })
           .catch(console.error)
           .then(() => {
@@ -1110,6 +1118,7 @@ export default function RunDetailPage() {
   const wroteMileCacheFor = useRef<string | null>(null);
   useEffect(() => {
     if (!uid || !workout || workout.workoutId !== workoutId || !displayWorkoutForSplits || !isCurrentPage()) return;
+    if (buildDeployment() === "preview") return;
     if (workout.sourceProvider==="garmin"||workout.routeComplete === false) return;
     if (mileSplitDocs === null || mileSplits.length === 0) return;
     const basisMiles = displayWorkoutForSplits.distanceMiles;
@@ -1690,7 +1699,7 @@ export default function RunDetailPage() {
             <p className={s.subtitle}>{headerSubtitle}</p>
           </div>
 
-          <div className={s.actionBar}>
+          {buildDeployment() !== "preview" && <div className={s.actionBar}>
             {isManual ? (
               <>
                 <button
@@ -1741,7 +1750,7 @@ export default function RunDetailPage() {
                 Exclude
               </button>
             )}
-          </div>
+          </div>}
         </header>
       </div>
 
@@ -2013,7 +2022,7 @@ export default function RunDetailPage() {
                   <span>
                     {originalMiles !== null ? `${originalMiles.toFixed(2)} mi` : "—"} · {sourceDuration} · {workout.displayType}
                   </span>
-                  {!isManual && (
+                  {buildDeployment() !== "preview" && !isManual && (
                     <button
                       type="button"
                       onClick={handleReset}
@@ -2232,7 +2241,7 @@ export default function RunDetailPage() {
                             {assignments[workout.workoutId] === null ? "No shoe selected" : "No shoe assigned"}
                           </span>
                         )}
-                        {!isManual && !isEditing && (
+                        {buildDeployment() !== "preview" && !isManual && !isEditing && (
                           <button type="button" onClick={openEdit} className={s.linkBtn}>
                             {assignedShoe ? "Change" : "Assign"}
                           </button>
@@ -2297,7 +2306,9 @@ export default function RunDetailPage() {
 
               {/* ── Route (on-demand) ───────────────────────────────── */}
               <DetailCard title="Route" ariaLabel="Route">
-                {isManual ? (
+                {buildDeployment() === "preview" ? (
+                  <div className={s.insetNotice}>Maps are disabled in this preview.</div>
+                ) : isManual ? (
                   <div className={s.insetNotice}>
                     Manually entered — no GPS route, splits, or elevation were recorded for this run.
                   </div>

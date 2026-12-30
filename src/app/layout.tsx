@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AuthProvider } from "@/contexts/AuthContext";
@@ -40,6 +41,12 @@ export default function RootLayout({
           <AuthProvider>
             <HistoryTraversalProvider>{children}</HistoryTraversalProvider>
           </AuthProvider>
+        ) : mode === "preview" ? (
+          <Suspense fallback={null}>
+            <AuthProvider>
+              <HistoryTraversalProvider>{children}</HistoryTraversalProvider>
+            </AuthProvider>
+          </Suspense>
         ) : <main>Training services are unavailable in this environment.</main>}
       </body>
     </html>

@@ -8,6 +8,7 @@ import Health from "@/app/(app)/health/page";
 import Routes from "@/app/(app)/routes/page";
 import Runs from "@/app/(app)/runs/page";
 import RunDetail from "@/app/(app)/runs/[id]/page";
+import PlanInsights from "@/app/(app)/plan-insights/page";
 import Settings from "@/app/(app)/settings/page";
 import Workouts from "@/app/(app)/workouts/page";
 import Coach from "@/app/(app)/coach/page";
@@ -55,7 +56,7 @@ vi.mock("@/components/StaticRouteMap", () => import("./src/fixture/denied"));
 vi.mock("@/components/CreatedRouteCanvas", () => import("./src/fixture/denied"));
 
 const pages: Record<string, () => ReactNode> = {
-  "/dashboard": Dashboard, "/runs": Runs, "/workouts": Workouts, "/health": Health,
+  "/plan-insights": PlanInsights, "/dashboard": Dashboard, "/runs": Runs, "/workouts": Workouts, "/health": Health,
   "/routes": Routes, "/annual-insights": Annual, "/settings": Settings, "/coach": Coach,
 };
 
@@ -133,6 +134,10 @@ it.each([1365, 390])("renders fixture entry points at %i px with exact Back and 
     await click('a[data-activity-return="week-workouts"]');
     expect(location.pathname).toBe("/workouts");
     expect(rootNode.textContent).toContain("Fixture strength session");
+    await visit("/plan-insights");
+    expect(rootNode.textContent).toContain("Plan Insights");
+    expect(rootNode.textContent).toContain("Fixture Harbor Half");
+    expect(fixtureWriteAttempts()).toBe(0);
     await visit("/health?tab=recovery");
     expect(rootNode.textContent).toContain("Recovery");
     expect(rootNode.textContent).toContain("Sleep");

@@ -1027,7 +1027,7 @@ A night Garmin has not confirmed is left out until a later pull.
 
 ## Section 8 — External Services & Keys
 
-**TW-INFRA-02.** Next derives the internal `TW_BUILD_DEPLOYMENT` constant from platform identity and the development phase. Do not configure this value externally. The proxy and API handlers recheck the runtime. Firebase clients initialize on first auth use. Admin uses a named, explicit certificate and never adopts a default app. Platform scope and IAM controls require independent verification before hosted review.
+**TW-INFRA-02.** Next derives the internal `TW_BUILD_DEPLOYMENT` constant from platform identity and the development phase. Do not configure this value externally. The proxy and API handlers recheck the runtime. Firebase clients initialize on first auth use. Admin uses a named, explicit certificate and never adopts a default app. Platform scope and IAM controls require independent verification before hosted review. A matching Preview selects a generated, read-only session with no account sign-in, model, provider calls, maps, weather or background writers. A tab-local opt-in survives refresh and is cleared by End preview. Production has no generated session binding.
 
 **[GAR-R1-03-D21](docs/garmin/GAR-R1-02.md#d21-production-hosts)** — Protected host inputs include GARMIN_OWNER_TRUST, GARMIN_OWNER_PROJECT_NUMBER and issuer-only GARMIN_OWNER_ROLE. D22 removes the outdoor source public key and facts secret. Qualify the licensed decoder for the worker and independent outdoor issuer. See the linked record for Vercel OIDC, Google identities, signed Secret Manager records, role access and the six server switches. Leave all switches and Garmin sharing to Apple Health off.
 
