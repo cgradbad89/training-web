@@ -138,7 +138,7 @@ export function Highlights({
         <ReportingSection title="Fitness and records">
           {records.some(Boolean) && (
             <>
-              <p>Fastest recorded pace by distance band</p>
+              <p>Fastest pace by distance band</p>
               <div className={styles.bands}>
                 {records.map((best, i) => {
                   if (!best) return null;
@@ -182,7 +182,7 @@ export function Highlights({
                 source(latest.run) !== "Unknown" &&
                 !report.limited &&
                 !report.conflicted
-                  ? "Recorded difference " +
+                  ? "Difference " +
                     (latest.value > earliest.value ? "+" : "") +
                     (latest.value - earliest.value).toFixed(4) +
                     " mph/bpm. "

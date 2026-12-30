@@ -1,3 +1,4 @@
+import { weightedIntensity } from "./intensityMinutes";
 import { appleDailyDefinitions, garminDailyMetrics, type DailyHealthClocks, type DailyHealthCompleteness,
   type DailyHealthMetric, type DailyHealthWindow, type ResolvedDailyHealthCell, type ResolvedHealthDay } from "@/types/dailyHealth";
 import { GarminFailure, opaque } from "./garmin/execution";
@@ -148,9 +149,7 @@ export function sanitizeCell(metric: DailyHealthMetric, date: string, cell: Reso
 
 const intensityMetrics = ["moderateMinutes", "vigorousMinutes", "weightedMinutes"] as const;
 
-export function weightedIntensity(moderate: number, vigorous: number) {
-  return moderate + 2 * vigorous;
-}
+export { weightedIntensity };
 
 type WindowEvidence = { completeness: DailyHealthCompleteness; window: DailyHealthWindow };
 export function sameCoverage(left: WindowEvidence, right: WindowEvidence) {

@@ -1,8 +1,40 @@
+import type { NormalizedDetail } from "@/types/workoutDetail";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
 import { webIdentity } from "@/lib/garmin/ownerWebIdentity.server";
 import { detailObjects, parseStoredDetail } from "@/lib/garmin/d27Detail.server";
-import { coverageIssue, projectComplete } from "@/utils/normalizedWorkoutDetail";
+import { coverageIssue, DETAIL_CLOCK_TOLERANCE_MS, projectComplete } from "@/utils/normalizedWorkoutDetail";
 import { workoutAuthority, workoutWebIdentity } from "@/services/workoutAuthority.server";
+
+// Consumers draw one continuous line. Never join disconnected measurements
+// across a missing fix, duplicate time or a pause longer than the D27 leg limit.
+function continuousPositions({ records }: NormalizedDetail) {
+  let last: number | undefined;
+  let missing = false;
+  for (const { latDeg, tMs } of records) {
+    if (latDeg === undefined) {
+      missing = last !== undefined;
+      continue;
+    }
+    if (missing || (last !== undefined && (tMs <= last || tMs - last > 30_000))) return false;
+    last = tMs;
+  }
+  return true;
+}
+
+// Retained generations can contain individually well-formed laps whose
+// clocks disagree as a group. Suppress just that list, without rewriting bytes.
+function sessionLaps({ laps, sessions }: NormalizedDetail) {
+  const session = sessions[0];
+  const end = session.startMs + Math.round(session.elapsedSeconds * 1000);
+  let previousEnd = session.startMs;
+  for (const lap of laps) {
+    const lapEnd = lap.startMs + Math.round(lap.elapsedSeconds * 1000);
+    if (lap.startMs < previousEnd - DETAIL_CLOCK_TOLERANCE_MS || lapEnd > end + DETAIL_CLOCK_TOLERANCE_MS ||
+        (lap.derivedEndMs !== undefined && lap.derivedEndMs !== lapEnd)) return [];
+    previousEnd = Math.max(previousEnd, lapEnd);
+  }
+  return laps;
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,18 +69,22 @@ export async function GET(request: Request) {
     if (!fresh.updateTime?.isEqual(parent.updateTime!) || !exactReceipt.updateTime?.isEqual(receipt.updateTime!))
       return reply({}, 409);
     const summary = parent.get("d27Summary");
-    // A non-run trace must belong to this exact added-kind publication.
+    // Bind every channel (including start-only reads) to the same owner
+    // document, receipt and recording. A v2 treadmill and v3 run can share a kind.
+    if (![record.summary, summary].every(row => row?.workoutId === id &&
+        row.startMs === record.startMs && row.activeGeneration === record.object.sha256 &&
+        row.timerSeconds === detail.sessions[0].timerSeconds && row.elapsedSeconds === detail.sessions[0].elapsedSeconds &&
+        row.publicationRevision === record.summary.publicationRevision &&
+        row.schema === ("v" in stored ? 3 : undefined) &&
+        row.kind === ("compact" in stored ? undefined : stored.kind))) return reply({}, 409);
     if (!("compact" in stored) && !("v" in stored) && stored.kind !== "treadmill_run" &&
-        (![record.summary, summary].every(row => row?.kind === stored.kind && row.workoutId === id &&
-          row.startMs === record.startMs && row.activeGeneration === record.object.sha256 &&
-          row.publicationRevision === record.summary.publicationRevision) ||
-          coverageIssue(detail.records, detail.coverage, detail.records.length, true))) return reply({}, 409);
+        coverageIssue(detail.records, detail.coverage, detail.records.length, true)) return reply({}, 409);
     const projection = projectComplete(detail, []);
     // v1 compact files already prove an outdoor route. For v3, both coordinate channels
     // require matching evidence on the immutable detail, receipt and current parent.
     const verified = "compact" in stored || ("route" in stored && stored.route === "verified" &&
       [record.summary, summary].every(row => row?.schema === 3 && row.kind === stored.kind && row.route === "verified"));
-    if (!verified) {
+    if (!verified || projection.distanceBreaks.length || !continuousPositions(detail)) {
       projection.geometry = { status: "unavailable" };
       projection.altitudeRoute = { status: "unavailable" };
     }
@@ -64,7 +100,7 @@ export async function GET(request: Request) {
     return reply({
       activeGeneration: record.object.sha256, publicationRevision: record.summary.publicationRevision,
       projection,
-      laps: detail.laps.map(({ lapIndex, distanceM, timerSeconds, elapsedSeconds, avgHeartRate }) => ({
+      laps: sessionLaps(detail).map(({ lapIndex, distanceM, timerSeconds, elapsedSeconds, avgHeartRate }) => ({
         lapIndex, distanceM, timerSeconds, elapsedSeconds, avgHeartRate,
       })),
     }, 200);

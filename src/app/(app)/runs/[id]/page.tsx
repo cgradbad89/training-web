@@ -15,7 +15,7 @@ import { LoadErrorNotice } from "@/components/ui/LoadErrorNotice";
 import { ManualActivityModal } from "@/components/manualActivity/ManualActivityModal";
 import { ManualSourceBadge } from "@/components/manualActivity/ManualSourceBadge";
 import {hrTimedSamplesFromStream} from "@/utils/hrTarget";
-import {computeAllPRs,buildPRBadgeMap} from "@/utils/prComputation";
+import { effectivePRBadges } from "@/utils/prComputation";
 import { standingWorkoutWrites } from "@/services/workoutAuthorityMode";
 import { garminSettledDetail } from "@/services/garminSyncClient";
 import { routineEnabled } from "@/services/routineRuns";
@@ -225,8 +225,8 @@ function getDriftBadgeLevel(
 }
 
 function parseDuration(s: string): number | null {
+  if (!/^\d+:(?:[0-5]?\d:)?[0-5]?\d(?:\.\d+)?$/.test(s.trim())) return null;
   const parts = s.split(":").map(Number);
-  if (parts.some(isNaN)) return null;
   if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
   if (parts.length === 2) return parts[0] * 60 + parts[1];
   return null;
@@ -464,6 +464,13 @@ export default function RunDetailPage() {
 
   // Compute mile splits unconditionally (before early returns) to satisfy Rules of Hooks
   const displayWorkoutForSplits = workout ? applyOverride(workout, override) : null;
+  const direct = workout?.sourceProvider === "garmin"
+    ? workout as import("@/utils/effectiveRunHistory").QualifiedRun : undefined;
+  // GPS suffices for the map and pace. Reserve altitude-complete points for
+  // elevation, the overlay and GAP. Neither path may span a distance break.
+  const projection = direct?.projection;
+  const geometry = projection?.geometry.status === "available" && !projection.distanceBreaks.length
+    ? projection.geometry.values : routePoints;
 
   // Resolved HR anchors (same source Training Load uses). Declared before the
   // efficiency memo below, which reads them.
@@ -510,9 +517,9 @@ export default function RunDetailPage() {
       ) {
         return cachedSplits.splits;
       }
-      if (routePoints.length < 2 || !displayWorkoutForSplits) return [];
+      if (geometry.length < 2 || !displayWorkoutForSplits) return [];
       const computed = computeMileSplits(
-        routePoints,
+        geometry,
         displayWorkoutForSplits.avgHeartRate,
         displayWorkoutForSplits.distanceMiles
       );
@@ -522,7 +529,7 @@ export default function RunDetailPage() {
         avgBpm: perMileHR[split.mile] ?? undefined,
       }));
     },
-    [cachedSplits, routePoints, displayWorkoutForSplits, perMileHR]
+    [cachedSplits, geometry, displayWorkoutForSplits, perMileHR]
   );
 
   // Compute grade-adjusted pace once from the already-fetched route points.
@@ -1334,13 +1341,18 @@ export default function RunDetailPage() {
       workoutId,
       timeAboveEligible && workout?.sourceProvider!=="garmin" && workout?.hasHRStream === true
     );
-  const direct=workout?.sourceProvider==="garmin"?workout as import("@/utils/effectiveRunHistory").QualifiedRun:undefined;
+
   const hrTimedSamples=useMemo(()=>{
     const hr=direct?.projection?.hrStream;
     return direct?(hr?.status==="available"?hrTimedSamplesFromStream(hr.values):null):nativeSamples;
   },[direct,nativeSamples]);
-  const currentBadges=useMemo(()=>routineEnabled()&&workoutsHistoryComplete?
-    buildPRBadgeMap(computeAllPRs(effectiveSharedWorkouts)).get(workoutId)??[]:undefined,[workoutsHistoryComplete,effectiveSharedWorkouts,workoutId]);
+  const badges = useMemo(() => {
+    if (!routineEnabled() && !sharedWorkouts.some(w => w.isRunLike && w.sourceProvider === "garmin")) return;
+    return effectivePRBadges(effectiveSharedWorkouts, workoutsHistoryComplete &&
+      workoutsResolution === "success" && overridesResolution === "success");
+  }, [sharedWorkouts, effectiveSharedWorkouts, workoutsHistoryComplete, workoutsResolution, overridesResolution]);
+  const currentBadges = direct && sharedPublicationBasis !== workoutPublicationBasis(direct)
+    ? [] : badges?.get(workoutId) ?? (badges ? [] : undefined);
   const timeAbove = useMemo(() => {
     if (!timeAboveEligible || hrTarget?.maxBpm == null || !hrTimedSamples) {
       return null;
@@ -1426,11 +1438,11 @@ export default function RunDetailPage() {
   // simplified path from an earlier read), render the run as routed regardless
   // of the flag. (< 2 points and no cache → unchanged no-route UI.)
   const effectiveHasRoute =
-    deriveEffectiveHasRoute(displayWorkout.hasRoute, routePoints.length) ||
+    deriveEffectiveHasRoute(displayWorkout.hasRoute, geometry.length) ||
     cachedMapPath != null;
   // A renderable route path exists from either the freshly read points or the
   // cached simplified path (the route-skip render path).
-  const hasRoutePath = routePoints.length > 0 || cachedMapPath != null;
+  const hasRoutePath = (direct ? geometry.length >= 2 : geometry.length > 0) || cachedMapPath != null;
   // Display-only hint: iOS marks an in-progress route with `routeComplete:
   // false`. We still render every point we have — this never gates rendering.
   // Absent (legacy) or true → no hint.
@@ -1510,12 +1522,15 @@ export default function RunDetailPage() {
 
     const limited = guardedManualActivity();
     const errors: FieldErrors = {};
-    if (limited && changes.distanceMilesOverride != null &&
-      !(changes.distanceMilesOverride > 0 && changes.distanceMilesOverride <= MAX_OVERRIDE_MILES)) {
-      errors.distance = `Distance must be more than 0 and no more than ${MAX_OVERRIDE_MILES}.`;
+    if (changes.distanceMilesOverride != null &&
+      (!Number.isFinite(distance) || changes.distanceMilesOverride < 0 ||
+        (limited && (changes.distanceMilesOverride === 0 || changes.distanceMilesOverride > MAX_OVERRIDE_MILES)))) {
+      errors.distance = limited
+        ? `Distance must be more than 0 and no more than ${MAX_OVERRIDE_MILES}.`
+        : "Distance cannot be negative.";
     }
     if (changes.durationSecondsOverride !== undefined && formDuration && (duration === null ||
-      (limited && !(Number.isSafeInteger(duration) && duration > 0 && duration <= MAX_OVERRIDE_SECONDS)))) {
+      !Number.isFinite(duration) || (limited && (!Number.isSafeInteger(duration) || duration <= 0 || duration > MAX_OVERRIDE_SECONDS)))) {
       errors.duration = "Enter the duration in a format like 45:30.";
     }
     setFieldErrors(errors);
@@ -1567,6 +1582,14 @@ export default function RunDetailPage() {
   const similarRuns = selectSimilarRuns(displayWorkout, effectiveSharedWorkouts, 5);
   const isGarminRun = displayWorkout.sourceProvider === "garmin";
 
+  const providerDistance = isGarminRun && workout.distanceSource === "corrected";
+  const editedDistance = override?.distanceMilesOverride != null && originalMiles !== contributionMiles;
+  const editedTime = override?.durationSecondsOverride != null && workout.durationSeconds !== displayWorkout.durationSeconds;
+  const durationLabel = editedTime ? "Corrected duration" : isManual ? "Manual duration" : "Duration";
+  const sourceDuration = workout.durationSeconds > 0 && Number.isFinite(workout.durationSeconds)
+    ? formatDuration(workout.durationSeconds) : "—";
+  const actualDuration = displayWorkout.durationSeconds > 0 && Number.isFinite(displayWorkout.durationSeconds)
+    ? formatDuration(displayWorkout.durationSeconds) : "—";
   const activityTitle = resolveActivityTitle({
     customTitle: displayWorkout.customTitle,
     activityType: displayWorkout.displayType,
@@ -1796,17 +1819,18 @@ export default function RunDetailPage() {
           <div>
             <h2 className={s.cardTitle}>Edit Workout Data</h2>
             <p className={`${s.caption} mt-1`}>
-              Overrides are layered on top of recorded data. Original values remain preserved and can be restored anytime.
+              Your edits apply to this run and its reports. You can reset them to the source values.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="text-xs text-textSecondary block mb-1">
+              <label htmlFor="edit-run-distance" className="text-xs text-textSecondary block mb-1">
                 Distance (mi)
               </label>
               <input
                 type="number"
                 step="0.01"
+                id="edit-run-distance"
                 value={formDistance}
                 onChange={(e) => { setFormDistance(e.target.value); setFieldErrors(({ duration }) => ({ duration })); }}
                 placeholder={workout.distanceMiles.toFixed(2)}
@@ -1822,11 +1846,12 @@ export default function RunDetailPage() {
               </span>
             </div>
             <div>
-              <label className="text-xs text-textSecondary block mb-1">
+              <label htmlFor="edit-run-duration" className="text-xs text-textSecondary block mb-1">
                 Duration (H:MM:SS or M:SS)
               </label>
               <input
                 type="text"
+                id="edit-run-duration"
                 value={formDuration}
                 onChange={(e) => { setFormDuration(e.target.value); setFieldErrors(({ distance }) => ({ distance })); }}
                 placeholder={formatDuration(workout.durationSeconds)}
@@ -1844,15 +1869,16 @@ export default function RunDetailPage() {
           </div>
 
           {workout.isRunLike && (
-            <div>
-              <label className="text-xs text-textSecondary block mb-1.5">
+            <fieldset>
+              <legend className="text-xs text-textSecondary block mb-1.5">
                 Run Type
-              </label>
+              </legend>
               <div className="flex gap-2 flex-wrap">
                 {["Run", "Treadmill Run", "OTF", "Long Run"].map((type) => (
                   <button
                     key={type}
                     type="button"
+                    aria-pressed={formRunType === type}
                     onClick={() => setFormRunType(type)}
                     className={`min-h-9 px-3 py-1.5 text-xs font-semibold rounded-full transition-colors ${
                       formRunType === type
@@ -1864,11 +1890,11 @@ export default function RunDetailPage() {
                   </button>
                 ))}
               </div>
-            </div>
+            </fieldset>
           )}
 
           <div>
-            <label className="text-xs text-textSecondary block mb-1">
+            <label htmlFor="edit-run-shoe" className="text-xs text-textSecondary block mb-1">
               Shoe
             </label>
             {assignableShoes.length === 0 ? (
@@ -1880,6 +1906,7 @@ export default function RunDetailPage() {
               </p>
             ) : (
               <select
+                id="edit-run-shoe"
                 value={selectedShoeId ?? ""}
                 onChange={(e) => setSelectedShoeId(e.target.value || null)}
                 className="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-textPrimary focus:outline-none focus:ring-2 focus:ring-primary"
@@ -1941,15 +1968,11 @@ export default function RunDetailPage() {
       <section aria-label="Run summary" className={s.card}>
         <div className={s.metrics}>
           <DetailMetric
-            label="Distance"
+            label={editedDistance ? "Corrected distance" : "Distance"}
             value={contributionMiles !== null ? contributionMiles.toFixed(2) : "\u2014"}
             unit={contributionMiles !== null ? "mi" : undefined}
             sublabel={
-              override?.distanceMilesOverride != null &&
-              originalMiles !== null &&
-              originalMiles !== contributionMiles
-                ? `Recorded ${originalMiles.toFixed(2)} mi`
-                : undefined
+              providerDistance && !editedDistance && contributionMiles !== null ? "Garmin corrected distance" : undefined
             }
           />
           <DetailMetric
@@ -1958,12 +1981,8 @@ export default function RunDetailPage() {
             unit={displayWorkout.avgPaceSecPerMile ? "/mi" : undefined}
           />
           <DetailMetric
-            label={isGarminRun ? "Timer" : "Duration"}
-            value={
-              Number.isFinite(displayWorkout.durationSeconds) && displayWorkout.durationSeconds > 0
-                ? formatDuration(displayWorkout.durationSeconds)
-                : "\u2014"
-            }
+            label={editedTime ? "Corrected time" : isGarminRun ? "Timer" : "Duration"}
+            value={actualDuration}
             sublabel={
               displayWorkout.elapsedSeconds != null &&
               displayWorkout.elapsedSeconds !== workout.durationSeconds
@@ -1988,11 +2007,11 @@ export default function RunDetailPage() {
         {hasOverrides && (
           <div className={s.divider}>
             <DetailLine
-              label="Recorded before correction"
+              label={providerDistance ? "Before your edit · Garmin corrected distance" : isManual ? "Manual entry before edit" : "Before your edit"}
               value={
                 <span className="inline-flex flex-wrap items-center justify-end gap-2">
                   <span>
-                    {originalMiles !== null ? `${originalMiles.toFixed(2)} mi` : "—"} · {formatDuration(workout.durationSeconds)} · {workout.displayType}
+                    {originalMiles !== null ? `${originalMiles.toFixed(2)} mi` : "—"} · {sourceDuration} · {workout.displayType}
                   </span>
                   {!isManual && (
                     <button
@@ -2051,8 +2070,8 @@ export default function RunDetailPage() {
                         }
                       />
                       <DetailLine
-                        label="Recorded"
-                        value={formatDuration(displayWorkout.durationSeconds)}
+                        label={durationLabel}
+                        value={actualDuration}
                       />
                       {planMatch.entry.description && (
                         <p className={s.caption}>{planMatch.entry.description}</p>
@@ -2062,8 +2081,8 @@ export default function RunDetailPage() {
                     <div className={s.lineList}>
                       <p className={s.bodyText}>{planMatchLabel ?? "Plan association unavailable"}</p>
                       <DetailLine
-                        label="Recorded"
-                        value={formatDuration(displayWorkout.durationSeconds)}
+                        label={durationLabel}
+                        value={actualDuration}
                       />
                     </div>
                   )}
@@ -2179,22 +2198,23 @@ export default function RunDetailPage() {
                   />
                 </div>
 
-                {hasOverrides && (
+                {!isManual && (editedDistance || providerDistance) && (
                   <p className={s.caption}>
-                    GAP, elevation, splits, and sample charts retain the original recording.
+                    With enough GPS coverage, the app can recalculate mile splits using corrected distance.
+                    Original GPS samples and device laps stay unchanged.
                   </p>
                 )}
 
                 <div className={`${s.divider} ${s.lineList}`}>
                   {displayWorkout.elapsedSeconds != null ? (
                     <DetailLine
-                      label="Recorded timer / elapsed"
-                      value={`${formatDuration(workout.durationSeconds)} · ${formatDuration(displayWorkout.elapsedSeconds)}`}
+                      label={isManual ? "Manual time / elapsed" : "Recorded timer / elapsed"}
+                      value={`${sourceDuration} · ${formatDuration(displayWorkout.elapsedSeconds)}`}
                     />
                   ) : (
                     <DetailLine
-                      label="Recorded duration"
-                      value={formatDuration(workout.durationSeconds)}
+                      label={isManual ? "Manual duration" : "Recorded duration"}
+                      value={sourceDuration}
                     />
                   )}
                   <DetailLine label="Date & Time" value={dateTimeDisplay} />
@@ -2297,7 +2317,7 @@ export default function RunDetailPage() {
                     {mapOpenFor === workoutId && (
                       <div className="rounded-xl overflow-hidden border border-border">
                         <RunMap
-                          points={routePoints}
+                          points={geometry}
                           simplifiedPath={cachedMapPath ?? undefined}
                         />
                       </div>
@@ -2309,7 +2329,7 @@ export default function RunDetailPage() {
                     )}
                   </div>
                 ) : effectiveHasRoute ? (
-                  <div className={s.insetNotice}>Route data not yet synced</div>
+                  <div className={s.insetNotice}>{direct ? "Continuous GPS route unavailable" : "Route data not yet synced"}</div>
                 ) : (
                   <div className={s.insetNotice}>No GPS route available for this run</div>
                 )}
@@ -2395,7 +2415,8 @@ export default function RunDetailPage() {
               )}
 
               <ZoneBreakdown
-                points={routePoints}
+                points={geometry}
+                recordedHr={direct ? (projection?.hrStream.status === "available" ? projection.hrStream.values : null) : undefined}
                 hasRoute={effectiveHasRoute}
                 maxHR={resolvedMaxHR}
                 restingHR={resolvedRestingHR}
@@ -2485,7 +2506,7 @@ export default function RunDetailPage() {
                           label="Run / week"
                           value={
                             contributionMiles === null
-                              ? "Recorded distance unavailable"
+                              ? "Distance unavailable"
                               : weeklyContribution.weekTotalMiles != null
                                 ? `${contributionMiles.toFixed(2)} / ${weeklyContribution.weekTotalMiles.toFixed(2)}`
                                 : contributionMiles.toFixed(2)

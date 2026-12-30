@@ -7,7 +7,7 @@ import { buildQualityObservations, type QualityObservation } from "@/utils/train
 import { restoreActivityReportPosition, type ActivityReportPosition } from "@/utils/reporting/activityReportReturn";
 import { hasCurrentStoredLoad, resolveDisplayLoad } from "@/utils/trainingLoad";
 import { HR_ZONE_MODEL_VERSION } from "@/utils/zones";
-import { QualityObservationCard, RecordingLink, distance, duration, recordingDate, source } from "./QualityObservationCard";
+import { QualityObservationCard, RecordingLink, qualityReason, distance, duration, recordingDate, source } from "./QualityObservationCard";
 import { shortDate, type Remember } from "./planPresentation";
 import { parseLocalDate, toLocalIsoDate } from "@/utils/dates";
 import styles from "./plan.module.css";
@@ -140,17 +140,17 @@ function Report({ report, observations, now, scope, saved, position, onReturnHan
         {!eligibleRuns ? <p>{complete ? "No runs recorded in these eight weeks." : "No runs loaded for these eight weeks."}</p> : <>
           <dl className={styles.coverage}>
             <div><dt>Runs with zones</dt><dd><b>{measuredRuns}</b> of {eligibleRuns}<span className="sr-only"> runs</span></dd></div>
-            <div><dt>Measured / recorded time</dt><dd><b>{duration(measuredSeconds)}</b> / {duration(eligibleSeconds)}</dd></div>
+            <div><dt>Zone time / run time</dt><dd><b>{duration(measuredSeconds)}</b> / {duration(eligibleSeconds)}</dd></div>
           </dl>
           {!measuredRuns ? <p>No matching heart rate zones. Easy share is unavailable.</p> :
             missing > 0 && <p>{missing} of {eligibleRuns} runs {missing === 1 ? "lacks" : "lack"} matching zones. Easy share uses measured seconds only.</p>}
-          {missingDuration && <p>Recorded time excludes runs without a usable duration.</p>}
-          {clocksDiffer && <p>Zone time exceeds recorded time on some runs. The two clocks are shown independently.</p>}
+          {missingDuration && <p>Run time excludes runs without a usable duration.</p>}
+          {clocksDiffer && <p>Zone time exceeds run time on some runs. The two clocks are shown independently.</p>}
         </>}
         {coverage && <ReportingDialog title="Zone coverage" placement="sheet" open restoreFocusTo={trigger} onClose={() => setCoverage(null)}>
           <div className={styles.methods} data-activity-report-scroll="">
             <p>Training Web · HR reserve v{HR_ZONE_MODEL_VERSION} · {restingHr}–{maxHr} bpm</p>
-            <p>Each eligible run counts once, including direct Garmin imports. Recorded time adds positive durations after corrections.
+            <p>Each eligible run counts once, including direct Garmin imports. Run time includes positive durations after corrections.
               Measured time adds stored seconds from five zones matching current HR settings.</p>
             <dl>
               <div><dt>Easy · Z1–2</dt><dd>{measuredSeconds ? easy === 0 ? "0s" : duration(easy) : "—"}</dd></div>
@@ -167,14 +167,14 @@ function Report({ report, observations, now, scope, saved, position, onReturnHan
                 <option value="missing">Without zones ({missing})</option>
               </select>
             </label>
-            <p>Measured / recorded duration</p>
+            <p>Zone time / run time</p>
             <ul>
               {observations.filter(row => coverage === "all" || (coverage === "measured") === (row.measured !== null)).map(row => (
                 <li key={row.key}>
                   <RecordingLink row={row} group="coverage" remember={save} className={styles.coverageRow}>
                     <span><strong>{recordingDate(row)} · {distance(row)}</strong>
                       <small>{source(row)} · {loadMethod(row.run, maxHr, restingHr)}</small>
-                      {row.unfinished ? <small>Run unfinished</small> : row.screen && <small>{row.screen}</small>}
+                      {row.unfinished ? <small>Run unfinished</small> : row.screen && <small>{qualityReason(row.screen)}</small>}
                       {row.recorded === null && row.screen !== "Recorded duration unavailable" && <small>Duration unavailable</small>}
                     </span>
                     <span>{duration(row.measured)} / {duration(row.run.durationSeconds)}</span>

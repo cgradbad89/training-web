@@ -26,7 +26,7 @@ vi.mock("@/services/workoutOverrides", () => ({ excludeWorkout: h.exclude, resto
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("@/contexts/AppDataContext", () => ({ useAppData: () => ({
   workouts: h.workouts, overrides: h.overrides, plans: h.plans, maxHr: 185, restingHr: 60,
-  workoutsLoading: false, workoutsResolution: "success", settingsResolution: "success",
+  workoutsHistoryComplete: true, workoutsLoading: false, workoutsResolution: "success", settingsResolution: "success",
   overridesResolution: "success", userSettings: null,
   patchTrainingLoad: h.patch, patchOverrides: h.patch, refreshWorkouts: h.refresh, refreshOverrides: h.refreshOverrides,
 }) }));
@@ -172,6 +172,7 @@ describe("R1 shared membership on Runs", () => {
       const list = () => container.querySelector('[aria-label="Recorded runs"]')!;
       await mount();
       expect(list().textContent).toContain("10 runs · 37.0 miles");
+      expect(list().querySelector("div.group.cursor-pointer")?.textContent).toContain("1 Mile PR");
       await act(async () => list().querySelector<HTMLElement>("div.group.cursor-pointer")!.click());
       expect(h.push).toHaveBeenCalledWith("/runs/" + workoutId);
       await act(async () => root.render(null));

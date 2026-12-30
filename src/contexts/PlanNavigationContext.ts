@@ -1,5 +1,6 @@
 "use client";
 
+import { useHistoryTraversal } from "@/hooks/useHistoryTraversal";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import { createContext, useContext, useLayoutEffect, type RefObject } from "react";
 
@@ -10,8 +11,9 @@ export const PlanNavigationContext = createContext<RefObject<PlanLeaveGuard | nu
 /** Register only the mounted editor. No history interception for plan links. */
 export function usePlanNavigation(isDirty: boolean, saving: boolean) {
   const shellGuardRef = useContext(PlanNavigationContext);
-  const navigation = useUnsavedChanges(isDirty, { interceptHistory: false });
+  const navigation = useUnsavedChanges(isDirty || saving, { interceptHistory: false });
   const { guardNavigation } = navigation;
+  const leave = useHistoryTraversal(isDirty, saving, guardNavigation);
 
   useLayoutEffect(() => {
     if (!shellGuardRef || (!isDirty && !saving)) return;
@@ -24,5 +26,5 @@ export function usePlanNavigation(isDirty: boolean, saving: boolean) {
     };
   }, [shellGuardRef, isDirty, saving, guardNavigation]);
 
-  return navigation;
+  return { ...navigation, confirmNav: () => leave(navigation.confirmNav) };
 }

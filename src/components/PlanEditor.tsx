@@ -892,7 +892,7 @@ export function PlanWeekMetrics({ scheduled, matched, planned }: {
   planned?: number | null;
 }) {
   return (
-    <dl aria-label="Selected week" className="mx-4 mt-3 grid grid-cols-2 gap-x-4 gap-y-3 border-b border-border pb-3 text-sm text-textSecondary sm:grid-flow-col sm:grid-cols-none sm:auto-cols-fr">
+    <dl aria-label="Selected week" className="mx-4 mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,6rem),1fr))] gap-x-4 gap-y-3 border-b border-border pb-3 text-sm text-textSecondary">
       <div><dt>Scheduled</dt><dd className="text-2xl font-bold tabular-nums text-textPrimary">{scheduled}</dd></div>
       <div><dt>Matched</dt><dd className="text-2xl font-bold tabular-nums text-textPrimary">{matched ?? "—"}</dd></div>
       {planned !== undefined && <div><dt>Planned</dt>

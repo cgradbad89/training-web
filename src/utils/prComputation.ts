@@ -11,7 +11,7 @@
  */
 
 import { type HealthWorkout } from "@/types/healthWorkout";
-import { toLocalIsoDate } from "@/utils/dates";
+import { selectRuns } from "@/utils/runSelection";
 import { distanceInPrBand, type PrBandId } from "@/utils/personalRecords";
 
 export interface PRCategory {
@@ -112,13 +112,6 @@ export function computeAllPRs(runs: HealthWorkout[]): PRResult[] {
     );
     const pace = paceFor(best);
     if (pace == null) continue;
-    console.log(`[prComputation] ${category.id} winner:`, {
-      workoutId: best.workoutId,
-      distanceMiles: best.distanceMiles,
-      durationSeconds: best.durationSeconds,
-      derivedPace: pace,
-      date: toLocalIsoDate(best.startDate),
-    });
     results.push({
       categoryId: category.id,
       label: category.label,
@@ -139,13 +132,6 @@ export function computeAllPRs(runs: HealthWorkout[]): PRResult[] {
     );
     const pace = paceFor(best);
     if (pace == null) continue;
-    console.log(`[prComputation] ${category.id} winner:`, {
-      workoutId: best.workoutId,
-      distanceMiles: best.distanceMiles,
-      durationSeconds: best.durationSeconds,
-      derivedPace: pace,
-      date: toLocalIsoDate(best.startDate),
-    });
     results.push({
       categoryId: category.id,
       label: category.label,
@@ -166,4 +152,10 @@ export function buildPRBadgeMap(prResults: PRResult[]): Map<string, string[]> {
     map.set(pr.workoutId, existing);
   }
   return map;
+}
+
+/** Garmin parents are never badge write targets. Reconcile all holders in
+ * memory, including displaced native holders, only from complete history. */
+export function effectivePRBadges(workouts: HealthWorkout[], complete: boolean) {
+  return complete ? buildPRBadgeMap(computeAllPRs(selectRuns(workouts))) : new Map<string, string[]>();
 }

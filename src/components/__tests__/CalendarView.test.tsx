@@ -100,6 +100,23 @@ afterEach(() => {
 });
 
 describe("CalendarView", () => {
+  it("keeps compact session names and readable day details across the year boundary", () => {
+    const plan = { ...workoutPlan([session("Full body strength and mobility", { weekday: 5, dayOfWeek: 4 })]),
+      startDate: "2026-12-28" };
+    renderCalendar({ plans: [plan], initialAnchor: new Date(2026, 11, 28) });
+    chooseCategory("strength");
+    const date = () => calendarGrid().querySelector('[data-calendar-date="2027-01-01"]')!;
+    const title = "Full body strength and mobility";
+    expect(date().querySelector('[data-calendar-category] button')?.getAttribute("aria-label"))
+      .toBe(`${title}, Upcoming`);
+    expect(calendarGrid().querySelector('[class*="text-[10px]"]')).toBeNull();
+    clickKey("calendar-date:2027-01-01");
+    expect(dayPanel().textContent).toContain(title);
+    expect(dayPanel().querySelector(".truncate")).toBeNull();
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Close day details"]')!.click());
+    expect(document.activeElement).toBe(date().querySelector("button"));
+  });
+
   it("keeps Calendar controls visible with zero active plans", () => {
     mount();
     expect(container.textContent).toContain("week");

@@ -374,7 +374,7 @@ it("uses published geometry for Garmin HR gathering and CSV splits without query
   setRouteCacheSession("owner");
   const identity = { activeGeneration: "b".repeat(64), publicationRevision: 1 };
   const workout = { ...identity, workoutId: "id", sourceProvider: "garmin", publicationStatus: "published",
-    hasRoute: true, isRunLike: true, distanceMiles: 1, routeEvidence: "verified", garminRunKind: "track_run" } as HealthWorkout;
+    hasRoute: true, displayType: "Run", isRunLike: true, distanceMiles: 1, routeEvidence: "verified", garminRunKind: "track_run" } as HealthWorkout;
   const values = [
     { lat: 38, lng: -77, timestamp: "2026-12-10T16:00:00Z", hr: 137, speed: 3 },
     { lat: 38.015, lng: -77, timestamp: "2026-12-10T16:09:00Z", hr: 143, speed: 3 },
@@ -386,6 +386,9 @@ it("uses published geometry for Garmin HR gathering and CSV splits without query
   h.getDocs.mockResolvedValueOnce({ docs: [{ id: "id", data: () => workout }] });
   expect(await gatherRecentRunHr("owner")).toEqual([137, 143]);
   expect((await fetchSplitsForRuns([workout], "owner")).id).toHaveLength(1);
+  const legacy = { ...workout, garminRunKind: undefined, hasRoute: false, routeEvidence: undefined };
+  expect((await fetchSplitsForRuns([legacy], "owner")).id).toHaveLength(1);
+  expect(await fetchSplitsForRuns([{ ...workout, routeEvidence: "unverified" }], "owner")).toEqual({});
   expect(h.getDocs).toHaveBeenCalledOnce();
   expect(h.fetch).not.toHaveBeenCalled();
 });

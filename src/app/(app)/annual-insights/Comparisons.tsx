@@ -123,7 +123,7 @@ export function Comparison({
       </div>
       {aligned && prior.records.length > 0 && selected.records.length > 0 && !a.limited && !b.limited && (
         <small>
-          Changes reflect available recordings.
+          Changes include applicable corrections.
           {results.some(({ key }) => [a, b].some((r) => r.metrics[key].status === "partial"))
             ? " * Partial samples."
             : ""}
@@ -140,7 +140,7 @@ export function Comparison({
       ) : null}
       <table className={styles.comparison}>
         <caption className="sr-only">
-          {developmentMode ? "Development windows" : "Year-over-year recorded observations"}
+          {developmentMode ? "Development windows" : "Year-over-year observations"}
         </caption>
         <thead>
           <tr>
@@ -216,7 +216,7 @@ export function Comparison({
             </p>
           ))}
           <p>
-            Recorded differences only. * Partial samples. Pace uses total time over distance on paired runs. Times
+            * Partial samples. Pace uses total time over distance on paired runs. Times
             use h:mm:ss or m:ss. Workouts exclude runs. Strength counts tagged sessions. Comparisons combine
             Apple, Garmin and manual recordings. Heart rate comparisons need one matching source.
           </p>
@@ -330,12 +330,12 @@ export function Trends({
         />
       </div>
       <table className={styles.trends}>
-        <caption className="sr-only">Recorded {labels[chosen]} by year</caption>
+        <caption className="sr-only">{labels[chosen]} by year</caption>
         <thead>
           <tr>
             <th scope="col">Year</th>
             <th scope="col">{labels[chosen]}</th>
-            <th scope="col">Recorded</th>
+            <th scope="col">Value</th>
           </tr>
         </thead>
         <tbody>

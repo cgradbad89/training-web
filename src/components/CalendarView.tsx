@@ -290,10 +290,10 @@ export function CalendarView({
 
   return (
     <>
-      <section aria-labelledby="training-calendar" className="flex min-h-0 flex-1 flex-col gap-3 rounded-2xl border border-border bg-card p-3 sm:p-5">
+      <section aria-labelledby="training-calendar" className="flex min-w-0 flex-auto flex-col gap-3 rounded-2xl border border-border bg-card p-[min(0.75rem,12px)] sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 ref={heading} id="training-calendar" tabIndex={-1} className="text-base font-semibold text-textPrimary">Training Calendar</h2>
-          <div role="group" className="flex gap-1 rounded-xl border border-border bg-surface p-1" aria-label="Calendar view">
+          <div role="group" className="flex max-w-full flex-wrap gap-1 rounded-xl border border-border bg-surface p-1" aria-label="Calendar view">
             {(["week", "month"] as const).map((choice) => (
               <button key={choice} type="button" aria-pressed={view === choice} onClick={() => {
                 if (choice === view) return;
@@ -307,20 +307,20 @@ export function CalendarView({
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 max-w-full items-center gap-1 rounded-xl border border-border">
-            <button type="button" aria-label="Previous calendar period" onClick={() => changePeriod(-1)} className="grid min-h-11 min-w-11 place-items-center text-textSecondary">
+            <button type="button" aria-label="Previous calendar period" onClick={() => changePeriod(-1)} className="grid min-h-11 min-w-[44px] place-items-center text-textSecondary">
               <ChevronLeft size={16} />
             </button>
-            <span className="min-w-0 flex-1 text-center text-sm font-semibold text-textPrimary sm:min-w-28" aria-live="polite">{periodLabel}</span>
-            <button type="button" aria-label="Next calendar period" onClick={() => changePeriod(1)} className="grid min-h-11 min-w-11 place-items-center text-textSecondary">
+            <span className="min-w-0 flex-1 text-center text-sm font-semibold text-textPrimary" aria-live="polite">{periodLabel}</span>
+            <button type="button" aria-label="Next calendar period" onClick={() => changePeriod(1)} className="grid min-h-11 min-w-[44px] place-items-center text-textSecondary">
               <ChevronRight size={16} />
             </button>
           </div>
-          <label className="flex items-center gap-2 text-sm text-textSecondary">
+          <label className="flex min-w-0 max-w-full flex-wrap items-center gap-2 text-sm text-textSecondary">
             <span className="max-sm:sr-only">Show</span><span className="sr-only">Calendar category</span>
             <select value={category} onChange={(event) => {
               clearPendingReturn();
               setCategory(event.currentTarget.value as CalendarCategory);
-            }} className="min-h-11 rounded-xl border border-border bg-card px-3 text-textPrimary">
+            }} className="min-h-11 min-w-0 max-w-full rounded-xl border border-border bg-card px-[min(0.75rem,10px)] text-textPrimary">
               {Object.entries(CALENDAR_CATEGORIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
@@ -341,11 +341,22 @@ export function CalendarView({
             Recordings shown from {coverageFrom}. Earlier days show planned sessions only; a matched recording appears once, on its planned session.
           </p>
         )}
-        <div ref={grid} data-activity-report-scroll
+        <div ref={grid} data-activity-report-scroll role="region" aria-label="Calendar dates" tabIndex={0}
+          onFocusCapture={({ currentTarget, target }) => {
+            // Tab can leave a partially visible day clipped at enlarged text sizes.
+            const day = target.closest("[data-calendar-date]");
+            if (!day || currentTarget.scrollWidth <= currentTarget.clientWidth) return;
+            const bounds = currentTarget.getBoundingClientRect();
+            const cell = day.getBoundingClientRect();
+            if (cell.right > bounds.right - 6) currentTarget.scrollLeft += cell.right - bounds.right + 6;
+            else if (cell.left < bounds.left + 6) currentTarget.scrollLeft += cell.left - bounds.left - 6;
+          }}
           onWheel={clearPendingReturnOnScroll} onTouchMove={clearPendingReturnOnScroll}
-          className="@container min-h-0 overflow-y-auto rounded-xl border border-border p-1.5 sm:p-3">
-          <div className="grid grid-cols-7 gap-1 @min-[34rem]:gap-2">
-            {DAYS.map((label) => <div key={label} className="py-1 text-center text-[10px] font-medium text-textSecondary">{label}</div>)}
+          className="@container min-w-0 overflow-auto rounded-xl border border-border p-1.5 sm:p-3">
+          {/* Compact columns share the width of the widest code or status.
+              Keep any overflow inside the dates region as text grows. */}
+          <div className="grid w-max min-w-full grid-cols-7 gap-1 @min-[34rem]:w-full @min-[34rem]:gap-2">
+            {DAYS.map((label) => <div key={label} className="py-1 text-center text-xs font-medium text-textSecondary">{label}</div>)}
             {Array.from({ length: cellCount }, (_, index) => {
               const date = addDays(first, index);
               const key = toLocalIsoDate(date);
@@ -363,7 +374,7 @@ export function CalendarView({
                     aria-current={key === today ? "date" : undefined} onClick={() => openDay(key, dayKey)}
                     className={`flex min-h-8 w-full flex-wrap items-center justify-center rounded px-0.5 py-1 text-xs font-semibold @min-[34rem]:justify-start ${key === today ? "text-primary" : "text-textPrimary"}`}>
                     {date.getDate()}
-                    {key === today && <span className="ml-1 hidden text-[10px] font-semibold uppercase @min-[34rem]:inline">Today</span>}
+                    {key === today && <span className="hidden text-xs font-semibold @min-[34rem]:inline @min-[34rem]:ml-1">Today</span>}
                   </button>
                   <div className="flex flex-col gap-0.5">
                     {(view === "month" ? items.slice(0, 3) : items).map((item) => renderItem(item, false))}

@@ -116,7 +116,7 @@ export function Endurance({
           <h3>Long-run progression</h3>
           <p>
             {paired
-              ? "Planned / recorded · Select a date for the prescription or a recorded distance for the run."
+              ? "Planned / actual · Select a date for the prescription or a distance for the run."
               : "Scheduled only. Assignments need review. Recordings are listed separately."}
           </p>
           <ul className={styles.progression}>
