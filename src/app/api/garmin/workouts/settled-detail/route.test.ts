@@ -49,9 +49,10 @@ it("keeps v1 geometry without requiring v3 metadata", async () => {
   const compact = encodeCompactWorkout({ workoutId: id, startMs },
     { workoutId: id, environment: "outdoor", manual: false, structured: false }, fit);
   const raw = JSON.stringify({ v: 1, compact: compact.toString("base64"), normalized: serializeNormalizedFitDetail(detail) });
-  const response = await request(raw, { publicationRevision: 1 });
+  const summary = workoutSummary(parseStoredDetail(raw, candidate), workoutId, activeGeneration, 1, wire.importedMs);
+  const response = await request(raw, summary);
   expect(response.projection.geometry.status).toBe("available");
-  const start = await request(raw, { publicationRevision: 1 }, undefined, "&start=1");
+  const start = await request(raw, summary, undefined, "&start=1");
   expect(start.projection).toEqual({ geometry: { status: "available", values: [
     { lat: response.projection.geometry.values[0].lat, lng: response.projection.geometry.values[0].lng },
   ] } });
@@ -93,6 +94,54 @@ it.each<RouteEvidence>(["verified", "unverified", "none"])("serves only approved
     expect(projection.altitudeRoute).toEqual({ status: "unavailable" });
     expect(JSON.stringify(projection)).not.toMatch(/"lat"|"lng"/);
   }
+});
+
+it.each(["workoutId", "activeGeneration", "startMs", "publicationRevision", "timerSeconds", "elapsedSeconds"] as const)(
+  "rejects mismatched run %s before exposing positions, HR or laps", async key => {
+    const value = wire[key];
+    const changed = { ...wire, [key]: typeof value === "number" ? value + 1 : "other" };
+    const raw = encodeRunDetail(wire, detail).toString();
+    for (const suffix of ["", "&start=1"]) expect(await request(raw, wire, changed, suffix, 409)).toEqual({});
+  });
+
+it("retains a measured 30-second leg without treating absent altitude as flat", async () => {
+  const partial = structuredClone(detail);
+  partial.records[2].tMs += 29000;
+  Reflect.deleteProperty(partial.records[1], "altitudeM");
+  const { projection } = await request(encodeRunDetail(wire, partial).toString(), wire);
+  expect(projection.geometry.values).toHaveLength(3);
+  expect(projection.geometry.values[1]).not.toHaveProperty("altitude");
+  expect(projection.altitudeRoute.status).toBe("unavailable");
+});
+
+it.each(["missing position", "clock gap", "distance reset"] as const)(
+  "does not connect a %s in a single route or lose independent HR and laps", async problem => {
+    const broken = structuredClone(detail);
+    if (problem === "missing position") {
+      delete broken.records[1].latDeg;
+      delete broken.records[1].lonDeg;
+      broken.coverage.gps.validCount--;
+    } else if (problem === "clock gap") {
+      broken.records[2].tMs += 30000;
+    } else {
+      broken.records.forEach((r, i) => { r.distanceM = [0, 10, 2][i]; });
+    }
+    const { projection, laps } = await request(encodeRunDetail(wire, broken).toString(), wire);
+    expect(projection.geometry.status).toBe("unavailable");
+    expect(projection.altitudeRoute.status).toBe("unavailable");
+    expect(projection.hrStream.values).toHaveLength(3);
+    expect(projection.mileHR.status).toBe("unavailable");
+    expect(laps).toHaveLength(1);
+  });
+
+it.each(["outside", "overlap", "wrong end"])("drops %s device laps without discarding the recording", async problem => {
+  const invalid = { ...lap, lapIndex: 1, startMs: startMs + (problem === "outside" ? 700000 : 120000),
+    timerSeconds: 60, elapsedSeconds: 60 };
+  const laps = problem === "wrong end" ? [{ ...lap, derivedEndMs: startMs + 300000 }] : [lap, invalid];
+  const result = await request(encodeRunDetail(wire, { ...detail, laps }).toString(), wire);
+  expect(result.laps).toEqual([]);
+  expect(result.projection.hrStream.values).toHaveLength(3);
+  expect(result.projection.geometry.values).toHaveLength(3);
 });
 
 it("withholds both routes if the parent no longer agrees with the detail", async () => {

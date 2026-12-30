@@ -21,6 +21,7 @@
  */
 
 import { type RoutePoint } from "@/services/routes";
+import type { GeometryPoint } from "@/types/workoutDetail";
 import { mpsToSecPerMile } from "@/utils/pace";
 import {
   computeHRZones,
@@ -35,7 +36,7 @@ import {
  *  ZoneBreakdown component computed inline. Each sample carries the duration
  *  until the next point. */
 export function computeHrZonesFromPoints(
-  points: RoutePoint[],
+  points: GeometryPoint[],
   anchors: HrZoneAnchors
 ): ZoneBucket[] {
   const hrSamples: { bpm: number; seconds: number }[] = [];
@@ -55,7 +56,7 @@ export function computeHrZonesFromPoints(
  *  ZoneBreakdown component computed inline. Returns [] without a usable
  *  threshold pace. */
 export function computePaceZonesFromPoints(
-  points: RoutePoint[],
+  points: GeometryPoint[],
   thresholdPaceSecPerMile: number | null | undefined
 ): PaceZoneResult[] {
   if (!thresholdPaceSecPerMile || thresholdPaceSecPerMile <= 0) return [];

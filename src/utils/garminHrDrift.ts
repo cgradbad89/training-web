@@ -68,6 +68,11 @@ export function validGarminHrDrift(value: unknown, w: HealthWorkout): value is G
     qualifiedHalf(d.first, halfMs) && qualifiedHalf(d.second, halfMs) &&
     d.first.records + d.second.records <= fitLimits.records &&
     Number.isSafeInteger(d.maxGapMs) && d.maxGapMs > 0 && d.maxGapMs <= driftLimits.gapMs &&
+    // No credited step can exceed the observed gap. The last record has
+    // no successor, even when it contains a valid HR reading.
+    d.first.coveredMs <= d.first.samples * d.maxGapMs &&
+    d.second.coveredMs <= Math.min(d.second.samples, d.second.records - 1) *
+      Math.min(d.maxGapMs, driftLimits.stepMs) &&
     d.maxGapMs * (d.first.samples + d.second.samples + 1) >= halfMs * 2 &&
     d.driftPct === driftPercent(d.first, d.second);
 }

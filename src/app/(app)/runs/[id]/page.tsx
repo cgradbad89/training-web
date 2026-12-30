@@ -15,7 +15,7 @@ import { LoadErrorNotice } from "@/components/ui/LoadErrorNotice";
 import { ManualActivityModal } from "@/components/manualActivity/ManualActivityModal";
 import { ManualSourceBadge } from "@/components/manualActivity/ManualSourceBadge";
 import {hrTimedSamplesFromStream} from "@/utils/hrTarget";
-import {computeAllPRs,buildPRBadgeMap} from "@/utils/prComputation";
+import { effectivePRBadges } from "@/utils/prComputation";
 import { standingWorkoutWrites } from "@/services/workoutAuthorityMode";
 import { garminSettledDetail } from "@/services/garminSyncClient";
 import { routineEnabled } from "@/services/routineRuns";
@@ -464,6 +464,13 @@ export default function RunDetailPage() {
 
   // Compute mile splits unconditionally (before early returns) to satisfy Rules of Hooks
   const displayWorkoutForSplits = workout ? applyOverride(workout, override) : null;
+  const direct = workout?.sourceProvider === "garmin"
+    ? workout as import("@/utils/effectiveRunHistory").QualifiedRun : undefined;
+  // GPS suffices for the map and pace. Reserve altitude-complete points for
+  // elevation, the overlay and GAP. Neither path may span a distance break.
+  const projection = direct?.projection;
+  const geometry = projection?.geometry.status === "available" && !projection.distanceBreaks.length
+    ? projection.geometry.values : routePoints;
 
   // Resolved HR anchors (same source Training Load uses). Declared before the
   // efficiency memo below, which reads them.
@@ -510,9 +517,9 @@ export default function RunDetailPage() {
       ) {
         return cachedSplits.splits;
       }
-      if (routePoints.length < 2 || !displayWorkoutForSplits) return [];
+      if (geometry.length < 2 || !displayWorkoutForSplits) return [];
       const computed = computeMileSplits(
-        routePoints,
+        geometry,
         displayWorkoutForSplits.avgHeartRate,
         displayWorkoutForSplits.distanceMiles
       );
@@ -522,7 +529,7 @@ export default function RunDetailPage() {
         avgBpm: perMileHR[split.mile] ?? undefined,
       }));
     },
-    [cachedSplits, routePoints, displayWorkoutForSplits, perMileHR]
+    [cachedSplits, geometry, displayWorkoutForSplits, perMileHR]
   );
 
   // Compute grade-adjusted pace once from the already-fetched route points.
@@ -1334,13 +1341,18 @@ export default function RunDetailPage() {
       workoutId,
       timeAboveEligible && workout?.sourceProvider!=="garmin" && workout?.hasHRStream === true
     );
-  const direct=workout?.sourceProvider==="garmin"?workout as import("@/utils/effectiveRunHistory").QualifiedRun:undefined;
+
   const hrTimedSamples=useMemo(()=>{
     const hr=direct?.projection?.hrStream;
     return direct?(hr?.status==="available"?hrTimedSamplesFromStream(hr.values):null):nativeSamples;
   },[direct,nativeSamples]);
-  const currentBadges=useMemo(()=>routineEnabled()&&workoutsHistoryComplete?
-    buildPRBadgeMap(computeAllPRs(effectiveSharedWorkouts)).get(workoutId)??[]:undefined,[workoutsHistoryComplete,effectiveSharedWorkouts,workoutId]);
+  const badges = useMemo(() => {
+    if (!routineEnabled() && !sharedWorkouts.some(w => w.isRunLike && w.sourceProvider === "garmin")) return;
+    return effectivePRBadges(effectiveSharedWorkouts, workoutsHistoryComplete &&
+      workoutsResolution === "success" && overridesResolution === "success");
+  }, [sharedWorkouts, effectiveSharedWorkouts, workoutsHistoryComplete, workoutsResolution, overridesResolution]);
+  const currentBadges = direct && sharedPublicationBasis !== workoutPublicationBasis(direct)
+    ? [] : badges?.get(workoutId) ?? (badges ? [] : undefined);
   const timeAbove = useMemo(() => {
     if (!timeAboveEligible || hrTarget?.maxBpm == null || !hrTimedSamples) {
       return null;
@@ -1426,11 +1438,11 @@ export default function RunDetailPage() {
   // simplified path from an earlier read), render the run as routed regardless
   // of the flag. (< 2 points and no cache → unchanged no-route UI.)
   const effectiveHasRoute =
-    deriveEffectiveHasRoute(displayWorkout.hasRoute, routePoints.length) ||
+    deriveEffectiveHasRoute(displayWorkout.hasRoute, geometry.length) ||
     cachedMapPath != null;
   // A renderable route path exists from either the freshly read points or the
   // cached simplified path (the route-skip render path).
-  const hasRoutePath = routePoints.length > 0 || cachedMapPath != null;
+  const hasRoutePath = (direct ? geometry.length >= 2 : geometry.length > 0) || cachedMapPath != null;
   // Display-only hint: iOS marks an in-progress route with `routeComplete:
   // false`. We still render every point we have — this never gates rendering.
   // Absent (legacy) or true → no hint.
@@ -2297,7 +2309,7 @@ export default function RunDetailPage() {
                     {mapOpenFor === workoutId && (
                       <div className="rounded-xl overflow-hidden border border-border">
                         <RunMap
-                          points={routePoints}
+                          points={geometry}
                           simplifiedPath={cachedMapPath ?? undefined}
                         />
                       </div>
@@ -2309,7 +2321,7 @@ export default function RunDetailPage() {
                     )}
                   </div>
                 ) : effectiveHasRoute ? (
-                  <div className={s.insetNotice}>Route data not yet synced</div>
+                  <div className={s.insetNotice}>{direct ? "Continuous GPS route unavailable" : "Route data not yet synced"}</div>
                 ) : (
                   <div className={s.insetNotice}>No GPS route available for this run</div>
                 )}
@@ -2395,7 +2407,8 @@ export default function RunDetailPage() {
               )}
 
               <ZoneBreakdown
-                points={routePoints}
+                points={geometry}
+                recordedHr={direct ? (projection?.hrStream.status === "available" ? projection.hrStream.values : null) : undefined}
                 hasRoute={effectiveHasRoute}
                 maxHR={resolvedMaxHR}
                 restingHR={resolvedRestingHR}
