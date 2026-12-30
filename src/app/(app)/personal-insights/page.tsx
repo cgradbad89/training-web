@@ -20,6 +20,7 @@ import { InsightsTabsBar, type InsightsTab } from "./InsightsTabsBar";
 import { selectRuns } from "@/utils/runSelection";
 import { InsightControls, type ReportProps } from "@/components/insights/InsightControls";
 import { Endurance, WeeklyEvidence } from "@/components/insights/InsightEvidence";
+import { runMeasurementNote } from "@/components/insights/runMeasurementNote";
 import { loadObservation, recordedMiles, reportDates, type Selection } from "@/components/insights/personalReport";
 import { inRange, type Range } from "@/components/activities/activityPresentation";
 import { buildPaceTrendsByDistanceBucket } from "@/utils/paceTrends";
@@ -537,11 +538,12 @@ function FitnessInsightsTab({
   );
 }
 
-function RecordRow({ label, target, record, runs, remember }: {
+function RecordRow({ label, target, record, runs, originals, remember }: {
   label: string;
   target?: number;
   record: { date: Date; miles: number; pace: number; totalSeconds?: number } | null;
   runs: HealthWorkout[];
+  originals: HealthWorkout[];
   remember: (key: string) => void;
 }) {
   if (!record) return <li className={s.record}>{label}<span className={s.note}>No match</span></li>;
@@ -550,14 +552,19 @@ function RecordRow({ label, target, record, runs, remember }: {
   const matches = runs.filter(w => +w.startDate === +record.date && w.distanceMiles === record.miles &&
     w.durationSeconds / w.distanceMiles === record.pace &&
     (record.totalSeconds === undefined || record.totalSeconds === w.durationSeconds));
-  const id = matches.length === 1 ? matches[0].workoutId : undefined;
+  const match = matches.length === 1 ? matches[0] : undefined;
+  const id = match?.workoutId;
+  const parents = originals.filter(w => w.workoutId === id);
+  const note = match && runMeasurementNote(match, parents.length === 1 ? parents[0] : undefined);
   const key = "record-" + label + "-" + id;
   const date = record.date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
   return <li className={s.record}>
     <div>
       <strong>{label}</strong>
       {target !== undefined && target !== record.miles && <span className={s.note}> · Approximate match</span>}
-      <p>{recordedMiles(record.miles)} recorded · {formatPaceLabel(record.pace)}/mi</p>
+      <p>{recordedMiles(record.miles)} · {formatPaceLabel(record.pace)}/mi</p>
+      {match?.entrySource === "manual" && <p className={s.note}>Manual entry</p>}
+      {note && <p className={s.note}>{note}</p>}
     </div>
     <div>
       <strong>{formatTotalTime(record.totalSeconds ?? record.pace * record.miles)}</strong>
@@ -1328,16 +1335,16 @@ export default function PersonalInsightsPage() {
         <>
 
         <h3 className="text-sm font-semibold">Race-distance categories</h3>
-        <p className={s.note}>Times are raw recordings. Distance alone cannot verify an official result.</p>
+        <p className={s.note}>Records include applicable corrections. Distance alone cannot verify an official result.</p>
         <details data-disclosure="eligibility">
           <summary>How distances qualify</summary>
-          <p className={s.note}>Fastest recorded pace wins within each inclusive tolerance. Pace must be over 3:00 and under 20:00 per mile. Times are never scaled.</p>
+          <p className={s.note}>Fastest pace wins within each inclusive tolerance. Pace must be over 3:00 and under 20:00 per mile. Times are never scaled.</p>
           <ul className={s.note}>{SPECIFIC_DISTANCES.map(([label, miles, tolerance]) =>
             <li key={label}>{label} · {miles} ± {tolerance} mi</li>)}</ul>
         </details>
         <ul aria-label="Race-distance records">
           {SPECIFIC_DISTANCES.map(([label, target], idx) => <RecordRow key={label} label={label} target={target}
-            record={specificPrs[idx]} runs={yearRuns} remember={rememberInsightPosition} />)}
+            record={specificPrs[idx]} runs={yearRuns} originals={rawWorkouts} remember={rememberInsightPosition} />)}
         </ul>
         <details data-disclosure="bands">
           <summary>Best pace by distance band and mile segment</summary>
@@ -1346,7 +1353,7 @@ export default function PersonalInsightsPage() {
               {fastestMileByYear[selectedYear] ? <span>{formatTotalTime(fastestMileByYear[selectedYear]!.seconds)} · {fastestMileByYear[selectedYear]!.date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span> : " —"}
             </li>
             {PR_BUCKETS.map((label, idx) => <RecordRow key={label} label={label}
-              record={prs[idx]} runs={yearRuns} remember={rememberInsightPosition} />)}
+              record={prs[idx]} runs={yearRuns} originals={rawWorkouts} remember={rememberInsightPosition} />)}
           </ul>
         </details>
 

@@ -130,7 +130,8 @@ export function MileSplitsTable({
         </table>
       </div>
       <p className={s.caption}>
-        Original recording · application-calculated mile segments stay fixed across corrections.
+        The app can recalculate mile splits using corrected distance when GPS coverage is sufficient.
+        Device laps stay as recorded.
       </p>
     </section>
   );

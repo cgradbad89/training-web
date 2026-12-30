@@ -226,7 +226,7 @@ export function MileageCharts({
         </p>
         {series.map((s) => (
           <table key={s.year} className={styles.comparison}>
-            <caption>{s.year} · recorded miles</caption>
+            <caption>{s.year} · running miles</caption>
             <thead>
               <tr>
                 <th scope="col">Through</th>

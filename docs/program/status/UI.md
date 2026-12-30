@@ -1,23 +1,23 @@
 # UI workstream checkpoint
 
-- Workstream: TW-UI-FINAL-R1
-- Milestone: UI-AUDIT-01, UI-AUDIT-02 and UI-AUDIT-03 implemented and verified locally
-- Updated UTC: 2026-12-29T22:41:56+00:00
-- Updated Eastern: 2026-12-29T17:41:56-05:00
-- Objective: Address three independent browser findings on the existing UI review without altering analytics or the Garmin integration.
-- Scope and authorization: John assigned Personal Insights presentation, mobile navigation and Calendar. Isolated synthetic tests and gated updates to PR #195 only.
-- Owner: Exclusive TW-UI-FINAL session assigned by John, including this record.
+- Workstream: TW-UI-FINAL-R2
+- Milestone: Combined integration acceptance corrections F1–F3
+- Updated UTC: 2026-12-30T01:02:58+00:00
+- Updated Eastern: 2026-12-29T20:02:58-05:00
+- Objective: Resolve the three presentation findings from TW-GAR-INTEGRATION-03 on the existing UI review.
+- Scope and authorization: John authorized scoped presentation, tests, synthetic compatibility, documentation and gated delivery only through PR #195.
+- Owner: Exclusive TW-UI-FINAL writer, including the Run Detail presentation sections. Garmin and History remain separate.
 - Branch: codex/tw-ui-final tracking origin/codex/tw-ui-final
 - Worktree: ~/Desktop/Apps/training-web-worktrees/tw-ui-final
 - Base SHA: 4580c71f169c57f71aa00e24253490ab776bb8a7
-- Last verified implementation SHA: 7eb7847bfb543f272ab00a2120a4fdc07a05615c (original remote PR #195)
-- Engineering status: Tested. R1 review candidate on the assigned branch for PR #195.
-- Operational status: Awaiting owner visual and physical-device review. No production access.
-- Work completed: Reproduced all three findings. Clarified numeric distance endpoints without changing membership. Restored More before the discard dialog opens. Scaled weekdays and activity labels, preserved internal scrolling, corrected day and selector clipping. Prepared separate R1 HTML and portable ZIP.
-- Changed paths: docs/program/status/UI.md, docs/ui-redesign/TW-UI-FINAL.md, MobileTabBar, CalendarView, WeekCalendar, RunAnalysisSection, PaceTrendChart and five test files. See the R1 diff against 7eb7847.
-- Tests and actual results: 307 focused passed. Node 24 npm run validate and post-build npm test each passed 7363 with 171 skipped of 7534 across 517 files, 0 failures. Lint 92 warnings, 0 errors. Typecheck, default build with loopback Geist, 111 worker tests, pinned D27, 214-file fixture, 3 boundary tests, 28 HTTP checks, framework and whitespace passed. Both themes passed 1728 calendar Tab positions, 108 editor cancellations, 36 day returns and 570 regression layouts.
-- Evidence references: docs/ui-redesign/TW-UI-FINAL.md R1 section. Owner-local TW-UI-FINAL-R1.zip has 19 before/after states, both themes, 76 images, 8 measurement files and checksums. Original package retained.
-- Remaining limitations: Visual and physical iPhone Safari acceptance, gestures, VoiceOver, hardware keyboard, real safe areas and all production behavior remain unverified.
-- Dependencies and blockers: No R1 path overlaps #196 or #193 at 6d5a5db and 610c435. Earlier #195 and #196 both change Run Detail. Recheck integrated behavior at merge time. Shared instructions unchanged.
-- Owner decisions: Review R1 visual and device evidence, coordinate merge order, then decide on release. Distance threshold changes require separate review.
-- Next executable action: Resolve the R1 SHA from origin/codex/tw-ui-final and PR #195. Verify Actions and Vercel Preview on that revision. Stop at owner review.
+- Last verified implementation SHA: 9a3cc93f4fc2320bda2ef504d2b4b9e0093d0135 (R1 remote). Resolve this checkpoint and R2 via git log -1 -- docs/program/status/UI.md and compare to PR #195.
+- Engineering status: Tested locally, prepared for review on #195. The exact delivery and check results belong to the PR and external acceptance record.
+- Operational status: Awaiting owner review. No live authority or release.
+- Work completed: Metric reflow, neutral totals, field-specific correction labels and accurate GPS split explanations. Recreated the prior combined tree e695387b2e3217446c7c52924463302adbd37df5 in an independent clone. Verified the R2 delta in separate stock, mixed and distance-only archives.
+- Changed paths: Run Detail, Runs, shared detail styles, MileSplitsTable, Personal, Annual and Plan Insights, runMeasurementNote, seven regression test files and both UI records. Compare against 9a3cc93.
+- Tests and actual results: 220 focused UI passes. Combined 1817 passed with 21 skipped, 264 operational passes, typecheck passed. Pinned offline D27 passed. 48 of 288 metric cases failed before and zero after. All 612 mixed layouts and 684 stock layouts passed. 252 R1 control cases matched the archive. Both UI suites passed 7374 with 171 skipped of 7545 in 517 files. Typecheck, lint (92 warnings), build, 111 worker tests, framework and whitespace checks passed.
+- Evidence references: docs/ui-redesign/TW-UI-FINAL.md and separate owner-local TW-UI-FINAL-R2 package. Original, R1 and integration-03 retained.
+- Remaining limitations: Physical Safari, gestures, safe areas, VoiceOver, system text and hardware keyboard need owner verification. Synthetic evidence cannot confirm live behavior.
+- Dependencies and blockers: #196 at 6d5a5db72d749b577af06d87f4d47edbd4d41367 shares Run Detail, Runs and TrainingQualityReport.test.tsx. Reversing its patches exactly recovered UI files. No conflicts. #193 excluded. Shared CLAUDE test counts require later coordinator reconciliation.
+- Owner decisions: Review the observed reflow and wording, perform device verification, then decide on integration and release separately.
+- Next executable action: Match remote #195 to the R2 commit and check both hosted results in the owner report. Revalidate the integrated tree after any revision. Stop at owner review.

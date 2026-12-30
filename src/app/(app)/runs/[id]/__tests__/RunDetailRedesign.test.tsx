@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -57,7 +58,7 @@ vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("firebase/firestore", () => ({ doc: vi.fn(), getDoc: async () => ({ exists: () => false }) }));
 vi.mock("@/services/healthWorkouts", () => ({
   fetchHealthWorkout: async () => h.workout,
-  fetchHealthWorkoutsInRange: async () => [],
+  fetchHealthWorkoutsInRange: async () => h.plans.length ? [h.workout] : [],
   fetchLatestWorkoutId: async () => null,
   fetchWorkoutsByRouteCluster: async () => h.clusterWorkouts,
   saveRunDetailCaches: h.cacheWrite,
@@ -210,6 +211,51 @@ afterEach(async () => {
 });
 
 describe("Run Detail redesign — TW-03B-07 scenarios", () => {
+  it("reserves content width for clocks, units and unavailable values at enlarged text sizes", async () => {
+    h.workout = makeAppleRun({ durationSeconds: 3600, avgHeartRate: 147 });
+    await renderPage();
+    const summary = container.querySelector('[aria-label="Run summary"]')!;
+    expect(summary.textContent).toContain("Duration1:00:00");
+    expect(summary.textContent).toContain("Avg HR147bpm");
+    await clickTab("Performance");
+    expect(container.querySelector('[aria-label="Running dynamics"]')?.textContent).toContain("Step lengthUnavailable");
+    // jsdom has no layout engine. Guard the intrinsic sizing contract here,
+    // then measure rendered text ranges in the sealed browser matrix.
+    const css = readFileSync("src/components/detail/detail.module.css", "utf8");
+    const metric = css.match(/\.metric\s*\{([^}]+)}/)?.[1];
+    expect(metric).toContain("flex: 1 1 max-content");
+    expect(metric).toContain("max-width: 100%");
+    expect(css.match(/\.metrics\s*\{([^}]+)}/)?.[1]).toContain("flex-wrap: wrap");
+    expect(css.match(/\.metricValue\s*\{([^}]+)}/)?.[1]).not.toMatch(/ellipsis|hidden/);
+  });
+
+  it.each([true, false])("separates corrected time from the source for matched=%s", async (matched) => {
+    const workoutId = "apple-outdoor";
+    h.workout = makeAppleRun({ distanceMiles: 3, distanceMeters: 4828.032, durationSeconds: 1800 });
+    h.override = { workoutId, userId: "owner-1", isExcluded: false, excludedAt: null,
+      excludedReason: null, distanceMilesOverride: 5.25, durationSecondsOverride: 2520,
+      runTypeOverride: null, updatedAt: "2026-12-08T00:00:00Z" };
+    appData.value = { ...appData.value, workouts: [h.workout], overrides: { [workoutId]: h.override } };
+    if (matched) h.plans = [{ id: "plan", name: "Winter plan", type: "running", status: "active",
+      startDate: "2026-12-07", weeks: [{ weekNumber: 1, entries: [
+        { id: "easy", weekIndex: 0, weekday: 1, dayOfWeek: 0, workoutType: "easy", distanceMiles: 5 },
+      ] }] }];
+    await renderPage();
+    const plan = container.querySelector('[aria-label="Plan & Actual"]')!.textContent;
+    expect(plan).toContain(matched ? "Actual5.25 mi · 8:00 /mi" : "Additional run");
+    expect(plan).toContain("Corrected duration42:00");
+    expect(plan).not.toContain("Recorded42:00");
+    expect(container.textContent).toContain("Before your edit3.00 mi · 30:00");
+    expect(container.textContent).toContain("Recorded duration30:00");
+  });
+
+  it("keeps a manual duration separate from device evidence", async () => {
+    h.workout = makeAppleRun({ entrySource: "manual", hasRoute: false, durationSeconds: 1800 });
+    await renderPage();
+    expect(container.textContent).toContain("Manual duration30:00");
+    expect(container.textContent).not.toContain("Recorded duration");
+  });
+
   it("renders historical Apple outdoor run across all four tabs with qualified metrics, best efforts, similar runs, and route rankings", async () => {
     const peer = makeAppleRun({
       workoutId: "apple-peer",
@@ -309,8 +355,10 @@ describe("Run Detail redesign — TW-03B-07 scenarios", () => {
     // Distinct clocks & corrected vs recorded distance
     expect(container.textContent).toContain("Garmin · Timer 45:05 · Elapsed 45:40 · Active energy unavailable");
     expect(container.textContent).toContain("6.20");
-    expect(container.textContent).toContain("Recorded 6.12 mi");
-    expect(container.textContent).toContain("Recorded before correction");
+    expect(container.textContent).toContain("Corrected distance");
+    expect(container.textContent).toContain("Before your edit6.12 mi · 45:05");
+    expect(container.textContent).toContain("With enough GPS coverage");
+    expect(container.textContent).not.toContain("Corrected duration");
     expect(container.textContent).toContain("Edited");
 
     // Device laps rendered cleanly in Splits & Laps table
