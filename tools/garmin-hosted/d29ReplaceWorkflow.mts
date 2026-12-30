@@ -184,6 +184,27 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string, 
       for (const [name, field] of [["workoutDerivedReceipts", "workoutId"], ["workoutWriteReceipts", "result.workoutId"]])
         for (const receipt of await matches(name, field))
           related.push({ path: name + "/" + receipt.id, data: receipt.data });
+      const run: RemovedRun = { workoutId: id, startMs, endMs, inventoryRow: row, parent,
+        override: await get("workoutOverrides/" + id) ?? null, receipts: await matches("ownerWorkoutReceipts", "original.workoutID"),
+        subdocs: await descendants(ref, track), related, ...shoeSelection(id, manual, automatic),
+        planEntries: plans.flatMap(plan => planWeeks(plan.data()).flatMap(week =>
+          week.entries.filter(entry => entry.matchedWorkoutId === id).map(entry => ({ planId: plan.id, entryId: entry.id, original: entry })))),
+        dismissedPairs: dismissed.filter(d => pairIncludes(d.id, d.data(), id)).map(d => {
+          track(root + "dismissedDuplicates/" + d.id, d);
+          return pair(d);
+        }), linkedTo: null };
+      runs.push(run);
+    }
+    // Each remaining suffix is independently rechecked after each deletion.
+    // Keep a visible primary until every hidden sibling is gone. Otherwise a
+    // valid mixed group can become a prohibited hidden-only automatic group.
+    // Bind this order into recovery; never reorder an already approved file.
+    runs.sort((a, b) => Number(isHiddenCopy(b)) - Number(isHiddenCopy(a)) ||
+      (a.workoutId < b.workoutId ? -1 : a.workoutId > b.workoutId ? 1 : 0));
+    for (const run of runs) {
+      log("Selected " + describe(run));
+      const { workoutId: id, related } = run;
+      requireR1(related);
       // Capture shared records once. A backdated change also invalidates
       // aggregate CTL even when its latestWorkoutId is unchanged.
       if (aggregate) {
@@ -194,18 +215,6 @@ export async function replaceAppleRuns(ctx: Context, mode: Mode, file?: string, 
         related.push({ path: "performanceState/current", data: performance });
         performance = undefined;
       }
-
-      const run: RemovedRun = { workoutId: id, startMs, endMs, inventoryRow: row, parent,
-        override: await get("workoutOverrides/" + id) ?? null, receipts: await matches("ownerWorkoutReceipts", "original.workoutID"),
-        subdocs: await descendants(ref, track), related, ...shoeSelection(id, manual, automatic),
-        planEntries: plans.flatMap(plan => planWeeks(plan.data()).flatMap(week =>
-          week.entries.filter(entry => entry.matchedWorkoutId === id).map(entry => ({ planId: plan.id, entryId: entry.id, original: entry })))),
-        dismissedPairs: dismissed.filter(d => pairIncludes(d.id, d.data(), id)).map(d => {
-          track(root + "dismissedDuplicates/" + d.id, d);
-          return pair(d);
-        }), linkedTo: null };
-      log("Selected " + describe(run));
-      runs.push(run);
     }
     log("Selected " + runs.length + " | skipped " + JSON.stringify(counts));
     if (strict) {

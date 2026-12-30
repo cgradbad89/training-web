@@ -36,11 +36,12 @@ afterEach(() => {
 });
 
 const second = "DBCDFFFF-ABCD-4000-8000-123456789012";
-function setup(extra = false) {
+function setup(extra: boolean | string[] = false) {
+  const siblings = Array.isArray(extra) ? extra : extra ? [second] : [];
   const directory = mkdtempSync(join(tmpdir(), "d29-synthetic-"));
   dirs.push(directory);
   const { docs, inventory } = memoryStore(firestore, uid, [{ id, data: parent },
-    ...(extra ? [{ id: second, data: { ...parent, workoutId: second } }] : [])]);
+    ...siblings.map(workoutId => ({ id: workoutId, data: { ...parent, workoutId } }))]);
   docs.set(path + "/hrStream/0000", { samples: [{ timestamp: stamp, hr: 120 }] });
   docs.set(path + "/extra/absent/nested/child", { original: null });
   docs.set(pair, { workoutId1: id, workoutId2: "other", dismissedAt: stamp });
@@ -522,4 +523,75 @@ it("holds a wholly excluded automatic group before removal", async () => {
   await expect(removeApproved(ctx)).rejects.toThrow();
   expect(remove).not.toHaveBeenCalled();
   expect(readdirSync(ctx.directory)).toEqual([]);
+});
+
+// Try every possible position of the one visible record in a duplicate group.
+const duplicateOrders = [2, 3, 4, 5, 7, 8].flatMap(size =>
+  Array.from({ length: size }, (_, index) => ({ size, index })));
+
+it.each(duplicateOrders)("keeps visible copy $index last among $size automatic assignments", async ({ size, index }) => {
+  const ids = Array.from({ length: size }, (_, i) => i ? "B" + i + id.slice(2) : id);
+  const { ctx, docs, publish } = setup(ids.slice(1));
+  docs.delete(manual);
+  docs.set(auto, { assignments: Object.fromEntries(ids.map(k => [k, key])) });
+  const hiddenEdit = docs.get(edit + id);
+  docs.delete(edit + id);
+  const visible = ids[index], hidden = ids.filter(k => k !== visible);
+  for (const workoutId of hidden) docs.set(edit + workoutId, { ...hiddenEdit, workoutId });
+  docs.set(root + "performanceState/current", { featureRevisions: ids.map(workoutId => ({ workoutId })) });
+  const remove = vi.spyOn(ctx.inventory, "removeNative");
+  const { file, confirmation } = await review(ctx);
+  const order = [...hidden, visible];
+  expect(readRecovery(file, evidence).record.selection.runs.map(r => r.workoutId)).toEqual(order);
+  const op = (await replaceAppleRuns(ctx, "remove", file, confirmation))!;
+  expect(remove.mock.calls.map(([run]) => run.workoutId)).toEqual(order);
+  expect(await ctx.inventory.recordedAt(startMs)).toBe(false);
+  await publish();
+  await replaceAppleRuns(ctx, "link", op);
+  expect(readBackup(op, evidence).runs.map(r => r.linkedTo)).toEqual(ids.map(() => target));
+  expect(docs.get(auto)).toEqual({ assignments: { [target]: key }, removedAt: {} });
+  expect(docs.get(plan)).toEqual({ weeks: [{ entries: [{ ...entry, matchedWorkoutId: target }] }], untouched: true });
+  expect(docs.has(edit + target)).toBe(false);
+});
+
+it("rejects a prior visible-first approval before any delete and permits fresh preparation", async () => {
+  const { ctx, docs } = setup(true);
+  docs.delete(manual);
+  docs.set(auto, { assignments: { [id]: key, [second]: key } });
+  docs.set(edit + second, { ...docs.get(edit + id), workoutId: second });
+  docs.delete(edit + id);
+  docs.delete(root + "insights/aggregatedStats");
+  const { prepareRecovery, verifyRecovery } = await import("./d29Recovery.mts");
+  const { file } = await review(ctx);
+  const { selection } = readRecovery(file, evidence).record;
+  selection.runs.reverse();
+  const old = prepareRecovery(ctx.directory, evidence, selection);
+  const code = verifyRecovery(old, evidence, selection, ctx.log);
+  const remove = vi.spyOn(ctx.inventory, "removeNative");
+  await expect(replaceAppleRuns(ctx, "remove", old, "--confirm-remove=" + code)).rejects.toThrow("Selection changed");
+  expect(remove).not.toHaveBeenCalled();
+  expect(await removeApproved(ctx)).toBeTruthy();
+});
+
+it("keeps the visible primary and recovers shared records after interruption following hidden removal", async () => {
+  const { ctx, docs } = setup(true);
+  docs.delete(manual);
+  docs.set(auto, { assignments: { [id]: key, [second]: key } });
+  docs.set(edit + second, { ...docs.get(edit + id), workoutId: second });
+  docs.delete(edit + id);
+  docs.set(root + "performanceState/current", { featureRevisions: [{ workoutId: id }, { workoutId: second }] });
+  const before = new Map(docs);
+  const remove = ctx.inventory.removeNative;
+  ctx.inventory.removeNative = async (run, current) => {
+    if (run.workoutId === id) throw Error("interrupted");
+    await remove(run, current);
+  };
+  await expect(removeApproved(ctx)).rejects.toThrow("Removal incomplete");
+  expect(docs.has(path)).toBe(true);
+  expect(docs.has(root + "healthWorkouts/" + second)).toBe(false);
+  expect(await ctx.inventory.recordedAt(startMs)).toBe(true);
+  const file = join(ctx.directory, readdirSync(ctx.directory).find(f => f.startsWith("apple-replace-"))!);
+  await replaceAppleRuns(ctx, "undo", file);
+  await replaceAppleRuns(ctx, "undo", file);
+  for (const [name, value] of before) if (!name.includes("ownerWorkout")) expect(docs.get(name)).toStrictEqual(value);
 });
