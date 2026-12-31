@@ -47,6 +47,15 @@ it.each(["CI", "GITHUB_ACTIONS", "VERCEL", "NODE_ENV", "P08B_LOCAL_FIT_SDK"])(
 );
 
 describe.runIf(optedIn)("P08b local SDK end-to-end", () => {
+  it("decodes original Session dynamics once in W, m, ms, cm and percentage points", async () => {
+    const result = await decodeGarminOriginal(acquisition({ sessionDynamics: true }), source);
+    if (result.status !== "normalized") throw Error("Expected a normalized session");
+    expect(result.detail.sessions[0]).toMatchObject({
+      avgPowerW: 0, maxPowerW: 350, stepLengthM: 1.135, groundContactMs: 233,
+      verticalOscillationCm: 8.6, verticalRatioPct: 7.4,
+    });
+  });
+
   it.each([
     ["pilates", 4, 44], ["strength", 10, 20], ["hiit", 62, 0], ["cycling", 2, 0],
     ["treadmill_run", 1, 1], ["outdoor_run", 1, 0], ["trail_run", 1, 3],

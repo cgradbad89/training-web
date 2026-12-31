@@ -8,6 +8,7 @@ import type { Vo2Entry } from "@/utils/vo2History";
 import { isConfirmedRaceMaximalAssumptionEnabled, isDemonstratedRaceEvidenceEnabled } from "@/lib/racePerformanceGate";
 import { computeCurrentFitness, type CurrentFitness } from "@/utils/performance/hybridCurrentFitness";
 import { confidenceLabel, formatAsOfDate, formatFinishTime, formatPacePerMile, rowNote } from "@/utils/performance/currentFitnessFormat";
+import { TARGET_PROFILES } from "@/utils/performance/hybridTargetProfiles";
 import type { LoadState } from "@/utils/performance/hybridPerformanceV11";
 import type { PhysiologyEvidence } from "@/hooks/usePhysiologyEvidence";
 import type { MarathonEquivalentSource, MarathonPerformanceEquivalent } from "@/utils/performance/marathonPerformanceEquivalent";
@@ -57,11 +58,11 @@ export function CurrentFitnessTable({ fitness }: { fitness: CurrentFitness }) {
           Current fitness as of {formatAsOfDate(fitness.asOfDate)} — what you could reasonably race today, not a race-day forecast. Evidence quality reflects model rules, not a calibrated probability.
         </p>
       </div>
-      <div className="overflow-x-auto -mx-1 px-1">
+      <div className="@container overflow-x-auto">
         <table className="w-full text-sm border-collapse" data-testid="current-fitness-table">
           <caption className="sr-only">Current-fitness race time estimates for 5K, 10 miles, half marathon and marathon</caption>
           {/* Below the `sm` breakpoint each row becomes a compact two-line block (time over pace and confidence) so nothing scrolls sideways on a phone;
-              the header stays available to assistive technology. Semantics are the same table either way. */}
+              at enlarged text sizes a narrow container stacks each cell. The header stays available to assistive technology. Semantics are the same table either way. */}
           <thead className="max-sm:sr-only">
             <tr className="text-xs text-textSecondary uppercase tracking-wide border-b border-border">
               <th scope="col" className="text-left py-2 pr-2 font-medium">Distance</th>
@@ -73,13 +74,15 @@ export function CurrentFitnessTable({ fitness }: { fitness: CurrentFitness }) {
           <tbody>
             {fitness.rows.map((row, index) => {
               const unavailable = row.status === "unavailable";
+              const inline = row.id === "marathon" && (unavailable || row.status === "provisional");
+              const note = inline ? rowNote(row, TARGET_PROFILES.marathon.durability) : "";
 
               const divider = index < fitness.rows.length - 1 ? "border-b border-border" : "";
               const pad = "pb-2";
               const padTop = "pb-2 max-sm:pb-1";   // first line of the stacked (phone) layout always sits tight above the second
               return (
                 <React.Fragment key={row.id}>
-                  <tr data-testid={`current-fitness-row-${row.id}`} data-status={row.status} className={`align-top max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:gap-x-3 ${divider}`}>
+                  <tr data-testid={`current-fitness-row-${row.id}`} data-status={row.status} className={`align-top max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:gap-x-3 max-sm:@max-[14rem]:grid-cols-1 max-sm:@max-[14rem]:[&>td]:text-left max-sm:@max-[14rem]:[&>td]:pt-0 ${divider}`}>
                     <th scope="row" className={`text-left pt-3 pr-2 font-semibold text-textPrimary ${padTop}`}>{row.label}</th>
                     <td className={`text-right pt-3 px-2 max-sm:px-0 tabular-nums whitespace-nowrap ${unavailable ? "text-textSecondary" : "font-bold text-textPrimary"} ${padTop}`} data-testid={`current-fitness-time-${row.id}`}>
                       {unavailable ? "—" : formatFinishTime(row.finishSeconds)}
@@ -91,18 +94,25 @@ export function CurrentFitnessTable({ fitness }: { fitness: CurrentFitness }) {
                       <span>{confidenceLabel(row)}</span>
                     </td>
                   </tr>
+                  {note && (
+                    <tr className="max-sm:block">
+                      <td colSpan={4} className="pb-2 text-xs text-textSecondary max-sm:block" data-testid="current-fitness-note-marathon">
+                        <strong>{unavailable ? "Marathon withheld" : "Provisional marathon estimate"}.</strong> {note}
+                      </td>
+                    </tr>
+                  )}
                 </React.Fragment>
               );
             })}
           </tbody>
         </table>
       </div>
-      <details className="mt-2 text-sm" data-disclosure="model">
+      <details className="mt-2 text-sm [overflow-wrap:anywhere]" data-disclosure="model">
         <summary>Confidence and model evidence</summary>
         <p className="text-xs text-textSecondary">The official Experimental half-marathon baseline (experimental-current-hm-v2) and HR-enhanced estimate support the Hybrid model. Weights describe the evidence behind each distance.</p>
         {fitness.rows.map(row=><div key={row.id} className="mt-3 border-t border-border pt-2">
           <strong>{row.label} · {row.status} · {confidenceLabel(row)}</strong>
-          {rowNote(row) && <p data-testid={`current-fitness-note-${row.id}`} className="text-xs text-textSecondary">{rowNote(row)}</p>}
+          {(row.id !== "marathon" || row.status === "available") && rowNote(row) && <p data-testid={`current-fitness-note-${row.id}`} className="text-xs text-textSecondary">{rowNote(row)}</p>}
           <ul>{row.estimate.combination.items.map(item=><li key={item.clusterId} className="mt-1 text-xs">
             {item.date} · {item.kind.replaceAll("_"," ")} · {(item.sourceDistanceMeters/1609.344).toFixed(2)} mi · {formatFinishTime(item.sourceSeconds)} · {(100*item.effectiveShare).toFixed(1)}%
           </li>)}</ul>

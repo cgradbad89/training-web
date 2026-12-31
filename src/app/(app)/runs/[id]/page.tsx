@@ -39,6 +39,7 @@ import {
   selectSimilarRuns,
 } from "@/components/detail/detailHelpers";
 import s from "@/components/detail/detail.module.css";
+import { detailDurability, RunningMetrics } from "@/components/detail/RunEvidence";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
 import { usePlanNavigation } from "@/contexts/PlanNavigationContext";
@@ -277,6 +278,7 @@ export default function RunDetailPage() {
   // to build the efficiency baselines below. No new Firestore read.
   const {
     workouts: sharedWorkouts,
+    withdrawnWorkoutIds,
     overrides: sharedOverrides,
     workoutsResolution,
     overridesResolution,
@@ -287,6 +289,7 @@ export default function RunDetailPage() {
   } = useAppData();
   const sharedParent = sharedWorkouts.find((candidate) => candidate.workoutId === workoutId);
   const sharedPublicationBasis = sharedParent && workoutPublicationBasis(sharedParent);
+  const withdrawn = withdrawnWorkoutIds?.has(workoutId) || sharedParent?.publicationStatus === "withdrawn";
   const effectiveSharedWorkouts = useMemo(
     () => selectEffectiveWorkouts(sharedWorkouts, sharedOverrides),
     [sharedWorkouts, sharedOverrides]
@@ -595,8 +598,14 @@ export default function RunDetailPage() {
     if (!uid || !workoutId || !isCurrentPage()) return;
     let cancelled = false;
     const isCurrent = () => !cancelled && isCurrentPage();
-    setLoading(true);
     setFailedLoadId(null);
+    // AppData removes withdrawn rows. Do not fetch the retired detail again.
+    if (withdrawn) {
+      setWorkout(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     setRouteLoading(true);
     setRouteError(null);
     setRoutePoints([]);
@@ -986,7 +995,7 @@ export default function RunDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [uid, workoutId, isCurrentPage, sharedPublicationBasis, loadAttempt]);
+  }, [uid, workoutId, isCurrentPage, sharedPublicationBasis, withdrawn, loadAttempt]);
 
   // ── Route Performance + Run Impact data (deferred, non-blocking) ──────────
   // Two narrow, purpose-specific reads replace the old unconditional 500-doc
@@ -1410,7 +1419,8 @@ export default function RunDetailPage() {
     );
   }
 
-  if (!workout || (routineEnabled() && workout.sourceProvider==="garmin" && (!sharedParent || !workoutsHistoryComplete))) {
+  if (!workout || withdrawn || (direct && sharedParent && sharedPublicationBasis !== workoutPublicationBasis(direct)) ||
+      (routineEnabled() && workout.sourceProvider==="garmin" && (!sharedParent || !workoutsHistoryComplete))) {
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-3">
         <p className="text-textSecondary">Workout not found</p>
@@ -1429,7 +1439,8 @@ export default function RunDetailPage() {
   // Repairs preserve the detail revision. Follow metric-only snapshots without
   // replacing local edits, lap data or the current trace.
   const currentWorkout = sharedParent?.sourceProvider === "garmin" && sharedPublicationBasis === workoutPublicationBasis(workout)
-    ? { ...workout, calories: sharedParent.calories, trainingLoadV2: sharedParent.trainingLoadV2,
+    ? { ...workout, garminHrDrift: sharedParent.garminHrDrift, calories: sharedParent.calories, trainingLoadV2: sharedParent.trainingLoadV2,
+      garminHrZones: sharedParent.garminHrZones,
       trainingLoadMethod: sharedParent.trainingLoadMethod, trainingLoadPublicationBasis: sharedParent.trainingLoadPublicationBasis }
     : workout;
   const displayWorkout = applyOverride(currentBadges ? { ...currentWorkout, prBadges: currentBadges } : currentWorkout, override);
@@ -1486,13 +1497,6 @@ export default function RunDetailPage() {
   // Combined meta-row format: "Sat Jun 7 · 6:42 AM". Strip the comma en-US adds
   // after the short weekday; native Intl only, no date library.
   const dateTimeDisplay = `${dateDisplay.replace(",", "")} · ${timeDisplay}`;
-
-  // HR Drift
-  const driftBadgeLevel = getDriftBadgeLevel(displayWorkout);
-  const driftStr =
-    displayWorkout.hrDriftPct != null
-      ? `${displayWorkout.hrDriftPct.toFixed(1)}%`
-      : "\u2014";
 
   // Edit form handlers
   function openEdit() {
@@ -1622,6 +1626,18 @@ export default function RunDetailPage() {
     sharedParent.calories !== workout.calories ||
     sharedParent.activityType !== workout.activityType
   );
+  const publicationChanged = !!direct && !!sharedParent && sharedPublicationBasis !== workoutPublicationBasis(direct);
+  const comparisonUnavailable = workoutsResolution === "error" || overridesResolution === "error"
+    ? "Workout history or corrections could not be loaded"
+    : workoutsResolution !== "success" || overridesResolution !== "success"
+      ? "Waiting for workout history and corrections…"
+      : publicationChanged || detailChanged ? "Recording changed. Reload to compare." : null;
+  const durability = detailDurability({
+    run: displayWorkout, corrected: hasOverrides, excluded: isExcluded, unavailable: comparisonUnavailable,
+  });
+  // A Garmin observation is separate from the native badge and its rating.
+  const driftStr = direct ? durability.value ?? "—" :
+    displayWorkout.hrDriftPct != null ? `${displayWorkout.hrDriftPct.toFixed(1)}%` : "—";
   const headerSubtitle = [
     activitySourceLabel(displayWorkout),
     fullDateLabel,
@@ -2170,7 +2186,9 @@ export default function RunDetailPage() {
                       HR Drift
                       <InfoTooltip
                         ariaLabel="About HR Drift"
-                        content={
+                        content={direct ? (
+                          <p>Training Quality compares average heart rate in the first and second halves of a qualifying outdoor run of at least 6 miles. Positive drift means heart rate rose.</p>
+                        ) : (
                           <div className="flex flex-col gap-1.5">
                             <p>
                               <strong>HR Drift</strong> measures the percentage change in heart rate between the first and second halves of your run.
@@ -2184,14 +2202,14 @@ export default function RunDetailPage() {
                               <li><strong>6+ mi:</strong> Good ≤10%, OK ≤15%</li>
                             </ul>
                           </div>
-                        }
+                        )}
                       />
                     </span>
                     <div className="pt-0.5">
                       <MetricBadge
                         label="Drift"
                         value={driftStr}
-                        level={driftStr === "\u2014" ? "neutral" : driftBadgeLevel}
+                        level={direct ? "neutral" : getDriftBadgeLevel(displayWorkout)}
                       />
                     </div>
                   </div>
@@ -2379,19 +2397,12 @@ export default function RunDetailPage() {
           performance: (
             <>
               <DetailCard title="Running dynamics" ariaLabel="Running dynamics">
-                <div className={s.metrics}>
-                  <DetailMetric label="Power avg / max" value="Unavailable" unavailable />
-                  <DetailMetric
-                    label="Cadence"
-                    value={displayWorkout.cadenceSPM != null ? Math.round(displayWorkout.cadenceSPM) : "Unavailable"}
-                    unit={displayWorkout.cadenceSPM != null ? "spm" : undefined}
-                    unavailable={displayWorkout.cadenceSPM == null}
-                  />
-                  <DetailMetric label="Step length" value="Unavailable" unavailable />
-                  <DetailMetric label="Ground contact" value="Unavailable" unavailable />
-                  <DetailMetric label="Oscillation" value="Unavailable" unavailable />
-                  <DetailMetric label="Vertical ratio" value="Unavailable" unavailable />
-                </div>
+                <RunningMetrics
+                  run={displayWorkout}
+                  projection={projection}
+                  loading={routeLoading}
+                  changed={publicationChanged}
+                />
                 {runEfficiency && (
                   <div className={s.divider}>
                     <DetailLine
@@ -2406,7 +2417,8 @@ export default function RunDetailPage() {
                   </div>
                 )}
                 <p className={s.caption}>
-                  Running power, W/kg, and power zones remain deferred until qualified power and weight evidence are supported.
+                  {direct && "Power and running dynamics come from the original Garmin session when recorded. "}
+                  W/kg and power zones remain unavailable.
                 </p>
               </DetailCard>
 
@@ -2427,6 +2439,7 @@ export default function RunDetailPage() {
 
               <ZoneBreakdown
                 points={geometry}
+                garminRun={direct ? displayWorkout : undefined}
                 recordedHr={direct ? (projection?.hrStream.status === "available" ? projection.hrStream.values : null) : undefined}
                 hasRoute={effectiveHasRoute}
                 maxHR={resolvedMaxHR}
@@ -2554,9 +2567,15 @@ export default function RunDetailPage() {
               )}
 
               <DetailCard title="Run Durability" ariaLabel="Run Durability">
-                <div className={s.insetNotice}>
-                  Unavailable. This run has no qualified durability evidence.
-                </div>
+                {durability.value === null ? (
+                  <div className={s.insetNotice}>{durability.reason}</div>
+                ) : (
+                  <DetailMetric
+                    label="HR drift"
+                    value={durability.value}
+                    sublabel="Change in average heart rate from the first half to the second. Training Quality compares outdoor runs of 6 miles or more."
+                  />
+                )}
               </DetailCard>
 
               {similarRuns.length > 0 && (

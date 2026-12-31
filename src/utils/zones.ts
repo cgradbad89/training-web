@@ -226,7 +226,12 @@ export function computeHRZones(
     const z = hrZoneIndex(bpm, anchors);
     secondsByZone[z - 1] += seconds;
   }
-  return finalizeBuckets(secondsByZone, HR_ZONE_LABELS);
+  return hrZoneBuckets(secondsByZone);
+}
+
+/** Present validated, ordered zone times without reclassifying samples. */
+export function hrZoneBuckets(seconds: number[]): ZoneBucket[] {
+  return finalizeBuckets(seconds, HR_ZONE_LABELS);
 }
 
 function paceZoneForRatio(ratio: number): PaceZoneNumber {

@@ -218,7 +218,7 @@ describe("Run Detail redesign — TW-03B-07 scenarios", () => {
     expect(summary.textContent).toContain("Duration1:00:00");
     expect(summary.textContent).toContain("Avg HR147bpm");
     await clickTab("Performance");
-    expect(container.querySelector('[aria-label="Running dynamics"]')?.textContent).toContain("Step lengthUnavailable");
+    expect(container.querySelector('[aria-label="Running dynamics"]')?.textContent).toContain("Step lengthUnsupported");
     // jsdom has no layout engine. Guard the intrinsic sizing contract here,
     // then measure rendered text ranges in the sealed browser matrix.
     const css = readFileSync("src/components/detail/detail.module.css", "utf8");
@@ -288,8 +288,8 @@ describe("Run Detail redesign — TW-03B-07 scenarios", () => {
     await clickTab("Performance");
     expect(container.textContent).toContain("Running dynamics");
     expect(container.textContent).toContain("172");
-    expect(container.textContent).toContain("Power avg / max");
-    expect(container.textContent).toContain("W/kg, and power zones remain deferred");
+    expect(container.textContent).toContain("Average power");
+    expect(container.textContent).toContain("W/kg and power zones remain unavailable");
     expect(container.textContent).toContain("HR reserve zones");
 
     // Splits & Laps tab

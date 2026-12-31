@@ -158,7 +158,8 @@ function Report({ report, observations, now, scope, saved, position, onReturnHan
               <div><dt>Easy share</dt><dd>{share}</dd></div>
             </dl>
             <p>Gaps, pauses and edits can make the clocks differ. Neither total is rescaled. Average HR can support V2 load
-              but cannot supply zone time. Runs opened in Run Detail may be more likely to have saved zones.</p>
+              but cannot supply zone time. New Garmin imports can include measured HR intervals. Earlier imports
+              may have detail only. Apple runs need saved route zones. Easy-run efficiency has separate coverage and intensity requirements.</p>
             <label>Review eligible runs
               <select className="block w-full mt-2 rounded-lg border border-border bg-card p-2 text-textPrimary"
                 value={coverage} onChange={e => setCoverage(e.target.value as Filter)}>
@@ -174,7 +175,9 @@ function Report({ report, observations, now, scope, saved, position, onReturnHan
                   <RecordingLink row={row} group="coverage" remember={save} className={styles.coverageRow}>
                     <span><strong>{recordingDate(row)} · {distance(row)}</strong>
                       <small>{source(row)} · {loadMethod(row.run, maxHr, restingHr)}</small>
-                      {row.unfinished ? <small>Run unfinished</small> : row.screen && <small>{qualityReason(row.screen)}</small>}
+                      {row.unfinished && <small>Run unfinished</small>}
+                      {row.zoneReason ? <small>{row.zoneReason}</small> :
+                        row.screen && <small>{row.screen.startsWith("Below") && "Easy-run screen · "}{qualityReason(row.screen)}</small>}
                       {row.recorded === null && row.screen !== "Recorded duration unavailable" && <small>Duration unavailable</small>}
                     </span>
                     <span>{duration(row.measured)} / {duration(row.run.durationSeconds)}</span>

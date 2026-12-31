@@ -118,7 +118,7 @@ export function PlanProgress({
               ? eligible.filter((d) => d.state === "Target met").length + " / " + eligible.length
               : "—"}
           </dd>
-          <small>Closed weeks ≥85%</small>
+          <dd><small>Closed weeks ≥85%</small></dd>
         </div>
         <div>
           <dt>{known ? "Matched sessions" : "Observed matches"}</dt>
@@ -131,7 +131,7 @@ export function PlanProgress({
                   ? matched.length
                   : "—"}
           </dd>
-          <small>Elapsed · full + partial</small>
+          <dd><small>Elapsed · full + partial</small></dd>
         </div>
         <div>
           <dt>Actual / scheduled</dt>
@@ -149,12 +149,12 @@ export function PlanProgress({
               </>
             )}
           </dd>
-          <small>{upcoming ? "Awaiting first week" : "Through report week · incl. extras"}</small>
+          <dd><small>{upcoming ? "Awaiting first week" : "Through report week · incl. extras"}</small></dd>
         </div>
         <div>
           <dt>Remaining schedule</dt>
           <dd>{known ? miles(distance(remaining)) : "—"}</dd>
-          <small>{known ? remaining.length + " sessions · pending + future" : "Unconfirmed matches"}</small>
+          <dd><small>{known ? remaining.length + " sessions · pending + future" : "Unconfirmed matches"}</small></dd>
         </div>
       </dl>
       <div className={styles.chips}>
@@ -255,6 +255,7 @@ function Pair({
 }
 
 export function ActualTable({
+  retry,
   notice,
   plan,
   weeks,
@@ -268,6 +269,7 @@ export function ActualTable({
   toggle,
   byId,
 }: Scope & {
+  retry?: React.ReactNode;
   notice?: string | null;
   expanded: Set<number>;
   toggle: (i: number) => void;
@@ -275,7 +277,7 @@ export function ActualTable({
 }) {
   return (
     <section id="actual-planned" className={styles.card}>
-      <h2>
+      <h2 id="actuals-heading" tabIndex={-1}>
         <Table2 aria-hidden size={18} />
         Actual vs Planned
       </h2>
@@ -283,11 +285,14 @@ export function ActualTable({
         Planned / actual · Matched runs only, by scheduled week. Distance-weighted pace. Weekly differences for
         closed weeks only.
       </p>
+      <div role="status" aria-live="polite" aria-atomic="true">
+        {notice && <p id="weekly-actuals-notice">{notice}</p>}
+      </div>
+      {retry}
       {!weeks.length ? (
         <p>No planned runs to compare yet.</p>
       ) : (
         <>
-          {notice && <p id="weekly-actuals-notice">{notice}</p>}
           <div className={styles.mobileHeader} aria-hidden="true">
             <span>Week</span>
             <span>Distance · mi</span>

@@ -1,5 +1,6 @@
 /** Presentation helpers for the four-distance current-fitness table. Pure; no I/O. */
 import type { ConfidenceRestriction } from "@/types/hybridPerformanceV11";
+import type { MarathonDurabilityPolicy } from "./hybridTargetProfiles";
 import type { CurrentFitnessRow } from "./hybridCurrentFitness";
 
 /** "28:30" under an hour, "2:11:00" otherwise. Seconds are rounded to whole seconds; non-positive / non-finite → an em dash. */
@@ -30,20 +31,47 @@ export function confidenceLabel(row: Pick<CurrentFitnessRow, "status" | "confide
 }
 
 /** All applicable restrictions, including low-confidence available rows; empty when none apply. */
-export function rowNote(row: CurrentFitnessRow): string {
+// Keep the shared race-panel formatter independent of runtime model imports.
+export function rowNote(row: CurrentFitnessRow, policy?: MarathonDurabilityPolicy | null): string {
   if (row.status === "unavailable") {
     switch (row.unavailableCause) {
       case "no_performance_evidence": return "No qualifying race or strong effort yet.";
       case "anchor_expired_no_contemporary_evidence": return "Latest race is over 180 days old.";
       case "insufficient_independent_evidence": return "Needs a recent race or two strong efforts.";
       case "insufficient_endurance_preparation":
-      return row.id === "marathon" ? "Needs recent long runs (12+ miles) before a marathon time is estimated." : "Recent long runs and volume are too low.";
+        if (row.id !== "marathon") return "Recent long runs and volume are too low.";
+        if (row.flags.includes("endurance_unprepared")) {
+          return "Recent long runs, mileage and frequency provide too little endurance evidence for a marathon estimate.";
+        }
+        if (row.flags.includes("durability_unsupported")) {
+          if (row.estimate.readiness?.score === null) {
+            return "Fewer than four recent weeks have recorded runs. There is too little history to assess marathon endurance.";
+          }
+          const longest = row.estimate.target?.durability?.longestRunMiles;
+          const minimum = policy?.withholdBelowLongestRunMiles;
+          if (longest != null && minimum != null && longest < minimum) {
+            return `The longest recent run was under ${minimum} miles. A marathon estimate needs more long-run evidence.`;
+          }
+        }
+        return row.reason || "Insufficient marathon endurance evidence.";
       default: return "Not enough evidence.";
     }
   }
   const notes: string[] = [];
   if (row.flags.includes("inconsistent_with_adjacent_distance")) notes.push("Estimates are inconsistent with the neighbouring distance.");
-  notes.push(...confidenceRestrictionMessages(row.estimate.confidenceRestrictions ?? []));
+  const restrictions = row.estimate.confidenceRestrictions ?? [];
+  const beforeDurability = notes.length;
+  const durability = row.estimate.target?.durability;
+  if (row.id === "marathon" && row.status === "provisional" && durability && policy &&
+      restrictions.includes("marathon_durability")) {
+    const { longRunMeanMiles, weeklyMiles } = durability;
+    if (longRunMeanMiles != null && longRunMeanMiles < policy.provisionalBelowLongRunMiles)
+      notes.push(`Recent long runs average under ${policy.provisionalBelowLongRunMiles} miles.`);
+    if (weeklyMiles != null && weeklyMiles < policy.provisionalBelowWeeklyMiles)
+      notes.push(`Typical weekly mileage is below ${policy.provisionalBelowWeeklyMiles} miles.`);
+  }
+  const explained = notes.length > beforeDurability;
+  notes.push(...confidenceRestrictionMessages(restrictions.filter(r => !explained || r !== "marathon_durability")));
   return notes.join(" ");
 }
 

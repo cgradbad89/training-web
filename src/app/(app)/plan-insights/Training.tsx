@@ -8,7 +8,7 @@ import { CompactActivityRow } from "@/components/ui/redesign/CompactActivityRow"
 import { MeasurementValue } from "@/components/ui/redesign/ReportingPrimitives";
 import { formatDuration, formatPace } from "@/utils/pace";
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
-import { zoneBreakdownMatchesHrModel } from "@/utils/zoneBreakdown";
+import { sumStoredZones, uniquePublications } from "@/utils/storedZones";
 import { HR_ZONE_MODEL_VERSION } from "@/utils/zones";
 import { weekStart, toLocalIsoDate } from "@/utils/dates";
 import { miles, shortDate, type Remember } from "./planPresentation";
@@ -218,7 +218,7 @@ export function Trends({
                 {miles(longest.distanceMiles)}
               </Link>
             </dd>
-            <small>{shortDate(longest.startDate)}</small>
+            <dd><small>{shortDate(longest.startDate)}</small></dd>
           </div>
         </dl>
       ) : (
@@ -238,20 +238,10 @@ export type Filters = { scope: string; membership: string; unit: string };
 export const defaultFilters = { scope: "Running", membership: "All training", unit: "Percent" };
 
 export function storedWeek(records: HealthWorkout[], anchors: { maxHr: number; restingHr: number }) {
-  const covered = records.filter(
-    (r) =>
-      !r.publicationStatus &&
-      zoneBreakdownMatchesHrModel(r.zoneBreakdown, anchors) &&
-      r.zoneBreakdown?.hrZones.length === 5 &&
-      [1, 2, 3, 4, 5].every((zone) =>
-        r.zoneBreakdown?.hrZones.some((z) => z.zone === zone && Number.isFinite(z.seconds) && z.seconds >= 0),
-      ),
-  );
-  const zones = [1, 2, 3, 4, 5].map((zone) =>
-    covered.reduce((sum, r) => sum + (r.zoneBreakdown?.hrZones.find((z) => z.zone === zone)?.seconds ?? 0), 0),
-  );
-  const seconds = zones.reduce((s, n) => s + n, 0);
-  return { covered: covered.length, zones, seconds, loads: qualifiedLoads(records, anchors) };
+  const current = uniquePublications(records);
+  const eligible = current.filter(r => !r.publicationStatus || r.sourceProvider === "garmin");
+  const { covered, seconds: zones, total: seconds } = sumStoredZones(eligible, anchors);
+  return { covered, zones, seconds, loads: qualifiedLoads(current, anchors) };
 }
 
 function qualifiedLoads(records: HealthWorkout[], anchors?: { maxHr: number; restingHr: number }) {
@@ -297,7 +287,7 @@ export function Intensity({
   remember: Remember;
 }) {
   const grouped = new Map<string, HealthWorkout[]>();
-  for (const r of records) {
+  for (const r of uniquePublications(records)) {
     if ((filters.scope === "Running" && !r.isRunLike) || (filters.scope === "Workouts" && r.isRunLike)) continue;
     if (
       filters.membership !== "All training" &&

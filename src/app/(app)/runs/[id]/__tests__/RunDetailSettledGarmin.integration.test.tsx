@@ -2,15 +2,17 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { qualifyRun, type QualifiedRun } from "@/utils/effectiveRunHistory";
+import type { HealthWorkout } from "@/types/healthWorkout";
 import type { RoutePoint } from "@/services/routes";
 import { qualifyGarminWorkout } from "@/utils/garminWorkout";
+import { garminZoneBasis, zoneMethod, type GarminHrZones } from "@/utils/garminHrZones";
 import { addedWires } from "@/lib/garmin/__tests__/addedKindFixtures";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const workoutId = "230b44e4-1fbc-4785-9603-85ae0df3b500";
 const h = vi.hoisted(() => ({
   path: "", currentEpoch: 1, workout: null as unknown,
-  user: { uid: "synthetic-owner" }, settled: vi.fn(), native: vi.fn(),
+  user: { uid: "synthetic-owner" }, settings: vi.fn(), override: vi.fn(), parent: vi.fn(), settled: vi.fn(), native: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "230b44e4-1fbc-4785-9603-85ae0df3b500" }), usePathname: () => h.path, useRouter: () => ({ back: vi.fn() }),
@@ -24,7 +26,7 @@ vi.mock("@/hooks/useAuth", () => {
 });
 const appData = vi.hoisted(() => ({
   value: {
-    workouts: [] as unknown[], races: [], overrides: {}, patchOverrides: () => {},
+    workouts: [] as unknown[], withdrawnWorkoutIds: new Set<string>(), races: [], overrides: {}, patchOverrides: () => {},
     sourceHasLoaded: { workouts: true, overrides: true, races: true, plans: true, settings: true },
     workoutsHistoryComplete: true, workoutsResolution: "success", racesResolution: "success", overridesResolution: "success",
   },
@@ -36,7 +38,7 @@ vi.mock("firebase/firestore", () => ({ doc: vi.fn(), getDoc: async () => ({ exis
 vi.mock("@/services/workoutAuthorityMode", () => ({ standingWorkoutWrites: () => true }));
 vi.mock("@/services/garminSyncClient", () => ({ garminSettledDetail: h.settled }));
 vi.mock("@/services/healthWorkouts", () => ({
-  fetchHealthWorkout: async () => h.workout, fetchHealthWorkoutsInRange: async () => [], fetchLatestWorkoutId: async () => null,
+  fetchHealthWorkout: h.parent, fetchHealthWorkoutsInRange: async () => [], fetchLatestWorkoutId: async () => null,
   fetchWorkoutsByRouteCluster: async () => [], saveRunDetailCaches: h.native, computeAndStoreBestEfforts: h.native,
   hasAttemptedBestEfforts: () => false, checkBestEffortsRouteGrowth: async () => false,
   saveWeatherForWorkoutIfAbsent: h.native, saveRouteClusterId: h.native,
@@ -45,10 +47,10 @@ vi.mock("@/services/healthWorkouts", () => ({
 }));
 vi.mock("@/services/shoes", () => ({ fetchShoes: async () => [], fetchManualShoeAssignmentsMap: async () => ({}), saveManualAssignments: vi.fn() }));
 vi.mock("@/services/workoutOverrides", () => ({
-  fetchOverride: async () => null, fetchAllOverrides: async () => ({}), saveOverride: vi.fn(), deleteOverride: vi.fn(),
+  fetchOverride: h.override, fetchAllOverrides: async () => ({}), saveOverride: vi.fn(), deleteOverride: vi.fn(),
   excludeWorkout: vi.fn(), restoreWorkout: vi.fn(),
 }));
-vi.mock("@/services/userSettings", () => ({ fetchUserSettings: async () => null }));
+vi.mock("@/services/userSettings", () => ({ fetchUserSettings: h.settings }));
 vi.mock("@/services/races", () => ({ fetchRaces: async () => [] }));
 vi.mock("@/services/plans", () => ({ fetchPlans: async () => [] }));
 vi.mock("@/utils/routeCache", () => ({
@@ -58,6 +60,8 @@ vi.mock("@/utils/mileSplitsCache", () => ({ getMileSplits: h.native, saveMileSpl
 vi.mock("@/lib/weather", () => ({ fetchWeatherForRun: async () => null }));
 
 import RunDetailPage from "../page";
+import { garminDriftBasis, driftMethod } from "@/utils/garminHrDrift";
+import { buildQualityObservations } from "@/utils/trainingQualityObservations";
 
 const start = Date.UTC(2026, 11, 22, 13);
 const summary = qualifyRun({
@@ -88,6 +92,12 @@ beforeEach(() => {
   h.currentEpoch = 1;
   h.workout = summary;
   appData.value.workouts = [summary];
+  appData.value.overrides = {};
+  appData.value.overridesResolution = "success";
+  appData.value.withdrawnWorkoutIds = new Set();
+  h.parent.mockReset().mockImplementation(async () => h.workout);
+  h.settings.mockReset().mockResolvedValue(null);
+  h.override.mockReset().mockResolvedValue(null);
   h.settled.mockReset();
   h.native.mockReset();
   container = document.createElement("div");
@@ -100,6 +110,95 @@ afterEach(async () => {
 });
 
 describe("Run Detail settled Garmin detail under standing writes", () => {
+  it("renders session fields independently, preserving zero and cadence without extra reads", async () => {
+    const row = detail();
+    row.cadenceSPM = 165;
+    row.projection!.runningDynamics = {
+      avgPowerW: 0, maxPowerW: 350, stepLengthM: 1.135, groundContactMs: 233.4, verticalOscillationCm: 8.6, verticalRatioPct: 7.4,
+    };
+    h.settled.mockResolvedValue(row);
+    await render();
+    await press("Performance");
+    const dynamics = container.querySelector('[aria-label="Running dynamics"]')!.textContent;
+    for (const expected of ["Average power0W", "Max power350W", "Cadence165spm", "Step length1.14m",
+      "Ground contact233.4ms", "Vertical oscillation8.6cm", "Vertical ratio7.4%"]) expect(dynamics).toContain(expected);
+    await press("Comparisons");
+    await press("Performance");
+    expect(h.settled).toHaveBeenCalledOnce();
+    expect(h.native).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ maxPowerW: 0 }, "Not recorded", "0W"],
+    [{ avgPowerW: 0 }, "0W", "Not recorded"],
+    [{ avgPowerW: 500, maxPowerW: 200 }, "Unavailable", "Unavailable"],
+    [{ avgPowerW: -1, maxPowerW: 300 }, "Unavailable", "300W"],
+    [{}, "Not recorded", "Not recorded"],
+    [undefined, "Unavailable", "Unavailable"],
+  ] as const)("handles partial, malformed or legacy power %j", async (fields, average, peak) => {
+    const row = detail();
+    row.projection!.runningDynamics = fields;
+    h.settled.mockResolvedValue(row);
+    await render();
+    await press("Performance");
+    const text = container.querySelector('[aria-label="Running dynamics"]')!.textContent;
+    expect(text).toContain("Average power" + average);
+    expect(text).toContain("Max power" + peak);
+    expect(h.settled).toHaveBeenCalledOnce();
+    expect(h.native).not.toHaveBeenCalled();
+  });
+
+  it("keeps a failed read distinct from a missing field", async () => {
+    h.settled.mockRejectedValue(Error("Garmin workout changed"));
+    await render();
+    await press("Performance");
+    expect(container.textContent).toContain("Average powerDetail unavailable");
+    expect(h.native).not.toHaveBeenCalled();
+  });
+
+  it.each([140, 154, 126])("matches Training Quality signed drift for a six-mile outdoor recording (%i bpm)", async bpm => {
+    const run: HealthWorkout = qualifyRun({ workoutId, activeGeneration: "a".repeat(64), publicationRevision: 1,
+      startMs: start, importedMs: start + 7200000, timerSeconds: 3600, elapsedSeconds: 3600, distanceMeters: 6 * 1609.344 });
+    run.garminHrDrift = {
+      basis: garminDriftBasis(run)!, method: driftMethod, maxGapMs: 5000,
+      first: { samples: 360, records: 360, avgBpm: 140, coveredMs: 1800000 },
+      second: { samples: 361, records: 361, avgBpm: bpm, coveredMs: 1800000 },
+      driftPct: (bpm - 140) / 140 * 100,
+    };
+    const decision = buildQualityObservations({ workouts: [run], correctedIds: new Set(), complete: false,
+      anchors: { restingHr: 60, maxHr: 185 }, now: new Date(start + 7200000) })[0].durability;
+    expect(decision).toMatchObject({ candidate: true, valuePct: run.garminHrDrift.driftPct, reason: null });
+    h.workout = run;
+    appData.value.workouts = [run];
+    h.settled.mockResolvedValue(run);
+    await render();
+    const signed = bpm === 140 ? "0.0%" : bpm > 140 ? "+10.0%" : "−10.0%";
+    expect(container.textContent).toContain("Drift" + signed);
+    await press("Comparisons");
+    const card = () => container.querySelector('[aria-label="Run Durability"]')!.textContent;
+    expect(card()).toContain("HR drift" + signed);
+    // Follow the effective parent as Training Quality does. Do not retain an
+    // earlier observation or substitute the native scalar when it disappears.
+    appData.value.workouts = [{ ...run, garminHrDrift: undefined, hrDriftPct: 24 }];
+    await render();
+    expect(card()).toContain("No published drift");
+    appData.value.workouts = [{ ...run, garminHrDrift: { basis: garminDriftBasis(run)!, method: driftMethod, reason: "timing" } }];
+    await render();
+    expect(card()).toContain("Check recording times");
+    appData.value.workouts = [run];
+    appData.value.overrides = { [workoutId]: { durationSecondsOverride: 3700 } };
+    await render();
+    expect(card()).toContain("Corrected run");
+    appData.value.overrides = { [workoutId]: { isExcluded: true } };
+    await render();
+    expect(card()).toContain("Excluded");
+    appData.value.overridesResolution = "error";
+    await render();
+    expect(card()).toContain("could not be loaded");
+    expect(h.settled).toHaveBeenCalledOnce();
+    expect(h.native).not.toHaveBeenCalled();
+  });
+
   it("requests the owner's detail once and shows its laps and route points", async () => {
     h.settled.mockResolvedValue(detail());
     await render();
@@ -161,8 +260,127 @@ describe("Run Detail settled Garmin detail under standing writes", () => {
     await press("Performance");
     const zones = container.querySelector('[aria-label="Heart Rate Zones"]')!;
     expect(zones.textContent).toContain("2:00 covered");
+    expect(zones.textContent).toContain("Detail only");
     expect(zones.textContent).toContain("max HR 185 bpm, resting 60 bpm");
     expect(container.querySelector('[aria-label="Pace Zones"]')).toBeNull();
+    expect(h.native).not.toHaveBeenCalled();
+  });
+
+  it("uses verified parent time even without optional detail and makes no native cache request", async () => {
+    h.workout = { ...summary, garminHrZones: { basis: garminZoneBasis(summary), method: zoneMethod,
+      maxHr: 185, restingHr: 60, hrZoneModelVersion: 2, milliseconds: [0, 300000, 0, 0, 0], coveredMs: 300000, intervals: 6 } };
+    appData.value.workouts = [h.workout];
+    h.settled.mockRejectedValue(Error("Optional detail unavailable"));
+    await render();
+    await press("Performance");
+    const zones = container.querySelector('[aria-label="Heart Rate Zones"]')!;
+    expect(zones.textContent).toContain("5:00 covered");
+    expect(zones.textContent).not.toContain("Detail only");
+    expect(h.settled).toHaveBeenCalledTimes(1);
+    expect(h.native).not.toHaveBeenCalled();
+  });
+
+  it("updates zone and drift evidence independently on one mounted detail without re-reading", async () => {
+    const run = qualifyRun({ workoutId, activeGeneration: "a".repeat(64), publicationRevision: 1,
+      startMs: start, importedMs: start + 7200000, timerSeconds: 3600, elapsedSeconds: 3600, distanceMeters: 6 * 1609.344 });
+    const zones: GarminHrZones = { basis: garminZoneBasis(run)!, method: zoneMethod, maxHr: 185, restingHr: 60,
+      hrZoneModelVersion: 2, milliseconds: [0, 3600000, 0, 0, 0], coveredMs: 3600000, intervals: 720 };
+    const drift = (bpm: number) => ({
+      basis: garminDriftBasis(run)!, method: driftMethod, maxGapMs: 5000,
+      first: { samples: 360, records: 360, avgBpm: 140, coveredMs: 1800000 },
+      second: { samples: 361, records: 361, avgBpm: bpm, coveredMs: 1800000 },
+      driftPct: (bpm - 140) / 140 * 100,
+    } as const);
+    const parent = { ...run, garminHrDrift: drift(154), garminHrZones: zones };
+    h.workout = parent;
+    appData.value.workouts = [parent];
+    h.settled.mockResolvedValue({ ...detail(), ...parent });
+    await render();
+    expect(container.textContent).toContain("Drift+10.0%");
+    const update = async (row: HealthWorkout) => {
+      appData.value.workouts = [row];
+      await render();
+      return buildQualityObservations({ workouts: [row], correctedIds: new Set(), complete: true,
+        anchors: { restingHr: 60, maxHr: 185 }, now: new Date(start + 7200000) })[0];
+    };
+    const zoneCard = () => container.querySelector('[aria-label="Heart Rate Zones"]')?.textContent;
+    await press("Performance");
+    const noZones = await update({ ...run, garminHrDrift: drift(126) });
+    expect(noZones.measured).toBeNull();
+    expect(noZones.durability.valuePct).toBe(-10);
+    expect(zoneCard()).toContain("unavailable");
+    await press("Comparisons");
+    expect(container.textContent).toContain("HR drift−10.0%");
+    const noDrift = await update({ ...run, garminHrZones: zones, hrDriftPct: 99 });
+    expect(noDrift.measured).toBe(3600);
+    expect(noDrift.screen).toBeNull();
+    expect(noDrift.durability.valuePct).toBeNull();
+    expect(container.textContent).not.toContain("HR drift−10.0%");
+    await press("Performance");
+    expect(zoneCard()).toContain("covered");
+    await press("Splits & Laps");
+    expect(container.textContent).toContain("Lap 1");
+    appData.value.withdrawnWorkoutIds = new Set([workoutId]);
+    appData.value.workouts = [];
+    await render();
+    expect(container.textContent).toContain("Workout not found");
+    for (const read of [h.parent, h.settled, h.settings, h.override]) expect(read).toHaveBeenCalledOnce();
+    expect(h.native).not.toHaveBeenCalled();
+  });
+
+
+  it("follows only the current parent zones while mounted, then retires a withdrawn run", async () => {
+    const zones: GarminHrZones = { basis: garminZoneBasis(summary)!, method: zoneMethod, maxHr: 185, restingHr: 60,
+      hrZoneModelVersion: 2, milliseconds: [0, 300000, 0, 0, 0], coveredMs: 300000, intervals: 6 };
+    const text = () => container.querySelector('[aria-label="Heart Rate Zones"]')?.textContent;
+    const update = async (garminHrZones: GarminHrZones | null | undefined) => {
+      appData.value.workouts = [garminHrZones === undefined ? summary : { ...summary, garminHrZones }];
+      await render();
+    };
+    // Keep a different, older value on the local detail to catch both stale
+    // snapshots and accidental nullish fallback after removal or rejection.
+    const old = { ...zones, milliseconds: [0, 60000, 0, 0, 0], coveredMs: 60000 };
+    h.workout = { ...summary, garminHrZones: old };
+    appData.value.workouts = [h.workout];
+    h.settled.mockResolvedValue({ ...detail(), garminHrZones: old });
+    await render();
+    await press("Performance");
+    expect(text()).toContain("1:00 covered");
+    await update(undefined);
+    expect(text()).toContain("unavailable");
+    await update(zones);
+    expect(text()).toContain("5:00 covered");
+    await update(null);
+    expect(text()).toContain("Zones do not match");
+    await update({ ...zones, basis: garminZoneBasis({ ...summary, publicationRevision: 2 })! });
+    expect(text()).toContain("Zones do not match");
+    await update(zones);
+    expect(text()).toContain("5:00 covered");
+    await press("Splits & Laps");
+    expect(container.querySelector('[aria-label="Device laps"]')?.textContent).toContain("Lap 1");
+    await press("Performance");
+    appData.value.withdrawnWorkoutIds = new Set([workoutId]);
+    appData.value.workouts = [];
+    await render();
+    expect(text()).toBeUndefined();
+    expect(container.textContent).toContain("Workout not found");
+    expect(h.parent).toHaveBeenCalledOnce();
+    expect(h.settled).toHaveBeenCalledOnce();
+    expect(h.native).not.toHaveBeenCalled();
+  });
+
+  it("does not replace a published timing hold with the lossy detail projection", async () => {
+    const row = { ...detail(), garminHrZones: { basis: garminZoneBasis(summary), method: zoneMethod, reason: "timing" } };
+    row.projection!.hrStream = { status: "available", values: [0, 60].map(t =>
+      ({ timestamp: new Date(start + t * 1000).toISOString(), hr: 140 })) };
+    h.workout = row;
+    appData.value.workouts = [row];
+    h.settled.mockResolvedValue(row);
+    await render();
+    await press("Performance");
+    const zones = container.querySelector('[aria-label="Heart Rate Zones"]')!;
+    expect(zones.textContent).toContain("HR timestamps conflict");
+    expect(zones.textContent).not.toContain("covered");
     expect(h.native).not.toHaveBeenCalled();
   });
 
@@ -202,8 +420,14 @@ describe("Run Detail settled Garmin detail under standing writes", () => {
     let arrive!: (run: QualifiedRun) => void;
     h.settled.mockReturnValue(new Promise<QualifiedRun>(resolve => { arrive = resolve; }));
     await render();
+    await press("Performance");
+    expect(container.textContent).toContain("Average powerLoading…");
     await retire();
-    await act(async () => arrive(detail()));
+    const late = detail();
+    late.projection!.runningDynamics = { avgPowerW: 432 };
+    await act(async () => arrive(late));
+    expect(container.textContent).not.toContain("432W");
+    await press("Overview");
     expect(h.settled).toHaveBeenCalledOnce();
     expect(container.textContent).toContain("Garmin · Timer");
     expect(container.textContent).not.toContain("Show route map");

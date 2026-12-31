@@ -224,7 +224,7 @@ describe("6 — marathon durability: half-marathon ability is not proof of marat
     const f = computeCurrentFitness(plain({ asOfDate: D, races: [SEPTEMBER_RACE()] }));
     const m = row(f, "marathon");
     expect(m.status).toBe("unavailable"); expect(m.unavailableCause).toBe("insufficient_endurance_preparation"); expect(m.finishSeconds).toBeNull();
-    expect(m.flags).toContain("durability_unsupported"); expect(m.reason).toMatch(/longest recent run is 8\.0 miles/); expect(rowNote(m)).toMatch(/Needs recent long runs/);
+    expect(m.flags).toContain("durability_unsupported"); expect(m.reason).toMatch(/longest recent run is 8\.0 miles/); expect(rowNote(m, TARGET_PROFILES.marathon.durability)).toMatch(/longest recent run was under 12 miles/);
     expect(row(f, "half").finishSeconds).not.toBeNull();
   });
   it("withholds the marathon when there are too few recent weeks to know long-run history (unknown is not unprepared, but is not evidence either)", () => {

@@ -119,6 +119,7 @@ export default function PlanInsightsPage() {
     maxHr,
     restingHr,
     workoutsLoading,
+    checkingWorkoutOverlap,
     workoutsHistoryComplete,
     workoutsFullReconciliationVersion,
     workoutsMutationVersion,
@@ -133,6 +134,8 @@ export default function PlanInsightsPage() {
   // AppData survives navigation. Retry only failed inputs on a visible
   // return. One delayed attempt covers a failure settling after reconnect.
   // A persistent error must not turn into a polling loop.
+  const [manualRetry, setManualRetry] = useState(false);
+  const [retryOffline, setRetryOffline] = useState(false);
   const retryFailedSources = useEffectEvent((resume: boolean) => {
     if (document.visibilityState !== "visible" || !navigator.onLine) return;
     const sources = [
@@ -165,6 +168,7 @@ export default function PlanInsightsPage() {
     function retry(event?: Event) {
       if (event?.type === "pageshow" && !(event as PageTransitionEvent).persisted) return;
       window.clearTimeout(trailing);
+      if (navigator.onLine) setRetryOffline(false);
       const delay = retryFailedSources(true);
       if (delay !== undefined && delay < Infinity) trailing = window.setTimeout(retry, delay);
     }
@@ -208,7 +212,9 @@ export default function PlanInsightsPage() {
   const plans = useMemo(() => allPlans.filter(isRunningPlan), [allPlans]);
   // Read-only performance sections handle their own prerequisites. A plan
   // refresh/error must not replace already-usable race and training evidence.
-  const loading = workoutsLoading || (!racePerformanceEnabled && plansResolution === "loading");
+  // A workout retry must not replace an already mounted schedule and its
+  // keyboard target with the cold-start skeleton.
+  const loading = !manualRetry && (workoutsLoading || (!racePerformanceEnabled && plansResolution === "loading"));
   const performanceInputsAvailable =
     !racePerformanceEnabled || (sourceHasLoaded.workouts && sourceHasLoaded.overrides && sourceHasLoaded.races);
   // Bounded, demand-driven VO₂ max and warm-up-trimmed HR-stream evidence for the experimental hybrid v1.1 estimate. Reads nothing
@@ -436,19 +442,49 @@ export default function PlanInsightsPage() {
 
   const todayKey = toLocalIsoDate(new Date());
   const today = useMemo(() => parseLocalDate(todayKey), [todayKey]);
-  const activityReady =
-    sourceHasLoaded.workouts &&
-    sourceHasLoaded.overrides &&
-    workoutsResolution === "success" &&
-    overridesResolution === "success";
+  // Reuse only the exact inputs this mounted Plan view already verified.
+  // Replacing any input retires the snapshot, even if the IDs still match.
+  // Nothing in AppData is promoted to success for writers or other consumers.
+  const scope = useMemo(() => ({
+    uid, sessionEpoch, todayKey, activeRace, activePlan, rawWorkouts, overrides,
+    workoutsFullReconciliationVersion, workoutsMutationVersion,
+  }), [uid, sessionEpoch, todayKey, activeRace, activePlan, rawWorkouts, overrides,
+    workoutsFullReconciliationVersion, workoutsMutationVersion]);
+  const [verified, setVerified] = useState<typeof scope | null>(null);
+  const sourcesReady = sourceHasLoaded.workouts && sourceHasLoaded.overrides &&
+    workoutsResolution === "success" && overridesResolution === "success";
+  const planReady = plansResolution === "success" && racesResolution === "success";
+  const eligible = pageActive && !quality && uid && activePlan && activeRace && planReady && workoutsHistoryComplete;
+  const retaining = !!eligible && checkingWorkoutOverlap === true && workoutsResolution === "loading" &&
+    overridesResolution === "success" && verified === scope;
+  const nextVerified = eligible && (sourcesReady || retaining) ? scope : null;
+  if (verified !== nextVerified) setVerified(nextVerified);
+
+  const activityReady = (sourcesReady && (quality || planReady)) || retaining;
   const completeHistory = activityReady && workoutsHistoryComplete;
-  const trainingReportNotice = completeHistory
-    ? null
-    : activityReady
-      ? "Actual mileage and period comparisons are unavailable because the loaded workout history is incomplete."
-      : workoutsResolution === "error" || overridesResolution === "error"
-        ? "Actual mileage and comparisons are unavailable because workouts or corrections could not be loaded."
-        : "Waiting for workout records and corrections.";
+  const scopePending = !quality && !planReady;
+  const planFailure = plansResolution === "error" || racesResolution === "error";
+  const failed = planFailure || workoutsResolution === "error" || overridesResolution === "error";
+  const partial = sourcesReady && !workoutsHistoryComplete;
+  const trainingReportNotice = (() => {
+    if (retaining) return "Refreshing workouts. Showing the last verified totals.";
+    if (scopePending && sourcesReady) {
+      return planFailure ? "Plan or race records could not be verified." : "Checking plan and race records…";
+    }
+    if (completeHistory) return null;
+    if (activityReady) {
+      return "Actual mileage and period comparisons are unavailable because the loaded workout history is incomplete.";
+    }
+    if (workoutsResolution === "error" || overridesResolution === "error") {
+      return "Actual mileage and comparisons are unavailable because workouts or corrections could not be loaded.";
+    }
+    return sourceHasLoaded.workouts && sourceHasLoaded.overrides
+      ? "Refreshing workout records and corrections. Totals are unavailable until verified."
+      : "Waiting for workout records and corrections.";
+  })();
+  // Without a linked plan, Training Progress can still use confirmed
+  // workout history. Its own source labels explain missing plan context.
+  const progressNotice = !activePlan && sourcesReady && workoutsHistoryComplete ? null : trainingReportNotice;
   const reportRuns = useMemo(() => {
     if (!activityReady) return [];
     const end = new Date(today);
@@ -496,7 +532,7 @@ export default function PlanInsightsPage() {
         hasUnsafePlanMileageMembership(activePlan, reportRuns, actualVsPlannedWeeks, reportMatches, raceDateCutoff)),
     [activePlan, activityReady, reportRuns, actualVsPlannedWeeks, reportMatches, adherence, raceDateCutoff],
   );
-  const canReportMileage = completeHistory && !hasUnsafeMileage;
+  const canReportMileage = completeHistory && planReady && !hasUnsafeMileage;
   // Default-expanded week: the current plan week (same date math as
   // the progress report), falling back to the most-recent week when the plan is
   // finished or hasn't started.
@@ -902,6 +938,28 @@ export default function PlanInsightsPage() {
   const label = activeRace ? (RACE_DISTANCE_LABELS[activeRace.raceDistance] ?? activeRace.raceDistance) : "Race";
 
   const linked = sourceHasLoaded.plans && activeRace && summaryScope;
+  const retryControl = !manualRetry && (failed || partial) && (
+    <div className="my-3 flex flex-wrap items-center gap-3 text-sm">
+      {retryOffline && <p role="status">You’re offline. Reconnect to retry.</p>}
+      <button type="button" className="rounded-xl border border-border bg-card px-4 py-3 font-semibold text-primary"
+        onClick={() => {
+          if (!pageActive || !uid || !isSessionCurrent(sessionEpoch)) return;
+          if (!navigator.onLine) {
+            setRetryOffline(true);
+            return;
+          }
+          setRetryOffline(false);
+          (document.getElementById("actuals-heading") ?? heading.current)?.focus({ preventScroll: true });
+          setManualRetry(true);
+          const reads = [];
+          if (workoutsResolution === "error" || partial) reads.push(refreshWorkouts());
+          if (overridesResolution === "error") reads.push(refreshOverrides());
+          if (plansResolution === "error") reads.push(refreshPlans());
+          if (racesResolution === "error") reads.push(refreshRaces());
+          void Promise.allSettled(reads).then(() => setManualRetry(false));
+        }}>Retry actuals</button>
+    </div>
+  );
   const training = performanceInputsAvailable && completeHistory && activeRace;
   const sections = [
     ...(activeRace ? ["overview"] : []),
@@ -946,7 +1004,7 @@ export default function PlanInsightsPage() {
           </div>
         </section>
         <div key={selectedRaceId} className="space-y-4">
-          {plansResolution === "error" && <p role="alert">Plans could not be loaded. Reload to retry.</p>}
+          {plansResolution === "error" && <p role="alert">Plans could not be loaded.</p>}
           {trainingReportNotice && !activePlan && <p role="status">{trainingReportNotice}</p>}
           {sourceHasLoaded.plans && activeRace && !activePlan && (
             <p className={styles.card}>
@@ -992,6 +1050,7 @@ export default function PlanInsightsPage() {
               />
               <ActualTable
                 {...summaryScope}
+                retry={retryControl}
                 notice={trainingReportNotice ?? (hasUnsafeMileage ? "Workout assignments across plan weeks need review." : null)}
                 expanded={expandedWeeks}
                 toggle={toggleWeek}
@@ -1184,6 +1243,7 @@ export default function PlanInsightsPage() {
           })}
         </div>
       </header>
+      {!quality && !linked && retryControl}
       {quality ? (
         activityReady && sourceHasLoaded.settings && settingsResolution === "success"
           ? <TrainingQualityReport workouts={workouts} maxHr={maxHr} restingHr={restingHr} complete={completeHistory}
@@ -1243,7 +1303,7 @@ export default function PlanInsightsPage() {
       {!sourceHasLoaded.races ? (
         <p role={racesResolution === "error" ? "alert" : "status"}>
           {racesResolution === "error"
-            ? "Race records could not be loaded. Reload to retry."
+            ? "Race records could not be loaded."
             : "Loading race records…"}
         </p>
       ) : (
@@ -1266,7 +1326,7 @@ export default function PlanInsightsPage() {
           overrides={overrides}
           plan={activePlan}
           selectedRace={activeRace}
-          trainingReportNotice={trainingReportNotice}
+          trainingReportNotice={progressNotice}
           unsafePlanMileage={hasUnsafeMileage}
           sources={{
             workouts: { hasLoaded: sourceHasLoaded.workouts, resolution: workoutsResolution },

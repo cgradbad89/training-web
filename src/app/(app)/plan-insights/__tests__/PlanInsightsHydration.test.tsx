@@ -472,6 +472,179 @@ describe("Plan Insights verified mileage", () => {
   }
   const currentProgress = () => [...report().querySelectorAll("p")].find((item) => item.textContent?.includes("This Week to Date"))!.parentElement!.textContent;
 
+  const retryActuals = () => [...container.querySelectorAll("button")].find(b => b.textContent === "Retry actuals");
+  async function focusOverlap() {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    vi.setSystemTime(Date.now() + 31_000);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  }
+
+  it("labels the last verified week during a same-day overlap and retires it on withdrawal", async () => {
+    setReport({ workouts: [observed("apple", "2026-10-12", 5)] });
+    await mount();
+    const pending = deferred<HealthWorkout[]>();
+    h.delta.mockImplementationOnce((_uid, _start, _end, options) => {
+      options.onHistory({ rawCount: 1, withdrawnIds: ["apple"] });
+      return pending.promise;
+    });
+    await focusOverlap();
+    expect(h.delta).toHaveBeenCalledOnce();
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+    expect(week(1).textContent).toContain("1/1 matched");
+    expect(report().querySelector("#weekly-actuals-notice")?.textContent).toMatch(/refreshing/i);
+    await act(async () => pending.resolve([]));
+    expect(mileageCell(1)).toContain("5.0 / 0.0");
+    expect(week(1).textContent).toContain("0/1 matched");
+    expect(report().querySelector("#weekly-actuals-notice")).toBeNull();
+  });
+
+  it("keeps the pending Plan display exception out of Training quality and retires it on return", async () => {
+    setReport({ workouts: [observed("apple", "2026-10-12", 5)] });
+    await mount();
+    const pending = deferred<HealthWorkout[]>();
+    h.delta.mockReturnValueOnce(pending.promise);
+    await focusOverlap();
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+    const views = container.querySelectorAll<HTMLButtonElement>('[aria-label="Plan Insights view"] button');
+    await act(async () => views[1].click());
+    expect(container.textContent).toContain("Loading workout history");
+    expect(container.textContent).not.toContain("Zone coverage");
+    await act(async () => views[0].click());
+    expect(mileageCell(1)).toBe("5.0 / —");
+    await act(async () => pending.resolve([]));
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+  });
+
+  it("never carries verified credit across a correction during a pending overlap", async () => {
+    setReport({ workouts: [observed("apple", "2026-10-12", 5)] });
+    await mount();
+    const pending = deferred<HealthWorkout[]>();
+    h.delta.mockReturnValueOnce(pending.promise);
+    await focusOverlap();
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+    await act(async () => appData.patchOverrides(() => ({ apple: { isExcluded: true } })));
+    expect(mileageCell(1)).toBe("5.0 / —");
+    await act(async () => pending.resolve([]));
+    expect(mileageCell(1)).toContain("5.0 / 0.0");
+  });
+
+  it.each(["workouts", "overrides"] as const)("bounds a hung %s read, retries in place and ignores the retired result", async source => {
+    setReport({ workouts: [observed("apple", "2026-10-12", 5)] });
+    const pending = deferred<unknown>();
+    h[source].mockReturnValueOnce(pending.promise);
+    const now = Date.now();
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => root.render(<AppDataProvider uid="u1"><Page /></AppDataProvider>));
+    await act(async () => vi.advanceTimersByTimeAsync(30_001));
+    expect(retryActuals()).toBeDefined();
+    expect(mileageCell(1)).toBe("5.0 / —");
+    await act(async () => retryActuals()!.click());
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+    await act(async () => pending.resolve(source === "workouts" ? [] : { apple: { isExcluded: true } }));
+    await act(async () => vi.advanceTimersByTimeAsync(90_000));
+    expect(h[source]).toHaveBeenCalledTimes(2);
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+    expect(retryActuals()).toBeUndefined();
+  });
+
+  it("drops the last verified snapshot after a failed overlap and refuses an offline manual retry", async () => {
+    setReport({ workouts: [observed("apple", "2026-10-12", 5)] });
+    await mount();
+    h.delta.mockRejectedValueOnce(Error("failed overlap"));
+    await focusOverlap();
+    expect(mileageCell(1)).toBe("5.0 / —");
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await act(async () => retryActuals()!.click());
+    expect(report().textContent).toContain("offline");
+    expect(h.workouts).toHaveBeenCalledOnce();
+    online.mockReturnValue(true);
+    await act(async () => retryActuals()!.click());
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+    expect(document.activeElement?.id).toBe("actuals-heading");
+    expect(h.workouts).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["plans", "races"] as const)("retires unverified %s scope and restores it on a targeted retry", async source => {
+    setReport({ workouts: [observed("apple", "2026-10-12", 5)] });
+    await mount();
+    h[source].mockRejectedValueOnce(Error("unconfirmed scope"));
+    await act(async () => source === "plans" ? appData.refreshPlans() : appData.refreshRaces());
+    expect(mileageCell(1)).toBe("5.0 / —");
+    await act(async () => retryActuals()!.click());
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+    expect(h.workouts).toHaveBeenCalledOnce();
+    expect(h.overrides).toHaveBeenCalledOnce();
+    expect(h[source]).toHaveBeenLastCalledWith("u1", { serverOnly: true });
+  });
+
+  it("invalidates pending overlap credit as soon as a mutation queues a full read", async () => {
+    setReport({ workouts: [observed("apple", "2026-10-12", 5)] });
+    await mount();
+    const delta = deferred<HealthWorkout[]>();
+    const full = deferred<HealthWorkout[]>();
+    h.delta.mockReturnValueOnce(delta.promise);
+    h.workouts.mockReturnValueOnce(full.promise);
+    await focusOverlap();
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+    let queued!: Promise<void>;
+    act(() => { queued = appData.refreshWorkouts({ afterMutation: true }); });
+    expect(mileageCell(1)).toBe("5.0 / —");
+    await act(async () => delta.resolve([observed("stale", "2026-10-13", 9)]));
+    expect(appData.workouts.map(w => w.workoutId)).not.toContain("stale");
+    expect(mileageCell(1)).toBe("5.0 / —");
+    await act(async () => { full.resolve([]); await queued; });
+    expect(week(1).textContent).toContain("0/1 matched");
+  });
+
+  it("does not lend a retained result to a remounted page with an overlap still pending", async () => {
+    setReport({ workouts: [observed("apple", "2026-10-12", 5)] });
+    await mount();
+    const delta = deferred<HealthWorkout[]>();
+    h.delta.mockReturnValueOnce(delta.promise);
+    await focusOverlap();
+    await act(async () => root.render(<AppDataProvider uid="u1"><div /></AppDataProvider>));
+    await act(async () => root.render(<AppDataProvider uid="u1"><Page /></AppDataProvider>));
+    expect(mileageCell(1)).toBe("5.0 / —");
+    await act(async () => delta.resolve([]));
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+  });
+
+
+  it("keeps manual retry focus and the mounted weekly schedule while recovering a failed cold workout read", async () => {
+    setReport();
+    h.workouts.mockRejectedValueOnce(Error("cold start"));
+    await mount();
+    const recovery = deferred<HealthWorkout[]>();
+    h.workouts.mockReturnValueOnce(recovery.promise);
+    await act(async () => retryActuals()!.click());
+    expect(document.activeElement?.id).toBe("actuals-heading");
+    expect(retryActuals()).toBeUndefined();
+    expect(mileageCell(1)).toBe("5.0 / —");
+    await act(async () => recovery.resolve([observed("apple", "2026-10-12", 5)]));
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+    expect(document.activeElement?.id).toBe("actuals-heading");
+  });
+
+  it("offers a full retry for capped history without treating it as zero or polling", async () => {
+    setReport({ workouts: [observed("apple", "2026-10-12", 5)] });
+    h.workouts.mockImplementationOnce((_uid, options) => {
+      options.onHistory({ rawCount: 1000, withdrawnIds: [] });
+      return Promise.resolve([]);
+    });
+    await mount();
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(retryActuals()).toBeDefined();
+    await act(async () => retryActuals()!.click());
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+    expect(h.workouts).toHaveBeenCalledTimes(2);
+    expect(h.overrides).toHaveBeenCalledOnce();
+  });
+
+
   it.each(["workouts", "overrides"] as const)("shows the plan and withholds actuals when the %s fetch fails", async (source) => {
     setReport({ workouts: [observed("stale", "2026-10-12", 5)] });
     h[source].mockRejectedValue(new Error("synthetic read failure"));

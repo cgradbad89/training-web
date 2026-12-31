@@ -1,3 +1,4 @@
+import { validGarminZones } from "./garminHrZones";
 import { validGarminHrDrift } from "./garminHrDrift";
 import { projectMetrics } from "./garminMetrics";
 import { consistentZone } from "@/lib/garmin/activityIdentity";
@@ -167,13 +168,22 @@ export function garminParentWorkout(id: string, data: Record<string, unknown>) {
     summary.publicationRevision !== data.publicationRevision)
     throw Error("Invalid Garmin workout");
   const base = projectMetrics(qualifyGarminWorkout(summary), summary.kind ?? "outdoor_run", data.d27Metrics);
-  const workout: typeof base & Pick<HealthWorkout, "garminHrDrift"> = base;
-  if (data.d27HrDrift !== undefined && data.workoutId === id && data.source === "garmin" &&
+  const workout: typeof base & Pick<HealthWorkout, "garminHrDrift" | "garminHrZones"> = base;
+  const matchesRun = (data.d27HrDrift !== undefined || data.d27HrZones !== undefined) &&
+      data.workoutId === id && data.source === "garmin" &&
       data.sourceName === workout.sourceName && parentMillis(data.startDate) === +workout.startDate &&
       parentMillis(data.endDate) === +workout.endDate &&
       !data.entrySource && data.isRunLike === true && data.activityType === workout.activityType &&
       data.displayType === workout.displayType && data.durationSeconds === workout.durationSeconds &&
-      data.distanceMeters === workout.distanceMeters && data.distanceMiles === workout.distanceMiles &&
-      validGarminHrDrift(data.d27HrDrift, workout)) workout.garminHrDrift = data.d27HrDrift;
+      data.distanceMeters === workout.distanceMeters && data.distanceMiles === workout.distanceMiles;
+  if (matchesRun && validGarminHrDrift(data.d27HrDrift, workout)) workout.garminHrDrift = data.d27HrDrift;
+  if (data.d27HrZones !== undefined) {
+    // Legacy outdoor parents keep HR in the summary only.
+    const agrees = (summary.kind === undefined && data.avgHeartRate === undefined) ||
+      (data.avgHeartRate ?? null) === workout.avgHeartRate;
+    workout.garminHrZones = matchesRun && agrees && !data.sourceBundle &&
+      (data.elapsedSeconds === undefined || data.elapsedSeconds === workout.elapsedSeconds) &&
+      validGarminZones(data.d27HrZones, workout) ? data.d27HrZones : null;
+  }
   return workout;
 }

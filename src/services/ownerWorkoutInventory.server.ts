@@ -1,5 +1,6 @@
 import { raceWorkoutIds, type RemovedRun } from "@/utils/appleRunReplacement";
 import { stripUndefined } from "@/utils/stripUndefined";
+import { deriveGarminZones } from "@/lib/garmin/d27HrZones.server";
 import { deriveGarminHrDrift } from "@/lib/garmin/d27HrDrift.server";
 import { deriveMetrics, type VerifiedMetricsInput } from "@/lib/garmin/d27Metrics.server";
 import { qualifyGarminWorkout, type GarminWire } from "@/utils/garminWorkout";
@@ -619,13 +620,14 @@ function buildInventory(db: Firestore, fence: OwnerFence, authorizeSeed?: (rows:
       }
       const [prefs, override] = verified ? await tx.getAll(
         user.collection("settings").doc("prefs"), overrides.doc(w.workoutId)) : [];
-      const d27Metrics = verified ? deriveMetrics(summary, verified,
-        prefs.data() as import("@/types/userSettings").UserSettings | undefined,
+      const settings = prefs?.data() as import("@/types/userSettings").UserSettings | undefined;
+      const d27HrZones = verified ? deriveGarminZones(w, verified.detail, settings) : undefined;
+      const d27Metrics = verified ? deriveMetrics(summary, verified, settings,
         override.data() as import("@/types/workoutOverride").WorkoutOverride | undefined) : undefined;
       const d27HrDrift = verified ? deriveGarminHrDrift(w, verified.detail) : undefined;
       requireR1(current());
       tx.create(parent.ref, stripUndefined({
-        d27Metrics, d27HrDrift,
+        d27Metrics, d27HrDrift, d27HrZones,
         workoutId: w.workoutId, source: "garmin", sourceProvider: "garmin", sourceName: "Garmin",
         publicationStatus: "published", activeGeneration: w.activeGeneration, publicationRevision: w.publicationRevision,
         startDate: w.startDate, endDate: w.endDate, syncedAt: w.syncedAt, isRunLike: w.isRunLike,

@@ -99,6 +99,13 @@ export async function GET(request: Request) {
           : { status: "unavailable" } },
       }, 200);
     }
+    // Only the full, identity-checked read can expose original session values.
+    // Keep the coordinate-only response and immutable publication unchanged.
+    const session = detail.sessions[0];
+    if (session.sport === "running") {
+      const { avgPowerW, maxPowerW, stepLengthM, groundContactMs, verticalOscillationCm, verticalRatioPct } = session;
+      projection.runningDynamics = { avgPowerW, maxPowerW, stepLengthM, groundContactMs, verticalOscillationCm, verticalRatioPct };
+    }
     return reply({
       activeGeneration: record.object.sha256, publicationRevision: record.summary.publicationRevision,
       projection,
