@@ -75,6 +75,19 @@ export const WORKOUT_DELTA_OVERLAP_DAYS = 7;
 
 export type AppDataResolution = "loading" | "success" | "error";
 export const WORKOUT_AUTO_REFRESH_INTERVAL_MS = 30000;
+// Firestore reads cannot be aborted. Only this bounded promise can publish
+// into the provider or hold its in-flight slot. A late SDK result is ignored.
+export const REPORT_READ_TIMEOUT_MS = 30_000;
+function boundedReportRead<T>(read: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("Report read timed out")), REPORT_READ_TIMEOUT_MS);
+    read.then(
+      value => { clearTimeout(timeout); resolve(value); },
+      error => { clearTimeout(timeout); reject(error); },
+    );
+  });
+}
+
 type WorkoutRefreshMode = "full" | "delta";
 
 interface WorkoutRefreshRequest {
@@ -174,6 +187,8 @@ export interface AppDataContextValue {
   workoutsResolution: AppDataResolution;
   /** True during a later background/manual workouts refresh. */
   workoutsRefreshing: boolean;
+  /** Ordinary same-day overlap only. Never authorizes writes or a fresh result. */
+  checkingWorkoutOverlap?: boolean;
   /** Confirmed removals also invalidate resident fallback copies on Shoes. */
   withdrawnWorkoutIds: ReadonlySet<string>;
   /** Uncapped full read with no subsequent truncation. */
@@ -289,12 +304,14 @@ function AppDataProviderGeneration({
   const [workoutsLoading, setWorkoutsLoading] = useState(trainingActive);
   const [workoutsResolution, setWorkoutsResolution] =
     useState<AppDataResolution>("loading");
+  const [checkingWorkoutOverlap, setCheckingWorkoutOverlap] = useState(false);
   const [workoutsRefreshing, setWorkoutsRefreshing] = useState(false);
   const [
     workoutsFullReconciliationVersion,
     setWorkoutsFullReconciliationVersion,
   ] = useState(0);
   const workoutsLoadedRef = useRef(false);
+  const workoutReadRevision = useRef(0);
   const workoutsInFlightRef = useRef<WorkoutRefreshRequest | null>(null);
   const workoutsQueuedFullRef = useRef<Promise<void> | null>(null);
   const lastSuccessfulFullDateRef = useRef<string | null>(null);
@@ -440,10 +457,12 @@ function AppDataProviderGeneration({
       lastAutomaticWorkoutRefreshRef.current = Date.now();
       workoutsPendingPatchesRef.current.clear();
       workoutsPendingMutationsRef.current.clear();
-      const revision=routineEnabled()?routineGeneration():0;
+      const revision = routineEnabled() ? routineGeneration() : 0;
+      const readRevision = workoutReadRevision.current;
       const isInitialLoad = !workoutsLoadedRef.current;
       if (isInitialLoad) setWorkoutsLoading(true);
       else setWorkoutsRefreshing(true);
+      setCheckingWorkoutOverlap(mode === "delta" && !isInitialLoad && !routineEnabled());
       setWorkoutsResolution("loading");
 
       const promise = (async () => {
@@ -452,16 +471,17 @@ function AppDataProviderGeneration({
           const full = mode === "full" || routine;
           let snapshot: WorkoutHistorySnapshot = { rawCount: 0, withdrawnIds: [] };
           const onHistory = (value: WorkoutHistorySnapshot) => { snapshot = value; };
-          const loaded = full
-            ? await fetchHealthWorkouts(requestUid, {
+          const loaded = await boundedReportRead(full
+            ? fetchHealthWorkouts(requestUid, {
                 limitCount: routine ? 3201 : APP_DATA_WORKOUTS_LIMIT,
                 serverOnly: true, onHistory,
               })
-            : await fetchHealthWorkoutsInRange(
+            : fetchHealthWorkoutsInRange(
                 requestUid, workoutDeltaStartDate(workoutsRef.current[0]?.startDate ?? new Date()),
                 undefined, { serverOnly: true, onHistory },
-              );
+              ));
           if (!isCurrentRequest(requestUid, generation)) return;
+          if (readRevision !== workoutReadRevision.current) return;
           if (routine && revision !== routineGeneration()) return;
 
           const mutations = new Map(workoutsPendingMutationsRef.current);
@@ -478,6 +498,7 @@ function AppDataProviderGeneration({
           setWorkoutsResolution("success");
         } catch (err) {
           if (!isCurrentRequest(requestUid, generation)) return;
+          if (readRevision !== workoutReadRevision.current) return;
           if(routineEnabled()){
             if(revision!==routineGeneration())return;
             invalidateRoutineRuns();
@@ -494,6 +515,7 @@ function AppDataProviderGeneration({
           );
         } finally {
           if (!isCurrentRequest(requestUid, generation)) return;
+          setCheckingWorkoutOverlap(false);
           if (isInitialLoad) setWorkoutsLoading(false);
           else setWorkoutsRefreshing(false);
         }
@@ -516,6 +538,7 @@ function AppDataProviderGeneration({
 
   const requestWorkoutRefresh = useCallback(
     (mode: WorkoutRefreshMode, afterMutation = false): Promise<void> => {
+      if (!isCurrentRequest(uid, requestGenerationRef.current)) return Promise.resolve();
       const active = workoutsInFlightRef.current;
       if (!active) return startWorkoutRefresh(mode);
 
@@ -524,6 +547,11 @@ function AppDataProviderGeneration({
       if (!afterMutation && (active.mode === "full" || mode === "delta")) {
         return active.promise;
       }
+      // Never publish rows (or a failure) observed before a persisted edit.
+      if (afterMutation) workoutReadRevision.current += 1;
+      // A queued full read (including a persisted mutation) supersedes
+      // the narrower overlap. Stop presenting the old snapshot immediately.
+      setCheckingWorkoutOverlap(false);
       if (workoutsQueuedFullRef.current) {
         return workoutsQueuedFullRef.current;
       }
@@ -601,7 +629,7 @@ function AppDataProviderGeneration({
     setPlansResolution("loading");
     const promise = (async () => {
       try {
-        const loaded = uid ? await fetchPlans(requestUid) : [];
+        const loaded = uid ? await boundedReportRead(fetchPlans(requestUid, { serverOnly: true })) : [];
         if (!isCurrentRequest(requestUid, generation)) return;
         if (plansMutationVersionRef.current !== mutationVersion) return;
         setPlans(loaded);
@@ -641,7 +669,7 @@ function AppDataProviderGeneration({
     setRacesResolution("loading");
     const promise = (async () => {
       try {
-        const loaded = uid ? await fetchRaces(requestUid) : [];
+        const loaded = uid ? await boundedReportRead(fetchRaces(requestUid, { serverOnly: true })) : [];
         if (!isCurrentRequest(requestUid, generation)) return;
         if (racesMutationVersionRef.current !== mutationVersion) return;
         setRaces(loaded);
@@ -681,7 +709,7 @@ function AppDataProviderGeneration({
     setOverridesResolution("loading");
     const promise = (async () => {
       try {
-        const loaded = uid ? await fetchAllOverrides(requestUid) : {};
+        const loaded = uid ? await boundedReportRead(fetchAllOverrides(requestUid)) : {};
         if (!isCurrentRequest(requestUid, generation)) return;
         if (overridesMutationVersionRef.current !== mutationVersion) return;
         replaceOverrides(loaded);
@@ -917,6 +945,7 @@ function AppDataProviderGeneration({
       workoutsLoading: workoutsLoading || awaitingActivation,
       workoutsResolution,
       workoutsRefreshing,
+      checkingWorkoutOverlap,
       workoutsHistoryComplete,
       withdrawnWorkoutIds,
       workoutsFullReconciliationVersion,
@@ -960,6 +989,7 @@ function AppDataProviderGeneration({
       workoutsLoading,
       workoutsResolution,
       workoutsRefreshing,
+      checkingWorkoutOverlap,
       workoutsHistoryComplete,
       withdrawnWorkoutIds,
       workoutsFullReconciliationVersion,

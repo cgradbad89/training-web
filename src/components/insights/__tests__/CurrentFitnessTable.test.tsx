@@ -66,7 +66,7 @@ describe("CurrentFitnessTable (presentational)", () => {
     expect(marathon.getAttribute("data-status")).toBe("unavailable");
     expect(text("current-fitness-time-marathon")).toBe("—"); expect(text("current-fitness-pace-marathon")).toBe("—");
     expect(text("current-fitness-confidence-marathon")).toBe("Insufficient evidence");
-    expect(text("current-fitness-note-marathon")).toMatch(/Needs recent long runs/);
+    expect(text("current-fitness-note-marathon")).toMatch(/longest recent run was under 12 miles/);
   });
   it("shows a provisional row with its number AND a visible provisional note", () => {
     mount(<CurrentFitnessTable fitness={fit()} />);
@@ -75,9 +75,28 @@ describe("CurrentFitnessTable (presentational)", () => {
     expect(text("current-fitness-time-5k")).toBe("28:30");
     expect(container.querySelector("[data-testid='current-fitness-note-half']")).toBeNull();   // a clean row carries no note
   });
+  it("shows the applicable marathon limitation next to the row even with model evidence collapsed", () => {
+    for (const [fitness, expected] of [
+      [fit({ start: "2026-10-20", miles: [5, 6, 20] }), "Fewer than four recent weeks"],
+      [fit({ miles: [5, 6, 5, 14] }), "Recent long runs average under 16 miles"],
+      [fit({ start: "2026-10-06", gaps: [7], miles: [12] }), "Typical weekly mileage is below 20 miles"],
+      [computeCurrentFitness(world(), { readinessOverride: 0.1 }), "mileage and frequency"],
+    ] as const) {
+      mount(<CurrentFitnessTable fitness={fitness} />);
+      const note = q("current-fitness-note-marathon");
+      expect(note.closest("details")).toBeNull();
+      expect(note.closest("tr")?.previousElementSibling).toBe(q("current-fitness-row-marathon"));
+      expect(note.textContent).toContain(expected);
+      expect(note.textContent).not.toContain("under 12 miles");
+      if (expected.includes("weekly")) {
+        expect(q("current-fitness-row-marathon").getAttribute("data-status")).toBe("provisional");
+        expect(note.textContent).toContain("Recent long runs average under 16 miles");
+      }
+    }
+  });
   it("a world with no evidence renders four explicit unavailable rows", () => {
     mount(<CurrentFitnessTable fitness={fit({ races: [] })} />);
-    for (const id of ["5k", "10mi", "half", "marathon"]) { expect(q(`current-fitness-row-${id}`).getAttribute("data-status")).toBe("unavailable"); expect(text(`current-fitness-note-${id}`)).toBe("No qualifying race or strong effort yet."); }
+    for (const id of ["5k", "10mi", "half", "marathon"]) { expect(q(`current-fitness-row-${id}`).getAttribute("data-status")).toBe("unavailable"); expect(text(`current-fitness-note-${id}`)).toContain("No qualifying race or strong effort yet."); }
   });
   it("is responsive: the table scrolls inside its own wrapper instead of overflowing the page, at desktop and mobile widths", () => {
     for (const width of [1280, 375]) {
@@ -172,7 +191,7 @@ describe("Marathon equivalent disclosure", () => {
     expect(q("marathon-equivalent").closest("table")).toBeNull();
     expect(text("current-fitness-time-marathon")).toBe("—");
     expect(text("current-fitness-confidence-marathon")).toBe("Insufficient evidence");
-    expect(text("current-fitness-note-marathon")).toBe("Needs recent long runs (12+ miles) before a marathon time is estimated.");
+    expect(text("current-fitness-note-marathon")).toContain("longest recent run was under 12 miles");
     expect(text("marathon-equivalent")).toContain("Low confidence · Performance extrapolation");
     expect(text("marathon-equivalent")).toContain("This is a race-performance equivalent, not a prediction of your current marathon readiness.");
     expect(text("marathon-equivalent")).toContain("Your recent endurance training may not support this result.");

@@ -146,7 +146,7 @@
   gap: 0.85rem;
   margin: 1rem 0;
 }
-.stats dd {
+.stats dd:first-of-type {
   font-size: 1.28rem;
   font-weight: 680;
   letter-spacing: -0.035em;
@@ -601,7 +601,7 @@
   }
 }
 @container (max-width:30rem) {
-  .stats dd {
+  .stats dd:first-of-type {
     font-size: 1.1rem;
   }
   .stats dt,
@@ -772,7 +772,7 @@
   font-weight: 600;
   color: var(--color-textPrimary);
 }
-.raceStats > div:first-child dd {
+.raceStats > div:first-child dd:first-of-type {
   color: var(--blue);
   font-size: 1.45rem;
 }
@@ -874,16 +874,16 @@
     align-items: center;
     column-gap: 0.3rem;
   }
-  .forecast small:last-child:not(:only-of-type) {
+  .forecast dd:nth-of-type(3) {
     grid-row: 2;
     grid-column: 1;
   }
-  .forecast small:first-of-type {
+  .forecast dd:nth-of-type(2) {
     grid-column: 2;
     grid-row: 2;
     text-align: right;
   }
-  .forecast dd {
+  .forecast dd:first-of-type {
     text-align: right;
   }
 }
@@ -959,8 +959,8 @@
     outline: 3px solid var(--blue);
     outline-offset: 2px;
   }
-  .forecast dd,
-  .forecast small:first-of-type {
+  .forecast dd:first-of-type,
+  .forecast dd:nth-of-type(2) {
     text-align: left;
   }
   .mobileHeader {

@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDocs,
+  getDocsFromServer,
   setDoc,
   deleteDoc,
   updateDoc,
@@ -27,8 +28,12 @@ function stripUndefined<T extends object>(obj: T): T {
   return JSON.parse(JSON.stringify(obj)) as T;
 }
 
-export async function fetchRaces(uid: string): Promise<Race[]> {
-  const snap = await getDocs(collection(db, COLLECTIONS.halfMarathonRaces(uid)));
+export async function fetchRaces(uid: string, options: { serverOnly?: boolean } = {}): Promise<Race[]> {
+  const ref = collection(db, COLLECTIONS.halfMarathonRaces(uid));
+  const snap = await (options.serverOnly ? getDocsFromServer(ref) : getDocs(ref));
+  if (options.serverOnly && (snap.metadata.fromCache || snap.metadata.hasPendingWrites)) {
+    throw new Error("Race records are not confirmed by the server");
+  }
   return snap.docs.map((d) => normalizeRaceDocument(d.id, d.data() as Record<string, unknown>));
 }
 

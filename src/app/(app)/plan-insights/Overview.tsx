@@ -101,27 +101,31 @@ export function Overview({
         <div>
           <dt>Goal finish</dt>
           <dd>{target ? formatRaceTime(target) : "Not set"}</dd>
-          <small>
-            {race.targetPaceSecondsPerMile && race.targetPaceSecondsPerMile > 0
-              ? formatPace(race.targetPaceSecondsPerMile) + " /mi"
-              : "No target pace"}
-          </small>
+          <dd>
+            <small>
+              {race.targetPaceSecondsPerMile && race.targetPaceSecondsPerMile > 0
+                ? formatPace(race.targetPaceSecondsPerMile) + " /mi"
+                : "No target pace"}
+            </small>
+          </dd>
         </div>
         {days <= 0 ? (
           <>
             <div>
               <dt>{race.actualRunId ? "Recorded result" : "Saved result"}</dt>
               <dd>{result != null ? formatRaceTime(result) : "—"}</dd>
-              <small>{pace ? formatPace(pace) + " /mi" : "Pace unavailable"}</small>
+              <dd><small>{pace ? formatPace(pace) + " /mi" : "Pace unavailable"}</small></dd>
               {recording && (
-                <Link
-                  href={"/runs/" + encodeURIComponent(recording)}
-                  prefetch={false}
-                  data-activity-return="result"
-                  onNavigate={() => remember("result")}
-                >
-                  View run
-                </Link>
+                <dd>
+                  <Link
+                    href={"/runs/" + encodeURIComponent(recording)}
+                    prefetch={false}
+                    data-activity-return="result"
+                    onNavigate={() => remember("result")}
+                  >
+                    View run
+                  </Link>
+                </dd>
               )}
             </div>
             {target && sameDistance && result != null && (
@@ -137,59 +141,63 @@ export function Overview({
               <div>
                 <dt>Current estimate</dt>
                 <dd>{approx(current?.finishMinutes)}</dd>
-                <small>Official v2 · Experimental</small>
-                <small>
-                  {current?.finishMinutes == null
-                    ? current
-                      ? "Insufficient evidence"
-                      : "Evidence unavailable"
-                    : [
-                        current.paceSecondsPerMile && formatPace(current.paceSecondsPerMile) + " /mi",
-                        current.evidenceQuality === "limited_provisional" && "Provisional",
-                        current.evidenceQuality === "limited_confirmed" && "Limited evidence",
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                </small>
+                <dd><small>Official v2 · Experimental</small></dd>
+                <dd>
+                  <small>
+                    {current?.finishMinutes == null
+                      ? current
+                        ? "Insufficient evidence"
+                        : "Evidence unavailable"
+                      : [
+                          current.paceSecondsPerMile && formatPace(current.paceSecondsPerMile) + " /mi",
+                          current.evidenceQuality === "limited_provisional" && "Provisional",
+                          current.evidenceQuality === "limited_confirmed" && "Limited evidence",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                  </small>
+                </dd>
               </div>
               <div className={styles.forecast}>
                 <dt>Race-day forecast{forecast && " · " + (forecast.version.endsWith("v2") ? "v2" : "v1")}</dt>
                 <dd>{finish == null ? "Withheld" : approx(finish)}</dd>
-                <small>
-                  {finish == null
-                    ? (forecast?.withheldCause?.replaceAll("_", " ") ?? "See prediction evidence")
-                    : "Provisional" +
-                      (difference == null
-                        ? ""
-                        : difference === 0
-                          ? " · near goal"
-                          : " · ~" +
-                            Math.abs(difference) +
-                            " min " +
-                            (difference > 0 ? "over" : "under") +
-                            " goal")}
-                </small>
-                {finish != null && <small>For {date}</small>}
+                <dd>
+                  <small>
+                    {finish == null
+                      ? (forecast?.withheldCause?.replaceAll("_", " ") ?? "See prediction evidence")
+                      : "Provisional" +
+                        (difference == null
+                          ? ""
+                          : difference === 0
+                            ? " · near goal"
+                            : " · ~" +
+                              Math.abs(difference) +
+                              " min " +
+                              (difference > 0 ? "over" : "under") +
+                              " goal")}
+                  </small>
+                </dd>
+                {finish != null && <dd><small>For {date}</small></dd>}
               </div>
             </>
           ) : (
             <div>
               <dt>Current estimate · {label}</dt>
               <dd>Unavailable</dd>
-              <small>No matching estimate for this distance.</small>
+              <dd><small>No matching estimate for this distance.</small></dd>
             </div>
           )
         ) : legacy ? (
           <div>
             <dt>Legacy Riegel · current fit</dt>
             <dd>{formatRaceTime(legacy.seconds)}</dd>
-            {legacyDetails}
+            {legacyDetails && <dd>{legacyDetails}</dd>}
           </div>
         ) : (
           <div>
             <dt>Legacy prediction</dt>
             <dd>Unavailable</dd>
-            <small>Requires complete history and 4+ qualifying recent runs.</small>
+            <dd><small>Requires complete history and 4+ qualifying recent runs.</small></dd>
           </div>
         )}
       </dl>

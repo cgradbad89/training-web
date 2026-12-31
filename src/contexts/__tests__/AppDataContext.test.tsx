@@ -998,8 +998,8 @@ describe("AppDataProvider", () => {
       onHistory: expect.any(Function),
       serverOnly: true,
     });
-    expect(h.fetchPlans).toHaveBeenCalledWith("u2");
-    expect(h.fetchRaces).toHaveBeenCalledWith("u2");
+    expect(h.fetchPlans).toHaveBeenCalledWith("u2", { serverOnly: true });
+    expect(h.fetchRaces).toHaveBeenCalledWith("u2", { serverOnly: true });
     expect(h.fetchAllOverrides).toHaveBeenCalledWith("u2");
     expect(h.fetchUserSettings).toHaveBeenCalledWith("u2");
     expect(latest).toEqual(

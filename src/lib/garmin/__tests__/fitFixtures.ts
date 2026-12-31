@@ -132,7 +132,7 @@ function data(local: number, fields: number[][], values: number[]) {
 }
 
 type FixtureOptions = {
-  start?: number; kcal?: [number, number];
+  start?: number; kcal?: [number, number]; sessionDynamics?: boolean;
   distance?: number; sport?: number; subtype?: number; reportedSessions?: number;
   secondSession?: boolean; reverseRecords?: boolean; ambiguousPause?: boolean; missingLap?: boolean;
   pauseTimes?: readonly [stop: number, resume: number, terminal?: number];
@@ -142,11 +142,16 @@ type FixtureOptions = {
 export function syntheticFit({
   distance = 2221, sport = 1, subtype = 0, reportedSessions = 1, secondSession = false,
   reverseRecords = false, ambiguousPause = false, repeatRecords, structured = false, routeLess = false, fileType = 4,
-  start = 1_100_000_000, kcal, profile = 21222, pauseTimes = [3, 5], missingLap = false,
+  start = 1_100_000_000, kcal, sessionDynamics, profile = 21222, pauseTimes = [3, 5], missingLap = false,
 }: FixtureOptions = {}) {
-  const fields = kcal ? [...sessionFields, [11, 2, 0x84], [196, 2, 0x84]] : sessionFields;
+  const fields = [...sessionFields];
+  if (sessionDynamics) {
+    for (const number of [20, 21, 134, 91, 89, 132]) fields.push([number, 2, 0x84]);
+  }
+  if (kcal) fields.push([11, 2, 0x84], [196, 2, 0x84]);
   const summary = (index: number) => data(0, fields,
-    [index, start, start, sport, subtype, 10250, 8250, routeLess ? absent : distance, missingLap ? 0 : 1, 1, ...(kcal ?? [])]);
+    [index, start, start, sport, subtype, 10250, 8250, routeLess ? absent : distance, missingLap ? 0 : 1, 1,
+      ...(sessionDynamics ? [0, 350, 11350, 2330, 860, 740] : []), ...(kcal ?? [])]);
   const timer = (time: number, type: number, group = 0) => data(2, eventFields, [start + time, 0, type, group]);
   const denseRecord = data(3, recordFields,
     [start, 0, -(2 ** 30), 0, 0, 2480, 2475, 4200, 0, 82, 64, 0, 11350, 2330, 860, 740]);

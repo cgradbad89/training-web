@@ -69,6 +69,8 @@ it("keeps both denominators, method labels, missing runs and exact clocks in the
   act(() => { select.value = "missing"; select.dispatchEvent(new Event("change", { bubbles: true })); });
   expect(dialog.querySelectorAll("li")).toHaveLength(1);
   expect(dialog.querySelector("li")!.textContent).toContain("Garmin");
+  expect(dialog.querySelector("li")!.textContent).toContain("No published Garmin zones");
+  expect(dialog.textContent).toContain("Easy-run efficiency has separate");
   expect(dialog.querySelector("li")!.textContent).toContain("— / 50m");
   expect(dialog.querySelector("li")!.textContent).toContain("V2 · average HR");
   expect(remember).not.toHaveBeenCalled();

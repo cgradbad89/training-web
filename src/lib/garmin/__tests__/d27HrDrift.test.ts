@@ -12,6 +12,7 @@ import { buildQualityObservations } from "@/utils/trainingQualityObservations";
 import { previewRetainedDrift } from "../../../../tools/garmin-hosted/d27HrDriftPreview.mts";
 import { encodeRunDetail, parseStoredDetail, workoutSummary } from "../d27Detail.server";
 import { deriveGarminHrDrift } from "../d27HrDrift.server";
+import { resolveDetailTrainingLoad } from "@/components/detail/detailHelpers";
 import { deriveMetrics } from "../d27Metrics.server";
 import { normalizeRunKind } from "../fitNormalization";
 import { outdoorWire, storedParent } from "./addedKindFixtures";
@@ -49,6 +50,88 @@ function observe(workout: HealthWorkout, corrected = false) {
   return buildQualityObservations({ workouts: [workout], anchors: { maxHr: 185, restingHr: 60 },
     correctedIds: new Set(corrected ? [workoutId] : []), complete: false, now: new Date(startMs + 7200000) })[0];
 }
+
+describe("session clock tolerance versus strict analytical bounds", () => {
+  const offsets = [-1001, -1000, -493, 0, 493, 1000, 1001];
+  function clock(ms: number) {
+    const seconds = Math.floor(ms / 1000);
+    return { timestamp: startTime + seconds, timestampMs: ms - seconds * 1000 };
+  }
+
+  function withOffset(edge: "start" | "end" | "terminal", ms: number) {
+    return normalizeRunKind({
+      sessions: [{ sport: 1, startTime, timerSeconds: 3600, elapsedSeconds: 3600, avgHeartRate: 147, distanceM: 6 * mile }],
+      reportedSessions: 1, manual: false, laps: [],
+      events: [0, 3600000 + (edge === "terminal" ? ms : 0)].map((t, i) =>
+        ({ ordinal: 10000 + i, ...clock(t), event: 0, eventType: i })),
+      records: Array.from({ length: 721 }, (_, i) => ({
+        ordinal: i, heartRate: step(i * 5),
+        ...clock(i * 5000 + ((edge === "start" && !i) || (edge === "end" && i === 720) ? ms : 0)),
+      })),
+    }, "outdoor_run");
+  }
+
+  for (const edge of ["start", "end"] as const) {
+    it.each(offsets)(edge + " record offset %i ms preserves the observed timestamp or holds the recording", ms => {
+      const result = withOffset(edge, ms);
+      if (edge === "start" ? ms < -1000 : ms > 1000) {
+        expect(result).toMatchObject({ status: "held", code: "clock" });
+        return;
+      }
+      if (result.status !== "mapped") throw Error("Expected a retained recording");
+      const { detail } = result;
+      const record = detail.records[edge === "start" ? 0 : 720];
+      const before = JSON.stringify(detail);
+      expect(record.tMs).toBe((edge === "start" ? startMs : +run.endDate) + ms);
+      const metrics = deriveMetrics(summary, { detail });
+      const parent = garminParentWorkout(workoutId, { ...storedParent(summary), d27Metrics: metrics });
+      const load = resolveDetailTrainingLoad(parent, metrics?.load?.maxHr ?? 185, metrics?.load?.restingHr ?? 60);
+      if (edge === "start" ? ms < 0 : ms > 0) {
+        expect(metrics?.load).toBeUndefined();
+        expect(load?.methodLabel).toBe("Avg HR estimate");
+        expect(deriveGarminHrDrift(run, detail)).toMatchObject({ reason: "timing" });
+      } else {
+        expect(metrics?.load?.method).toBe("streamed");
+        expect(load?.methodLabel).toBe("Streamed HR");
+        expect(measured(detail).driftPct).toBe(10);
+      }
+      expect(JSON.stringify(detail)).toBe(before);
+    });
+  }
+
+  it.each(offsets)("checks the terminal event independently of the last HR record at %i ms", ms => {
+    const result = withOffset("terminal", ms);
+    if (result.status !== "mapped") throw Error("Expected a retained recording");
+    const { detail } = result;
+    if (Math.abs(ms) <= 1000) {
+      expect(measured(detail).driftPct).toBe(10);
+      expect(deriveMetrics(summary, { detail })?.load?.method).toBe("streamed");
+    } else {
+      expect(deriveGarminHrDrift(run, detail)).toMatchObject({ reason: "pause" });
+      expect(deriveMetrics(summary, { detail })?.load).toBeUndefined();
+    }
+  });
+
+  it.each([120, 121])("distinguishes a %i second missing tail from record coverage", gap => {
+    const detail = recording(t => t <= 3600 - gap ? step(t) : undefined, [0, 3600], summary, 1);
+    expect(deriveMetrics(summary, { detail })?.load?.method).toBe("streamed");
+    expect(deriveGarminHrDrift(run, detail)).toMatchObject(gap === 120 ? { maxGapMs: 120000 } : { reason: "gap" });
+  });
+
+  it("keeps paused time out of load and withholds drift", () => {
+    const wire = { ...summary, timerSeconds: 3540 };
+    const detail = recording(step, [0, 900, 960, 3600], wire);
+    expect(deriveMetrics(wire, { detail })?.load).toMatchObject({ method: "streamed", coveredMs: 3540000 });
+    expect(deriveGarminHrDrift(qualifyGarminWorkout(wire), detail)).toMatchObject({ reason: "pause" });
+  });
+
+  it("withholds a stream and drift on duplicate timestamps", () => {
+    const detail = recording();
+    detail.records[1].tMs = startMs;
+    expect(deriveMetrics(summary, { detail })?.load).toBeUndefined();
+    expect(deriveGarminHrDrift(run, detail)).toMatchObject({ reason: "timing" });
+  });
+});
 
 describe("measured sample halves", () => {
   it.each([[-10, 126], [0, 140], [10, 154]])("keeps signed %i%% on an unpaused run without GPS, laps or zone data", (pct, bpm) => {
@@ -222,7 +305,8 @@ it("settles once with unchanged energy and streamed load, including old readers 
       isRunLike: false, durationSeconds: 60, startDate: new Date(startMs - 180000), endDate: new Date(startMs - 120000) } }]);
   await inventory.publishGarmin(record, () => true, true, verified);
   const parent = docs.get("users/owner/healthWorkouts/" + workoutId)!;
-  const { d27HrDrift, ...withoutDrift } = parent;
+  const { d27HrDrift, d27HrZones, ...withoutDrift } = parent;
+  expect(d27HrZones).toMatchObject({ coveredMs: 3600000 });
   expect(d27HrDrift).toMatchObject({ driftPct: 10 });
   expect(parent.d27Metrics).toEqual(deriveMetrics(record.summary, verified));
   // The pre-GAR-DRIFT reader's unchanged closed validator and projection.
@@ -231,7 +315,7 @@ it("settles once with unchanged energy and streamed load, including old readers 
   expect(legacy).toMatchObject({ calories: 540, trainingLoadMethod: "streamed", hrDriftPct: null });
   expect(validMetrics({ ...parent.d27Metrics as object, drift: d27HrDrift }, original, "outdoor_run")).toBe(false);
   const w = garminParentWorkout(workoutId, parent);
-  expect(w).toEqual({ ...legacy, garminHrDrift: d27HrDrift });
+  expect(w).toEqual({ ...legacy, garminHrDrift: d27HrDrift, garminHrZones: d27HrZones });
   expect(garminParentWorkout(workoutId, withoutDrift)).toEqual(legacy);
   expect(observe(garminParentWorkout(workoutId, withoutDrift)).durability.reason).toBe("No published drift");
   expect(observe(garminParentWorkout(workoutId, { ...parent, d27Metrics: {} })).durability.valuePct).toBe(10);

@@ -7,7 +7,7 @@ import type { HealthMetric } from "@/services/healthMetrics";
 import { computeGoalProgress } from "@/utils/goalProgress";
 import { averageRecordedSleep, recordedHealthValue } from "@/utils/reporting/healthEvidence";
 import { measuredSleepAttainment } from "@/utils/reporting/sleepAttainment";
-import { storedZoneSeconds } from "@/utils/trainingQuality";
+import { sumStoredZones, uniquePublications } from "@/utils/storedZones";
 import { isManualActivity, type HealthWorkout } from "@/types/healthWorkout";
 import { WORKOUT_CATEGORY_HK_TYPES } from "@/types/plan";
 import {
@@ -361,16 +361,8 @@ export function raceGoalTime(race: Pick<Race, "raceDistance" | "customDistanceMi
 }
 
 export function annualIntensity(runs: HealthWorkout[], anchors: { maxHr: number; restingHr: number }) {
-  const seconds = [0, 0, 0, 0, 0];
-  let measured = 0;
-  const eligible = selectRuns(runs).filter(run => run.publicationStatus !== "withdrawn");
-  for (const run of eligible) {
-    const zones = storedZoneSeconds(run, anchors);
-    if (!zones) continue;
-    measured++;
-    zones.forEach((n, i) => { seconds[i] += n; });
-  }
-  const total = seconds.reduce((sum, n) => sum + n, 0);
+  const eligible = selectRuns(uniquePublications(runs));
+  const { seconds, covered: measured, total } = sumStoredZones(eligible, anchors);
   return { measured, eligible: eligible.length, shares: total ? seconds.map(n => n / total) : [] };
 }
 

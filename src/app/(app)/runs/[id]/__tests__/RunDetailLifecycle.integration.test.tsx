@@ -83,6 +83,17 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe("Run Detail operation ownership at page boundaries", () => {
+  it.each([
+    ["Outdoor Run", 0, "HR drift0.0%"], ["Outdoor Run", -4.25, "HR drift−4.3%"],
+    ["Outdoor Run", null, "No valid stored drift"], ["Run", 7, "Outdoor setting unknown"],
+  ] as const)("checks native %s drift %s against the same long-run criteria", async (displayType, hrDriftPct, expected) => {
+    h.workout = { ...h.workout!, displayType, hrDriftPct, distanceMiles: 6, distanceMeters: 6 * 1609.344,
+      durationSeconds: 3600, endDate: new Date("2026-10-14T13:00:00Z") };
+    await render();
+    await selectTab("Comparisons");
+    expect(container.querySelector('[aria-label="Run Durability"]')?.textContent).toContain(expected);
+  });
+
   it("shows verified R1 timer and elapsed on remount, then hides a withdrawn run without native telemetry", async () => {
     vi.stubEnv("NEXT_PUBLIC_GARMIN_R1_FIXTURE", "true");
     vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "demo-training");
@@ -127,7 +138,7 @@ describe("Run Detail operation ownership at page boundaries", () => {
     const comparisons = container.querySelector('[role="tabpanel"]:not([hidden])')!;
     expect(comparisons.querySelector("h2")?.textContent).toBe("Training contribution");
     expect(comparisons.textContent).toContain("Run Durability");
-    expect(comparisons.textContent).toContain("This run has no qualified durability evidence.");
+    expect(comparisons.textContent).toContain("Long-run durability requires at least 6 miles");
     expect(comparisons.textContent).not.toContain("Model estimates");
     expect(comparisons.textContent).not.toContain("Current half-marathon estimate");
     expect(h.routeRead).toHaveBeenCalledOnce();

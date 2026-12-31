@@ -108,7 +108,13 @@ export interface MileHR {
   sampleCount: number;
 }
 
+/** Original running session only. An empty object means no selected values
+ * survived. Older readers and other sports omit this extension entirely. */
+export type RunningDynamics = Pick<DetailSession,
+  "avgPowerW" | "maxPowerW" | "stepLengthM" | "groundContactMs" | "verticalOscillationCm" | "verticalRatioPct">;
+
 export interface DetailProjection {
+  runningDynamics?: RunningDynamics;
   geometry: Observations<GeometryPoint>;
   /** Full-resolution input only. Consumers still apply their own calculation gates. */
   altitudeRoute: Observations<RoutePoint>;

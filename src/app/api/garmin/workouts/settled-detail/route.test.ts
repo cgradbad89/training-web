@@ -53,6 +53,7 @@ it("keeps v1 geometry without requiring v3 metadata", async () => {
   const summary = workoutSummary(parseStoredDetail(raw, candidate), workoutId, activeGeneration, 1, wire.importedMs);
   const response = await request(raw, summary);
   expect(response.projection.geometry.status).toBe("available");
+  expect(response.projection.runningDynamics).toEqual({});
   const start = await request(raw, summary, undefined, "&start=1");
   expect(start.projection).toEqual({ geometry: { status: "available", values: [
     { lat: response.projection.geometry.values[0].lat, lng: response.projection.geometry.values[0].lng },
@@ -163,6 +164,7 @@ it.each([["pilates", 10, 44], ["strength", 10, 20], ["hiit", 62, 0], ["cycling",
     const summary = workoutSummary(parseStoredDetail(raw, candidate), workoutId, activeGeneration, 1, wire.importedMs);
     const { projection, laps } = await request(raw, summary);
     expect(laps).toEqual([]);
+    expect(projection).not.toHaveProperty("runningDynamics");
     expect(projection.geometry.status).toBe("unavailable");
     expect(projection.hrStream).toEqual({ status: "available", values: [115, 188, 120].map((hr, i) => ({
       hr, timestamp: new Date(startMs + i * 1000).toISOString(),
@@ -173,3 +175,60 @@ it.each([["pilates", 10, 44], ["strength", 10, 20], ["hiit", 62, 0], ["cycling",
     broken.coverage.hr.validCount++;
     await request(encodeAddedDetail(kind, broken).toString(), summary, summary, "", 409);
   });
+
+it.each([
+  { avgPowerW: 0, maxPowerW: 350, stepLengthM: 1.135, groundContactMs: 233, verticalOscillationCm: 8.6, verticalRatioPct: 7.4 },
+  { maxPowerW: 0 }, { verticalRatioPct: 0 }, {},
+])("returns only the selected original session values in a single full settled read %j", async fields => {
+  const input = structuredClone(detail);
+  Object.assign(input.sessions[0], fields);
+  Object.assign(input.laps[0], { avgPowerW: 450 });
+  const raw = encodeRunDetail(wire, input).toString();
+  h.read.mockClear();
+  h.getAll.mockClear();
+  const response = await request(raw, wire);
+  expect(h.read).toHaveBeenCalledOnce();
+  expect(h.getAll).toHaveBeenCalledTimes(2);
+  expect(response.projection.runningDynamics).toEqual(fields);
+  expect(JSON.stringify(response)).not.toMatch(/450|d27Metrics|claim|objectKey|fitSha256/);
+  const start = await request(raw, wire, undefined, "&start=1");
+  expect(start.projection).not.toHaveProperty("runningDynamics");
+  expect(await request(raw, wire, { ...wire, publicationRevision: 2 }, "", 409)).toEqual({});
+});
+
+it("reads a v4 road recording without projecting energy or changing its base", async () => {
+  const row = { ...wire, kind: "outdoor_run" as const, distanceSource: "file" as const, distanceMeters: 1609.344 };
+  const input = structuredClone(detail);
+  input.sessions[0].stepLengthM = 1.135;
+  const raw = JSON.stringify({ v: 4, base: JSON.parse(encodeRunDetail(row, input).toString()), energy: {
+    fitSha256: "b".repeat(64), fitProfileVersion: 21222, totalKcal: 496, restingKcal: 62,
+    kind: row.kind, api: "absent", policy: "fit-original-session-kcal/v1",
+  } });
+  const result = await request(raw, row);
+  expect(result.projection.runningDynamics).toEqual({ stepLengthM: 1.135 });
+  expect(JSON.stringify(result)).not.toMatch(/energy|totalKcal|restingKcal|fitSha256/);
+  expect(serializeNormalizedFitDetail(parseStoredDetail(raw, candidate).detail)).toEqual(serializeNormalizedFitDetail(input));
+});
+
+it("includes v2 treadmill session power without a route", async () => {
+  const result = normalizeAddedKind({
+    manual: false, reportedSessions: 1, events: [], laps: [],
+    sessions: [{ startTime: fitStart, sport: 1, subSport: 1, timerSeconds: 600, elapsedSeconds: 600,
+      distanceM: 1609.344, avgPowerW: 0 }],
+    records: [{ ordinal: 0, timestamp: fitStart, heartRate: 140 }],
+  }, "treadmill_run");
+  if (result.status !== "mapped") throw Error("Invalid treadmill fixture");
+  const raw = encodeAddedDetail("treadmill_run", result.detail).toString();
+  const summary = workoutSummary(parseStoredDetail(raw, candidate), workoutId, activeGeneration, 1, wire.importedMs);
+  const { projection } = await request(raw, summary);
+  expect(projection.runningDynamics).toEqual({ avgPowerW: 0 });
+  expect(projection.geometry.status).toBe("unavailable");
+});
+
+it("rejects malformed stored power before disclosure", async () => {
+  const envelope = JSON.parse(encodeRunDetail(wire, detail).toString());
+  const invalid = JSON.parse(envelope.normalized);
+  Object.assign(invalid.sessions[0], { avgPowerW: 400, maxPowerW: 20 });
+  envelope.normalized = JSON.stringify(invalid);
+  expect(await request(JSON.stringify(envelope), wire, wire, "", 503)).toEqual({});
+});

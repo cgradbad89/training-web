@@ -4,6 +4,7 @@ import type { HealthWorkout } from "@/types/healthWorkout";
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 
 const h = vi.hoisted(() => ({
+  getDocsFromServer: vi.fn(),
   setDoc: vi.fn(),
   records: new Map<string, Record<string, unknown>>(),
   updateDoc: vi.fn(), deleteDoc: vi.fn(),
@@ -14,6 +15,7 @@ vi.mock("firebase/firestore", () => ({
   collection: vi.fn(),
   doc: (...args: unknown[]) => ({ id: args.at(-1) }),
   getDocs: vi.fn(),
+  getDocsFromServer: h.getDocsFromServer,
   setDoc: h.setDoc,
   deleteDoc: h.deleteDoc,
   updateDoc: h.updateDoc,
@@ -21,7 +23,7 @@ vi.mock("firebase/firestore", () => ({
   writeBatch: vi.fn(),
 }));
 
-import { associateRunWithRace, createRace, deleteRace, disassociateRunFromRace, normalizeRaceDocument, saveRace, updateRace } from "@/services/races";
+import { fetchRaces, associateRunWithRace, createRace, deleteRace, disassociateRunFromRace, normalizeRaceDocument, saveRace, updateRace } from "@/services/races";
 import type { Race } from "@/types/race";
 
 beforeEach(() => {
@@ -113,4 +115,11 @@ describe("race persistence continuity", () => {
   it("retains invalid history presence rather than silently reverting to legacy evidence", () => {
     expect(normalizeRaceDocument("r1", { raceDate: "2026-09-20", createdAt: "2026-09-01", confirmationHistory: { schemaVersion: 99 } }).confirmationHistory).toBeNull();
   });
+});
+
+it.each(["fromCache", "hasPendingWrites"])("rejects %s race scopes before treating an empty list as settled", async flag => {
+  h.getDocsFromServer.mockResolvedValueOnce({ docs: [], metadata: { [flag]: true } });
+  await expect(fetchRaces("u1", { serverOnly: true })).rejects.toThrow("not confirmed");
+  h.getDocsFromServer.mockResolvedValueOnce({ docs: [], metadata: { fromCache: false, hasPendingWrites: false } });
+  await expect(fetchRaces("u1", { serverOnly: true })).resolves.toEqual([]);
 });

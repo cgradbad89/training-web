@@ -2,7 +2,7 @@ import type { HealthWorkout } from "@/types/healthWorkout";
 import { addWeeks, toLocalIsoDate, weekStart } from "./dates";
 import { selectRuns } from "./runSelection";
 import { resolveDisplayLoad } from "./trainingLoad";
-import { zoneBreakdownMatchesHrModel } from "./zoneBreakdown";
+import { storedZones, uniquePublications } from "./storedZones";
 
 export interface TrainingQualityWeek {
   weekStart: string;
@@ -27,12 +27,7 @@ export interface TrainingQuality {
 
 /** Validate stored five-zone evidence without reading routes or calculating zones. */
 export function storedZoneSeconds(run: HealthWorkout, anchors: { maxHr: number; restingHr: number }) {
-  const cache = run.zoneBreakdown;
-  if (!zoneBreakdownMatchesHrModel(cache, anchors) || !Array.isArray(cache?.hrZones) || cache.hrZones.length !== 5) return null;
-  const zones = [...cache.hrZones].sort((a, b) => a?.zone - b?.zone);
-  if (!zones.every((z, i) => z?.zone === i + 1 && Number.isFinite(z.seconds) && z.seconds >= 0)) return null;
-  const seconds = zones.map(z => z.seconds);
-  return seconds.some(n => n > 0) ? seconds : null;
+  return storedZones(run, anchors).seconds;
 }
 
 /** Input is effective history, independent of any selected plan or race. */
@@ -47,8 +42,8 @@ export function buildTrainingQuality(
   }));
   const byMonday = new Map(weeks.map(week => [week.weekStart, week]));
   let eligibleSeconds = 0;
-  for (const run of selectRuns(runs)) {
-    if (run.publicationStatus === "withdrawn" || !(run.startDate <= today)) continue;
+  for (const run of selectRuns(uniquePublications(runs))) {
+    if (!(run.startDate <= today)) continue;
     const week = byMonday.get(toLocalIsoDate(weekStart(run.startDate)));
     if (!week) continue;
     week.runs++;

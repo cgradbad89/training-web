@@ -11,7 +11,7 @@ import { parseLocalDate, toLocalIsoDate, weekStart } from "@/utils/dates";
 import { buildActualVsPlannedWeeks } from "@/utils/planActualTable";
 import { reviewPlanSessions } from "@/utils/reporting/planInsightSessions";
 import { extraRuns, mileageSeries, pairValues, reportSchedule, purposeMap } from "../planPresentation";
-import { ActualTable } from "../Execution";
+import { ActualTable, PlanProgress } from "../Execution";
 import { Endurance } from "../Endurance";
 import { JumpToSection } from "../JumpToSection";
 import { Trends, distanceBands, storedWeek } from "../Training";
@@ -294,6 +294,42 @@ describe("Race overview and qualification", () => {
       />,
     );
   }
+
+  it("keeps metric notes and recording links in the descriptions of their terms", () => {
+    const runs = [run(0, 5)];
+    const { weeks, series } = calculate(runs);
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(
+      <>
+        <PlanProgress
+          {...{ plan, weeks, series, today, runs }}
+          cutoff={null}
+          canReportMileage
+          completeHistory
+          activityReady
+          remember={() => {}}
+          onWeek={() => {}}
+        >
+          {null}
+        </PlanProgress>
+        <Trends runs={runs} range="This plan" longRuns={[]} remember={() => {}} />
+      </>,
+    ) + [
+      view({}),
+      view({ race: { ...race, raceDistance: "10K" } }),
+      view({ models: undefined }),
+      view({ models: undefined, legacy: { seconds: 6000, confidence: "High", count: 8, r2: 0.95 } }),
+      view({ race: { ...race, raceDate: "2000-10-01", actualRunId: "run" }, recording: "run" }),
+    ].join("");
+
+    expect(host.querySelectorAll("dl")).toHaveLength(7);
+    for (const group of host.querySelectorAll("dl > div")) {
+      expect(Array.from(group.children, (child) => child.tagName).join(" ")).toMatch(/^DT( DD)+$/);
+    }
+    expect(host.querySelector('dd a[href="/runs/run"]')?.textContent).toBe("View run");
+    expect(host.querySelector("#plan-progress dd small")?.textContent).toContain("Closed weeks");
+    expect(host.querySelector("#trends dd small")?.textContent).toContain("Oct 26");
+  });
 
   it("keeps official, secondary and future values separate and compares only the forecast to goal", () => {
     const html = view({ race: { ...race, linkedPlanId: "p" } });

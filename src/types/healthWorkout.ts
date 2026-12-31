@@ -129,6 +129,8 @@ export interface HealthWorkout extends WorkoutSourceFields, Partial<SourceLocalS
   hrDriftPct: number | null;
   /** Qualified D27 evidence for Training Quality only. Keep the native field separate. */
   garminHrDrift?: GarminHrDrift;
+  /** Absent on older imports. Null marks a rejected parent channel. */
+  garminHrZones?: import("@/utils/garminHrZones").GarminHrZones | null;
   cadenceSPM: number | null;
   efficiencyRaw: number | null;
   efficiencyScore: number | null;

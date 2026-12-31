@@ -2,7 +2,7 @@ import type { HealthWorkout } from "@/types/healthWorkout";
 import { addWeeks, daysUntil, localDateCutoff, parseLocalDate, toLocalIsoDate, weekStart } from "@/utils/dates";
 import { settledGarminIdentity } from "@/utils/garminWorkout";
 import { hasCurrentStoredLoad, resolveDisplayLoad } from "@/utils/trainingLoad";
-import { zoneBreakdownMatchesHrModel } from "@/utils/zoneBreakdown";
+import { sumStoredZones, uniquePublications } from "@/utils/storedZones";
 import { workoutPublicationBasis } from "@/utils/workoutAnalysisRevision";
 import { category, reportingRange, type Range, type ChartState } from "@/components/activities/activityPresentation";
 import type { WeeklyLoadFilter } from "@/utils/weeklyLoad";
@@ -94,17 +94,8 @@ export function workoutGroups(rows: HealthWorkout[]) {
 }
 
 export function zoneTime(rows: HealthWorkout[], maxHr: number, restingHr: number) {
-  const seconds = [0, 0, 0, 0, 0];
-  let covered = 0;
-  for (const row of rows) {
-    const cache = row.zoneBreakdown;
-    if (workoutPublicationBasis(row) !== undefined || !cache || !zoneBreakdownMatchesHrModel(cache, { maxHr, restingHr })) continue;
-    const zones = cache.hrZones;
-    if (zones.length !== 5 || !seconds.every((_, i) => zones.some(z => z.zone === i + 1 && Number.isFinite(z.seconds) && z.seconds >= 0))) continue;
-    covered++;
-    for (const z of zones) seconds[z.zone - 1] += z.seconds;
-  }
-  return { covered, seconds, total: seconds.reduce((n, v) => n + v, 0) };
+  const eligible = uniquePublications(rows).filter(r => workoutPublicationBasis(r) === undefined || r.sourceProvider === "garmin");
+  return sumStoredZones(eligible, { maxHr, restingHr });
 }
 
 export function recordedMiles(miles: number | null) {

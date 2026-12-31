@@ -5,10 +5,13 @@ import Link from "next/link";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import { DetailZoneBars } from "@/components/detail/DetailPrimitives";
 import s from "@/components/detail/detail.module.css";
+import type { HealthWorkout } from "@/types/healthWorkout";
+import { storedZones } from "@/utils/storedZones";
 import type { GeometryPoint } from "@/types/workoutDetail";
 import type { HRStreamSample } from "@/services/hrStream";
 import { computeHrZonesFromStream } from "@/components/detail/detailHelpers";
 import {
+  hrZoneBuckets,
   paceZoneRanges,
   type PaceZoneRange,
 } from "@/utils/zones";
@@ -24,6 +27,7 @@ interface ZoneBreakdownProps {
   points: GeometryPoint[];
   /** Undefined selects native route HR. Null means no settled HR evidence. */
   recordedHr?: HRStreamSample[] | null;
+  garminRun?: HealthWorkout;
   hasRoute: boolean;
   maxHR: number;
   /** Resting HR; with maxHR it defines the HR-reserve zone cuts. */
@@ -54,6 +58,7 @@ function formatPaceRange(range: PaceZoneRange): string {
 export function ZoneBreakdown({
   points,
   recordedHr,
+  garminRun,
   hasRoute,
   maxHR,
   restingHR,
@@ -61,19 +66,22 @@ export function ZoneBreakdown({
   cache,
   samplesLoading = false,
 }: ZoneBreakdownProps) {
-  // Prefer the cached buckets when their basis still matches the current
-  // settings (so the component needs no route points); otherwise compute from
-  // `points` via the SAME pure functions the cache was built with.
-  const stream = useMemo(() => computeHrZonesFromStream(recordedHr, maxHR, restingHR),
-    [recordedHr, maxHR, restingHR]);
+  // Never replace a rejected or stale publication with a display stream.
+  // Older parents retain the selected-detail view, explicitly outside reports.
+  const published = useMemo(() => garminRun?.garminHrZones !== undefined
+    ? storedZones(garminRun, { maxHr: maxHR, restingHr: restingHR }) : null, [garminRun, maxHR, restingHR]);
+  const stream = useMemo(() => published ? null : computeHrZonesFromStream(recordedHr, maxHR, restingHR),
+    [recordedHr, maxHR, restingHR, published]);
+  const covered = published?.measured ?? stream?.observedSeconds;
   const hrZones = useMemo(() => {
-    if (recordedHr !== undefined) return stream?.zones ?? [];
+    if (published) return published.seconds ? hrZoneBuckets(published.seconds) : [];
+    if (garminRun || recordedHr !== undefined) return stream?.zones ?? [];
     const anchors = { maxHr: maxHR, restingHr: restingHR };
     if (cache && zoneBreakdownMatchesHrModel(cache, anchors)) {
       return cache.hrZones;
     }
     return computeHrZonesFromPoints(points, anchors);
-  }, [cache, points, maxHR, restingHR, recordedHr, stream]);
+  }, [cache, points, maxHR, restingHR, recordedHr, stream, published, garminRun]);
 
   const showPaceZones = hasRoute && (points.length > 1 || Boolean(cache));
 
@@ -86,15 +94,18 @@ export function ZoneBreakdown({
         <>
           <DetailZoneBars zones={hrZones} formatTime={formatDuration} />
           <p className={s.caption}>
-            {stream && (formatDuration(stream.observedSeconds) + " covered · ")}
+            {covered !== undefined && (formatDuration(covered) + " covered · ")}
             max HR {Math.round(maxHR)} bpm, resting {Math.round(restingHR)} bpm, % of HR reserve
           </p>
+          {garminRun && stream && <p className={s.caption}>
+            Detail only. This import has no published zone times. Sample intervals may include pauses.
+          </p>}
         </>
       ) : (
         <div className={s.insetNotice}>
-          {samplesLoading
+          {published?.reason ?? (samplesLoading
             ? "Loading recorded heart-rate samples…"
-            : "Time in heart-rate zones is unavailable for this run."}
+            : "Time in heart-rate zones is unavailable for this run.")}
         </div>
       )}
     </section>
