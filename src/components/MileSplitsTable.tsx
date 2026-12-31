@@ -1,6 +1,8 @@
 "use client";
 
 import React from "react";
+import type { SplitHrDisplay } from "@/utils/garminSplitHr";
+import styles from "./MileSplitsTable.module.css";
 import { type MileSplit } from "@/utils/mileSplits";
 import { formatPace } from "@/utils/pace";
 import type { TargetHeartRate } from "@/types/plan";
@@ -9,6 +11,7 @@ import s from "@/components/detail/detail.module.css";
 
 interface MileSplitsTableProps {
   splits: MileSplit[];
+  splitHr?: Pick<SplitHrDisplay, "note" | "issues">;
   routeLoading: boolean;
   hasRoute: boolean;
   /** Per-mile grade-adjusted pace, sec/mi; index = mile-1. Optional. */
@@ -20,6 +23,7 @@ interface MileSplitsTableProps {
 
 export function MileSplitsTable({
   splits,
+  splitHr,
   routeLoading,
   hasRoute,
   gapPerMile,
@@ -33,7 +37,7 @@ export function MileSplitsTable({
           <h2 className={s.cardTitle}>App mile splits</h2>
         </div>
         <div className={s.insetNotice}>
-          Mile split data unavailable — no GPS data for this run
+          {splitHr?.note ?? "Mile split data unavailable — no GPS data for this run"}
         </div>
       </section>
     );
@@ -78,18 +82,20 @@ export function MileSplitsTable({
         <h2 className={s.cardTitle}>App mile splits</h2>
       </div>
 
-      <div className={s.tableWrap}>
-        <table className={s.table}>
+      {splitHr && <p className={s.caption}>{splitHr.note}</p>}
+      <div className={splitHr ? styles.wrap : s.tableWrap}
+        {...(splitHr ? {} : { tabIndex: 0, role: "region", "aria-label": "Mile split values" })}>
+        <table aria-label={splitHr ? "Pace and heart rate by app mile" : undefined} className={s.table}>
           <thead>
             <tr>
               <th>Mile</th>
               <th className={s.numCell}>Pace</th>
               <th className={s.numCell}>GAP</th>
-              <th className={s.numCell}>Heart Rate</th>
+              <th className={s.numCell} aria-label={splitHr ? "Heart rate" : undefined}>{splitHr ? "HR" : "Heart Rate"}</th>
             </tr>
           </thead>
           <tbody>
-            {splits.map((split: MileSplit) => {
+            {splits.map((split: MileSplit, index) => {
               const gap = gapPerMile?.[split.mile - 1];
               return (
                 <tr key={split.mile}>
@@ -98,29 +104,33 @@ export function MileSplitsTable({
                       ? `Mile ${split.mile} (${split.segmentMiles.toFixed(1)} mi)`
                       : `Mile ${split.mile}`}
                   </td>
-                  <td className={s.numCell}>
+                  <td className={s.numCell} data-label="Pace">
                     {formatPace(split.paceSecPerMile)} /mi
                   </td>
-                  <td className={s.numCell}>
+                  <td className={s.numCell} data-label="GAP">
                     {gap != null && gap > 0 ? (
                       <span>{formatPace(gap)} /mi</span>
                     ) : (
                       <span className="text-textSecondary">{"—"}</span>
                     )}
                   </td>
-                  <td className={s.numCell}>
+                  <td className={s.numCell} data-label="HR">
                     {split.avgBpm ? (
-                      hrTarget && isMileOverTarget(hrTarget, split.avgBpm) === true ? (
-                        <span className="text-warning" title="Over target">
+                      !splitHr?.issues?.[index] && hrTarget && isMileOverTarget(hrTarget, split.avgBpm) === true ? (
+                        <span className={splitHr ? styles.over : "text-warning"} title="Over target">
                           <span aria-hidden="true">{"\u25B2"} </span>
                           {Math.round(split.avgBpm)} bpm
                           <span className="sr-only"> (over target)</span>
                         </span>
                       ) : (
-                        <span>{Math.round(split.avgBpm)} bpm</span>
+                        <span>{Math.round(split.avgBpm)} bpm
+                          {splitHr?.issues?.[index] && <span className="block text-xs text-textSecondary">{splitHr.issues[index]}</span>}
+                        </span>
                       )
                     ) : (
-                      <span className="text-textSecondary">{"—"}</span>
+                      <span className="text-textSecondary">
+                        {splitHr?.issues?.[index] ?? (splitHr ? "Unavailable" : "—")}
+                      </span>
                     )}
                   </td>
                 </tr>

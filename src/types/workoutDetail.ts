@@ -114,6 +114,8 @@ export type RunningDynamics = Pick<DetailSession,
   "avgPowerW" | "maxPowerW" | "stepLengthM" | "groundContactMs" | "verticalOscillationCm" | "verticalRatioPct">;
 
 export interface DetailProjection {
+  /** Disabled Garmin candidate. Verification only, never a native mile HR cache. */
+  splitHeartRate?: import("@/utils/garminSplitHr").SplitHeartRateProof;
   runningDynamics?: RunningDynamics;
   geometry: Observations<GeometryPoint>;
   /** Full-resolution input only. Consumers still apply their own calculation gates. */

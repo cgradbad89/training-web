@@ -1,4 +1,7 @@
 import { permitsServices, serviceDenied } from "@/lib/deployment.server";
+import { reviewActiveMiles } from "@/lib/garmin/garminActiveMileReview.server";
+import { garminSplitHrEnabled } from "@/utils/garminSplitHrGate";
+import { activeMileMinimum } from "@/utils/garminActiveMile";
 import type { NormalizedDetail } from "@/types/workoutDetail";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
 import { webIdentity } from "@/lib/garmin/ownerWebIdentity.server";
@@ -103,6 +106,12 @@ export async function GET(request: Request) {
     // Keep the coordinate-only response and immutable publication unchanged.
     const session = detail.sessions[0];
     if (session.sport === "running") {
+      if (garminSplitHrEnabled()) {
+        // Only the approved v2 policy. Never retry a held mile with a
+        // different method, recover withheld geometry or read another object.
+        const corrected = "distanceSource" in stored && stored.distanceSource === "corrected";
+        projection.splitHeartRate = reviewActiveMiles(summary, record.summary, detail, projection, corrected, activeMileMinimum);
+      }
       const { avgPowerW, maxPowerW, stepLengthM, groundContactMs, verticalOscillationCm, verticalRatioPct } = session;
       projection.runningDynamics = { avgPowerW, maxPowerW, stepLengthM, groundContactMs, verticalOscillationCm, verticalRatioPct };
     }

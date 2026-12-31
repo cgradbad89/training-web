@@ -50,6 +50,7 @@ vi.mock("firebase/firestore", () => ({
 }));
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 
+import * as derived from "@/services/workoutDerivedClient";
 import PRComputerRunner from "@/components/PRComputerRunner";
 
 let container: HTMLDivElement;
@@ -238,6 +239,33 @@ describe("PRComputerRunner", () => {
     await runIdleWork();
     expect(h.computeAllPRs).toHaveBeenLastCalledWith([prior, next]);
     expect(h.batchUpdate.mock.calls.slice(2).map(([, patch]) => patch.prBadges)).toEqual([["5K"], []]);
+  });
+
+  it("keeps guarded badge writes ordered, skips Garmin and acknowledges only a successful save", async () => {
+    const guarded = vi.spyOn(derived, "guardedWrites").mockReturnValue(true);
+    const save = vi.spyOn(derived, "guardedDerived").mockResolvedValueOnce({}).mockRejectedValueOnce(Error("denied"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      h.workouts = [workout("a"), { ...workout("b"), sourceProvider: "garmin" }, workout("c")];
+      h.buildPRBadgeMap.mockReturnValue(new Map(h.workouts.map(w => [w.workoutId, ["mile"]])));
+      await mount();
+      await runIdleWork();
+      expect(save.mock.calls.map(([, id]) => id)).toEqual(["a", "c"]);
+      expect(save).toHaveBeenCalledWith("u1", "a", "badges", { prBadges: ["mile"] });
+      expect(h.batchCommit).not.toHaveBeenCalled();
+      expect(localStorage.setItem).not.toHaveBeenCalled();
+
+      h.workoutsMutationVersion++;
+      save.mockResolvedValue({});
+      await act(async () => root.render(<PRComputerRunner />));
+      await runIdleWork();
+      expect(save.mock.calls.map(([, id]) => id)).toEqual(["a", "c", "c"]);
+      expect(localStorage.setItem).toHaveBeenCalledTimes(1);
+    } finally {
+      log.mockRestore();
+      save.mockRestore();
+      guarded.mockRestore();
+    }
   });
 
   it("waits for authoritative overrides before writing badge changes", async () => {

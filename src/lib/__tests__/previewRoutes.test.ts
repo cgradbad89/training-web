@@ -10,6 +10,7 @@ const all = "DELETE GET HEAD OPTIONS PATCH POST PUT";
 const denied: Record<string, string> = {
   coach: "POST",
   "garmin/healthkit-link": "POST",
+  "garmin/running-vo2": "GET",
   "garmin/workouts": "GET POST",
   "garmin/workouts/manual": "POST",
   "garmin/workouts/manual/detail": "POST",

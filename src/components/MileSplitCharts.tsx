@@ -94,7 +94,8 @@ function PaceBarChart({ splits }: { splits: MileSplit[] }) {
 
 interface HRChartDatum {
   label: string;
-  bpm: number;
+  bpm: number | null;
+  coverage?: string | null;
 }
 
 function HRTooltip({
@@ -106,27 +107,31 @@ function HRTooltip({
 }) {
   if (!active || !payload?.length) return null;
   const d = payload[0].payload;
+  if (d.bpm == null) return null;
   return (
     <div className="bg-card border border-border rounded-lg px-3 py-2 shadow-md text-sm">
       <p className="font-medium text-textPrimary">{d.label}</p>
       <p className="text-textSecondary">{Math.round(d.bpm)} bpm</p>
+      {d.coverage && <p className="text-textSecondary">{d.coverage}</p>}
     </div>
   );
 }
 
-function HRLineChart({ splits }: { splits: MileSplit[] }) {
+function HRLineChart({ splits, measuredOnly, issues }: Omit<MileSplitChartsProps, "hasRoute">) {
   const data = useMemo<HRChartDatum[]>(() => {
-    return splits
-      .filter((s) => s.avgBpm != null && s.avgBpm >= 40 && s.avgBpm <= 220)
-      .map((s) => ({
-        label: s.isPartial
-          ? `Mile ${s.mile} (${s.segmentMiles.toFixed(1)})`
-          : `Mile ${s.mile}`,
-        bpm: s.avgBpm!,
-      }));
-  }, [splits]);
+    return splits.flatMap((s, index) => {
+      const bpm = s.avgBpm != null && s.avgBpm >= 40 && s.avgBpm <= 220 ? s.avgBpm : null;
+      if (bpm === null && !measuredOnly) return [];
+      return [{
+        label: s.isPartial ? `Mile ${s.mile} (${s.segmentMiles.toFixed(1)})` : `Mile ${s.mile}`,
+        bpm,
+        coverage: issues?.[index],
+      }];
+    });
+  }, [splits, measuredOnly, issues]);
 
-  if (data.length < 2) {
+  const bpms = data.flatMap(d => d.bpm === null ? [] : [d.bpm]);
+  if (bpms.length < 2 && !measuredOnly) {
     return (
       <section aria-label="Heart rate by mile" className={s.card}>
         <div className={s.cardHead}>
@@ -139,7 +144,6 @@ function HRLineChart({ splits }: { splits: MileSplit[] }) {
     );
   }
 
-  const bpms = data.map((d) => d.bpm);
   const domainMin = Math.floor(Math.min(...bpms) - 5);
   const domainMax = Math.ceil(Math.max(...bpms) + 5);
 
@@ -167,7 +171,8 @@ function HRLineChart({ splits }: { splits: MileSplit[] }) {
           />
           <Tooltip content={<HRTooltip />} />
           <Line
-            type="monotone"
+            type={measuredOnly ? "linear" : "monotone"}
+            connectNulls={false}
             dataKey="bpm"
             stroke="var(--color-chart-hr)"
             strokeWidth={2}
@@ -186,9 +191,11 @@ function HRLineChart({ splits }: { splits: MileSplit[] }) {
 interface MileSplitChartsProps {
   splits: MileSplit[];
   hasRoute: boolean;
+  measuredOnly?: boolean;
+  issues?: (string | null)[];
 }
 
-export function MileSplitCharts({ splits, hasRoute }: MileSplitChartsProps) {
+export function MileSplitCharts({ splits, hasRoute, measuredOnly, issues }: MileSplitChartsProps) {
   if (!hasRoute || splits.length === 0) return null;
 
   const hasHRData = splits.some((sp) => sp.avgBpm != null && sp.avgBpm >= 40 && sp.avgBpm <= 220);
@@ -196,7 +203,7 @@ export function MileSplitCharts({ splits, hasRoute }: MileSplitChartsProps) {
   return (
     <div className={hasHRData ? s.twoCol : undefined}>
       <PaceBarChart splits={splits} />
-      {hasHRData && <HRLineChart splits={splits} />}
+      {hasHRData && <HRLineChart splits={splits} measuredOnly={measuredOnly} issues={issues} />}
     </div>
   );
 }

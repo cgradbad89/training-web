@@ -1,3 +1,4 @@
+import { captureObserver } from "../data-reliability/receiptObserver";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Firestore as GoogleFirestore } from "@google-cloud/firestore";
 import { ExternalAccountClient, GoogleAuth } from "google-auth-library";
@@ -201,7 +202,8 @@ function respond(body: Record<string, unknown>, status: number) {
  * `?mode=preflight` authenticates, proves token exchange, bucket policy, least-privilege identities and
  * a one-document Firestore read, and creates no object.
  */
-export async function handleCaptureRequest(request: Request, deps: CaptureDeps): Promise<Response> {
+export async function handleCaptureRequest(request: Request, deps: CaptureDeps,
+  observation?: { active: ReturnType<typeof captureObserver> }): Promise<Response> {
   let settings: CaptureSettings | null;
   try {
     settings = readCaptureSettings(deps.env);
@@ -211,6 +213,7 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
   if (!settings) return respond({ status: "disabled" }, STATUS.disabled);
   if (!bearerMatches(request.headers.get("authorization"), settings.config.secret)) return respond({ status: "unauthorized" }, STATUS.unauthorized);
 
+  if (observation) observation.active = captureObserver(request, settings);
   const url = new URL(request.url);
   const fetcher = deps.request ?? fetch;
   const now = deps.now ?? (() => new Date().toISOString());
@@ -278,7 +281,7 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
     }
   };
   if (settings.autoEnroll) {
-    return runEnrolledCaptures({ request, settings, open, oidc, now, store, readSource, sleep: deps.sleep, requestedRace: url.searchParams.get("race") });
+    return runEnrolledCaptures({ observer: observation?.active, request, settings, open, oidc, now, store, readSource, sleep: deps.sleep, requestedRace: url.searchParams.get("race") });
   }
   let result: CaptureResult;
   try {
@@ -287,6 +290,7 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
   } catch {
     result = { status: "failed", reason: "invalid_capture" };
   }
+  observation?.active?.checkpoint(result);
   console.info(safeCaptureLog(result));
   const { status, checkpointDate, horizon, counts, generation, createdAt, reason, attempts, retentionLocked } = result;
   return respond({ status, checkpointDate, horizon, counts, generation, createdAt, reason, attempts, retentionLocked }, STATUS[status]);
@@ -302,7 +306,7 @@ async function runEnrolledCaptures(ctx: {
   request: Request; settings: CaptureSettings; open: NonNullable<CaptureDeps["createFirestore"]>; oidc: () => Promise<string>;
   now: () => string; store: CaptureStore; sleep?: (ms: number) => Promise<void>;
   readSource: (slot: Parameters<ReturnType<typeof createFirestoreCaptureReader>>[0]) => Promise<CaptureSource>;
-  requestedRace: string | null;
+  requestedRace: string | null; observer?: ReturnType<typeof captureObserver>;
 }): Promise<Response> {
   const { settings } = ctx;
   let discovered: RaceMeta[] | null = null;
@@ -336,6 +340,7 @@ async function runEnrolledCaptures(ctx: {
     } catch {
       result = { status: "failed", reason: "invalid_capture" };
     }
+    ctx.observer?.checkpoint(result);
     results.push({ ref: enrollmentReference(target), result });
     console.info(JSON.stringify({ ...JSON.parse(safeCaptureLog(result)), enrollment: enrollmentReference(target) }));
   }

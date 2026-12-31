@@ -16,6 +16,8 @@ import { publishedDetailIdentity, readPublishedWorkoutDetail, requiresPublishedD
 interface PublishedRouteOptions {
   workout?: WorkoutSourceFields;
   publishedReader?: WorkoutDetailReader;
+  /** Optional selected-detail consumer. Called only for the same live epoch. */
+  onPublishedProjection?: (projection: DetailProjection) => void;
 }
 
 function publishedRoute(uid: string, workoutId: string, options: PublishedRouteOptions,
@@ -102,7 +104,8 @@ export async function getRoutePoints(
   const epoch = sessionEpoch;
   if (options.workout && requiresPublishedDetail(options.workout)) {
     const projection = await publishedRoute(uid, workoutId, options, false);
-    if (!projection) return [];
+    if (!projection || epoch !== sessionEpoch) return [];
+    options.onPublishedProjection?.(projection);
     const route = options.geometryOnly ? projection.geometry : projection.altitudeRoute;
     return epoch === sessionEpoch && route?.status === "available" ? route.values : [];
   }
