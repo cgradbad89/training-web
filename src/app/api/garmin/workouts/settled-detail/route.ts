@@ -1,3 +1,4 @@
+import { permitsServices, serviceDenied } from "@/lib/deployment.server";
 import type { NormalizedDetail } from "@/types/workoutDetail";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
 import { webIdentity } from "@/lib/garmin/ownerWebIdentity.server";
@@ -39,6 +40,7 @@ function sessionLaps({ laps, sessions }: NormalizedDetail) {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
+  if (!permitsServices()) return serviceDenied();
   const reply = (value: unknown, status: number) => Response.json(value, {
     status, headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
   });

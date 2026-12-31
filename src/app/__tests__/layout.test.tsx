@@ -36,7 +36,17 @@ function applicationTree(page: string) {
 }
 
 describe("root authentication shell continuity", () => {
-  it.each(["production", "preview"])("hydrates and retains one eager owner session across navigation in %s", async deployment => {
+  it.each(["preview", "closed", undefined])("excludes the owner session in %s", mode => {
+    vi.stubEnv("TW_BUILD_DEPLOYMENT", mode);
+    vi.stubEnv("NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV", "production");
+    const tree = applicationTree("Private page");
+    expect(tree.type).not.toBe(AuthProvider);
+    expect(renderToString(tree)).not.toContain("Private page");
+    expect(h.subscribe).not.toHaveBeenCalled();
+  });
+
+  it.each(["production", "local"])("hydrates and retains one eager owner session across navigation in %s", async deployment => {
+    vi.stubEnv("TW_BUILD_DEPLOYMENT", deployment);
     vi.stubEnv("NEXT_PUBLIC_ENABLE_RACE_PERFORMANCE", "true");
     vi.stubEnv("NEXT_PUBLIC_RACE_PERFORMANCE_DEPLOYMENT_ENV", deployment);
     h.listener = null;

@@ -114,3 +114,42 @@ it("drops incomplete totals on hiding or disconnect, and only replaces a planned
     expect(incompleteRuns()).toBe(true);
   } finally { stop(); visibility.mockRestore(); }
 });
+
+it("accepts exactly 3200 qualified rows and rejects a nonempty sentinel page", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GARMIN_R1_FIXTURE", "true");
+  vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "demo-training");
+  identity.currentUser = { ...identity.currentUser };
+  let count = 3200;
+  const send = vi.fn(async (_url: string, request: RequestInit) => {
+    const { offset } = JSON.parse(String(request.body));
+    const rows = Array.from({ length: Math.min(20, count - offset) }, (_, index) => {
+      const i = offset + index;
+      return {
+        ...run,
+        workoutId: workoutId.slice(0, -12) + String(i).padStart(12, "0"),
+        startMs: run.startMs - i * 3600000,
+      };
+    });
+    return Response.json({ version: 12, rows, next: offset + rows.length < count ? offset + 20 : null });
+  });
+  send.mockResolvedValueOnce(new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(JSON.stringify({ version: 12, until: Date.now() + 19000 }) + "\n"));
+    },
+  }), { headers: { "content-type": "application/x-ndjson" } }));
+  vi.stubGlobal("fetch", send);
+  const ready = vi.fn();
+  const stop = watchRuns("test", ready);
+  try {
+    await vi.waitFor(() => expect(ready).toHaveBeenCalledWith(true));
+    expect(await combinedRuns("test", [])).toHaveLength(3200);
+    expect(send).toHaveBeenCalledTimes(161);
+    expect(incompleteRuns()).toBe(false);
+    count++;
+    await expect(combinedRuns("test", [])).rejects.toThrow("Stale run history");
+    expect(send).toHaveBeenCalledTimes(322);
+    expect(incompleteRuns()).toBe(true);
+  } finally {
+    stop();
+  }
+});

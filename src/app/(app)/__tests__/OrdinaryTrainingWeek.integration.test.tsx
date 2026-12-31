@@ -62,7 +62,7 @@ vi.mock("@/hooks/useAuth", () => ({
 }));
 vi.mock("@/contexts/AppDataContext", () => ({
   useAppData: () => ({
-    workouts: state.workouts, overrides: state.overrides, plans: state.plans,
+    workoutsHistoryComplete: true, workouts: state.workouts, overrides: state.overrides, plans: state.plans,
     races: [], userSettings: null, maxHr: 185, restingHr: 60,
     workoutsLoading: state.resolution.workouts === "loading",
     plansLoading: state.resolution.plans === "loading",
@@ -439,5 +439,25 @@ it("keeps a Sunday recording in its activity week when the existing plan matcher
   await showCurrentPage();
   expect(byKey("planned-running-run-plan-monday")).toBeTruthy();
   expect(byKey("actual-run-sunday-cross-week")).toBeNull();
+  expect(links()).toEqual([]);
+});
+
+it("credits Monday once while the corrected Sunday run stays in the recorded week", async () => {
+  vi.setSystemTime(new Date(2026, 11, 16, 12));
+  const sunday = activity("sunday", at(13), { distanceMiles: 2, sourceProvider: "apple" });
+  state.workouts = [sunday, excluded, withdrawn];
+  state.overrides.sunday = { ...appleOverride, workoutId: "sunday", distanceMilesOverride: 4 };
+  state.plans = [{ ...running, weeks: [
+    { weekNumber: 1, entries: [{ ...running.weeks[0].entries[0], distanceMiles: 5 }] },
+    { weekNumber: 2, entries: [{ id: "mon", weekIndex: 1, weekday: 1, dayOfWeek: 0,
+      distanceMiles: 7, runType: "outdoor", description: "Monday session" }] },
+  ] }];
+  await showCurrentPage();
+  expect(links()).toEqual(["/runs/sunday"]);
+  expect(byKey("run:sunday")?.textContent).toContain("4.00 mi");
+  expect(host.textContent).toContain("Plan mileage0.0 of 5.0 mi");
+  await click(host.querySelector('button[aria-label="Next week"]'));
+  expect(host.textContent).toContain("Plan mileage4.0 of 7.0 mi");
+  expect(byKey("planned-running-run-plan-mon")).toBeTruthy();
   expect(links()).toEqual([]);
 });

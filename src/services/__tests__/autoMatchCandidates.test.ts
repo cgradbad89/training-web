@@ -3,11 +3,13 @@ import * as firestore from "firebase/firestore";
 import {
   AUTO_MATCH_CANDIDATE_PAGE_SIZE,
   fetchAutoMatchCandidatesThroughDate,
+  onHealthWorkoutsSnapshot,
 } from "@/services/healthWorkouts";
 import { type HealthWorkout } from "@/types/healthWorkout";
 
 const h = vi.hoisted(() => ({
-  getDocs: vi.fn(),
+  getDocsFromServer: vi.fn(),
+  listen: vi.fn(),
 }));
 
 vi.mock("@/lib/firebase", () => ({ db: {} }));
@@ -16,7 +18,8 @@ vi.mock("firebase/firestore", async (importOriginal) => {
   return {
     ...actual,
     collection: vi.fn(() => ({ kind: "collection" })),
-    getDocs: h.getDocs,
+    onSnapshot: h.listen,
+    getDocsFromServer: h.getDocsFromServer,
     limit: vi.fn((count: number) => ({ kind: "limit", count })),
     orderBy: vi.fn((field: string, direction: string) => ({
       kind: "orderBy",
@@ -36,6 +39,7 @@ vi.mock("firebase/firestore", async (importOriginal) => {
   };
 });
 
+const metadata = { fromCache: false, hasPendingWrites: false };
 const dueDay = new Date(2026, 7, 1);
 
 function workout(id: string, startDate: Date): HealthWorkout {
@@ -73,7 +77,7 @@ function firestoreDocument(
 }
 
 beforeEach(() => {
-  h.getDocs.mockReset();
+  h.getDocsFromServer.mockReset();
   vi.mocked(firestore.collection).mockClear();
   vi.mocked(firestore.limit).mockClear();
   vi.mocked(firestore.orderBy).mockClear();
@@ -92,7 +96,7 @@ describe("fetchAutoMatchCandidatesThroughDate", () => {
     });
 
     expect(result).toEqual(firstPage);
-    expect(h.getDocs).not.toHaveBeenCalled();
+    expect(h.getDocsFromServer).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -117,13 +121,13 @@ describe("fetchAutoMatchCandidatesThroughDate", () => {
           )
       );
       for (const page of fullPages) {
-        h.getDocs.mockResolvedValueOnce({ docs: page });
+        h.getDocsFromServer.mockResolvedValueOnce({ metadata, docs: page });
       }
-      h.getDocs.mockResolvedValueOnce({ docs: [] });
+      h.getDocsFromServer.mockResolvedValueOnce({ metadata, docs: [] });
 
       const result = await fetchAutoMatchCandidatesThroughDate("u1", dueDay);
 
-      expect(h.getDocs).toHaveBeenCalledTimes(expectedQueries);
+      expect(h.getDocsFromServer).toHaveBeenCalledTimes(expectedQueries);
       expect(result).toHaveLength(total);
       expect(new Set(result.map((candidate) => candidate.workoutId)).size).toBe(
         total
@@ -159,7 +163,8 @@ describe("fetchAutoMatchCandidatesThroughDate", () => {
       new Date(2026, 7, 2, 12)
     );
     const cursor = { id: "page-1-last" };
-    h.getDocs.mockResolvedValueOnce({
+    h.getDocsFromServer.mockResolvedValueOnce({
+      metadata,
       docs: [firestoreDocument("due-candidate", new Date(2026, 7, 1, 8))],
     });
 
@@ -169,7 +174,7 @@ describe("fetchAutoMatchCandidatesThroughDate", () => {
     });
 
     expect(result.at(-1)?.workoutId).toBe("due-candidate");
-    expect(h.getDocs).toHaveBeenCalledTimes(1);
+    expect(h.getDocsFromServer).toHaveBeenCalledTimes(1);
     expect(firestore.startAfter).toHaveBeenCalledWith(cursor);
     expect(firestore.where).toHaveBeenCalledWith("isRunLike", "==", false);
     expect(firestore.where).toHaveBeenCalledWith(
@@ -197,16 +202,16 @@ describe("fetchAutoMatchCandidatesThroughDate", () => {
       "morning-candidate",
       new Date(2026, 7, 1, 8)
     );
-    h.getDocs
-      .mockResolvedValueOnce({ docs: page2 })
-      .mockResolvedValueOnce({ docs: [morningCandidate] });
+    h.getDocsFromServer
+      .mockResolvedValueOnce({ metadata, docs: page2 })
+      .mockResolvedValueOnce({ metadata, docs: [morningCandidate] });
 
     const result = await fetchAutoMatchCandidatesThroughDate("u1", dueDay, {
       initialCandidates: firstPage,
       initialCursor: { id: "page-1-last" } as never,
     });
 
-    expect(h.getDocs).toHaveBeenCalledTimes(2);
+    expect(h.getDocsFromServer).toHaveBeenCalledTimes(2);
     expect(firestore.startAfter).toHaveBeenNthCalledWith(2, page2.at(-1));
     expect(result.at(-1)?.workoutId).toBe("morning-candidate");
   });
@@ -217,7 +222,8 @@ describe("fetchAutoMatchCandidatesThroughDate", () => {
       AUTO_MATCH_CANDIDATE_PAGE_SIZE,
       new Date(2026, 7, 3, 12)
     );
-    h.getDocs.mockResolvedValueOnce({
+    h.getDocsFromServer.mockResolvedValueOnce({
+      metadata,
       docs: [firestoreDocument("only-remaining", new Date(2026, 7, 2, 8))],
     });
 
@@ -226,7 +232,7 @@ describe("fetchAutoMatchCandidatesThroughDate", () => {
       initialCursor: { id: "page-1-last" } as never,
     });
 
-    expect(h.getDocs).toHaveBeenCalledTimes(1);
+    expect(h.getDocsFromServer).toHaveBeenCalledTimes(1);
   });
 
   it("deduplicates workoutIds across the live and fetched pages", async () => {
@@ -235,7 +241,8 @@ describe("fetchAutoMatchCandidatesThroughDate", () => {
       AUTO_MATCH_CANDIDATE_PAGE_SIZE,
       new Date(2026, 7, 2, 12)
     );
-    h.getDocs.mockResolvedValueOnce({
+    h.getDocsFromServer.mockResolvedValueOnce({
+      metadata,
       docs: [
         firestoreDocument("duplicate-doc", new Date(2026, 7, 1, 9), "page-1-0"),
         firestoreDocument("new-candidate", new Date(2026, 7, 1, 8)),
@@ -251,4 +258,28 @@ describe("fetchAutoMatchCandidatesThroughDate", () => {
       .toHaveLength(1);
     expect(result).toHaveLength(AUTO_MATCH_CANDIDATE_PAGE_SIZE + 1);
   });
+});
+
+it("withholds cached and pending candidates until server confirmation and drops withdrawals", () => {
+  const onData = vi.fn();
+  onHealthWorkoutsSnapshot("fixture", { isRunLike: false }, onData);
+  const [, options, emit] = h.listen.mock.calls[0];
+  expect(options).toEqual({ includeMetadataChanges: true });
+  const doc = firestoreDocument("strength", dueDay);
+  for (const flag of ["fromCache", "hasPendingWrites"]) {
+    emit({ docs: [doc], metadata: { ...metadata, [flag]: true } });
+    expect(onData).toHaveBeenLastCalledWith([]);
+  }
+  emit({ docs: [doc], metadata });
+  expect(onData).toHaveBeenLastCalledWith([expect.objectContaining({ workoutId: doc.id })], doc, 1);
+  const withdrawn = { ...doc, data: () => ({ ...doc.data(), publicationStatus: "withdrawn" }) };
+  emit({ docs: [withdrawn], metadata });
+  expect(onData).toHaveBeenLastCalledWith([], withdrawn, 1);
+});
+
+it.each(["fromCache", "hasPendingWrites"])("rejects %s on a continuation page", async flag => {
+  h.getDocsFromServer.mockResolvedValueOnce({ metadata: { ...metadata, [flag]: true }, docs: [] });
+  await expect(fetchAutoMatchCandidatesThroughDate("fixture", dueDay, {
+    initialCandidates: [], initialDocumentCount: 250, initialCursor: { id: "cursor" } as never,
+  })).rejects.toThrow("Unconfirmed AutoMatch candidates");
 });

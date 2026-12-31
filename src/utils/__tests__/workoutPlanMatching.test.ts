@@ -114,3 +114,36 @@ describe("resolveCalendarWorkoutAssociations", () => {
     expect(result.matchedWorkoutIds.size).toBe(0);
   });
 });
+
+describe("reservation across passes", () => {
+  it("reserves before traversal, including a later plan and duplicate candidate rows", () => {
+    const done = entry("done", { completed: true, matchedWorkoutId: "used" });
+    const plans = [plan([entry("strict"), entry("otf", { category: "orangetheory" })]),
+      plan([done], { id: "other" })];
+    expect(matchWorkoutPlanSessions(plans, [workout("used"), workout("new"), workout("new")], today))
+      .toMatchObject([{ entryId: "strict", workout: { workoutId: "new" } }]);
+  });
+
+  it("respects exact legacy evidence and leaves unrelated manual completions alone", () => {
+    const recording = workout("legacy");
+    const entries = [entry("manual", { completed: true, completedAt: "manual" }),
+      entry("historical", { completed: true, completedAt: recording.startDate.toISOString() }),
+      entry("pending")];
+    const before = structuredClone(entries);
+    expect(assign(entries, [recording, { ...recording }, workout("other", 10)])).toMatchObject([
+      { entryId: "pending", workout: { workoutId: "other" } },
+    ]);
+    expect(entries).toEqual(before);
+  });
+
+  it("keeps existing shared links intact and refuses a third credit", () => {
+    const done = { completed: true, matchedWorkoutId: "shared" };
+    const entries = [entry("a", done), entry("b", done), entry("c")];
+    expect(assign(entries, [workout("shared")])).toEqual([]);
+    expect(resolve(entries, [workout("shared")]).recordingClaimCounts.get("shared")).toBe(2);
+  });
+
+  it("cannot update two sessions via one ambiguous persisted entry ID", () => {
+    expect(assign([entry("same"), entry("same")], [workout("one")])).toEqual([]);
+  });
+});

@@ -1,3 +1,4 @@
+import "@/lib/__tests__/productionDeployment";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toHubWorkout } from "@/lib/hubTrainingWeek";
 import { zonedWeekFor } from "@/lib/hubWeek";

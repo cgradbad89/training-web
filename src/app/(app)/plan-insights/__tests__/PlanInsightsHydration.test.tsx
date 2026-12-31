@@ -60,6 +60,8 @@ vi.mock("@/utils/bestEffortExtraction", async importOriginal => {
   return { ...actual, buildBestEffortSegments: vi.fn(actual.buildBestEffortSegments) };
 });
 
+import { PlanCompletionSummary } from "@/components/PlanCompletionSummary";
+import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import PlanInsightsPage from "../page";
 import { currentFixture } from "@/utils/__tests__/fixtures/currentPerformanceFixture";
 import { AppDataProvider, useAppData, type AppDataContextValue } from "@/contexts/AppDataContext";
@@ -99,6 +101,7 @@ async function mount() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  h.workouts.mockReset(); h.overrides.mockReset();
   window.history.replaceState(null, "", "/plan-insights");
   h.isSessionCurrent.mockImplementation(epoch => epoch === h.sessionEpoch);
   h.pathname = "/plan-insights";
@@ -483,6 +486,205 @@ describe("Plan Insights verified mileage", () => {
     expect(container.textContent).not.toContain("Completed sessions · 4 weeks0");
   });
 
+  it("bounds consecutive failures, skips offline and hidden resumes and cleans up the retained route", async () => {
+    setReport({ workouts: [observed("apple", "2026-10-12", 5)] });
+    const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const add = vi.spyOn(window, "addEventListener");
+    const remove = vi.spyOn(window, "removeEventListener");
+    const docAdd = vi.spyOn(document, "addEventListener");
+    const docRemove = vi.spyOn(document, "removeEventListener");
+    h.overrides.mockRejectedValue(Error("offline"));
+    await mount();
+    const resume = () => act(async () => { window.dispatchEvent(new Event("online")); });
+    await resume();
+    online.mockReturnValue(true);
+    visible.mockReturnValue("hidden");
+    await resume();
+    visible.mockReturnValue("visible");
+    await act(async () => { window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: false })); });
+    expect(h.overrides).toHaveBeenCalledOnce();
+    await resume();
+    await resume();
+    await resume();
+    expect(h.overrides).toHaveBeenCalledTimes(2);
+    expect(mileageCell(1)).toBe("5.0 / —");
+    expect(week(1).textContent).not.toContain("0/1 matched");
+    const listeners = add.mock.calls.filter(([event]) => event === "online");
+    expect(listeners).toHaveLength(1);
+    const retry = listeners[0][1];
+    expect(add).toHaveBeenCalledWith("pageshow", retry);
+    expect(docAdd).toHaveBeenCalledWith("visibilitychange", retry);
+    h.pathname = "/runs";
+    await act(async () => root.render(<AppDataProvider uid="u1"><Page /></AppDataProvider>));
+    expect(remove).toHaveBeenCalledWith("online", retry);
+    expect(remove).toHaveBeenCalledWith("pageshow", retry);
+    expect(docRemove).toHaveBeenCalledWith("visibilitychange", retry);
+    vi.setSystemTime(Date.now() + 31_000);
+    await resume();
+    expect(h.overrides).toHaveBeenCalledTimes(2);
+    h.overrides.mockResolvedValue({});
+    h.pathname = "/plan-insights";
+    await act(async () => root.render(<AppDataProvider uid="u1"><Page /></AppDataProvider>));
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+    expect(h.overrides).toHaveBeenCalledTimes(3);
+    for (const source of [h.workouts, h.plans, h.races, h.settings]) expect(source).toHaveBeenCalledOnce();
+  });
+
+  it("shares the recovery floor across rapid route remounts and rejects a retired owner's pending retry", async () => {
+    setReport({ workouts: [observed("apple", "2026-10-12", 5)] });
+    h.overrides.mockRejectedValue(Error("offline"));
+    await mount();
+    for (let i = 0; i < 3; i++) {
+      await act(async () => root.render(<AppDataProvider uid="u1"><div /></AppDataProvider>));
+      await act(async () => root.render(<AppDataProvider uid="u1"><Page /></AppDataProvider>));
+    }
+    expect(h.overrides).toHaveBeenCalledTimes(2);
+    expect(h.workouts).toHaveBeenCalledOnce();
+    vi.setSystemTime(Date.now() + 31000);
+    const old = deferred<Record<string, unknown>>();
+    h.overrides.mockReturnValueOnce(old.promise);
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(h.overrides).toHaveBeenCalledTimes(3);
+    h.overrides.mockResolvedValue({});
+    await act(async () => root.render(<AppDataProvider uid="u2"><Page /></AppDataProvider>));
+    await act(async () => old.resolve({ apple: { isExcluded: true } }));
+    expect(h.overrides).toHaveBeenLastCalledWith("u2");
+    expect(appData.overrides).toEqual({});
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+  });
+
+  it("retries a late startup failure once after reconnect without polling or a second event", async () => {
+    setReport({ workouts: [observed("apple", "2026-10-12", 5)] });
+    let fail!: () => void;
+    h.overrides.mockReturnValueOnce(new Promise((_, reject) => { fail = () => reject(Error("late")); }));
+    h.overrides.mockRejectedValueOnce(Error("still offline"));
+    await mount();
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(h.overrides).toHaveBeenCalledOnce();
+    const now = Date.now();
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now });
+    await act(async () => fail());
+    await act(async () => vi.advanceTimersByTimeAsync(30000));
+    expect(h.overrides).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(120000));
+    expect(h.overrides).toHaveBeenCalledTimes(2);
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(h.overrides).toHaveBeenCalledTimes(3);
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+  });
+
+  it("retries only a failed overlap on a visible return and restores confirmed zero matches", async () => {
+    setReport({});
+    await mount();
+    h.delta.mockRejectedValueOnce(Error("interrupted")).mockResolvedValue([]);
+    for (const count of [1, 2]) {
+      vi.setSystemTime(Date.now() + 31000);
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(h.delta).toHaveBeenCalledTimes(count);
+      expect(mileageCell(1)).toContain(count === 1 ? "5.0 / —" : "5.0 / 0.0");
+    }
+    expect(week(1).textContent).toContain("0/1 matched");
+    expect(h.workouts).toHaveBeenCalledOnce();
+    expect(h.overrides).toHaveBeenCalledOnce();
+  });
+
+  it("reconciles a pre-Garmin week and a corrected mixed week with Calendar by exact ID", async () => {
+    const plan = setReport({ entries: [
+      planEntry("first", 0, 1, 4), planEntry("second", 1, 1, 5), planEntry("third", 1, 3, 3),
+    ], workouts: [
+      observed("old", "2026-10-12", 4, { sourceName: "Apple Watch" }),
+      observed("bonus", "2026-10-16", 2),
+      observed("a", "2026-10-19", 4), observed("copy", "2026-10-19", 4),
+      observed("g", "2026-10-21", 3, { sourceProvider: "garmin", sourceName: "Garmin" }),
+    ] });
+    h.overrides.mockResolvedValue({ a: { distanceMilesOverride: 5 }, copy: { isExcluded: true } });
+    await mount();
+    const { buildCalendarEvents } = await import("@/utils/planCalendar");
+    const { selectEffectiveWorkouts } = await import("@/utils/selectActiveWorkouts");
+    const events = buildCalendarEvents([plan], selectEffectiveWorkouts(appData.workouts, appData.overrides))
+      .filter(e => e.kind === "planned-running" && e.activity);
+    expect(events.map(e => e.activity?.workoutId)).toEqual(["old", "a", "g"]);
+    expect(events.map(e => e.activity?.distanceMiles)).toEqual([4, 5, 3]);
+    expect(mileageCell(1)).toContain("4.0 / 4.0");
+    expect(week(1).textContent).toContain("1/1 matched");
+    expect(week(1).cells[2].textContent).toContain("10:00");
+    expect(mileageCell(2)).toContain("8.0 / 8.0");
+    expect(week(2).cells[2].textContent).toContain("8:45");
+    expect(week(2).textContent).toContain("2/2 matched");
+    expect(chart().map(row => row.actual)).toEqual([6, 8]);
+    expect(h.workouts).toHaveBeenCalledOnce();
+    expect(h.delta).not.toHaveBeenCalled();
+  });
+
+  it.each(["online", "pageshow", "visibilitychange"])("recovers failed corrections on %s without a reload", async event => {
+    setReport({ workouts: [observed("apple", "2026-10-12", 4)] });
+    h.overrides.mockRejectedValueOnce(new Error("interrupted"));
+    await mount();
+    expect(mileageCell(1)).toBe("5.0 / —");
+    const pending = deferred<Record<string, unknown>>();
+    h.overrides.mockReturnValueOnce(pending.promise);
+    const resume = () => event === "visibilitychange" ? document.dispatchEvent(new Event(event))
+      : window.dispatchEvent(event === "pageshow" ? Object.assign(new Event(event), { persisted: true }) : new Event(event));
+    await act(async () => { resume(); resume(); });
+    expect(h.overrides).toHaveBeenCalledTimes(2);
+    expect(report().querySelector("#weekly-actuals-notice")?.textContent).toContain("Waiting for workout records");
+    expect(report().querySelector("table")?.getAttribute("aria-describedby")).toBe("weekly-actuals-notice");
+    expect(mileageCell(1)).toBe("5.0 / —");
+    await act(async () => pending.resolve({ apple: { distanceMilesOverride: 5 } }));
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+    expect(report().querySelector("#weekly-actuals-notice")).toBeNull();
+    await act(async () => { resume(); });
+    expect(h.overrides).toHaveBeenCalledTimes(2);
+    expect(h.workouts).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers on return to the same provider and recomputes a revised schedule", async () => {
+    const plan = setReport({ workouts: [observed("early", "2026-10-12", 5)] });
+    h.overrides.mockRejectedValueOnce(new Error("connection lost"));
+    await mount();
+    expect(mileageCell(1)).toBe("5.0 / —");
+    await act(async () => root.render(<AppDataProvider uid="u1"><div /></AppDataProvider>));
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(h.overrides).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(<AppDataProvider uid="u1"><Page /></AppDataProvider>));
+    expect(mileageCell(1)).toContain("5.0 / 5.0");
+    expect(h.workouts).toHaveBeenCalledTimes(1);
+    const revised = { ...plan.weeks[0], entries: [planEntry("changed", 0, 5, 6)] };
+    h.plans.mockResolvedValue([{ ...plan, weeks: [revised, plan.weeks[1]] }]);
+    await act(async () => appData.refreshPlans());
+    expect(mileageCell(1)).toContain("6.0 / 0.0");
+    expect(week(1).textContent).toContain("0/1 matched");
+    expect(chart()[0].actual).toBe(5);
+    act(() => week(1).querySelector("button")!.click());
+    expect(report().querySelector('#actual-planned a[href="/runs/early"]')).toBeNull();
+  });
+
+  it("restores a closed mixed-source week after interrupted startup and a delayed full read", async () => {
+    setReport({ entries: [planEntry("a", 0, 1, 5), planEntry("g", 0, 3, 3), planEntry("next", 1, 1, 7)] });
+    h.workouts.mockRejectedValueOnce(new Error("offline"));
+    h.overrides.mockResolvedValue({ apple: { distanceMilesOverride: 5 }, duplicate: { isExcluded: true } });
+    await mount();
+    expect(mileageCell(1)).toBe("8.0 / —");
+    const pending = deferred<HealthWorkout[]>();
+    h.workouts.mockReturnValueOnce(pending.promise);
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(container.querySelector("#actual-planned")).toBeNull();
+    await act(async () => pending.resolve([
+      observed("garmin", "2026-10-14", 3, { sourceProvider: "garmin", sourceName: "Garmin" }),
+      observed("apple", "2026-10-12", 4, { sourceName: "Apple Health" }),
+      observed("duplicate", "2026-10-12", 4),
+    ]));
+    expect(mileageCell(1)).toContain("8.0 / 8.0");
+    expect(week(1).cells[2].textContent).toContain("8:45");
+    expect(week(1).textContent).toContain("2/2 matched");
+    expect(chart().map(row => row.actual)).toEqual([8, 0]);
+    act(() => week(1).querySelector("button")!.click());
+    for (const id of ["apple", "garmin"]) expect(report().querySelectorAll(`#actual-planned a[href="/runs/${id}"]`)).toHaveLength(1);
+    expect(report().querySelector('a[href="/runs/duplicate"]')).toBeNull();
+  });
+
   it("keeps partial-history observations separate from current and closed-week totals", async () => {
     const workouts = [observed("recorded", "2026-10-19", 7),
       ...Array.from({ length: 999 }, (_, i) => observed(`other-${i}`, "2026-10-18", 0, {
@@ -500,6 +702,11 @@ describe("Plan Insights verified mileage", () => {
     expect(mileageCell(2)).toBe("7.0 / —");
     expect(currentProgress()).toContain("actual unavailable");
     expect(container.textContent).not.toContain("Recorded mileage change:");
+    h.workouts.mockResolvedValue([workouts[0], observed("older", "2026-10-12", 5)]);
+    await act(async () => appData.refreshWorkouts());
+    expect(chart().map(row => row.actual)).toEqual([5, 7]);
+    expect(week(1).textContent).toContain("1/1 matched");
+    expect(week(2).textContent).toContain("1/1 matched");
   });
 
   it("retains scheduled values for a week cut short by a past race and weeks beyond it", async () => {
@@ -515,19 +722,84 @@ describe("Plan Insights verified mileage", () => {
   it("withholds totals when the same raw match reaches two weeks through a duplicate entry ID", async () => {
     const sunday = observed("shared", "2026-10-18", 5);
     const plan = setReport({ workouts: [sunday], entries: [planEntry("duplicate", 0, 1, 5), planEntry("duplicate", 1, 1, 7)] });
-    expect(buildPlanAdherence(plan, [sunday], { maxHr: 185 }).weeks.map((row) => row.actualMiles)).toEqual([5, 5]);
+    expect(buildPlanAdherence(plan, [sunday], { maxHr: 185 }).weeks.map((row) => row.actualMiles)).toEqual([0, 0]);
     await mount();
     expect(report().textContent).toContain("assignments across plan weeks need review");
     expect(chart().map((row) => row.actual)).toEqual([null, null]);
     expect(mileageCell(1)).toBe("5.0 / —");
     expect(mileageCell(2)).toBe("7.0 / —");
     expect(report().querySelector('a[href="/runs/shared"]')).toBeNull();
+    await showCompletion(plan);
+    expect(container.textContent).toContain("assignments need review");
+    expect(container.querySelector('[aria-label="Weekly chart input"]')).toBeNull();
   });
 
-  it("withholds a match-plus-bonus repeat when the matched entry is outside the race report", async () => {
+  it("reports the same corrected cross-week credit and genuine bonus in Plan Insights and completion", async () => {
+    const primary = observed("sunday", "2026-10-18", 2, { sourceProvider: "apple" });
+    const plan = setReport({ entries: [planEntry("monday", 1, 1, 5)], workouts: [
+      primary, observed("garmin-extra", "2026-10-15", 3, { sourceProvider: "garmin" }),
+      observed("gone", "2026-10-19", 8, { publicationStatus: "withdrawn" }),
+      observed("excluded", "2026-10-19", 6),
+    ] });
+    h.overrides.mockResolvedValue({
+      sunday: { workoutId: "sunday", distanceMilesOverride: 4, durationSecondsOverride: 2400 },
+      excluded: { workoutId: "excluded", isExcluded: true },
+    });
+    await mount();
+    expect(chart().map(row => row.actual)).toEqual([3, 4]);
+    expect(mileageCell(2)).toContain("5.0 / 4.0");
+    expect(currentProgress()).toContain("4.0 / 5.0 mi");
+    expect(report().textContent).toContain("7.0 / 5.0 mi");
+    expect(report().querySelector('a[href="/runs/sunday"]')).toBeTruthy();
+    expect(primary.distanceMiles).toBe(2);
+    await showCompletion(plan);
+    expect(container.textContent).toContain("Mileage7.0 / 5.0");
+    expect(container.textContent).toContain("Runs1 / 1");
+    expect(completionChart()).toEqual([3, 4]);
+  });
+
+  const completionChart = () => JSON.parse(container.querySelector('[aria-label="Weekly chart input"]')!.textContent!)
+    .map((point: { actual: number }) => point.actual);
+  async function showCompletion(plan: RunningPlan) {
+    const completed: RunningPlan = { ...plan, status: "completed", isActive: false };
+    const rows = selectEffectiveWorkouts(appData.workouts, appData.overrides);
+    await act(async () => root.render(<AppDataProvider uid="u1">
+      <PlanCompletionSummary plan={completed} activities={rows} />
+    </AppDataProvider>));
+  }
+
+  it("reports the Sunday recording as four miles only in Monday's week across both views", async () => {
+    const plan = setReport({ workouts: [observed("early", "2026-10-18", 4)] });
+    await mount();
+    expect(chart().map(row => row.actual)).toEqual([0, 4]);
+    expect(currentProgress()).toContain("4.0 / 7.0 mi");
+    await showCompletion(plan);
+    expect(completionChart()).toEqual([0, 4]);
+    expect(container.textContent).toContain("Mileage4.0 / 12.0");
+  });
+
+  it("withholds incomplete completed-plan totals even with an observed match", async () => {
+    const plan = setReport({ workouts: [observed("early", "2026-10-18", 4),
+      ...Array.from({ length: 999 }, (_, i) => observed("other-" + i, "2026-10-12", 0, { isRunLike: false }))] });
+    await mount();
+    await showCompletion(plan);
+    expect(container.textContent).toContain("Completion totals are unavailable");
+    expect(container.querySelector('[aria-label="Weekly chart input"]')).toBeNull();
+  });
+
+  it("withholds duplicate recording identities from both summary charts", async () => {
+    const run = observed("repeat", "2026-10-18", 4);
+    const plan = setReport({ workouts: [run, { ...run }] });
+    await mount();
+    expect(chart().map(row => row.actual)).toEqual([null, null]);
+    await showCompletion(plan);
+    expect(container.textContent).toContain("assignments need review");
+  });
+
+  it("withholds a cross-week match when the matched entry is outside the race report", async () => {
     const sunday = observed("boundary", "2026-10-18", 5);
     const plan = setReport({ raceDate: "2026-10-18", workouts: [sunday] });
-    expect(buildPlanAdherence(plan, [sunday], { maxHr: 185 }).weeks.map((row) => row.actualMiles)).toEqual([5, 5]);
+    expect(buildPlanAdherence(plan, [sunday], { maxHr: 185 }).weeks.map((row) => row.actualMiles)).toEqual([0, 5]);
     await mount();
     expect(report().textContent).toContain("assignments across plan weeks need review");
     expect(chart().map((row) => row.actual)).toEqual([null, null]);

@@ -1,5 +1,6 @@
 'use client'
 
+import { buildDeployment } from '@/lib/deployment'
 import { useCallback, useEffect, useState, useRef } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useAuth } from '@/hooks/useAuth'
@@ -19,6 +20,12 @@ export default function CoachPage() {
   const { user, sessionEpoch, isSessionCurrent } = useAuth()
   const pathname = usePathname()
   if (!user?.uid || pathname !== '/coach') return null
+  if (buildDeployment() === 'preview') return (
+    <section>
+      <h1 className="text-2xl font-bold">AI Coach</h1>
+      <p className="mt-2 text-textSecondary">Coach requests are disabled in this read-only preview.</p>
+    </section>
+  )
   return <CoachPrompt
     key={`${user.uid}:${sessionEpoch}`}
     uid={user.uid}

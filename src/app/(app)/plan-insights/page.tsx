@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useEffectEvent, useMemo, useRef } from "react";
 import { Shield, BotMessageSquare } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -18,7 +18,7 @@ import type { PlanEstimates } from "@/components/insights/RacePerformancePanel";
 import styles from "./plan.module.css";
 
 import { useAuth } from "@/hooks/useAuth";
-import { useAppData } from "@/contexts/AppDataContext";
+import { useAppData, WORKOUT_AUTO_REFRESH_INTERVAL_MS } from "@/contexts/AppDataContext";
 import { isPhysiologyHydrationEnabled, isRacePerformanceDisplayEnabled } from "@/lib/racePerformanceGate";
 import { RacePerformancePanel, useEstimateDay } from "@/components/insights/RacePerformancePanel";
 import { usePhysiologyEvidence } from "@/hooks/usePhysiologyEvidence";
@@ -82,6 +82,10 @@ function SectionHeader({
   );
 }
 
+// A provider generation owns stable refresh callbacks across route remounts.
+// Weak keys retain only the retry time, never an owner or workout payload.
+const lastRetry = new WeakMap<() => Promise<void>, number>();
+
 export default function PlanInsightsPage() {
   const racePerformanceEnabled = isRacePerformanceDisplayEnabled();
   const { user, sessionEpoch, isSessionCurrent } = useAuth();
@@ -104,6 +108,10 @@ export default function PlanInsightsPage() {
   // Shared cross-page data now comes from AppDataContext instead of a per-page
   // Promise.all fetch.
   const {
+    refreshWorkouts,
+    refreshOverrides,
+    refreshPlans,
+    refreshRaces,
     workouts: rawWorkouts,
     overrides,
     plans: allPlans,
@@ -121,6 +129,67 @@ export default function PlanInsightsPage() {
     racesResolution,
     settingsResolution,
   } = useAppData();
+
+  // AppData survives navigation. Retry only failed inputs on a visible
+  // return. One delayed attempt covers a failure settling after reconnect.
+  // A persistent error must not turn into a polling loop.
+  const retryFailedSources = useEffectEvent((resume: boolean) => {
+    if (document.visibilityState !== "visible" || !navigator.onLine) return;
+    const sources = [
+      [workoutsResolution, refreshWorkouts],
+      [overridesResolution, refreshOverrides],
+      [plansResolution, refreshPlans],
+      [racesResolution, refreshRaces],
+    ] as const;
+    let delay = Infinity;
+    for (const [resolution, refresh] of sources) {
+      if (resolution !== "error") continue;
+      const last = lastRetry.get(refresh);
+      if (last !== undefined) {
+        if (!resume) continue;
+        const remaining = WORKOUT_AUTO_REFRESH_INTERVAL_MS - (Date.now() - last);
+        if (remaining > 0) {
+          delay = Math.min(delay, remaining);
+          continue;
+        }
+      }
+      lastRetry.set(refresh, Date.now());
+      if (refresh === refreshWorkouts) void refreshWorkouts({ retryFailed: true });
+      else void refresh();
+    }
+    return delay;
+  });
+  useEffect(() => {
+    if (!pageActive) return;
+    let trailing: number | undefined;
+    function retry(event?: Event) {
+      if (event?.type === "pageshow" && !(event as PageTransitionEvent).persisted) return;
+      window.clearTimeout(trailing);
+      const delay = retryFailedSources(true);
+      if (delay !== undefined && delay < Infinity) trailing = window.setTimeout(retry, delay);
+    }
+    retry();
+    window.addEventListener("online", retry);
+    window.addEventListener("pageshow", retry);
+    document.addEventListener("visibilitychange", retry);
+    return () => {
+      window.clearTimeout(trailing);
+      window.removeEventListener("online", retry);
+      window.removeEventListener("pageshow", retry);
+      document.removeEventListener("visibilitychange", retry);
+    };
+  }, [pageActive]);
+  useEffect(() => {
+    if (!pageActive) return;
+    if (workoutsResolution === "success") lastRetry.delete(refreshWorkouts);
+    if (overridesResolution === "success") lastRetry.delete(refreshOverrides);
+    if (plansResolution === "success") lastRetry.delete(refreshPlans);
+    if (racesResolution === "success") lastRetry.delete(refreshRaces);
+    if (![workoutsResolution, overridesResolution, plansResolution, racesResolution].includes("error")) return;
+    const timer = window.setTimeout(() => retryFailedSources(false), WORKOUT_AUTO_REFRESH_INTERVAL_MS);
+    return () => window.clearTimeout(timer);
+  }, [pageActive, workoutsResolution, overridesResolution, plansResolution, racesResolution,
+    refreshWorkouts, refreshOverrides, refreshPlans, refreshRaces]);
 
   // Apply overrides and drop excluded workouts — same processing the old
   // per-page fetch did inline before setting local state.
@@ -423,8 +492,9 @@ export default function PlanInsightsPage() {
       activePlan !== null &&
       reportMatches !== null &&
       activityReady &&
-      hasUnsafePlanMileageMembership(activePlan, reportRuns, actualVsPlannedWeeks, reportMatches),
-    [activePlan, activityReady, reportRuns, actualVsPlannedWeeks, reportMatches],
+      (!!adherence?.ambiguousMembership ||
+        hasUnsafePlanMileageMembership(activePlan, reportRuns, actualVsPlannedWeeks, reportMatches, raceDateCutoff)),
+    [activePlan, activityReady, reportRuns, actualVsPlannedWeeks, reportMatches, adherence, raceDateCutoff],
   );
   const canReportMileage = completeHistory && !hasUnsafeMileage;
   // Default-expanded week: the current plan week (same date math as
@@ -920,7 +990,13 @@ export default function PlanInsightsPage() {
                 onToggleEarlier={setEarlierOpen}
                 onSelect={openReviewSession}
               />
-              <ActualTable {...summaryScope} expanded={expandedWeeks} toggle={toggleWeek} byId={reportRunsById} />
+              <ActualTable
+                {...summaryScope}
+                notice={trainingReportNotice ?? (hasUnsafeMileage ? "Workout assignments across plan weeks need review." : null)}
+                expanded={expandedWeeks}
+                toggle={toggleWeek}
+                byId={reportRunsById}
+              />
             </section>
           )}
           {training && (

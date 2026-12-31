@@ -1,4 +1,5 @@
 // @vitest-environment node
+import "@/lib/__tests__/productionDeployment";
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 vi.mock('../../../../../tools/race-validation/capture-service', () => ({ handleCaptureRequest: vi.fn() }))
 vi.mock('../../../../../tools/race-validation/prediction-service', () => ({ handlePredictionValidation: vi.fn() }))

@@ -72,6 +72,7 @@ if (process.env.TW_FIXTURE_BUILD_CONTEXT !== "local-export-v1" ||
 }
 
 const config = {
+  env: { TW_BUILD_DEPLOYMENT: "local" }, // The guarded local compiler substitutes its own AuthProvider.
   output: "export",
   outputFileTracingRoot: resolve(source, ".."),
   experimental: { cpus: 2, externalDir: true },

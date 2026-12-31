@@ -1,5 +1,6 @@
 "use client";
 
+import { buildDeployment } from "@/lib/deployment";
 import React, {
   Suspense,
   useState,
@@ -316,7 +317,9 @@ function RunRow({
             event.currentTarget.querySelector("button")?.focus();
           }
         }} data-shoe-dropdown="true" onClick={(e) => e.stopPropagation()}>
-          {shoeName ? (
+          {buildDeployment() === "preview" ? (
+            <span className="text-xs">{shoeName || "Unassigned"}</span>
+          ) : shoeName ? (
             <button
               aria-expanded={isDropdownOpen} onClick={onToggleDropdown}
               data-shoe-dropdown="true"

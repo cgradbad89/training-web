@@ -1,4 +1,5 @@
 // Only the generated review namespace exists. No SDK, transport, storage or writes.
+import { buildDeployment } from "@/lib/deployment";
 import { fixtureUid, generateRecords, unavailable } from "./records";
 
 const database = Symbol("generated-review database");
@@ -16,14 +17,31 @@ let rows: ReadonlyMap<string, Fields> | undefined;
 let deniedWrites = 0;
 let generation = 0;
 
+let failCorrectionsOnce = false;
+
 export function startRecords() {
   generation++;
-  rows = generateRecords();
+  const preview = buildDeployment() === "preview";
+  const scenario = preview ? new URLSearchParams(location.search).get("history") : null;
+  const records = generateRecords(new Date(), preview);
+  failCorrectionsOnce = scenario === "recover";
+  if (scenario === "incomplete") {
+    // Fill the raw query with tombstones. No additional visible activities.
+    const prefix = `users/${fixtureUid}/healthWorkouts/`;
+    const count = [...records.keys()].filter(path => path.startsWith(prefix)).length;
+    for (let i = count; i < 1000; i++) {
+      records.set(prefix + "withdrawn-" + i, {
+        startDate: "2000-01-01T00:00:00.000Z", publicationStatus: "withdrawn",
+      });
+    }
+  }
+  rows = records;
   deniedWrites = 0;
 }
 
 export function stopRecords() {
   rows = undefined;
+  failCorrectionsOnce = false;
   deniedWrites = 0;
 }
 
@@ -148,7 +166,15 @@ export async function getDocs(ref: Reference) {
   }
   return { docs, empty: !docs.length, size: docs.length, metadata, forEach: (fn: (row: Snapshot) => void) => docs.forEach(fn) };
 }
-export const getDocsFromServer = getDocs;
+export async function getDocsFromServer(ref: Reference) {
+  const session = generation;
+  const result = await getDocs(ref);
+  if (session === generation && failCorrectionsOnce && ref.path === `users/${fixtureUid}/workoutOverrides`) {
+    failCorrectionsOnce = false;
+    return { ...result, metadata: { ...metadata, fromCache: true } };
+  }
+  return result;
+}
 export async function getDoc(ref: Reference) {
   return snapshot(ref.path, source(ref.path).get(ref.path));
 }

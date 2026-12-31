@@ -232,7 +232,7 @@ describe("Phase 2A authenticated training session lifecycle", () => {
     expect(renders[before].data).toMatchObject({ workoutsLoading: true, plansLoading: true, racesLoading: true, overridesLoading: true, settingsLoading: true });
     loaders(1); expect(h.delta).not.toHaveBeenCalled();
     expect(latest.trainingActivated).toBe(true); expect(latest.workouts).toEqual(data().W);
-    expect(h.W).toHaveBeenCalledWith("A", { limitCount: 1000, serverOnly: true });
+    expect(h.W).toHaveBeenCalledWith("A", { limitCount: 1000, serverOnly: true, onHistory: expect.any(Function) });
     expect(h.listenerStarts).toBe(1); expect(h.idleStarts).toBe(1);
     await runIdle(); expect(h.computePR).toHaveBeenCalledTimes(1);
   });
@@ -284,7 +284,7 @@ describe("Phase 2A authenticated training session lifecycle", () => {
     expectResident(refs); expect(container.textContent).not.toContain("cold-loading");
     expect(latest).toMatchObject({ workoutsRefreshing: true, plansRefreshing: true, racesRefreshing: true, overridesRefreshing: true, settingsRefreshing: true });
     expect(h.W).toHaveBeenCalledTimes(1); expect(h.delta).toHaveBeenCalledTimes(1);
-    expect(h.delta).toHaveBeenCalledWith("A", workoutDeltaStartDate(data().W[0].startDate), undefined, { serverOnly: true });
+    expect(h.delta).toHaveBeenCalledWith("A", workoutDeltaStartDate(data().W[0].startDate), undefined, { serverOnly: true, onHistory: expect.any(Function) });
     for (const fn of [h.P, h.R, h.O, h.H]) expect(fn).toHaveBeenCalledTimes(2);
     await visible(); expect(h.delta).toHaveBeenCalledTimes(1);
     await finish(pending); await visible(); expect(h.delta).toHaveBeenCalledTimes(1);

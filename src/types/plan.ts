@@ -128,7 +128,7 @@ export const WORKOUT_CATEGORY_HK_TYPES: Record<WorkoutCategory, string[]> = {
     'core_training',
     'strength_training',
   ],
-  orangetheory: [], // manual complete only — no auto-match
+  orangetheory: [], // AutoMatch considers remaining non-runs after strict categories
   cycling: ['cycling', 'indoorCycling'],
   pilates: ['pilates', 'mindAndBody', 'mind_and_body'],
   yoga: ['yoga'],

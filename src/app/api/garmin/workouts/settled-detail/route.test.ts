@@ -1,4 +1,5 @@
 // @vitest-environment node
+import "@/lib/__tests__/productionDeployment";
 import { expect, it, vi } from "vitest";
 import { decoded, fitStart, id, startMs, sourceDate, sourceTimeZone } from "@/lib/garmin/__tests__/publicationFixtures";
 import { encodeCompactWorkout } from "@/lib/garmin/compactWorkoutEnvelope.server";

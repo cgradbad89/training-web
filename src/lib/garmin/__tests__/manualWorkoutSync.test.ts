@@ -1,5 +1,6 @@
 // @vitest-environment node
 
+import "@/lib/__tests__/productionDeployment";
 import { describe, expect, it, vi } from "vitest";
 import { GET as disabledGet, POST as disabledPost } from "@/app/api/garmin/workouts/route";
 import { manualRequest, manualWorld, ownerOrigin } from "./manualWorkoutFixtures";

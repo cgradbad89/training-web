@@ -1,4 +1,5 @@
 // @vitest-environment node
+import "@/lib/__tests__/productionDeployment";
 import { expect, it, vi } from "vitest";
 import { POST } from "./route";
 import { createManualActivityRoute } from "./routeComposition";

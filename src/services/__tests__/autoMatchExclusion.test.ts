@@ -190,3 +190,36 @@ describe("autoMatchCrossTrainingSessions — excluded workouts never write compl
   });
 
 });
+
+it("ignores inactive targets and keeps historical claims across competing plans", async () => {
+  const date = yesterday();
+  const plans = (["draft", "completed", "active", "active"] as const).map((status, i) => ({
+    ...workoutPlan(date), status, id: "plan-" + i, isActive: status === "active",
+  }));
+  plans[1].weeks[0].entries[0] = { ...plans[1].weeks[0].entries[0], completed: true, matchedWorkoutId: "old" };
+  const pool = ["old", "withdrawn", "fresh"].map(id => strengthWorkout(date, id));
+  pool[1].publicationStatus = "withdrawn";
+  h.updatePlan.mockReset();
+  const first = await autoMatchCrossTrainingSessions("fixture", plans, pool);
+  expect(first.result).toEqual({ matched: 1, updatedPlanIds: ["plan-2"] });
+  expect(sessionOf(first.plans.slice(2)).matchedWorkoutId).toBe("fresh");
+  const next = await autoMatchCrossTrainingSessions("fixture", structuredClone(first.plans), pool);
+  expect(next.result.matched).toBe(0);
+  expect(h.updatePlan).toHaveBeenCalledTimes(1);
+});
+
+it("does not reuse the saved recording after a lost write acknowledgement and reload", async () => {
+  const plan = workoutPlan(yesterday());
+  plan.weeks[0].entries.push({ ...plan.weeks[0].entries[0], id: "s2" });
+  const pool = [strengthWorkout(yesterday(), "persisted")];
+  let stored = plan;
+  h.updatePlan.mockReset().mockImplementationOnce(async (_, value) => {
+    stored = structuredClone(value);
+    throw Error("synthetic lost response");
+  });
+  await autoMatchCrossTrainingSessions("fixture", [plan], pool);
+  expect(stored.weeks[0].entries[0].matchedWorkoutId).toBe("persisted");
+  const retry = await autoMatchCrossTrainingSessions("fixture", [stored], pool);
+  expect(retry.result.matched).toBe(0);
+  expect(h.updatePlan).toHaveBeenCalledTimes(1);
+});

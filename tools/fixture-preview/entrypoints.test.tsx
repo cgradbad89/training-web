@@ -8,12 +8,13 @@ import Health from "@/app/(app)/health/page";
 import Routes from "@/app/(app)/routes/page";
 import Runs from "@/app/(app)/runs/page";
 import RunDetail from "@/app/(app)/runs/[id]/page";
+import PlanInsights from "@/app/(app)/plan-insights/page";
 import Settings from "@/app/(app)/settings/page";
 import Workouts from "@/app/(app)/workouts/page";
 import Coach from "@/app/(app)/coach/page";
 import { AuthProvider, FixtureSignIn } from "./src/fixture/auth";
-import { db, doc, fixtureWriteAttempts, getDoc } from "./src/fixture/firestore";
-import { appleRunIds, fixtureUid } from "./src/fixture/records";
+import { db, doc, fixtureWriteAttempts, getDoc, stopRecords } from "./src/fixture/firestore";
+import { appleRunIds, fixtureUid, garminRunId } from "./src/fixture/records";
 
 const navigation = vi.hoisted(() => ({ move: (() => {}) as (path: string) => void, back: () => {} }));
 vi.mock("next/navigation", () => ({
@@ -55,7 +56,7 @@ vi.mock("@/components/StaticRouteMap", () => import("./src/fixture/denied"));
 vi.mock("@/components/CreatedRouteCanvas", () => import("./src/fixture/denied"));
 
 const pages: Record<string, () => ReactNode> = {
-  "/dashboard": Dashboard, "/runs": Runs, "/workouts": Workouts, "/health": Health,
+  "/plan-insights": PlanInsights, "/dashboard": Dashboard, "/runs": Runs, "/workouts": Workouts, "/health": Health,
   "/routes": Routes, "/annual-insights": Annual, "/settings": Settings, "/coach": Coach,
 };
 
@@ -133,6 +134,10 @@ it.each([1365, 390])("renders fixture entry points at %i px with exact Back and 
     await click('a[data-activity-return="week-workouts"]');
     expect(location.pathname).toBe("/workouts");
     expect(rootNode.textContent).toContain("Fixture strength session");
+    await visit("/plan-insights");
+    expect(rootNode.textContent).toContain("Plan Insights");
+    expect(rootNode.textContent).toContain("Fixture Harbor Half");
+    expect(fixtureWriteAttempts()).toBe(0);
     await visit("/health?tab=recovery");
     expect(rootNode.textContent).toContain("Recovery");
     expect(rootNode.textContent).toContain("Sleep");
@@ -165,3 +170,62 @@ it.each([1365, 390])("renders fixture entry points at %i px with exact Back and 
     vi.unstubAllGlobals();
   }
 }, 12000);
+
+it.each(["incomplete", "recover", "complete"])("reports generated mixed history · %s", async scenario => {
+  vi.stubEnv("TW_BUILD_DEPLOYMENT", "preview");
+  vi.stubEnv("NEXT_PUBLIC_GARMIN_D27", "false");
+  vi.stubEnv("NEXT_PUBLIC_GARMIN_R1_WEB", "false");
+  vi.stubEnv("NEXT_PUBLIC_GARMIN_R1_FIXTURE", "false");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const node = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(node);
+  const previous = location.href;
+  const { AuthProvider: Preview, HubBanner } = await import("./src/fixture/preview-session");
+  try {
+    history.replaceState(null, "", "/plan-insights?history=" + scenario);
+    await act(async () => root.render(<Preview><HubBanner /><AppLayout><PlanInsights /></AppLayout></Preview>));
+    await act(async () => node.querySelector("button")!.click());
+    const table = node.querySelector("#actual-planned table")!;
+    const week = table.querySelector<HTMLElement>('[data-week="0"]')!;
+    if (scenario !== "complete") {
+      expect(table.getAttribute("aria-describedby")).toBe("weekly-actuals-notice");
+      expect(week.textContent).toContain("8.0 / —");
+      expect(week.textContent).not.toContain("8:45");
+      const notice = node.querySelector("#weekly-actuals-notice")!.textContent;
+      if (scenario === "incomplete") {
+        expect(notice).toContain("history is incomplete");
+        await act(async () => week.querySelector("button")!.click());
+        expect(table.textContent).toContain("Observed match");
+      } else {
+        expect(notice).toContain("corrections could not be loaded");
+        await act(async () => { window.dispatchEvent(new Event("online")); });
+      }
+    }
+    if (scenario !== "incomplete") {
+      expect(table.hasAttribute("aria-describedby")).toBe(false);
+      expect(week.textContent).toContain("8.0 / 8.0");
+      expect(week.textContent).toContain("10:00 / 8:45");
+      expect(week.textContent).toContain("2/2 matched");
+      await act(async () => week.querySelector("button")!.click());
+      const links = [...table.querySelectorAll('a[href^="/runs/"]')].slice(0, 2);
+      expect(links.map(link => link.getAttribute("href"))).toEqual([
+        "/runs/" + appleRunIds[1], "/runs/" + garminRunId,
+      ]);
+      expect(links[1].getAttribute("aria-label")).toContain("Garmin");
+      expect(links[1].closest("tr")!.textContent).not.toContain("0 bpm");
+    }
+    expect(fixtureWriteAttempts()).toBe(0);
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    node.remove();
+    history.replaceState(null, "", previous);
+    stopRecords();
+    sessionStorage.removeItem("training:synthetic-session");
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+});

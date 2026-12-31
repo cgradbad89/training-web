@@ -1,3 +1,4 @@
+import { permitsServices, serviceDenied } from "@/lib/deployment.server";
 import { TRAINING_APP_URL, type HubSummary, type TrainingData } from "@/lib/hub-contract";
 import { HubReadError, readHubWeek } from "@/lib/hubAdminReader";
 import { deriveTrainingWeek } from "@/lib/hubTrainingWeek";
@@ -67,6 +68,7 @@ function unavailable(reason: UnavailableReason, now: Date): Response {
 class DeadlineError extends Error {}
 
 export async function GET(request: Request): Promise<Response> {
+  if (!permitsServices()) return serviceDenied();
   const started = Date.now();
   const now = new Date();
   const timing: Timing = {
@@ -142,6 +144,7 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 function methodNotAllowed(): Response {
+  if (!permitsServices()) return serviceDenied();
   console.info("[hub-summary] timing outcome=denied total_ms=0 stages=auth:0,workouts:0,overrides:0,plans:0,summary:0 counts=workouts:0,overrides:0,plans:0");
   return json({ error: "Method not allowed" }, 405, { Allow: "GET" });
 }

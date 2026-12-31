@@ -2,7 +2,9 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import nextConfig from "../../next.config";
+import configureNext from "../../next.config";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
+const nextConfig = configureNext(PHASE_PRODUCTION_BUILD);
 import type { ManualActivityInput } from "@/utils/manualActivity";
 import { createManualActivityFirestoreMediation } from "./manualActivityMediation.server";
 import { standingOverride } from "./ownerWorkoutOverride.server";

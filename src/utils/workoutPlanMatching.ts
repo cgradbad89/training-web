@@ -53,8 +53,32 @@ export function matchWorkoutPlanSessions<W extends WorkoutPlanActivity>(
 ): WorkoutPlanMatchAssignment<W>[] {
   const todayStart = new Date(today);
   todayStart.setHours(0, 0, 0, 0);
+  // Reserve durable links across the whole snapshot before either pass.
+  // Calendar also knows about unique exact legacy completions. Respect those
+  // without persisting an inferred ID or claiming a manual timestamp by date.
+  const unique = Array.from(new Map(workouts.map(w => [w.workoutId, w])).values());
+  const reserved = resolveCalendarWorkoutAssociations(plans, unique).matchedWorkoutIds;
+  const ambiguous = new Set<PlannedWorkoutEntry>();
+  for (const plan of plans) {
+    // Persistence addresses entries by ID within one plan. An ambiguous ID
+    // would fan a single assignment out to multiple stored sessions.
+    const seen = new Map<string, PlannedWorkoutEntry>();
+    for (const week of plan.weeks) {
+      for (const entry of week.entries) {
+        if (entry.matchedWorkoutId) reserved.add(entry.matchedWorkoutId);
+        const prior = seen.get(entry.id);
+        if (prior) {
+          ambiguous.add(prior);
+          ambiguous.add(entry);
+        }
+        seen.set(entry.id, entry);
+      }
+    }
+  }
+
   const byDate = new Map<string, W[]>();
-  for (const workout of workouts) {
+  for (const workout of unique) {
+    if (reserved.has(workout.workoutId)) continue;
     const key = toLocalIsoDate(workout.startDate);
     const bucket = byDate.get(key) ?? [];
     bucket.push(workout);
@@ -67,9 +91,10 @@ export function matchWorkoutPlanSessions<W extends WorkoutPlanActivity>(
   const assignments: WorkoutPlanMatchAssignment<W>[] = [];
   for (const otfPass of [false, true]) {
     for (const plan of plans) {
+      if (plan.status !== "active") continue;
       for (const week of plan.weeks) {
         for (const entry of week.entries) {
-          if (entry.type !== "workout" || entry.completed === true) continue;
+          if (entry.type !== "workout" || entry.completed === true || entry.matchedWorkoutId || ambiguous.has(entry)) continue;
           if ((entry.category === "orangetheory") !== otfPass) continue;
           const date = sessionDate(plan, entry);
           if (date > todayStart) continue;
@@ -84,28 +109,28 @@ export function matchWorkoutPlanSessions<W extends WorkoutPlanActivity>(
   return assignments;
 }
 
-export interface CalendarWorkoutAssociations {
+export interface CalendarWorkoutAssociations<W extends WorkoutPlanActivity = HealthWorkout> {
   matchedWorkoutIds: Set<string>;
-  matchedByEntryId: Map<string, HealthWorkout>;
+  matchedByEntryId: Map<string, W>;
   /** Includes resolved assignments overwritten by a duplicate entry ID. */
   recordingClaimCounts: Map<string, number>;
   unresolvedEntryIds: Set<string>;
 }
 
-/** Display-only association: legacy completions require exact, unique evidence. */
-export function resolveCalendarWorkoutAssociations(
+/** Read-only association: legacy completions require exact, unique evidence. */
+export function resolveCalendarWorkoutAssociations<W extends WorkoutPlanActivity>(
   plans: WorkoutPlan[],
-  workouts: HealthWorkout[],
-): CalendarWorkoutAssociations {
+  workouts: W[],
+): CalendarWorkoutAssociations<W> {
   const matchedWorkoutIds = new Set<string>();
-  const matchedByEntryId = new Map<string, HealthWorkout>();
+  const matchedByEntryId = new Map<string, W>();
   const recordingClaimCounts = new Map<string, number>();
   const unresolvedEntryIds = new Set<string>();
   const effectiveWorkouts = workouts.filter((workout) => !workout.isRunLike);
   const byId = new Map(effectiveWorkouts.map((workout) => [workout.workoutId, workout]));
   const legacy: { plan: WorkoutPlan; entry: PlannedWorkoutEntry }[] = [];
 
-  function recordAssociation(entryId: string, workout: HealthWorkout) {
+  function recordAssociation(entryId: string, workout: W) {
     const id = workout.workoutId;
     matchedWorkoutIds.add(id);
     matchedByEntryId.set(entryId, workout);
@@ -131,7 +156,7 @@ export function resolveCalendarWorkoutAssociations(
     }
   }
 
-  const candidates = new Map<string, HealthWorkout[]>();
+  const candidates = new Map<PlannedWorkoutEntry, W[]>();
   const claims = new Map<string, number>();
   for (const { plan, entry } of legacy) {
     if (!entry.completedAt) {
@@ -149,13 +174,13 @@ export function resolveCalendarWorkoutAssociations(
       matchesEntry(entry, workout) &&
       workout.startDate.toISOString() === entry.completedAt
     );
-    candidates.set(entry.id, eligible);
+    candidates.set(entry, eligible);
     for (const workout of eligible) {
       claims.set(workout.workoutId, (claims.get(workout.workoutId) ?? 0) + 1);
     }
   }
   for (const { entry } of legacy) {
-    const eligible = candidates.get(entry.id) ?? [];
+    const eligible = candidates.get(entry) ?? [];
     if (eligible.length === 1 && claims.get(eligible[0].workoutId) === 1) {
       recordAssociation(entry.id, eligible[0]);
     } else {

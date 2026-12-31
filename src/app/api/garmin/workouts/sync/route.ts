@@ -1,3 +1,4 @@
+import { permitsServices, serviceDenied } from "@/lib/deployment.server";
 import { verifyHubOwner } from "@/lib/hubOwnerAuth";
 import { readBounded } from "@/lib/garmin/ownerCloud.server";
 import { webIdentity } from "@/lib/garmin/ownerWebIdentity.server";
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 130;
 
 export async function POST(request: Request) {
+  if (!permitsServices()) return serviceDenied();
   const reply = (value: unknown, status: number) => Response.json(value, {
     status, headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
   });

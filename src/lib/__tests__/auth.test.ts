@@ -11,7 +11,7 @@ vi.mock("firebase/auth", () => ({
   signOut: h.firebaseSignOut,
   onAuthStateChanged: vi.fn(),
 }));
-vi.mock("@/lib/firebase", () => ({ auth: { name: "auth" } }));
+vi.mock("@/lib/firebase", () => ({ clientAuth: () => ({ name: "auth" }) }));
 
 import { signOut } from "@/lib/auth";
 

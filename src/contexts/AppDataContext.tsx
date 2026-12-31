@@ -42,6 +42,7 @@ import React, {
 import {
   fetchHealthWorkouts,
   fetchHealthWorkoutsInRange,
+  type WorkoutHistorySnapshot,
 } from "@/services/healthWorkouts";
 import { useRefetchOnFocus } from "@/hooks/useRefetchOnFocus";
 import {
@@ -104,14 +105,55 @@ export function mergeWorkoutDelta(
  *  value is a deletion, which a read started before the delete would resurrect. */
 export function applyWorkoutMutations(
   workouts: HealthWorkout[],
-  mutations: ReadonlyMap<string, HealthWorkout | null>
+  mutations: ReadonlyMap<string, HealthWorkout | null>,
+  limitCount = APP_DATA_WORKOUTS_LIMIT,
 ): HealthWorkout[] {
   if (mutations.size === 0) return workouts;
   const retained = workouts.filter((workout) => !mutations.has(workout.workoutId));
   const published = [...mutations.values()].filter(
     (workout): workout is HealthWorkout => workout !== null
   );
-  return mergeWorkoutDelta(retained, published);
+  return mergeWorkoutDelta(retained, published, limitCount);
+}
+
+interface WorkoutHistory {
+  rows: HealthWorkout[];
+  complete: boolean;
+  withdrawn: ReadonlySet<string>;
+}
+
+function emptyHistory(complete = false): WorkoutHistory {
+  return { rows: [], complete, withdrawn: new Set() };
+}
+
+// Only an explicit withdrawal removes an ID from a delta. Apply newer local
+// writes before trimming so a stale insert cannot evict an unrelated row.
+function reconcileHistory(
+  previous: WorkoutHistory,
+  incoming: HealthWorkout[],
+  snapshot: WorkoutHistorySnapshot,
+  full: boolean,
+  routine: boolean,
+  mutations: ReadonlyMap<string, HealthWorkout | null>,
+): WorkoutHistory {
+  const limit = routine ? Infinity : APP_DATA_WORKOUTS_LIMIT;
+  const uncapped = snapshot.rawCount < limit;
+  const withdrawn = new Set(full && uncapped ? [] : previous.withdrawn);
+  for (const id of snapshot.withdrawnIds) withdrawn.add(id);
+  for (const row of incoming) withdrawn.delete(row.workoutId);
+  for (const [id, row] of mutations) {
+    if (row) withdrawn.delete(id);
+    else withdrawn.add(id);
+  }
+  const base = full ? incoming : mergeWorkoutDelta(
+    previous.rows.filter(row => !withdrawn.has(row.workoutId)), incoming, Infinity,
+  );
+  const rows = applyWorkoutMutations(base, mutations, limit);
+  return {
+    rows: rows.length > limit ? rows.slice(0, limit) : rows,
+    complete: (full || previous.complete) && uncapped && rows.length + withdrawn.size < limit,
+    withdrawn,
+  };
 }
 
 interface AppDataRefreshOptions {
@@ -132,13 +174,15 @@ export interface AppDataContextValue {
   workoutsResolution: AppDataResolution;
   /** True during a later background/manual workouts refresh. */
   workoutsRefreshing: boolean;
-  /** True when the latest full read returned fewer than its cap. */
+  /** Confirmed removals also invalidate resident fallback copies on Shoes. */
+  withdrawnWorkoutIds: ReadonlySet<string>;
+  /** Uncapped full read with no subsequent truncation. */
   workoutsHistoryComplete: boolean;
   /** Advances after each successful full reconciliation so AutoMatch can
    *  re-evaluate due sessions after an old-dated delayed insert. */
   workoutsFullReconciliationVersion: number;
-  /** Explicit user refresh: always a full top-1000 reconciliation. */
-  refreshWorkouts: (options?: AppDataRefreshOptions) => Promise<void>;
+  /** Explicit user refresh is full. Automatic recovery can retry a failed delta. */
+  refreshWorkouts: (options?: AppDataRefreshOptions & { retryFailed?: boolean }) => Promise<void>;
   plans: Plan[];
   plansLoading: boolean;
   plansResolution: AppDataResolution;
@@ -240,12 +284,12 @@ function AppDataProviderGeneration({
   const activatedRef = useRef(false);
   const wasTrainingActiveRef = useRef(false);
   const lastAutomaticWorkoutRefreshRef = useRef<number | null>(null);
-  const [workouts, setWorkouts] = useState<HealthWorkout[]>([]);
+  const [history, setHistory] = useState(() => emptyHistory());
+  const { rows: workouts, complete: workoutsHistoryComplete, withdrawn: withdrawnWorkoutIds } = history;
   const [workoutsLoading, setWorkoutsLoading] = useState(trainingActive);
   const [workoutsResolution, setWorkoutsResolution] =
     useState<AppDataResolution>("loading");
   const [workoutsRefreshing, setWorkoutsRefreshing] = useState(false);
-  const [workoutsHistoryComplete, setWorkoutsHistoryComplete] = useState(false);
   const [
     workoutsFullReconciliationVersion,
     setWorkoutsFullReconciliationVersion,
@@ -385,10 +429,9 @@ function AppDataProviderGeneration({
       if (!isCurrentRequest(requestUid, generation)) return Promise.resolve();
 
       if (!uid) {
-        setWorkouts([]);
+        setHistory(emptyHistory(true));
         setWorkoutsLoading(false);
         setWorkoutsRefreshing(false);
-        setWorkoutsHistoryComplete(true);
         setWorkoutsResolution("success");
         workoutsLoadedRef.current = true;
         return Promise.resolve();
@@ -405,40 +448,32 @@ function AppDataProviderGeneration({
 
       const promise = (async () => {
         try {
-          if (mode === "full" || routineEnabled()) {
-            const loaded = await fetchHealthWorkouts(requestUid, {
-              limitCount: routineEnabled()?3201:APP_DATA_WORKOUTS_LIMIT,
-              serverOnly: true,
-            });
-            if (!isCurrentRequest(requestUid, generation)) return;
-            if(routineEnabled()&&revision!==routineGeneration())return;
-            setWorkouts(applyWorkoutMutations(loaded.map(workout => {
-              const patch = workoutsPendingPatchesRef.current.get(workout.workoutId);
-              return patch ? { ...workout, ...patch } : workout;
-            }), workoutsPendingMutationsRef.current));
-            setWorkoutsHistoryComplete(
-              routineEnabled() || loaded.length < APP_DATA_WORKOUTS_LIMIT
-            );
+          const routine = routineEnabled();
+          const full = mode === "full" || routine;
+          let snapshot: WorkoutHistorySnapshot = { rawCount: 0, withdrawnIds: [] };
+          const onHistory = (value: WorkoutHistorySnapshot) => { snapshot = value; };
+          const loaded = full
+            ? await fetchHealthWorkouts(requestUid, {
+                limitCount: routine ? 3201 : APP_DATA_WORKOUTS_LIMIT,
+                serverOnly: true, onHistory,
+              })
+            : await fetchHealthWorkoutsInRange(
+                requestUid, workoutDeltaStartDate(workoutsRef.current[0]?.startDate ?? new Date()),
+                undefined, { serverOnly: true, onHistory },
+              );
+          if (!isCurrentRequest(requestUid, generation)) return;
+          if (routine && revision !== routineGeneration()) return;
+
+          const mutations = new Map(workoutsPendingMutationsRef.current);
+          const rows = loaded.map(workout => {
+            const patch = workoutsPendingPatchesRef.current.get(workout.workoutId);
+            return patch ? { ...workout, ...patch } : workout;
+          });
+          setHistory(previous => reconcileHistory(previous, rows, snapshot, full, routine, mutations));
+          if (full) {
             lastSuccessfulFullDateRef.current = toLocalIsoDate(new Date());
-            setWorkoutsFullReconciliationVersion((current) => current + 1);
+            setWorkoutsFullReconciliationVersion(current => current + 1);
             workoutsLoadedRef.current = true;
-          } else {
-            const latestWorkout = workoutsRef.current[0];
-            const delta = await fetchHealthWorkoutsInRange(
-              requestUid,
-              workoutDeltaStartDate(latestWorkout?.startDate ?? new Date()),
-              undefined, { serverOnly: true },
-            );
-            if (!isCurrentRequest(requestUid, generation)) return;
-            const patchedDelta = delta.map(workout => {
-              const patch = workoutsPendingPatchesRef.current.get(workout.workoutId);
-              return patch ? { ...workout, ...patch } : workout;
-            });
-            const pendingMutations = new Map(workoutsPendingMutationsRef.current);
-            setWorkouts((current) => applyWorkoutMutations(
-              mergeWorkoutDelta(current, patchedDelta),
-              pendingMutations
-            ));
           }
           setWorkoutsResolution("success");
         } catch (err) {
@@ -446,9 +481,10 @@ function AppDataProviderGeneration({
           if(routineEnabled()){
             if(revision!==routineGeneration())return;
             invalidateRoutineRuns();
-            setWorkouts([]);
-            setWorkoutsHistoryComplete(false);
+            setHistory(emptyHistory());
           }
+          // A smaller delta cannot settle a failed same-day full read.
+          if (mode === "full") lastSuccessfulFullDateRef.current = null;
           setWorkoutsResolution("error");
           console.error(
             mode === "full"
@@ -513,7 +549,10 @@ function AppDataProviderGeneration({
 
   // Public/manual action: always reconcile the authoritative shared top 1000.
   const refreshWorkouts = useCallback(
-    (options?: AppDataRefreshOptions): Promise<void> => requestWorkoutRefresh("full",options?.afterMutation),
+    (options?: AppDataRefreshOptions & { retryFailed?: boolean }): Promise<void> => {
+      const retryDelta = options?.retryFailed && lastSuccessfulFullDateRef.current === toLocalIsoDate(new Date());
+      return requestWorkoutRefresh(retryDelta ? "delta" : "full", options?.afterMutation);
+    },
     [requestWorkoutRefresh]
   );
 
@@ -521,8 +560,7 @@ function AppDataProviderGeneration({
     if(!routineEnabled()||!trainingActive)return;
     function reset(fresh:boolean){
       workoutsRef.current=[];
-      setWorkouts([]);
-      setWorkoutsHistoryComplete(false);
+      setHistory(emptyHistory());
       setWorkoutsResolution(fresh?"loading":"error");
       if(fresh)void refreshWorkouts({afterMutation:true});
     }
@@ -535,13 +573,13 @@ function AppDataProviderGeneration({
   // focus after the local date rolls over performs one full reconciliation;
   // only a successful full advances the provider-lifetime in-memory marker.
   const refreshWorkoutsOnFocus = useCallback((): Promise<void> => {
-    if (!trainingActive || !activatedRef.current) return Promise.resolve();
+    if (!trainingActive || !activatedRef.current || !navigator.onLine) return Promise.resolve();
     const today = toLocalIsoDate(new Date());
     const mode: WorkoutRefreshMode =
       lastSuccessfulFullDateRef.current === today ? "delta" : "full";
     // Return and visibility share one floor and one request coordinator. Later
     // local-day full reconciliation is never downgraded to a same-day delta.
-    if (mode === "delta" && !workoutsInFlightRef.current &&
+    if ((mode === "delta" || lastSuccessfulFullDateRef.current === null) && !workoutsInFlightRef.current &&
         lastAutomaticWorkoutRefreshRef.current !== null &&
         Date.now() - lastAutomaticWorkoutRefreshRef.current < WORKOUT_AUTO_REFRESH_INTERVAL_MS) {
       return Promise.resolve();
@@ -808,14 +846,13 @@ function AppDataProviderGeneration({
           ...workoutsPendingPatchesRef.current.get(workoutId), ...patch,
         });
       }
-      setWorkouts((current) => {
-        const index = current.findIndex(
-          (workout) => workout.workoutId === workoutId
-        );
+      const pending = workoutsPendingMutationsRef.current.get(workoutId);
+      if (pending) workoutsPendingMutationsRef.current.set(workoutId, { ...pending, ...patch });
+      setHistory(current => {
+        const index = current.rows.findIndex(workout => workout.workoutId === workoutId);
         if (index < 0) return current;
-        return current.map((workout, workoutIndex) =>
-          workoutIndex === index ? { ...workout, ...patch } : workout
-        );
+        const rows = current.rows.map((workout, i) => i === index ? { ...workout, ...patch } : workout);
+        return { ...current, rows };
       });
     },
     [isCurrentRequest, uid]
@@ -829,12 +866,9 @@ function AppDataProviderGeneration({
         workoutsPendingMutationsRef.current.set(workout.workoutId, workout);
       }
       workoutsPendingPatchesRef.current.delete(workout.workoutId);
-      setWorkouts((current) =>
-        mergeWorkoutDelta(
-          current.filter((w) => w.workoutId !== workout.workoutId),
-          [workout]
-        )
-      );
+      const routine = routineEnabled();
+      setHistory(current => reconcileHistory(current, [workout],
+        { rawCount: 1, withdrawnIds: [] }, false, routine, new Map()));
       setWorkoutsMutationVersion((current) => current + 1);
     },
     [isCurrentRequest, uid]
@@ -848,7 +882,11 @@ function AppDataProviderGeneration({
         workoutsPendingMutationsRef.current.set(workoutId, null);
       }
       workoutsPendingPatchesRef.current.delete(workoutId);
-      setWorkouts((current) => current.filter((w) => w.workoutId !== workoutId));
+      setHistory(current => ({
+        ...current,
+        rows: current.rows.filter(row => row.workoutId !== workoutId),
+        withdrawn: new Set(current.withdrawn).add(workoutId),
+      }));
       setWorkoutsMutationVersion((current) => current + 1);
     },
     [isCurrentRequest, uid]
@@ -880,6 +918,7 @@ function AppDataProviderGeneration({
       workoutsResolution,
       workoutsRefreshing,
       workoutsHistoryComplete,
+      withdrawnWorkoutIds,
       workoutsFullReconciliationVersion,
       refreshWorkouts,
       plans,
@@ -922,6 +961,7 @@ function AppDataProviderGeneration({
       workoutsResolution,
       workoutsRefreshing,
       workoutsHistoryComplete,
+      withdrawnWorkoutIds,
       workoutsFullReconciliationVersion,
       refreshWorkouts,
       plans,

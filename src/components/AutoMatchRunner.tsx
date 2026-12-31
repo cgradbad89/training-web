@@ -84,16 +84,18 @@ export default function AutoMatchRunner() {
     refreshPlans,
     plans,
     plansResolution,
+    overridesResolution,
     workoutsFullReconciliationVersion,
   } = useAppData()
   const inFlight = useRef(false)
   const pendingRequest = useRef<AutoMatchRequest | null>(null)
   const lastKey = useRef<string | null>(null)
+  const latestKey = useRef<string | null>(null)
   const listenerGeneration = useRef(0)
   const isCurrentGeneration = useCallback((generation: number) =>
     generation === listenerGeneration.current &&
     (!isSessionCurrent || isSessionCurrent(sessionEpoch)), [isSessionCurrent, sessionEpoch])
-  const matchWindowStart = plansResolution === "success"
+  const matchWindowStart = plansResolution === "success" && overridesResolution === "success"
     ? autoMatchWindowStart(plans)
     : null
   const matchWindowStartMs = matchWindowStart?.getTime() ?? null
@@ -131,18 +133,19 @@ export default function AutoMatchRunner() {
       )
       if (!isCurrentGeneration(request.generation)) return
 
-      const currentPlans = await fetchPlans(request.uid)
-      if (!isCurrentGeneration(request.generation)) return
+      const currentPlans = await fetchPlans(request.uid, { serverOnly: true })
+      const currentPool = () => isCurrentGeneration(request.generation) && latestKey.current === request.contentKey
+      if (!currentPool()) return
 
       const { result } = await autoMatchCrossTrainingSessions(
         request.uid,
         currentPlans,
         candidates,
         overridesRef.current,
-        () => isCurrentGeneration(request.generation)
+        currentPool
       )
       if (!isCurrentGeneration(request.generation)) return
-      lastKey.current = request.contentKey
+      if (currentPool()) lastKey.current = request.contentKey
       // Only refresh shared plan state when the matcher actually persisted
       // something — a no-op pass shouldn't trigger a plans read.
       if (result.updatedPlanIds.length > 0) {
@@ -176,6 +179,7 @@ export default function AutoMatchRunner() {
     // A newly activated plan must evaluate the listener's initial snapshot,
     // even if its workout pool matches the key from a prior subscription.
     lastKey.current = null
+    latestKey.current = null
 
     const unsubscribe = onHealthWorkoutsSnapshot(
       uid,
@@ -185,13 +189,20 @@ export default function AutoMatchRunner() {
         limitCount: AUTO_MATCH_WORKOUT_LISTENER_LIMIT,
       },
       (workouts, firstPageCursor, firstPageCount) => {
+        if (generation !== listenerGeneration.current) return
         // Workout plans can only match against non-running activities. If the
         // current snapshot has none, skip — saves a fetchPlans + log spam.
         // A genuinely empty pool (truly no workouts yet) and a not-yet-synced
         // pool are indistinguishable here; both are correctly treated as
         // "nothing to match", and the listener will fire again when iOS syncs.
         const nonRunWorkouts = workouts.filter((w) => !w.isRunLike)
-        if (nonRunWorkouts.length === 0 && firstPageCount !== AUTO_MATCH_WORKOUT_LISTENER_LIMIT) return
+        if (nonRunWorkouts.length === 0 && firstPageCount !== AUTO_MATCH_WORKOUT_LISTENER_LIMIT) {
+          // A deletion, withdrawal or unconfirmed snapshot also invalidates
+          // candidate work still waiting for a plan read.
+          latestKey.current = lastKey.current = null
+          pendingRequest.current = null
+          return
+        }
 
         // Content-derived key — catches new syncs and edits to older workouts
         // within the bounded listener window without re-running for identical
@@ -199,7 +210,11 @@ export default function AutoMatchRunner() {
         const content = autoMatchWorkoutPoolKey(nonRunWorkouts)
         const key = firstPageCount === AUTO_MATCH_WORKOUT_LISTENER_LIMIT
           ? `${content}|${firstPageCursor?.id ?? ''}` : content
-        if (key === lastKey.current) return
+        latestKey.current = key
+        if (key === lastKey.current) {
+          pendingRequest.current = null
+          return
+        }
 
         void processRequestRef.current({
           uid,

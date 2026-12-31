@@ -1,3 +1,4 @@
+import { permitsServices, serviceDenied } from "@/lib/deployment.server";
 import { handleCaptureRequest } from '../../../../tools/race-validation/capture-service'
 import { handlePredictionValidation } from '../../../../tools/race-validation/prediction-service'
 
@@ -7,6 +8,7 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
 export async function GET(request: Request) {
+  if (!permitsServices()) return serviceDenied();
   const mode = new URL(request.url).searchParams.get('mode')
   if (mode?.startsWith('validation-')) return handlePredictionValidation(request, { env: process.env })
   // Existing checkpoint capture and preflight keep their own protocol, gating and responses.

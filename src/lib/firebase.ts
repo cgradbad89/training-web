@@ -1,7 +1,7 @@
-import { initializeApp, getApps, getApp, type FirebaseApp } from "firebase/app";
+import { initializeApp } from "firebase/app";
+import { buildDeployment } from "./deployment";
 import {
   connectFirestoreEmulator,
-  getFirestore,
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
@@ -18,64 +18,42 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID ?? "",
 };
 
-const app: FirebaseApp = getApps().length
-  ? getApp()
-  : initializeApp(firebaseConfig);
+// Live ES module bindings are populated by the one auth observer, before
+// authorized children and their Firestore readers can mount. Imports are inert.
+export let db: Firestore;
+export let auth: Auth;
 
-type FirebaseGlobalState = typeof globalThis & {
-  __TRAINING_WEB_FIRESTORE__?: Firestore;
-};
+type Client = { auth: Auth; db: Firestore; project: string; local: boolean };
+const state = globalThis as typeof globalThis & { __trainingClient?: Client };
 
-const firebaseGlobal = globalThis as FirebaseGlobalState;
-
-function getTrainingFirestore(): Firestore {
-  if (firebaseGlobal.__TRAINING_WEB_FIRESTORE__) {
-    return firebaseGlobal.__TRAINING_WEB_FIRESTORE__;
+export function clientAuth(): Auth {
+  const mode = buildDeployment();
+  const local = mode === "local";
+  const project = firebaseConfig.projectId;
+  if (typeof window === "undefined" || (!local && mode !== "production") ||
+      !project || (!local && (project !== "malignant-metro" ||
+        !firebaseConfig.authDomain || !firebaseConfig.apiKey || firebaseConfig.apiKey === "placeholder"))) {
+    throw new Error("Training client unavailable");
+  }
+  const cached = state.__trainingClient;
+  if (cached) {
+    if (cached.project !== project || cached.local !== local) throw new Error("Training client mismatch");
+    db = cached.db;
+    auth = cached.auth;
+    return auth;
   }
 
-  let firestore: Firestore;
-  if (typeof window === "undefined") {
-    // PersistentLocalCache is browser-only. The server bundle does not issue
-    // client Firestore reads, but keeping a memory instance makes shared
-    // modules safe during SSR/build evaluation.
-    firestore = getFirestore(app);
-  } else {
-    try {
-      firestore = initializeFirestore(app, {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
-      });
-    } catch (error) {
-      // A hot-reloaded development tab may already own an instance created by
-      // the previous module. Reuse it; a full reload receives persistent cache.
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "failed-precondition"
-      ) {
-        firestore = getFirestore(app);
-      } else {
-        throw error;
-      }
-    }
+  const app = initializeApp(firebaseConfig);
+  const firestore = initializeFirestore(app, {
+    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+  });
+  const identity = getAuth(app);
+  if (local) {
+    connectFirestoreEmulator(firestore, "localhost", 8080);
+    connectAuthEmulator(identity, "http://localhost:9099", { disableWarnings: true });
   }
-
-  firebaseGlobal.__TRAINING_WEB_FIRESTORE__ = firestore;
-  return firestore;
+  state.__trainingClient = { auth: identity, db: firestore, project, local };
+  db = firestore;
+  auth = identity;
+  return auth;
 }
-
-export const db: Firestore = getTrainingFirestore();
-export const auth: Auth = getAuth(app);
-
-if (process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_USE_PROD_FIRESTORE !== 'true') {
-  const globalWithEmulators = globalThis as typeof globalThis & { __EMULATORS_STARTED__?: boolean };
-  if (!globalWithEmulators.__EMULATORS_STARTED__) {
-    globalWithEmulators.__EMULATORS_STARTED__ = true;
-    connectFirestoreEmulator(db, 'localhost', 8080);
-    connectAuthEmulator(auth, 'http://localhost:9099', { disableWarnings: true });
-  }
-}
-
-export default app;

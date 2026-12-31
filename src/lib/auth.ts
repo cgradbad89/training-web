@@ -5,21 +5,25 @@ import {
   onAuthStateChanged,
   type User,
 } from "firebase/auth";
-import { auth } from "./firebase";
+import { clientAuth } from "./firebase";
 import { clearClientPerformanceSamples } from "@/utils/clientPerformanceStore";
 
-const provider = new GoogleAuthProvider();
-
 export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, provider);
+  const result = await signInWithPopup(clientAuth(), new GoogleAuthProvider());
   return result.user;
 }
 
 export async function signOut(): Promise<void> {
   clearClientPerformanceSamples();
-  await firebaseSignOut(auth);
+  await firebaseSignOut(clientAuth());
 }
 
 export function onAuthChange(callback: (user: User | null) => void) {
-  return onAuthStateChanged(auth, callback);
+  try {
+    return onAuthStateChanged(clientAuth(), callback);
+  } catch {
+    // Missing configuration must leave the shell signed out, including on hydration.
+    callback(null);
+    return () => {};
+  }
 }

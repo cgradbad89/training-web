@@ -1,4 +1,5 @@
 // @vitest-environment node
+import "@/lib/__tests__/productionDeployment";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { verify, identity, authority } = vi.hoisted(() => ({

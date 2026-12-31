@@ -1,10 +1,11 @@
+import { serviceRoute } from "@/lib/deployment.server";
 import { training265Request } from "@/lib/training265/runtime";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 15;
 
-const handle = (request: Request) => training265Request("pairing", request);
+const handle = serviceRoute((request: Request) => training265Request("pairing", request));
 
 export const GET = handle;
 export const HEAD = handle;

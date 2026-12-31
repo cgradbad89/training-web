@@ -255,6 +255,7 @@ function Pair({
 }
 
 export function ActualTable({
+  notice,
   plan,
   weeks,
   today,
@@ -267,6 +268,7 @@ export function ActualTable({
   toggle,
   byId,
 }: Scope & {
+  notice?: string | null;
   expanded: Set<number>;
   toggle: (i: number) => void;
   byId: Map<string, HealthWorkout>;
@@ -285,13 +287,18 @@ export function ActualTable({
         <p>No planned runs to compare yet.</p>
       ) : (
         <>
+          {notice && <p id="weekly-actuals-notice">{notice}</p>}
           <div className={styles.mobileHeader} aria-hidden="true">
             <span>Week</span>
             <span>Distance · mi</span>
             <span>Pace /mi</span>
             <span>Matched</span>
           </div>
-          <table className={styles.table} aria-label="Planned / actual by week and session">
+          <table
+            className={styles.table}
+            aria-label="Planned / actual by week and session"
+            aria-describedby={notice ? "weekly-actuals-notice" : undefined}
+          >
             <thead>
               <tr>
                 <th>Session</th>

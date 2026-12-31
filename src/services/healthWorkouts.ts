@@ -1,6 +1,7 @@
+import { buildDeployment } from "@/lib/deployment";
 import { garminParentWorkout } from "@/utils/garminWorkout";
 import { standingWorkoutWrites } from "./workoutAuthorityMode";
-import { combinedRuns,routineById,routineEnabled,invalidateRoutineRuns } from "./routineRuns";
+import { combinedRuns, routineById, routineEnabled, routineGeneration, markRoutineHistoryIncomplete } from "./routineRuns";
 import { guardedDerived, guardedWrites } from "./workoutDerivedClient";
 /**
  * HealthWorkout service.
@@ -202,20 +203,43 @@ export const docToHealthWorkout = withProviderWorkoutSummary<HealthWorkout>((id,
 });
 
 function readWorkoutDocument(id: string, data: Record<string, unknown>): HealthWorkout {
-  if (standingWorkoutWrites() && data.sourceProvider === "garmin") return garminParentWorkout(id, data);
+  if (data.sourceProvider === "garmin") {
+    // Only the generated Firestore adapter supplies a symbol in place of a
+    // database. A real SDK client still requires standing D27 authority.
+    const generated = buildDeployment() === "preview" && typeof db === "symbol";
+    if (standingWorkoutWrites() || generated) return garminParentWorkout(id, data);
+  }
   return docToHealthWorkout(id, data);
 }
 
-function visibleWorkoutDocuments(documents: readonly { id: string; data(): Record<string, unknown> }[]): HealthWorkout[] {
-  return documents.flatMap(document => {
+export interface WorkoutHistorySnapshot {
+  rawCount: number;
+  withdrawnIds: string[];
+}
+
+interface WorkoutReadOptions {
+  serverOnly?: boolean;
+  onHistory?: (snapshot: WorkoutHistorySnapshot) => void;
+}
+
+function visibleWorkoutDocuments(
+  documents: readonly { id: string; data(): Record<string, unknown> }[],
+  onHistory?: WorkoutReadOptions["onHistory"],
+): HealthWorkout[] {
+  const withdrawnIds: string[] = [];
+  const rows = documents.flatMap(document => {
     const data = document.data();
-    return data.publicationStatus === "withdrawn" ? [] : [readWorkoutDocument(document.id, data)];
+    if (data.publicationStatus !== "withdrawn") return [readWorkoutDocument(document.id, data)];
+    withdrawnIds.push(document.id);
+    return [];
   });
+  onHistory?.({ rawCount: documents.length, withdrawnIds });
+  return rows;
 }
 
 export async function fetchHealthWorkouts(
   uid: string,
-  opts: { limitCount?: number; serverOnly?: boolean } = {}
+  opts: WorkoutReadOptions & { limitCount?: number } = {}
 ): Promise<HealthWorkout[]> {
   const constraints: QueryConstraint[] = [orderBy("startDate", "desc")];
   if (opts.limitCount) constraints.push(limit(opts.limitCount));
@@ -224,16 +248,21 @@ export async function fetchHealthWorkouts(
     collection(db, "users", uid, "healthWorkouts"),
     ...constraints
   );
-  const snap = await (opts.serverOnly || routineEnabled() ? getDocsFromServer(q) : getDocs(q));
-  if (routineEnabled() && (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites)) {
-    invalidateRoutineRuns();
+  const routine = routineEnabled();
+  const revision = routine ? routineGeneration() : null;
+  const serverOnly = opts.serverOnly || routine;
+  const snap = await (serverOnly ? getDocsFromServer(q) : getDocs(q));
+  if (revision !== null && revision !== routineGeneration()) throw Error("Stale workout history");
+  if (serverOnly && (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites)) {
+    if (routine) markRoutineHistoryIncomplete();
     throw Error("Unverified native history");
   }
-  if(routineEnabled() && opts.limitCount && snap.docs.length>=opts.limitCount){
-    invalidateRoutineRuns();
+  // Withdrawals occupy query slots even though they contribute no workout.
+  if (routine && opts.limitCount && snap.docs.length >= opts.limitCount) {
+    markRoutineHistoryIncomplete();
     throw Error("Incomplete native history");
   }
-  return combinedRuns(uid,visibleWorkoutDocuments(snap.docs));
+  return combinedRuns(uid, visibleWorkoutDocuments(snap.docs, opts.onHistory));
 }
 
 /**
@@ -250,7 +279,7 @@ export async function fetchHealthWorkoutsInRange(
   uid: string,
   start: Date,
   end?: Date,
-  options: { serverOnly?: boolean } = {},
+  options: WorkoutReadOptions = {},
 ): Promise<HealthWorkout[]> {
   const constraints: QueryConstraint[] = [where("startDate", ">=", start)];
   if (end) constraints.push(where("startDate", "<=", end));
@@ -261,7 +290,11 @@ export async function fetchHealthWorkoutsInRange(
     ...constraints
   );
   const snap = await (options.serverOnly ? getDocsFromServer(q) : getDocs(q));
-  return combinedRuns(uid,visibleWorkoutDocuments(snap.docs),+start,end?+end+1:Number.MAX_SAFE_INTEGER);
+  if (options.serverOnly && (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites)) {
+    throw Error("Unverified workout changes");
+  }
+  return combinedRuns(uid, visibleWorkoutDocuments(snap.docs, options.onHistory),
+    +start, end ? +end + 1 : Number.MAX_SAFE_INTEGER);
 }
 
 
@@ -370,9 +403,12 @@ export async function fetchAutoMatchCandidatesThroughDate(
   // A saturated initial page should always provide a listener cursor. If it
   // does not, re-read page 1 rather than silently accepting an incomplete set.
   while (true) {
-    const snap = await getDocs(
+    const snap = await getDocsFromServer(
       autoMatchCandidateQuery(uid, earliestDueDayStart, cursor)
     );
+    if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) {
+      throw Error("Unconfirmed AutoMatch candidates");
+    }
     const page = visibleWorkoutDocuments(snap.docs);
     appendPage(page);
 
@@ -422,7 +458,14 @@ export function onHealthWorkoutsSnapshot(
 
   return onSnapshot(
     q,
+    { includeMetadataChanges: true },
     (snap) => {
+      // AutoMatch writes completions. Invalidate a stale pool, then allow a
+      // metadata-only server confirmation to deliver the same documents.
+      if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) {
+        onData([]);
+        return;
+      }
       const workouts = visibleWorkoutDocuments(snap.docs);
       onData(workouts, snap.docs[snap.docs.length - 1], snap.docs.length);
     },

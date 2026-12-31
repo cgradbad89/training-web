@@ -239,6 +239,7 @@ describe("Annual Insights entry point", () => {
     }
     expect(service.workouts).toHaveBeenCalledExactlyOnceWith("synthetic-owner", {
       limitCount: 1000,
+      onHistory: expect.any(Function),
       serverOnly: true,
     });
     expect(service.workoutsInRange).not.toHaveBeenCalled();

@@ -110,7 +110,7 @@ describe("canonical activity and adherence characterization", () => {
     expect(associations.get(effective[0].workoutId)).toEqual(["plan-entry", "race"]);
   });
 
-  it("reproduces Sunday bonus mileage also credited to a following Monday match", () => {
+  it("counts Sunday mileage only in the matched Monday week", () => {
     const entry: PlannedRunEntry = {
       id: "monday", weekIndex: 1, weekday: 1, dayOfWeek: 0, distanceMiles: 4, runType: "outdoor", workoutType: "easy",
     };
@@ -120,12 +120,12 @@ describe("canonical activity and adherence characterization", () => {
     const sunday = activity("sunday", new Date(2026, 11, 13, 9));
     expect(matchPlanToActual(plan, [sunday]).get(entry.id)?.activity.workoutId).toBe("sunday");
     const actual = buildPlanAdherence(plan, [sunday], { maxHr: 185 });
-    expect(actual.weeks.map(({ actualMiles, completedRuns }) => [actualMiles, completedRuns])).toEqual([[4, 0], [4, 1]]);
-    expect(actual.totalActualMiles).toBe(8);
+    expect(actual.weeks.map(({ actualMiles, completedRuns }) => [actualMiles, completedRuns])).toEqual([[0, 0], [4, 1]]);
+    expect(actual.totalActualMiles).toBe(4);
     expect(selectEffectiveWorkouts([sunday], {}).reduce((miles, row) => miles + row.distanceMiles, 0)).toBe(4);
   });
 
-  it("reproduces reuse of a workout already assigned to a completed entry in another matching pass", () => {
+  it("reserves a recording already linked to a completed strength session on the next pass", () => {
     const pending: PlannedWorkoutEntry = { id: "pending", weekIndex: 0, weekday: 1, dayOfWeek: 0,
       type: "workout", category: "strength" };
     const done = { ...pending, id: "done", completed: true, matchedWorkoutId: "strength" };
@@ -134,9 +134,7 @@ describe("canonical activity and adherence characterization", () => {
       weeks: [{ weekNumber: 1, entries: [done, pending] }] };
     const workout = activity("strength", start, { activityType: "traditionalStrengthTraining", isRunLike: false });
     expect(resolveCalendarWorkoutAssociations([plan], [workout]).matchedByEntryId.get("done")?.workoutId).toBe("strength");
-    expect(matchWorkoutPlanSessions([plan], [workout], new Date(2026, 11, 8))).toMatchObject([
-      { entryId: "pending", workout: { workoutId: "strength" } },
-    ]);
+    expect(matchWorkoutPlanSessions([plan], [workout], new Date(2026, 11, 8))).toEqual([]);
   });
 
   it("pins arithmetic route pace separately from the requested distance-weighted pace", () => {

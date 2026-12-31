@@ -1,3 +1,5 @@
+import { buildCalendarEvents } from "@/utils/planCalendar";
+import { buildWorkoutPlanSummary } from "@/utils/workoutPlanSummary";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -266,7 +268,7 @@ describe("delayed workout full-reconciliation AutoMatch integration", () => {
       uid,
       workoutDeltaStartDate(newestDate),
       undefined,
-      { serverOnly: true }
+      { serverOnly: true, onHistory: expect.any(Function) }
     );
     expect(latest?.workouts.map((workout) => workout.workoutId)).not.toContain(
       delayedWorkout.workoutId
@@ -328,4 +330,47 @@ describe("delayed workout full-reconciliation AutoMatch integration", () => {
     expect((latest?.plans[0] as WorkoutPlan).weeks[0].entries[0].completed)
       .toBe(true);
   });
+});
+
+it("waits for exclusions, stays paused on failure and uses the recovered exclusion map", async () => {
+  let reject!: (reason: Error) => void;
+  h.fetchAllOverrides.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  await mountHarness();
+  expect(h.onHealthWorkoutsSnapshot).not.toHaveBeenCalled();
+  await act(async () => reject(new Error("synthetic override failure")));
+  expect(latest!.overridesResolution).toBe("error");
+  expect(h.onHealthWorkoutsSnapshot).not.toHaveBeenCalled();
+  await act(async () => latest!.refreshOverrides());
+  await flushEffects();
+  expect(h.candidatePools).toEqual([[excludedCompetitor]]);
+  expect(h.updatePlan).not.toHaveBeenCalled();
+});
+
+it("keeps Calendar and completion at one after repeated refreshes until a distinct recording arrives", async () => {
+  const plan = incompletePlan();
+  const entries = plan.weeks[0].entries;
+  entries.push({ ...entries[0], id: "second" });
+  h.planStore = [plan];
+  h.fetchAllOverrides.mockResolvedValue({});
+  h.fetchHealthWorkouts.mockReset().mockImplementation(async () =>
+    h.delayedAvailable ? [excludedCompetitor, delayedWorkout] : [excludedCompetitor]);
+  const check = (count: number) => {
+    const current = latest!.plans[0] as WorkoutPlan;
+    const events = buildCalendarEvents([current], latest!.workouts, {}, {
+      includeActualOnly: true, includeWorkoutRecordings: true,
+    });
+    expect(events).toHaveLength(2);
+    expect(events.map(e => e.activity?.workoutId)).toEqual(["excluded-competitor", count === 2 ? "delayed-x" : undefined]);
+    expect(buildWorkoutPlanSummary(current).totalCompleted).toBe(count);
+    expect(h.updatePlan).toHaveBeenCalledTimes(count);
+  };
+  await mountHarness();
+  check(1);
+  for (const available of [false, false, true]) {
+    h.delayedAvailable = available;
+    await act(async () => latest!.refreshWorkouts());
+    await flushEffects();
+    check(available ? 2 : 1);
+  }
+  expect(h.candidatePools.length).toBeGreaterThanOrEqual(4);
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import { buildDeployment } from "@/lib/deployment";
 import { activitySourceLabel } from "@/utils/reporting/activitySource";
 import { useAuth, type AuthState } from "@/hooks/useAuth";
 import type { DetailIdentity } from "@/types/workoutDetail";
@@ -463,7 +464,7 @@ export function WorkoutDetailModal({
               </p>
             </div>
 
-            <div className={s.actionBar}>
+            {buildDeployment() !== "preview" && <div className={s.actionBar}>
               {isManual && !showDeleteConfirm && (
                 <>
                   <button
@@ -505,7 +506,7 @@ export function WorkoutDetailModal({
                   {saving ? "Restoring\u2026" : "Restore Workout"}
                 </button>
               )}
-            </div>
+            </div>}
           </div>
 
           {deleteError && (

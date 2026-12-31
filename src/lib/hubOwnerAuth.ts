@@ -7,8 +7,8 @@
  * (`isAuthorizedTrainingUser`: verified email === owner). It returns the
  * verified uid for the caller to scope reads to — never the token or email.
  *
- * `@/lib/firebaseAdmin` is imported lazily: it JSON-parses
- * FIREBASE_SERVICE_ACCOUNT_JSON at import time and throws if that is missing or
+ * `@/lib/firebaseAdmin` is imported lazily. Its accessor validates
+ * FIREBASE_SERVICE_ACCOUNT_JSON on first use and throws if that is missing or
  * malformed, which must become a generic 500, not a crashed route module.
  */
 

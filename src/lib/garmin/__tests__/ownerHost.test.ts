@@ -1,4 +1,5 @@
 // @vitest-environment node
+import "@/lib/__tests__/productionDeployment";
 import { afterEach, expect, it, vi } from "vitest";
 import { cachedAccess, canonical, metadataGoogle, secret } from "../ownerCloud.server";
 import { installProductionOwner, routeOwnerRegistration } from "../routineOwnerRegistration.server";

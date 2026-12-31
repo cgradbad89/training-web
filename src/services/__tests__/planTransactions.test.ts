@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { RunningPlan } from "@/types/plan";
-import { mutatePlanInTransaction, setPlanCompletion, updatePlan } from "../plans";
-const h = vi.hoisted(() => ({ transaction:vi.fn(), write:vi.fn(), direct:vi.fn() }));
+import { fetchPlans, mutatePlanInTransaction, setPlanCompletion, updatePlan } from "../plans";
+const h = vi.hoisted(() => ({ server: vi.fn(), transaction:vi.fn(), write:vi.fn(), direct:vi.fn() }));
 vi.mock("@/lib/firebase", () => ({db:{}}));
-vi.mock("firebase/firestore", () => ({ doc:()=> "plan", runTransaction:h.transaction, setDoc:h.direct }));
+vi.mock("firebase/firestore", () => ({ collection: () => "plans", getDocsFromServer: h.server, doc:()=> "plan", runTransaction:h.transaction, setDoc:h.direct }));
 const base = {id:"p", planType:"running", name:"Initial", isActive:true, status:"active",
   startDate:"2026-12-14", createdAt:"2026-12-01T00:00:00.000Z", updatedAt:"old", weeks:[]} as unknown as RunningPlan;
 let stored: RunningPlan | null;
@@ -47,4 +47,12 @@ it("strips undefined on a reopen", async () => {
   stored = {...base,status:"completed",completedAt:"old"};
   await setPlanCompletion("u",stored,"reopen");
   expect(h.write.mock.calls[0][1]).not.toHaveProperty("completedAt");
+});
+
+it.each(["fromCache", "hasPendingWrites"])("requires a confirmed AutoMatch plan basis after %s", async flag => {
+  const docs = [{ id: base.id, data: () => base }];
+  h.server.mockResolvedValueOnce({ docs, metadata: { [flag]: true } })
+    .mockResolvedValueOnce({ docs, metadata: { fromCache: false, hasPendingWrites: false } });
+  await expect(fetchPlans("fixture", { serverOnly: true })).rejects.toThrow("Unconfirmed plan snapshot");
+  await expect(fetchPlans("fixture", { serverOnly: true })).resolves.toEqual([base]);
 });

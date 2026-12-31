@@ -7,17 +7,16 @@
  *   - the plan-completion summary (omits `throughDate` to compute over the
  *     plan's FULL span).
  *
- * The math is lifted verbatim from the former inline `adherenceData` / `planStats`
- * useMemo closures on the Plan Insights page — same ±1-day matching engine
- * (`matchPlanToActual`), same per-week run-load (`resolveDisplayLoad`, null-HR
- * runs excluded), same planned/actual/weeks-hit definitions — so the rewired
- * page renders identical numbers. No Firestore, no React.
+ * Mileage follows the scheduled week of a match. Unmatched mileage,
+ * training load and pace use local recording dates.
  */
 
 import { type RunningPlan } from "@/types/plan";
 import { type HealthWorkout } from "@/types/healthWorkout";
 import {
   matchPlanToActual,
+  planWeekIndexFor,
+  type PlanMatch,
   statusForRunEntry,
   isPlanEntryCompleted,
 } from "@/utils/planMatching";
@@ -37,6 +36,8 @@ export interface WeekAdherence {
 }
 
 export interface PlanAdherenceResult {
+  /** Withhold totals if a recording or session lacks a unique assignment. */
+  ambiguousMembership?: true;
   weeks: WeekAdherence[];
   totalPlannedMiles: number;
   totalActualMiles: number;
@@ -58,6 +59,52 @@ export function weekHitsMileageTarget(
   plannedMiles: number
 ): boolean {
   return plannedMiles > 0 && actualMiles >= plannedMiles * WEEKLY_MILEAGE_TARGET_RATIO;
+}
+
+/** One assignment across all weeks, including weeks beyond a report cutoff.
+ * Inputs are the effective recordings (corrections applied, exclusions removed). */
+export function planMileageCredits(
+  plan: RunningPlan,
+  workouts: HealthWorkout[],
+  matches: ReadonlyMap<string, PlanMatch | null>,
+) {
+  const weeks = plan.weeks.map((): HealthWorkout[] => []);
+  const assigned = new Set<string>();
+  const entryIds = new Set<string>();
+  const conflicts = new Set<string>();
+  let ambiguous = false;
+  for (const [index, week] of plan.weeks.entries()) {
+    if (week.weekNumber !== index + 1) ambiguous = true;
+    for (const entry of week.entries) {
+      if (entryIds.has(entry.id) || entry.weekIndex !== index) conflicts.add(entry.id);
+      entryIds.add(entry.id);
+    }
+  }
+
+  // Reserve even an ambiguous match, so it cannot leak into bonus mileage.
+  for (const [index, week] of plan.weeks.entries()) {
+    for (const entry of week.entries) {
+      if (entry.runType === "rest") continue;
+      const run = matches.get(entry.id)?.activity;
+      if (!run) continue;
+      if (!conflicts.has(entry.id) && !assigned.has(run.workoutId)) weeks[index].push(run);
+      assigned.add(run.workoutId);
+    }
+  }
+
+  const seen = new Set<string>();
+  for (const run of workouts) {
+    if (!run.isRunLike) continue;
+    if (seen.has(run.workoutId)) {
+      ambiguous = true;
+      continue;
+    }
+    seen.add(run.workoutId);
+    if (assigned.has(run.workoutId)) continue;
+    const index = planWeekIndexFor(plan.startDate, run.startDate);
+    weeks[index]?.push(run);
+  }
+  return { weeks, conflicts, ambiguous: ambiguous || conflicts.size > 0 };
 }
 
 interface BuildOpts {
@@ -87,6 +134,7 @@ export function buildPlanAdherence(
 
   // ±1-day matching engine — applied once across the whole plan.
   const matchMap = matchPlanToActual(plan, runs);
+  const credits = planMileageCredits(plan, runs, matchMap);
 
   const weeks: WeekAdherence[] = [];
   let overallDuration = 0;
@@ -104,22 +152,11 @@ export function buildPlanAdherence(
     const plannedMiles = runEntries.reduce((s, e) => s + e.distanceMiles, 0);
     const plannedRuns = runEntries.length;
 
-    // Actual miles from matched runs (each run matched at most once).
-    const matchedIds = new Set<string>();
-    let actualMiles = 0;
-    let completedRuns = 0;
-    for (const e of runEntries) {
-      const m = matchMap.get(e.id);
-      // Canonical "is completed" rule (isPlanEntryCompleted): full AND
-      // partial matches both count — not just "full" as before.
-      if (isPlanEntryCompleted(statusForRunEntry(plan, e, matchMap))) {
-        completedRuns += 1;
-      }
-      if (m && !matchedIds.has(m.activity.workoutId)) {
-        actualMiles += m.activity.distanceMiles;
-        matchedIds.add(m.activity.workoutId);
-      }
-    }
+    const actualMiles = credits.weeks[idx].reduce((sum, run) => sum + run.distanceMiles, 0);
+    const completedRuns = runEntries.filter(entry =>
+      !credits.conflicts.has(entry.id) &&
+      isPlanEntryCompleted(statusForRunEntry(plan, entry, matchMap))
+    ).length;
 
     // Week date range (Mon 00:00 → Sun 23:59:59.999 LOCAL), via weekNumber as
     // the page did. `setDate` on a local-midnight date keeps the wall-clock
@@ -129,16 +166,6 @@ export function buildPlanAdherence(
     const we = new Date(ws);
     we.setDate(ws.getDate() + 6);
     we.setHours(23, 59, 59, 999);
-
-    // Bonus/extra runs in the week's range not tied to any planned session.
-    for (const r of runs) {
-      if (matchedIds.has(r.workoutId)) continue;
-      if (!r.isRunLike) continue;
-      if (r.startDate >= ws && r.startDate <= we) {
-        actualMiles += r.distanceMiles;
-        matchedIds.add(r.workoutId);
-      }
-    }
 
     // Per-week run load — every run in range, null-HR runs excluded.
     // Per-week pace — weighted (Σ duration ÷ Σ miles) over the same set.
@@ -179,6 +206,7 @@ export function buildPlanAdherence(
   ).length;
 
   return {
+    ...(credits.ambiguous && { ambiguousMembership: true as const }),
     weeks,
     totalPlannedMiles,
     totalActualMiles,
