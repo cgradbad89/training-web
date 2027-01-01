@@ -53,6 +53,17 @@ afterEach(() => {
   container?.remove();
 });
 
+it("makes the default scroll body keyboard reachable independently of the split experiment", async () => {
+  root = createRoot(container);
+  await act(async () => root.render(<RunActivityModal isOpen onClose={() => {}} plannedEntry={plannedEntry()}
+    matchedRun={null} status="missed" sessionDate={new Date("2026-01-19T12:00:00Z")} />));
+  const scroll = container.querySelector<HTMLElement>('[role="region"][aria-label="Planned run details"]')!;
+  expect(scroll.classList.contains("overflow-y-auto")).toBe(true);
+  expect(scroll.tabIndex).toBe(0);
+  scroll.focus();
+  expect(document.activeElement).toBe(scroll);
+});
+
 describe("RunActivityModal — status badge label", () => {
   it("shows 'Partial' (not the old contradictory 'Incomplete') for a partial-quality match", async () => {
     await act(async () => {

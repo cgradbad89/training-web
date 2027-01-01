@@ -16,7 +16,8 @@ import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
 import { storedZones } from "@/utils/storedZones";
 import { buildTrainingQuality } from "@/utils/trainingQuality";
 import { buildQualityObservations } from "@/utils/trainingQualityObservations";
-import { resolveDisplayLoad } from "@/utils/trainingLoad";
+import { splitRecording } from "./splitRecording";
+import { computeTrainingLoadV2, hasCurrentStoredLoad, resolveDisplayLoad } from "@/utils/trainingLoad";
 import { computeZoneBreakdown } from "@/utils/zoneBreakdown";
 import { previewGarminZones, previewNativeZones } from "../../../../tools/garmin-hosted/d27HrZonePreview.mts";
 import { encodeRunDetail, parseStoredDetail, workoutSummary } from "../d27Detail.server";
@@ -302,14 +303,18 @@ vi.mock("../../../../tools/garmin-private-worker/d27Identity.mts", () => ({
   verifyCaller: () => async () => ({ expires: Date.now() + 60000 }), requestJson: ports.request, reply: ports.reply,
 }));
 
-it("publishes at /d27/publish with existing settings and no detail navigation, then replays without mutation", async () => {
-  const { raw, receipt } = retained();
+function publisherStore() {
   const other = "manual_f4137838-6438-49da-84ba-90c7de96838a";
-  const { docs, db } = memoryStore(firestore, "owner", [{ id: other, data: {
+  return memoryStore(firestore, "owner", [{ id: other, data: {
     workoutId: other, source: "manual", sourceName: "Manual Entry", entrySource: "manual",
     activityType: "pilates", displayType: "Pilates", isRunLike: false, durationSeconds: 60,
     startDate: new Date(startMs - 180000), endDate: new Date(startMs - 120000),
   } }]);
+}
+
+it("publishes at /d27/publish with existing settings and no detail navigation, then replays without mutation", async () => {
+  const { raw, receipt } = retained();
+  const { docs, db } = publisherStore();
   vi.useFakeTimers({ now: +now + 60000, toFake: ["Date"] });
   docs.set("users/owner/settings/prefs", prefs as unknown as Record<string, unknown>);
   ports.database.mockReturnValue(db);
@@ -355,6 +360,62 @@ it("publishes at /d27/publish with existing settings and no detail navigation, t
     expect(quality(garminParentWorkout(nextId, second))).toMatchObject({ eligibleRuns: 1, measuredRuns: 0 });
     expect(ports.request).toHaveBeenCalledTimes(3);
     expect(ports.listen).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ["negative", 0, 126, -10], ["flat", 0, 140, 0], ["positive", 0, 154, 10],
+  ["overrun", 493, 126, null], ["average", 0, null, null],
+] as const)("settles %s evidence once and projects the parent without navigation", async (name, lastMs, bpm, drift) => {
+  // The publisher captures its database at module initialization. Each
+  // independent dispatch needs its own valid inventory and isolated store.
+  vi.resetModules();
+  vi.clearAllMocks();
+  const { docs, db } = publisherStore();
+  docs.set("users/owner/settings/prefs", prefs as unknown as Record<string, unknown>);
+  const f = splitRecording({ workoutId, startMs, lastMs, seconds: 3600, miles: 6, stepMs: 5000,
+    read: t => bpm === null ? undefined : t < 1800000 ? 140 : bpm });
+  const raw = encodeRunDetail(f.summary, f.detail);
+  const object = { key: "r1/owner/d27/" + claim + ".json", generation: "1", bytes: raw.length,
+    sha256: createHash("sha256").update(raw).digest("hex") };
+  vi.useFakeTimers({ now: +now + 60000, toFake: ["Date"] });
+  ports.database.mockReturnValue(db);
+  ports.read.mockResolvedValue(raw.toString());
+  ports.request.mockReturnValue({ workoutId, claim, id, object, startMs, importedMs: +now, until: Date.now() + 60000 });
+  vi.stubEnv("GARMIN_D27_ALL_RUNS", "on");
+  try {
+    await import("../../../../tools/garmin-hosted/d27Publisher.mts");
+    await ports.handler({ url: "/d27/publish" }, {});
+    expect(ports.reply).toHaveBeenCalledWith({}, 200, { outcome: "published" });
+    expect(ports.read).toHaveBeenCalledOnce();
+    expect(db.runTransaction).toHaveBeenCalledOnce();
+    expect(vi.mocked(db.doc).mock.calls.filter(([path]) => path.endsWith("settings/prefs"))).toHaveLength(1);
+    const parent = docs.get("users/owner/healthWorkouts/" + workoutId)!;
+    const w = garminParentWorkout(workoutId, parent);
+    expect(w.activeGeneration).toBe(object.sha256);
+    expect(w.publicationRevision).toBe(1);
+    expect(hasCurrentStoredLoad(w, 180, 60)).toBe(drift !== null);
+    if (drift === null) {
+      const reason = name === "overrun" ? "timing" : "missing";
+      expect(w.garminHrZones).toMatchObject({ reason });
+      expect(w.garminHrDrift).toMatchObject({ reason });
+      expect(quality(w).measuredRuns).toBe(0);
+      expect(w.trainingLoadMethod).not.toBe("streamed");
+      expect(resolveDisplayLoad(w, 180, 60)).toBe(computeTrainingLoadV2(3600, 101, 180, 60, "running"));
+    } else {
+      expect(w.garminHrDrift).toMatchObject({ driftPct: drift });
+      expect(w.trainingLoadMethod).toBe("streamed");
+      expect(resolveDisplayLoad(w, 180, 60)).toBe(w.trainingLoadV2);
+      expect(storedZones(w, { maxHr: 181, restingHr: 60 }).reason).toBe("HR settings changed");
+      expect(quality(w)).toMatchObject({ measuredRuns: 1, measuredSeconds: 3600, easyShare: drift > 0 ? 0.5 : 1 });
+      expect(observations(w)[0].efficiency.candidate).toBe(drift <= 0);
+      expect(storedWeek([w], anchors).seconds).toBe(3600);
+      expect(annualIntensity(annualWorkoutRecords([w], {}).records, anchors).measured).toBe(1);
+    }
+    expect(ports.read).toHaveBeenCalledOnce();
   } finally {
     vi.unstubAllEnvs();
     vi.useRealTimers();

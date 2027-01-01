@@ -8,6 +8,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useAppData } from '@/contexts/AppDataContext'
 import { fetchHealthWorkouts } from '@/services/healthWorkouts'
 import { computeAllPRs, buildPRBadgeMap } from '@/utils/prComputation'
+import { prBadgeChange } from '@/utils/prBadgeChange'
 import { stableRevision } from '@/utils/aggregatedStats'
 import { selectEffectiveWorkouts } from '@/utils/selectActiveWorkouts'
 import { selectRuns } from '@/utils/runSelection'
@@ -72,24 +73,21 @@ export default function PRComputerRunner() {
 
         // Compare every source row so excluded and displaced holders lose old badges.
         for (const workout of source) {
-          if(workout.sourceProvider==="garmin")continue;
           const key = `${uid}/${workout.workoutId}`
-          const stored = workout.prBadges ?? []
-          const committed = committedBadges.current.get(key)
-          if (committed && [...stored].sort().join('|') === [...committed].sort().join('|')) {
-            committedBadges.current.delete(key)
+          const { caughtUp, patch } = prBadgeChange(
+            workout, winners.get(workout.workoutId), committedBadges.current.get(key),
+          )
+          if (caughtUp) committedBadges.current.delete(key)
+          if (!patch) continue
+
+          if (guardedWrites()) {
+            if (!isCurrent()) return
+            await guardedDerived(uid, workout.workoutId, "badges", patch)
+            committedBadges.current.set(key, patch.prBadges)
+            continue
           }
-          const before = committed ?? stored
-          const after = winners.get(workout.workoutId) ?? []
-          if ([...before].sort().join('|') === [...after].sort().join('|')) continue
-          if(guardedWrites()){
-            if(!isCurrent())return;
-            await guardedDerived(uid,workout.workoutId,"badges",{prBadges:after});
-            committedBadges.current.set(key,after);
-            continue;
-          }
-          batch.update(doc(db, 'users', uid, 'healthWorkouts', workout.workoutId), { prBadges: after })
-          changed.set(key, after)
+          batch.update(doc(db, 'users', uid, 'healthWorkouts', workout.workoutId), patch)
+          changed.set(key, patch.prBadges)
         }
         if (changed.size) {
           const write = batch.commit().then(() => {

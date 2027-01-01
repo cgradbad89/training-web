@@ -1,3 +1,5 @@
+import { registeredRunningWorker } from "./d27Running.mts";
+import { scheduledObserver } from "../data-reliability/scheduledObserver.ts";
 import { createServer } from "node:http";
 import { binary, secret } from "../../src/lib/garmin/ownerCloud.server";
 import { database } from "../../src/lib/garmin/ownerDatabase.server";
@@ -9,12 +11,11 @@ import { exact, requireR1 } from "../../src/lib/garmin/routineContracts.server";
 import { scheduledSyncStore } from "../../src/lib/garmin/scheduledSyncStore.server";
 import { detailObjects, parseStoredDetail, type StoredDetail } from "../../src/lib/garmin/d27Detail.server";
 import { stageRun, settleRun } from "./d27RunClaims.mts";
-import { allRunsEnabled, addedKindsEnabled, claimAfterSkip, createGarminSync, firstActivity, planScan, rollCalendar, rollDaily, scheduledRetryDue, SyncFailure, syncLimits,
-  type Candidate, type HealthWindow, type DelayReason, type SyncOutcome } from "../../src/lib/garmin/scheduledSync.server";
+import { allRunsEnabled, addedKindsEnabled, claimAfterSkip, firstActivity, planScan, rollCalendar, rollDaily, scheduledRetryDue, SyncFailure, syncLimits,
+  type Candidate, type DelayReason, type SyncOutcome } from "../../src/lib/garmin/scheduledSync.server";
 import { account, coverageURL, environment, reply, requestJson, serviceIdentity, verifyCaller } from "./d27Identity.mts";
 import { qualifyOwnerSdk } from "./ownerSdk.mts";
-import { acquireScheduled, discoverScheduled, pullDailyHealth } from "./d27Provider.mts";
-import { publicationBatches } from "../../src/lib/garmin/dailyHealthSync";
+import { acquireScheduled, discoverScheduled, composeD27Sync } from "./d27Provider.mts";
 import type { GarminDailyHealth } from "../../src/types/garminDailyHealth";
 import { trace } from "./d27Trace.mts";
 import type { ProviderPort } from "../../src/lib/garmin/routineProvider.server";
@@ -35,7 +36,8 @@ const scope = {
   namespace: environment("GARMIN_D27_NAMESPACE", /^[\w-]{1,128}$/),
   category: "workouts" as const,
 };
-const store = scheduledSyncStore(database(ownerDatabase, account("worker"), () => google), uid);
+const privateDb = database(ownerDatabase, account("worker"), () => google);
+const store = scheduledSyncStore(privateDb, uid);
 const objects = detailObjects(google);
 // With both switches off, only ordinary road runs can be acquired.
 // The worker admits older non-runs only through the armed claim path.
@@ -202,7 +204,7 @@ async function publishHealth(days: GarminDailyHealth[], signal: AbortSignal) {
   requireR1((data as { stored: unknown }).stored === days.length);
 }
 
-const run = createGarminSync({
+const run = composeD27Sync({
   store, settle, addedKindsFrom,
   runQueue: allRuns ? {
     ...store,
@@ -219,21 +221,6 @@ const run = createGarminSync({
       } finally { key.fill(0); }
     },
   } : undefined,
-  async pullHealth(windows: HealthWindow[], signal, check, confirmed) {
-    const value = await trace.run("read_key", () => credential("discovery", signal));
-    try {
-      const batches = await trace.run("garmin_token", () => pullDailyHealth(
-        { enabled: () => !signal.aborted, now: Date.now, policy: parts },
-        { credential: () => value, sendOnce: garminHttpsTransport }, windows, signal,
-        () => trace.run("sync_state", check)));
-      for (const days of publicationBatches(batches.flat())) {
-        await check();
-        await trace.run("publish_daily_health", () => publishHealth(days, signal));
-        confirmed(days[days.length - 1].date);
-      }
-      return batches.flat().map(day => day.date);
-    } finally { value.continuityKey.fill(0); }
-  },
   async discover(from, through, signal, check) {
     const value = await trace.run("read_key", () => credential("discovery", signal));
     try {
@@ -243,7 +230,8 @@ const run = createGarminSync({
         () => trace.run("sync_state", check)));
     } finally { value.continuityKey.fill(0); }
   },
-});
+}, { uid, policy: parts, credential, sendOnce: garminHttpsTransport, publishHealth,
+  running: registeredRunningWorker(privateDb, uid) });
 
 async function status() {
   const [state, daily, backfill] = await Promise.all([store.read(), store.readDaily(), allRuns ? store.readBackfill() : null]);
@@ -272,10 +260,21 @@ createServer(async (request, response) => {
       trace.enter("sync_state");
       const body = await requestJson(request, signal, 32);
       requireR1(body && Object.getPrototypeOf(body) === Object.prototype && Object.keys(body).length === 0);
-      const result = await run("scheduled", signal);
-      const retry = scheduledRetryDue(await store.read(), await store.readDaily(), result, Date.now());
-      // Cloud Scheduler calls again only after an error status.
-      return reply(response, retry ? 503 : 200, await status());
+      const observer = scheduledObserver(request, uid, [parts, scope.namespace, claimVersion]);
+      try {
+        const result = await run("scheduled", signal);
+        const state = await store.read(), daily = await store.readDaily();
+        const retry = scheduledRetryDue(state, daily, result, Date.now());
+        // Cloud Scheduler calls again only after an error status.
+        const code = retry ? 503 : 200;
+        const responseBody = await status();
+        const sent = reply(response, code, responseBody);
+        observer?.end(code, result, state.last, daily);
+        return sent;
+      } catch (error) {
+        observer?.interrupt();
+        throw error;
+      }
     }
     if (request.url !== "/d27/owner") return reply(response, 404, {});
     await web(request, signal);

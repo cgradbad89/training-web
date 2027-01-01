@@ -1,5 +1,9 @@
 "use client";
 
+import { GarminSplitView } from "@/components/GarminSplitView";
+import type { DetailProjection } from "@/types/workoutDetail";
+import { garminSplitHrEnabled } from "@/utils/garminSplitHrGate";
+import { resolveHrTarget } from "@/utils/hrTarget";
 import { requiresPublishedDetail } from "@/utils/workoutAnalysisRevision";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -98,7 +102,7 @@ function StatRow({
   value: React.ReactNode;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-3">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
       <span className="text-xs text-textSecondary">{label}</span>
       <span className="text-sm font-semibold text-textPrimary tabular-nums">
         {value}
@@ -131,6 +135,8 @@ export function RunActivityModal({
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
   const [perMileHR, setPerMileHR] = useState<Record<number, number>>({});
   const [splitsLoading, setSplitsLoading] = useState(false);
+  const candidate = garminSplitHrEnabled() && matchedRun?.sourceProvider === "garmin";
+  const [selected, setSelected] = useState<{ run: HealthWorkout; uid: string; projection: DetailProjection }>();
 
   // All hooks run before the early return below (Rules of Hooks). Null guards
   // live inside each callback.
@@ -170,6 +176,7 @@ export function RunActivityModal({
   useEffect(() => {
     if (!isOpen || !uid || !matchedRun) {
       setRoutePoints([]);
+      setSelected(undefined);
       setPerMileHR({});
       setSplitsLoading(false);
       return;
@@ -178,15 +185,19 @@ export function RunActivityModal({
     const workoutId = matchedRun.workoutId;
     setSplitsLoading(true);
     setRoutePoints([]);
+    setSelected(undefined);
     setPerMileHR({});
 
     const published = requiresPublishedDetail(matchedRun);
     getRoutePoints(uid, workoutId, {
       expectedPointCount: matchedRun.routePointCount,
       ...(published ? { workout: matchedRun } : {}),
+      ...(candidate ? { onPublishedProjection: (projection: DetailProjection) => {
+        if (!cancelled) setSelected({ run: matchedRun, uid, projection });
+      } } : {}),
     })
       .then((points) => {
-        if (cancelled) return;
+        if (cancelled || candidate) return;
         setRoutePoints(points);
 
         // Per-mile HR from the iOS-synced mileSplits subcollection. Same path
@@ -215,7 +226,7 @@ export function RunActivityModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, uid, matchedRun]);
+  }, [isOpen, uid, matchedRun, candidate]);
 
   if (!isOpen) return null;
 
@@ -275,11 +286,17 @@ export function RunActivityModal({
         </div>
 
         {/* ── Body ──────────────────────────────────────────────────── */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 flex flex-col gap-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
-          {/* Planned vs Actual — side by side on desktop when matched. */}
+        <div
+          role="region"
+          aria-label={hasMatch ? "Planned and actual run" : "Planned run details"}
+          tabIndex={0}
+          style={{ outlineOffset: "-3px" }}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 flex flex-col gap-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
+        >
+          {/* Preserve the small-screen stack and reflow when enlarged text leaves too little room for two cards. */}
           <div
             className={`grid grid-cols-1 gap-3 ${
-              hasMatch ? "sm:grid-cols-2" : ""
+              hasMatch ? "sm:grid-cols-[repeat(auto-fit,minmax(min(100%,12.5rem),1fr))]" : ""
             }`}
           >
             {/* Planned (always shown) */}
@@ -361,7 +378,11 @@ export function RunActivityModal({
             </div>
           )}
 
-          {matchedRun && !splitsLoading && mileSplits.length > 0 && (
+          {matchedRun && !splitsLoading && candidate && (
+            <GarminSplitView run={matchedRun} loading={false} hrTarget={resolveHrTarget(plannedEntry)}
+              projection={selected?.run === matchedRun && selected.uid === uid ? selected.projection : undefined} />
+          )}
+          {matchedRun && !splitsLoading && !candidate && mileSplits.length > 0 && (
             <div className="flex flex-col gap-2">
               <span className="text-xs text-textSecondary uppercase tracking-widest font-semibold">
                 Mile Splits

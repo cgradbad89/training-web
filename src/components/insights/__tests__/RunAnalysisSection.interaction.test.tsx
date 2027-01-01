@@ -12,7 +12,7 @@ vi.mock("recharts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("recharts")>();
   return {
     ...actual,
-    ResponsiveContainer: ({ children }: { children: React.ReactElement }) =>
+    ResponsiveContainer: ({ children }: { children: React.ReactElement<{ width?: number; height?: number }> }) =>
       React.cloneElement(children, { width: 600, height: 220 }),
   };
 });
@@ -200,6 +200,27 @@ describe("RunAnalysisSection — click-to-expand runs table", () => {
     clickButton("6 mo");
     expect(tableRows()).toHaveLength(0);
     expect(findButton("Show runs")).toBeUndefined();
+  });
+
+  it("keeps separate labeled endpoints half a mile apart and includes both bounds", () => {
+    const runs = weeklyRuns(4);
+    render([4, 4.5, 5, 5.5].map((distanceMiles, n) => ({
+      ...runs[n], distanceMiles, durationSeconds: distanceMiles * 540,
+    })));
+    const [min, max] = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="range"]'));
+    const change = (input: HTMLInputElement, value: number) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, String(value));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(min.labels?.[0].textContent).toBe("Minimum");
+    expect(max.labels?.[0].textContent).toBe("Maximum");
+    for (const miles of [3.5, 4, 4.5, 5]) change(min, miles);
+    change(max, 4.5);
+    expect(min.getAttribute("aria-valuetext")).toBe("4.5 miles");
+    expect(max.getAttribute("aria-valuetext")).toBe("5.0 miles");
+    expect(container.textContent).toContain("2 runs · Pace 2/2");
+    clickButton("5–10 mi");
+    expect([min.value, max.value]).toEqual(["5", "10"]);
   });
 
   it("changing the DISTANCE range clears the selection and hides the table", () => {

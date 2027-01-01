@@ -15,6 +15,7 @@ import WeatherBackfillRunner from "@/components/WeatherBackfillRunner";
 import { ReportingShell } from "@/components/ui/redesign/ReportingShell";
 import { AppDataProvider } from "@/contexts/AppDataContext";
 import { ShoeDataProvider } from "@/contexts/ShoeDataContext";
+import { RunningVo2Provider } from "@/components/insights/RunningVo2Provider";
 import { HealthDataProvider } from "@/contexts/HealthDataContext";
 import { startClientNavigationPerformance } from "@/utils/clientPerformanceStore";
 
@@ -98,7 +99,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 )}
               >
                 <PlanNavigationContext.Provider value={planGuard}>
-                  {children}
+                  <RunningVo2Provider user={user} epoch={sessionEpoch}
+                    isSessionCurrent={isSessionCurrent} pathname={pathname}>
+                    {children}
+                  </RunningVo2Provider>
                 </PlanNavigationContext.Provider>
               </ReportingShell>
             </ShoeDataProvider>

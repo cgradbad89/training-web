@@ -31,6 +31,7 @@ import type { RunAnalysisSelection } from "@/components/insights/RunAnalysisSect
 import { type RunAnalysisWorkout } from "@/lib/runAnalysisTrend";
 import { MetricBadge } from "@/components/ui/MetricBadge";
 import { useAuth } from "@/hooks/useAuth";
+import { RunningVo2Evidence } from "@/components/insights/RunningVo2Evidence";
 import { useAppData } from "@/contexts/AppDataContext";
 import { PERFORMANCE_ANALYSIS_HREF } from "@/lib/performanceAnalysisNavigation";
 import { selectEffectiveWorkouts } from "@/utils/selectActiveWorkouts";
@@ -1044,8 +1045,9 @@ export default function PersonalInsightsPage() {
       </div>
 
       <section aria-label="Cardio fitness evidence" className="rounded-2xl border border-border bg-card px-4 py-3">
-        <div className={s.between}><p className="text-sm font-semibold text-textPrimary">Running VO₂ max unavailable</p>
-          {cardio.latestDate && <Link href="/health" prefetch={false} className={s.link+" text-xs"} data-activity-return="apple" onNavigate={()=>rememberInsightPosition("apple")}>Source history</Link>}
+        <div className={s.between}>
+          <RunningVo2Evidence uid={uid} epoch={sessionEpoch} isSessionCurrent={isSessionCurrent} end={asOf} inInsights />
+          {cardio.latestDate && <Link href="/health" prefetch={false} className={s.link+" text-xs [--color-primary-raw:var(--color-chart-primary-raw)]"} data-activity-return="apple" onNavigate={()=>rememberInsightPosition("apple")}>Apple history</Link>}
         </div>
         {cardio.latestValue !== null && cardio.latestDate ? (
           <p className="mt-1 text-xs text-textSecondary">
@@ -1054,7 +1056,7 @@ export default function PersonalInsightsPage() {
           </p>
         ) : (
           <p className="mt-1 text-xs text-textSecondary">
-            {stats.loading ? "Loading Apple Health cardio fitness history…" : <>Personal Insights uses a limited history. <Link href="/health" prefetch={false} className="font-medium text-primary underline">View Apple Health records</Link> for dated estimates without a verified sport.</>}
+            {stats.loading ? "Loading Apple Health cardio fitness history…" : <>Personal Insights uses a limited history. <Link href="/health" prefetch={false} className="font-medium text-chart-primary underline">View Apple Health records</Link> for dated estimates without a verified sport.</>}
           </p>
         )}
       </section>

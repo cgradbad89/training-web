@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { RunningVo2Context } from "@/components/insights/RunningVo2Evidence";
+import { runningHistory } from "@/lib/garmin/__tests__/runningVo2Fixture";
 import { fitnessWorld, SEPTEMBER_RACE } from "@/utils/__tests__/fixtures/currentFitnessFixture";
 import { canonicalizePerformanceValue } from "@/utils/performanceEvidence";
 
@@ -11,6 +13,7 @@ import { canonicalizePerformanceValue } from "@/utils/performanceEvidence";
 const h = vi.hoisted(() => ({
   // URLSearchParams the mocked useSearchParams() returns — swapped per test.
   searchParams: new URLSearchParams(),
+  runningSession: false,
   replace: vi.fn(),
   push: vi.fn(),
   aggregationCalls: [] as unknown[][],
@@ -63,7 +66,7 @@ vi.mock("next/dynamic", () => ({
 }));
 
 vi.mock("@/hooks/useAuth", () => ({
-  useAuth: () => ({ user: { uid: "u1" }, loading: false }),
+  useAuth: () => ({ user: { uid: "u1" }, loading: false, ...(h.runningSession ? { sessionEpoch: 1, isSessionCurrent: () => true } : {}) }),
 }));
 
 vi.mock("@/hooks/usePhysiologyEvidence", () => ({
@@ -141,6 +144,7 @@ function hasText(text: string): boolean {
 
 beforeEach(() => {
   h.searchParams = new URLSearchParams();
+  h.runningSession = false;
   h.replace.mockClear();
   h.push.mockClear();
   h.aggregationCalls.length = 0;
@@ -384,6 +388,32 @@ it.each(["fitness", "performance", "workouts"])("labels dated Apple evidence sep
   expect(evidence).toContain("36 days ago");
   expect(evidence).not.toContain("52.0");
   expect(evidence).not.toContain("150.0");
+});
+
+it.each(["performance", "fitness", "workouts"])("shows running evidence independently of Apple and model hydration on %s", tab => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2028, 2, 13, 12));
+  h.searchParams = new URLSearchParams("tab=" + tab);
+  h.aggregatedStats.data.vo2History = [{ date: "2028-03-12", value: 41.3 }];
+  h.runningSession = true;
+  const feed = { uid: "u1", epoch: 1, state: "ready", history: runningHistory("u1"), staleAfterDays: null } as const;
+  mount();
+  const hydration = h.physiologyRequested.at(-1);
+  const before = container.querySelector('[data-testid="current-fitness-table"]')?.textContent;
+  act(() => root.render(<RunningVo2Context.Provider value={feed}><PersonalInsightsPage /></RunningVo2Context.Provider>));
+  const group = container.querySelector('[aria-label="Garmin running VO₂ max"]')!;
+  expect(group.textContent).toContain("46.72 mL/kg/min");
+  expect(group.textContent).toContain("2028-03-12");
+  expect(group.textContent).toContain("1 day before 2028-03-13");
+  expect(group.textContent).toContain("Freshness not assessed");
+  expect(group.textContent).not.toContain("57 mL/kg/min");
+  expect(group.querySelectorAll("li")).toHaveLength(2);
+  expect(group.querySelector("summary")?.textContent).toContain("history through 2028-03-13");
+  expect(container.textContent).toContain("Apple Health cardio fitness · 41.3 mL/kg/min");
+  expect(container.querySelector('[data-testid="current-fitness-table"]')?.textContent).toBe(before);
+  expect(h.physiologyRequested.at(-1)).toBe(hydration);
+  act(() => root.render(<RunningVo2Context.Provider value={{ ...feed, epoch: 2 }}><PersonalInsightsPage /></RunningVo2Context.Provider>));
+  expect(container.textContent).not.toContain("46.72");
 });
 
 it("keeps the default Race Readiness route free of optional physiology reads until requested", () => {

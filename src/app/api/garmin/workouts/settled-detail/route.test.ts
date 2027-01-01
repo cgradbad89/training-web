@@ -1,15 +1,24 @@
 // @vitest-environment node
 import "@/lib/__tests__/productionDeployment";
 import { expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { User } from "firebase/auth";
+import { garminSettledProjection } from "@/services/garminSyncClient";
+import { GarminSplitView } from "@/components/GarminSplitView";
 import { decoded, fitStart, id, startMs, sourceDate, sourceTimeZone } from "@/lib/garmin/__tests__/publicationFixtures";
 import { encodeCompactWorkout } from "@/lib/garmin/compactWorkoutEnvelope.server";
 import { normalizeAddedKind, serializeNormalizedFitDetail } from "@/lib/garmin/fitNormalization";
 import { encodeAddedDetail, encodeRunDetail, parseStoredDetail, workoutSummary } from "@/lib/garmin/d27Detail.server";
 import { qualifyRunKind, type RouteEvidence, type RunKindWire } from "@/utils/garminWorkout";
+import * as splitGate from "@/utils/garminSplitHrGate";
+import { splitRecording } from "@/lib/garmin/__tests__/splitRecording";
 import { GET } from "./route";
 
-const h = vi.hoisted(() => ({ read: vi.fn(), getAll: vi.fn() }));
-vi.mock("@/lib/hubOwnerAuth", () => ({ verifyHubOwner: async () => ({ ok: true, uid: "owner" }) }));
+const h = vi.hoisted(() => ({ read: vi.fn(), getAll: vi.fn(), history: vi.fn(),
+  owner: vi.fn(async () => ({ ok: true, uid: "owner" })) }));
+vi.mock("@/lib/hubOwnerAuth", () => ({ verifyHubOwner: h.owner }));
+vi.mock("@/contexts/AppDataContext", () => ({ useAppData: h.history }));
 vi.mock("@/lib/garmin/ownerWebIdentity.server", () => ({ webIdentity: () => ({}) }));
 vi.mock("@/services/workoutAuthority.server", () => ({
   workoutWebIdentity: {},
@@ -34,13 +43,19 @@ const wire: RunKindWire = {
   kind: "trail_run", schema: 3, structured: true, route: "verified", sourceDate, sourceTime: "10:00:00", sourceTimeZone,
 };
 
-async function request(raw: string, summary: object, parentSummary = summary, suffix = "", status = 200) {
+function stored(raw: string, summary: object, parentSummary = summary) {
   const parent = { publicationStatus: "published", sourceProvider: "garmin", activeGeneration,
     publicationRevision: 1, d27Summary: parentSummary };
   const receipt = { ...candidate, outcome: "published", object: { sha256: activeGeneration }, summary };
   const updateTime = { isEqual: () => true };
-  h.getAll.mockResolvedValue([{ get: (key: keyof typeof parent) => parent[key], updateTime }, { data: () => receipt, updateTime }]);
+  const pair = [{ get: (key: keyof typeof parent) => parent[key], updateTime }, { data: () => receipt, updateTime }];
+  h.getAll.mockResolvedValue(pair);
   h.read.mockResolvedValue(raw);
+  return { parent, receipt, pair };
+}
+
+async function request(raw: string, summary: object, parentSummary = summary, suffix = "", status = 200) {
+  stored(raw, summary, parentSummary);
   const response = await GET(new Request("https://app.invalid/api/garmin/workouts/settled-detail?id=" + workoutId + suffix));
   expect(response.status).toBe(status);
   return response.json();
@@ -165,6 +180,7 @@ it.each([["pilates", 10, 44], ["strength", 10, 20], ["hiit", 62, 0], ["cycling",
     const { projection, laps } = await request(raw, summary);
     expect(laps).toEqual([]);
     expect(projection).not.toHaveProperty("runningDynamics");
+    expect(projection).not.toHaveProperty("maxHeartRate");
     expect(projection.geometry.status).toBe("unavailable");
     expect(projection.hrStream).toEqual({ status: "available", values: [115, 188, 120].map((hr, i) => ({
       hr, timestamp: new Date(startMs + i * 1000).toISOString(),
@@ -175,6 +191,23 @@ it.each([["pilates", 10, 44], ["strength", 10, 20], ["hiit", 62, 0], ["cycling",
     broken.coverage.hr.validCount++;
     await request(encodeAddedDetail(kind, broken).toString(), summary, summary, "", 409);
   });
+
+it("returns the recorded session maximum only on the full settled run read", async () => {
+  const input = structuredClone(detail);
+  Object.assign(input.sessions[0], { avgHeartRate: 141, maxHeartRate: 179 });
+  const raw = encodeRunDetail(wire, input).toString();
+  h.read.mockClear();
+  h.getAll.mockClear();
+  const { projection } = await request(raw, wire);
+  expect(projection.maxHeartRate).toBe(179);
+  expect(h.read).toHaveBeenCalledOnce();
+  expect(h.getAll).toHaveBeenCalledTimes(2);
+  expect((await request(raw, wire, undefined, "&start=1")).projection).not.toHaveProperty("maxHeartRate");
+  expect(await request(raw, wire, { ...wire, activeGeneration: "b".repeat(64) }, "", 409)).toEqual({});
+  delete input.sessions[0].maxHeartRate;
+  const missing = await request(encodeRunDetail(wire, input).toString(), wire);
+  expect(missing.projection).not.toHaveProperty("maxHeartRate");
+});
 
 it.each([
   { avgPowerW: 0, maxPowerW: 350, stepLengthM: 1.135, groundContactMs: 233, verticalOscillationCm: 8.6, verticalRatioPct: 7.4 },
@@ -231,4 +264,205 @@ it("rejects malformed stored power before disclosure", async () => {
   Object.assign(invalid.sessions[0], { avgPowerW: 400, maxPowerW: 20 });
   envelope.normalized = JSON.stringify(invalid);
   expect(await request(JSON.stringify(envelope), wire, wire, "", 503)).toEqual({});
+});
+
+it("compares rollback and the default full-detail extension after settlement", async () => {
+  const { summary: receipt, detail: recording } = splitRecording({ workoutId, startMs });
+  const input = encodeRunDetail(receipt, recording).toString();
+  const gate = vi.spyOn(splitGate, "garminSplitHrEnabled").mockReturnValueOnce(false);
+  try {
+    const before = await request(input, receipt);
+    expect(before.projection).not.toHaveProperty("splitHeartRate");
+    expect(before.projection.mileHR.status).toBe("unavailable");
+    h.getAll.mockClear();
+    h.read.mockClear();
+    const after = await request(input, receipt);
+    expect(h.getAll).toHaveBeenCalledTimes(2);
+    expect(h.read).toHaveBeenCalledOnce();
+    expect(after.projection.splitHeartRate).toMatchObject({ method: "garmin-app-mile-active/v2", minimum: 95 });
+    const { splitHeartRate, ...rest } = after.projection;
+    expect(splitHeartRate.basis).toContain(workoutId);
+    expect(rest).toEqual(before.projection);
+    expect(after.laps).toEqual(before.laps);
+    expect(after.laps).toHaveLength(11);
+    const start = await request(input, receipt, receipt, "&start=1");
+    expect(Object.keys(start.projection)).toEqual(["geometry"]);
+    const conflict = await request(input, receipt, { ...receipt, distanceMeters: 10000 });
+    expect(conflict.projection.splitHeartRate.reason).toBe("detail");
+    expect(conflict.laps).toEqual(before.laps);
+  } finally {
+    gate.mockRestore();
+  }
+});
+
+it("settles once through the actual reader and split table with the default gate", async () => {
+  const minimum = 95;
+  const f = splitRecording({ workoutId, startMs, stops: [0, 1194000, 1806000, 6006000], paused: 612,
+    read: t => t >= 60000 && t < 102000 ? undefined : 120 + 3 * Math.floor(t / 600000) });
+  const raw = JSON.stringify({ v: 4, base: JSON.parse(encodeRunDetail(f.summary, f.detail).toString()), energy: {
+    fitSha256: "b".repeat(64), fitProfileVersion: 21222, totalKcal: 496, restingKcal: 62,
+    kind: "outdoor_run", api: "absent", policy: "fit-original-session-kcal/v1",
+  } });
+  expect(splitGate.garminSplitHrEnabled()).toBe(true);
+  const gate = vi.spyOn(splitGate, "garminSplitHrEnabled").mockReturnValue(false);
+  const fetch = vi.fn((url: string, init: RequestInit) => GET(new Request("https://app.invalid" + url, init)));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const off = await request(raw, f.summary);
+    expect(off.projection).not.toHaveProperty("splitHeartRate");
+    expect(await request(raw, f.summary)).toEqual(off);
+    gate.mockReset();
+    expect(Object.keys((await request(raw, f.summary, f.summary, "&start=1")).projection)).toEqual(["geometry"]);
+    h.getAll.mockClear();
+    h.read.mockClear();
+    const user = { getIdToken: async () => "synthetic" } as User;
+    const settled = await garminSettledProjection(user, f.run, new AbortController().signal);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls[0][0]).toBe("/api/garmin/workouts/settled-detail?id=" + workoutId);
+    expect(h.getAll).toHaveBeenCalledTimes(2);
+    expect(h.read).toHaveBeenCalledOnce();
+    const { splitHeartRate, ...rest } = settled.projection;
+    expect(splitHeartRate).toMatchObject({ method: "garmin-app-mile-active/v2", minimum });
+    expect(rest).toEqual(off.projection);
+    expect(settled.laps).toEqual(off.laps);
+    expect(settled.laps).toHaveLength(11);
+    expect(JSON.stringify(settled)).not.toMatch(/energy|fitSha256|totalKcal|pauseIntervals|claim|objectKey/i);
+
+    const current = { workouts: [f.run], overrides: {}, withdrawnWorkoutIds: new Set<string>(),
+      workoutsHistoryComplete: true, workoutsResolution: "success", overridesResolution: "success" };
+    h.history.mockReturnValue(current);
+    const table = () => renderToStaticMarkup(createElement(GarminSplitView,
+      { run: f.run, projection: settled.projection, loading: false }));
+    const html = table();
+    expect(html.match(/data-label="Pace"/g)).toHaveLength(10);
+    expect(html).toContain("at least " + minimum + "%");
+    // Preserve the interpolated crossing. The missing seven samples remove
+    // eight 6 s pairs. Apply the UI's floor only after the policy decision.
+    const firstMs = f.windows[0].endMs - f.windows[0].startMs;
+    const coverage = 100 * (firstMs - 48000) / firstMs;
+    expect(coverage).toBeCloseTo(92, 2);
+    expect(html).toContain(Math.floor(coverage) + "% covered");
+    expect(html).not.toContain("120 bpm");
+    expect(html).toContain("Paused");
+    expect(html).not.toMatch(/126 bpm|175 bpm/);
+    expect(html).toContain("123 bpm");
+    expect(html).toContain("129 bpm");
+    expect(html.match(/\d+ bpm/g)).toHaveLength(8);
+    for (const wrong of [null, 90, "95", 100, undefined]) {
+      settled.projection.splitHeartRate = { ...splitHeartRate, minimum: wrong } as typeof splitHeartRate;
+      expect(table()).not.toContain(" bpm");
+    }
+    settled.projection.splitHeartRate = splitHeartRate;
+    // Old servers can still return v1. Never silently substitute it for v2.
+    const legacy = splitRecording({ workoutId, startMs });
+    h.history.mockReturnValue({ ...current, workouts: [legacy.run] });
+    expect(renderToStaticMarkup(createElement(GarminSplitView,
+      { run: legacy.run, projection: legacy.projection, loading: false }))).not.toContain(" bpm");
+    for (const edit of [{ isExcluded: true }, { distanceMilesOverride: 8 }]) {
+      h.history.mockReturnValue({ ...current, overrides: { [workoutId]: edit } });
+      expect(table()).not.toContain(" bpm");
+    }
+    for (const change of [{ publicationRevision: 2 }, { activeGeneration: "f".repeat(64) }]) {
+      h.history.mockReturnValue({ ...current, workouts: [{ ...f.run, ...change }] });
+      expect(table()).toBe("");
+    }
+    h.history.mockReturnValue({ ...current, withdrawnWorkoutIds: new Set([workoutId]) });
+    expect(table()).toBe("");
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(h.read).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+    gate.mockRestore();
+  }
+});
+
+it("never bypasses owner, publication, settlement or coordinate safeguards for v2", async () => {
+  const f = splitRecording({ workoutId, startMs, miles: 3, seconds: 1800 });
+  const raw = encodeRunDetail(f.summary, f.detail).toString();
+  const gate = vi.spyOn(splitGate, "garminSplitHrEnabled");
+  const read = () => GET(new Request("https://app.invalid/api/garmin/workouts/settled-detail?id=" + workoutId));
+  try {
+    const { parent, receipt, pair } = stored(raw, f.summary);
+    h.getAll.mockClear();
+    h.read.mockClear();
+    h.owner.mockResolvedValueOnce({ ok: true, uid: "wrong-owner" });
+    expect((await read()).status).toBe(403);
+    const query = new Request("https://app.invalid/api/garmin/workouts/settled-detail?id=" + workoutId + "&minimum=90");
+    expect((await GET(query)).status).toBe(403);
+    expect(h.getAll).not.toHaveBeenCalled();
+    parent.publicationStatus = "withdrawn";
+    expect((await read()).status).toBe(404);
+    parent.publicationStatus = "published";
+    receipt.outcome = "withdrawn";
+    expect((await read()).status).toBe(404);
+    receipt.outcome = "published";
+    parent.activeGeneration = "e".repeat(64);
+    expect((await read()).status).toBe(404);
+    parent.activeGeneration = activeGeneration;
+    expect(h.read).not.toHaveBeenCalled();
+    for (const index of [0, 1]) {
+      h.getAll.mockResolvedValueOnce(pair).mockResolvedValueOnce(pair.map((row, i) =>
+        i === index ? { ...row, updateTime: { isEqual: () => false } } : row));
+      expect((await read()).status).toBe(409);
+    }
+    const corrected = { ...f.summary, distanceSource: "corrected" as const };
+    const held = await request(encodeRunDetail(corrected, f.detail).toString(), corrected);
+    expect(held.projection.splitHeartRate).toEqual({ method: "garmin-app-mile-intervals/v1", reason: "corrected" });
+    const late = splitRecording({ workoutId, startMs, lastMs: 493 });
+    const timed = await request(encodeRunDetail(late.summary, late.detail).toString(), late.summary);
+    expect(timed.projection.splitHeartRate.reason).toBe("timing");
+    expect(timed.projection.splitHeartRate).not.toHaveProperty("rows");
+    expect(timed.laps).toHaveLength(11);
+    const mismatch = await request(raw, f.summary, { ...f.summary, distanceMeters: 10000 });
+    expect(mismatch.projection.splitHeartRate.reason).toBe("detail");
+    delete f.detail.records[150].latDeg;
+    delete f.detail.records[150].lonDeg;
+    f.detail.coverage.gps.validCount--;
+    const gap = await request(encodeRunDetail(f.summary, f.detail).toString(), f.summary);
+    expect(gap.projection.geometry.status).toBe("unavailable");
+    expect(gap.projection.splitHeartRate.reason).toBe("route");
+    expect(gap.projection.splitHeartRate).not.toHaveProperty("rows");
+  } finally {
+    gate.mockRestore();
+  }
+});
+
+it.each([
+  ["complete", {}, 10],
+  ["partial", { read: (t: number) => t === 300000 ? undefined : 150 }, 10],
+  ["paused", { stops: [0, 1194000, 1806000, 6006000], paused: 612 }, 9],
+  ["interrupted", { read: (t: number) => t >= 900000 && t <= 942000 ? undefined : 150 }, 9],
+  ["average only", { read: () => undefined }, 0],
+] satisfies [string, NonNullable<Parameters<typeof splitRecording>[0]>, number][])("retained 10.01 miles, %s, one object and no native substitutions", async (scenario, options, count) => {
+  const f = splitRecording({ workoutId, startMs, ...options });
+  const raw = encodeRunDetail(f.summary, f.detail).toString();
+  const gate = vi.spyOn(splitGate, "garminSplitHrEnabled").mockReturnValueOnce(false);
+  try {
+    const off = await request(raw, f.summary);
+    expect(off.projection).not.toHaveProperty("splitHeartRate");
+    h.getAll.mockClear();
+    h.read.mockClear();
+    const settled = await request(raw, f.summary);
+    expect(h.read).toHaveBeenCalledOnce();
+    expect(h.getAll).toHaveBeenCalledTimes(2);
+    const { splitHeartRate: proof, ...projection } = settled.projection;
+    expect(proof).toMatchObject({ method: "garmin-app-mile-active/v2", minimum: 95 });
+    expect(proof.rows).toHaveLength(10);
+    expect(projection).toEqual(off.projection);
+    expect(settled.laps).toEqual(off.laps);
+    expect(settled.laps).toHaveLength(11);
+    h.history.mockReturnValue({ workouts: [f.run], overrides: {}, withdrawnWorkoutIds: new Set(),
+      workoutsHistoryComplete: true, workoutsResolution: "success", overridesResolution: "success" });
+    const html = renderToStaticMarkup(createElement(GarminSplitView,
+      { run: f.run, projection: settled.projection, loading: false }));
+    expect(html.match(/data-label="Pace"/g)).toHaveLength(10);
+    expect(html.match(/\d+ bpm/g) ?? []).toHaveLength(count);
+    expect(html).not.toMatch(/101 bpm|175 bpm/);
+    if (scenario === "paused") expect(html).toContain("Paused");
+    if (scenario === "partial") expect(html).toMatch(/9[78]% covered/);
+    if (scenario === "interrupted") expect(html).toMatch(/9[01]% covered/);
+    if (scenario === "average only") expect(html).toContain("No HR");
+    gate.mockReturnValue(false);
+    expect(await request(raw, f.summary)).toEqual(off);
+  } finally { gate.mockRestore(); }
 });

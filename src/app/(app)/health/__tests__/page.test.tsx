@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { RunningVo2Context } from "@/components/insights/RunningVo2Evidence";
+import { runningHistory } from "@/lib/garmin/__tests__/runningVo2Fixture";
 import HealthPage from "../page";
 import * as healthMetricsService from "@/services/healthMetrics";
 import * as authHook from "@/hooks/useAuth";
@@ -154,7 +156,11 @@ describe("Health Dashboard Page", () => {
     document.body.appendChild(container);
     root = createRoot(container);
 
-    vi.mocked(authHook.useAuth).mockReturnValue({ user: { uid: "test-user-123" }, loading: false, sessionEpoch: 1, isSessionCurrent: sessionCurrent } as ReturnType<typeof authHook.useAuth>);
+    vi.mocked(authHook.useAuth).mockReturnValue({
+      user: { uid: "test-user-123" } as NonNullable<authHook.AuthState["user"]>,
+      authorizationStatus: "authorized", authorizationError: null, loading: false,
+      sessionEpoch: 1, isSessionCurrent: sessionCurrent,
+    });
     rangeData.rolling.mockReset().mockResolvedValue([{ date: "2026-07-17", weight_lbs: 160 }]);
     vi.mocked(healthMetricsService.fetchHourlyHeartRate).mockResolvedValue(null);
     vi.mocked(healthMetricsService.fetchHealthGoals).mockResolvedValue(null);
@@ -174,6 +180,40 @@ describe("Health Dashboard Page", () => {
     container.remove();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("uses dated Garmin running evidence in overview and Trends while Apple remains independent", async () => {
+    vi.setSystemTime(new Date(2028, 2, 13, 12));
+    const uid = "test-user-123";
+    const feed = { uid, epoch: 1, state: "ready", history: runningHistory(uid), staleAfterDays: 0 } as const;
+    rangeData.rolling.mockResolvedValue([{ date: "2028-03-12", vo2_max: 41.3 }]);
+    await act(async () => root.render(<RunningVo2Context.Provider value={feed}><PageTree /></RunningVo2Context.Provider>));
+    await act(async () => { await flushPage(); });
+    const panel = () => container.querySelector('[aria-label="Garmin running VO₂ max"]')!;
+    expect(panel().textContent).toContain("Stale estimate");
+    expect(panel().textContent).toContain("46.72 mL/kg/min");
+    expect(container.textContent).toContain("Apple VO₂ max · 41.3 mL/kg/min");
+    expect(rangeData.rolling).toHaveBeenCalledTimes(1);
+    await clickButton(container, "Today");
+    expect(panel().textContent).toContain("2028-03-12");
+    await clickButton(container, "Trends");
+    expect(panel().querySelectorAll("li")).toHaveLength(2);
+    expect(panel().textContent).not.toContain("57 mL/kg/min");
+    expect(container.textContent).toContain("Apple Health VO₂ max");
+  });
+
+  it("scopes empty daily summaries separately when only the Garmin running estimate is available", async () => {
+    vi.setSystemTime(new Date(2028, 2, 13, 12));
+    const uid = "test-user-123";
+    const feed = { uid, epoch: 1, state: "ready", history: runningHistory(uid), staleAfterDays: null } as const;
+    rangeData.rolling.mockResolvedValue([]);
+    await act(async () => root.render(<RunningVo2Context.Provider value={feed}><PageTree /></RunningVo2Context.Provider>));
+    await act(async () => { await flushPage(); });
+    expect(container.textContent).toContain("46.72 mL/kg/min");
+    expect(container.textContent).toContain("No daily summary measurements");
+    expect(container.textContent).not.toContain("No health data yet");
+    expect(container.textContent).not.toContain("Apple VO₂ max ·");
+    expect(rangeData.rolling).toHaveBeenCalledTimes(1);
   });
 
   it("calls the inclusive bounded range once on mount", async () => {

@@ -423,3 +423,25 @@ describe("effective history before limits", () => {
     expect(rows[4].avgPaceSecPerMile).toBe(700);
   });
 });
+
+it("delivers the optional projection once and never after retirement", async () => {
+  setRouteCacheSession("owner");
+  const identity = { workoutId: "id", activeGeneration: "a".repeat(64), publicationRevision: 1 };
+  const workout = { ...identity, publicationStatus: "published" as const, sourceProvider: "garmin" as const };
+  const projection = { altitudeRoute: { status: "available", values: points(38) } };
+  const onPublishedProjection = vi.fn();
+  const pending = deferred<Response>();
+  const transport = vi.fn().mockResolvedValueOnce(Response.json({ ...identity, projection })).mockReturnValueOnce(pending.promise);
+  vi.stubGlobal("fetch", transport);
+  const read = () => getRoutePoints("owner", "id", { workout, onPublishedProjection });
+  expect(await read()).toEqual(points(38));
+  expect(onPublishedProjection).toHaveBeenCalledExactlyOnceWith(projection);
+  expect(transport).toHaveBeenCalledOnce();
+  const next = read();
+  await Promise.resolve();
+  clearRouteCache();
+  pending.resolve(Response.json({ ...identity, projection }));
+  expect(await next).toEqual([]);
+  expect(onPublishedProjection).toHaveBeenCalledOnce();
+  expect(h.fetch).not.toHaveBeenCalled();
+});

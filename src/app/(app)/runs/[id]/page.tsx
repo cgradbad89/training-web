@@ -8,6 +8,8 @@ import dynamic from "next/dynamic";
 import { ArrowLeft, ChevronDown, ChevronRight, MapPin, Pencil, RotateCcw } from "lucide-react";
 
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
+import { GarminSplitView } from "@/components/GarminSplitView";
+import { garminSplitHrEnabled } from "@/utils/garminSplitHrGate";
 import { MileSplitsTable } from "@/components/MileSplitsTable";
 import { ChartSkeleton } from "@/components/ui/ChartSkeleton";
 import { ZoneBreakdown } from "@/components/ZoneBreakdown";
@@ -39,6 +41,7 @@ import {
   selectSimilarRuns,
 } from "@/components/detail/detailHelpers";
 import s from "@/components/detail/detail.module.css";
+import { settledGarminIdentity } from "@/utils/garminWorkout";
 import { detailDurability, RunningMetrics } from "@/components/detail/RunEvidence";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
@@ -509,6 +512,8 @@ export default function RunDetailPage() {
   }, [effectiveSharedWorkouts, displayWorkoutForSplits, resolvedMaxHR, resolvedRestingHR]);
   const mileSplits = useMemo<MileSplit[]>(
     () => {
+      // The Garmin display owns its windows and never feeds the cache writer.
+      if (direct && garminSplitHrEnabled()) return [];
       // Cached path: splits persisted on the mileSplits subcollection are used
       // verbatim when their distance basis still matches (an in-session
       // distance edit invalidates them and falls through to the fresh
@@ -533,7 +538,7 @@ export default function RunDetailPage() {
         avgBpm: perMileHR[split.mile] ?? undefined,
       }));
     },
-    [cachedSplits, geometry, displayWorkoutForSplits, perMileHR]
+    [cachedSplits, geometry, displayWorkoutForSplits, perMileHR, direct]
   );
 
   // Compute grade-adjusted pace once from the already-fetched route points.
@@ -1627,6 +1632,10 @@ export default function RunDetailPage() {
     sharedParent.activityType !== workout.activityType
   );
   const publicationChanged = !!direct && !!sharedParent && sharedPublicationBasis !== workoutPublicationBasis(direct);
+  const showRecordedMax = direct?.isRunLike && !!settledGarminIdentity(direct);
+  const sessionMax = showRecordedMax && !routeLoading && !publicationChanged ? projection?.maxHeartRate : undefined;
+  const recordedMax = sessionMax !== undefined && Number.isFinite(sessionMax) &&
+    sessionMax > 0 && sessionMax >= (workout.avgHeartRate ?? 0) ? Math.round(sessionMax) : undefined;
   const comparisonUnavailable = workoutsResolution === "error" || overridesResolution === "error"
     ? "Workout history or corrections could not be loaded"
     : workoutsResolution !== "success" || overridesResolution !== "success"
@@ -2020,6 +2029,14 @@ export default function RunDetailPage() {
             value={displayWorkout.avgHeartRate ? Math.round(displayWorkout.avgHeartRate) : "\u2014"}
             unit={displayWorkout.avgHeartRate ? "bpm" : undefined}
           />
+          {showRecordedMax && (
+            <DetailMetric
+              label="Recorded max HR"
+              value={recordedMax ?? (routeLoading ? "Loading…" : "Unavailable")}
+              unit={recordedMax !== undefined ? "bpm" : undefined}
+              unavailable={recordedMax === undefined}
+            />
+          )}
           <DetailMetric
             label="Training Web Load"
             value={detailLoad ? detailLoad.score : "Unavailable"}
@@ -2452,7 +2469,10 @@ export default function RunDetailPage() {
           ),
           splits: (
             <>
-              {!isManual ? (
+              {!isManual && direct && garminSplitHrEnabled() ? (
+                <GarminSplitView run={displayWorkout} projection={projection} loading={routeLoading}
+                  gapPerMile={gapPerMile} hrTarget={hrTarget} Charts={MileSplitCharts} />
+              ) : !isManual ? (
                 <>
                   <MileSplitsTable
                     splits={mileSplits}
@@ -2475,7 +2495,7 @@ export default function RunDetailPage() {
               <DetailCard title="Device laps" ariaLabel="Device laps">
                 {direct?.laps?.length ? (
                   <>
-                    <div className={s.tableWrap}>
+                    <div className={s.tableWrap} tabIndex={0} role="region" aria-label="Recorded lap values">
                       <table className={s.table}>
                         <thead>
                           <tr>

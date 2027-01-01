@@ -1,3 +1,4 @@
+import { DailyContext } from "@/components/garmin/expansion/DailyContext";
 import { useState, type RefObject } from "react";
 import { eachDate, resolveGoalForDate, shiftDate, weekdayKey, type HealthGoalDoc } from "@/lib/ringMath";
 import { garminMergeEnabled, healthSourceLabel } from "@/lib/ringSet";
@@ -193,6 +194,9 @@ export function HealthRecovery({ dayStatus, dayFailed, analysisFailed, date, int
       </section>
       <GarminRecoveryDayPanels {...day} />
     </div>
+    {/* Only the seven existing observations on the owner-scoped merged day.
+        An ordinary readStatus alone cannot attest Garmin coverage. */}
+    {supported && dayStatus && <DailyContext {...day} dayFailed={dayFailed || readStatus === "error"} />}
     <div id="sleep-analysis" tabIndex={-1} className={styles.panel}>
       <div className={styles.row}><h2>Sleep analysis</h2>
         {controls}

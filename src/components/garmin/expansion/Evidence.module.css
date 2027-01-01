@@ -1,0 +1,33 @@
+.group {
+  --ink: var(--tw-text, var(--color-textPrimary));
+  --subtle: var(--tw-muted, var(--color-textSecondary));
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.card {
+  background: var(--tw-card, var(--color-card));
+  border: 1px solid var(--tw-border, var(--color-border));
+  border-radius: 1rem;
+  padding: clamp(0.875rem, 2vw, 1.25rem);
+  min-width: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+.group h2, .group h3, .group dl, .group dd, .group p, .group ol { margin: 0; }
+.group h2, .group h3 { font-size: 1rem; line-height: 1.4; font-weight: 650; color: inherit; }
+.group h3 { font-size: 0.9375rem; }
+.group p, .group dt { font-size: 0.875rem; line-height: 1.55; color: var(--subtle); }
+.group dd { font-size: 1rem; line-height: 1.5; font-weight: 600; }
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  gap: 0.875rem;
+}
+.group ol { padding-left: 1.5em; }
+.group li { border-top: 1px solid var(--tw-border, var(--color-border)); padding: 0.75rem 0; }
+.group summary { cursor: pointer; font-weight: 600; padding: 0.625rem 0; }
+.group summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 0.25rem; }

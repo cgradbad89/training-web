@@ -6,6 +6,9 @@ import type { HealthWorkout } from "@/types/healthWorkout";
 import type { RoutePoint } from "@/services/routes";
 import { qualifyGarminWorkout } from "@/utils/garminWorkout";
 import { garminZoneBasis, zoneMethod, type GarminHrZones } from "@/utils/garminHrZones";
+import * as splitGate from "@/utils/garminSplitHrGate";
+import { reviewActiveMiles } from "@/lib/garmin/garminActiveMileReview.server";
+import { splitRecording } from "@/lib/garmin/__tests__/splitRecording";
 import { addedWires } from "@/lib/garmin/__tests__/addedKindFixtures";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -110,6 +113,35 @@ afterEach(async () => {
 });
 
 describe("Run Detail settled Garmin detail under standing writes", () => {
+  it("shows the settled session maximum without HR samples and retires it on withdrawal", async () => {
+    const row = detail();
+    row.avgHeartRate = 141;
+    row.projection!.maxHeartRate = 179;
+    h.settled.mockResolvedValue(row);
+    await render();
+    expect(container.textContent).toContain("Avg HR141bpm");
+    expect(container.textContent).toContain("Recorded max HR179bpm");
+    appData.value.withdrawnWorkoutIds = new Set([workoutId]);
+    appData.value.workouts = [];
+    await render();
+    expect(container.textContent).not.toContain("Recorded max HR");
+    expect(h.settled).toHaveBeenCalledOnce();
+    expect(h.native).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, NaN, 0, 140])("does not substitute a sample, lap or profile for a missing or invalid maximum %s", async max => {
+    const row = detail();
+    row.avgHeartRate = 141;
+    row.projection!.maxHeartRate = max;
+    row.projection!.hrStream = { status: "available", values: [{ timestamp: new Date(start).toISOString(), hr: 182 }] };
+    h.settled.mockResolvedValue(row);
+    await render();
+    expect(container.textContent).toContain("Avg HR141bpm");
+    expect(container.textContent).toContain("Recorded max HRUnavailable");
+    expect(container.textContent).not.toContain("Unavailablebpm");
+    expect(h.settled).toHaveBeenCalledOnce();
+  });
+
   it("renders session fields independently, preserving zero and cadence without extra reads", async () => {
     const row = detail();
     row.cadenceSPM = 165;
@@ -151,6 +183,7 @@ describe("Run Detail settled Garmin detail under standing writes", () => {
   it("keeps a failed read distinct from a missing field", async () => {
     h.settled.mockRejectedValue(Error("Garmin workout changed"));
     await render();
+    expect(container.textContent).toContain("Recorded max HRUnavailable");
     await press("Performance");
     expect(container.textContent).toContain("Average powerDetail unavailable");
     expect(h.native).not.toHaveBeenCalled();
@@ -462,4 +495,49 @@ describe("Run Detail for an imported treadmill run", () => {
     expect(container.textContent).toContain("Mile split data unavailable");
     expect(h.native).not.toHaveBeenCalled();
   });
+});
+
+it("compares rollback with ten active-time miles without reading native documents", async () => {
+  const f = splitRecording({ workoutId });
+  f.projection.splitHeartRate = reviewActiveMiles(f.summary, f.summary, f.detail, f.projection, false, 95);
+  h.workout = f.run;
+  appData.value.workouts = [f.run];
+  h.settled.mockResolvedValue({ ...f.run, projection: f.projection, laps: f.detail.laps });
+  const gate = vi.spyOn(splitGate, "garminSplitHrEnabled").mockReturnValue(false);
+  const table = () => container.querySelector('[aria-label="App mile splits"]')!;
+  const values = () => [...table().querySelectorAll("tbody tr")].map(row => row.lastElementChild!.textContent);
+  try {
+    await render();
+    await press("Splits & Laps");
+    expect(values()).toEqual(Array(10).fill("—"));
+    gate.mockReset();
+    expect(splitGate.garminSplitHrEnabled()).toBe(true);
+    await render();
+    expect(values()).toEqual(Array.from({ length: 10 }, (_, i) => (120 + i * 3) + " bpm"));
+    expect(container.querySelectorAll('[aria-label="Device laps"] tbody tr')).toHaveLength(11);
+    expect(table().textContent).not.toContain("175 bpm");
+    for (const edit of [{ durationSecondsOverride: 5700 }, { distanceMilesOverride: 9 }, { runTypeOverride: "Indoor" }]) {
+      appData.value.overrides = { [workoutId]: edit };
+      await render();
+      expect(table().textContent).toContain("after a correction");
+      expect(table().textContent).not.toContain("120 bpm");
+    }
+    appData.value.overrides = { [workoutId]: { isExcluded: true } };
+    await render();
+    expect(table().textContent).toContain("excluded run");
+    appData.value.overrides = {};
+    appData.value.workouts = [f.run, f.run];
+    await render();
+    expect(table().textContent).toContain("could not be verified");
+    appData.value.workouts = [f.run];
+    await render();
+    expect(values()[0]).toBe("120 bpm");
+    appData.value.withdrawnWorkoutIds = new Set([workoutId]);
+    await render();
+    expect(container.querySelector('[aria-label="App mile splits"]')).toBeNull();
+    expect(h.settled).toHaveBeenCalledOnce();
+    expect(h.native).not.toHaveBeenCalled();
+  } finally {
+    gate.mockRestore();
+  }
 });

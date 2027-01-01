@@ -4,7 +4,10 @@ import { GarminFailure } from "../../src/lib/garmin/execution";
 import { activityId, parseProviderJson, readActivityDetail, readToken, utf8 } from "../../src/lib/garmin/providerResponses";
 import { dailyHealthPort } from "../../src/lib/garmin/dailyHealthProvider.server";
 import { discoveryPort, importPort, type ProviderPort } from "../../src/lib/garmin/routineProvider.server";
-import { combineDailyHealth, parseGarminDailySleep, parseGarminDailySummary } from "../../src/lib/garmin/dailyHealthSync";
+import { createRunningVo2Sync, type RunningSession } from "../../src/lib/garmin/runningVo2Schedule.server";
+import { runningContinuation, type RunningWorker } from "./d27Running.mts";
+import type { GarminDailyHealth } from "../../src/types/garminDailyHealth";
+import { publicationBatches, combineDailyHealth, parseGarminDailySleep, parseGarminDailySummary } from "../../src/lib/garmin/dailyHealthSync";
 import { searchPages } from "../../src/lib/garmin/routineSearch.server";
 import { ineligible, SyncFailure, syncLimits, type Acquisition, type Candidate, type EligibilityWindow, type HealthWindow } from "../../src/lib/garmin/scheduledSync.server";
 import { serializeNormalizedFitDetail } from "../../src/lib/garmin/fitNormalization";
@@ -83,10 +86,12 @@ function retryToken(signal: AbortSignal, check: () => Promise<void>) {
  * failing fails the pull, so a day is never stored with half of its sources.
  */
 export async function pullDailyHealth(context: ProviderContext, provider: ProviderPort, windows: HealthWindow[],
-  signal: AbortSignal, check: () => Promise<void>) {
+  signal: AbortSignal, check: () => Promise<void>,
+  extension?: { uid: string; worker: RunningWorker; offer(session: RunningSession): void }) {
   let exchangingKey = true;
   try {
-    const port = dailyHealthPort(context, traced(provider, retryToken(signal, check)));
+    const extra = extension && runningContinuation(extension.uid, context, extension.worker);
+    const port = dailyHealthPort(context, traced(provider, retryToken(signal, check)), extra);
     async function read(query: Parameters<typeof port.send>[0], limit: number) {
       await check();
       signal.throwIfAborted();
@@ -115,6 +120,7 @@ export async function pullDailyHealth(context: ProviderContext, provider: Provid
       const sleep = parseGarminDailySleep(await read({ endpoint: "sleepRange", ...window }, syncLimits.healthBytes));
       batches.push(combineDailyHealth(summary, sleep, window, new Date(context.now()).toISOString()));
     }
+    if (port.running) extension?.offer(port.running);
     return batches.filter(days => days.length);
   } catch (error) {
     throw providerFailure(error, exchangingKey);
@@ -293,4 +299,38 @@ export async function acquireScheduled(context: ProviderContext, provider: Provi
     if (bytes.length > syncLimits.bytesPerAcquisition) return { state: "skipped", reason: "outdoor_unverified" };
     return stage(bytes, "outdoor_run", energy);
   }
+}
+
+type Ordinary = Omit<Parameters<typeof createRunningVo2Sync>[0], "pullHealth">;
+type Daily = {
+  uid: string;
+  policy: ProviderContext["policy"];
+  credential(role: "discovery", signal: AbortSignal): Promise<ReturnType<ProviderPort["credential"]>>;
+  sendOnce: ProviderPort["sendOnce"];
+  publishHealth(days: GarminDailyHealth[], signal: AbortSignal): Promise<void>;
+  running?: RunningWorker;
+};
+
+/** Actual worker composition. No optional source is registered in d27Main.
+ * The extra capability lives only for the successful scheduled invocation. */
+export function composeD27Sync(ports: Ordinary, daily: Daily) {
+  return createRunningVo2Sync({ ...ports,
+    async pullHealth(windows, signal, check, confirmed, attach) {
+      const value = await trace.run("read_key", () => daily.credential("discovery", signal));
+      try {
+        const context = { enabled: () => !signal.aborted, now: ports.now ?? Date.now, policy: daily.policy };
+        const source = attach && daily.running;
+        const batches = await trace.run("garmin_token", () => pullDailyHealth(
+          context, { credential: () => value, sendOnce: daily.sendOnce }, windows, signal,
+          () => trace.run("sync_state", check), source && { uid: daily.uid, worker: source,
+            offer: session => attach!({ access: source.access, db: source.db, live: source.live, session }) }));
+        for (const days of publicationBatches(batches.flat())) {
+          await check();
+          await trace.run("publish_daily_health", () => daily.publishHealth(days, signal));
+          confirmed(days[days.length - 1].date);
+        }
+        return batches.flat().map(day => day.date);
+      } finally { value.continuityKey.fill(0); }
+    },
+  });
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useEffectEvent, useLayoutEffect, useState, useMemo, useCallback, useRef } from "react";
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { RunningVo2Context, RunningVo2Evidence } from "@/components/insights/RunningVo2Evidence";
 import { useHealthActivity, useHealthData } from "@/contexts/HealthDataContext";
 import { useRefetchOnFocus } from "@/hooks/useRefetchOnFocus";
 import {
@@ -1095,6 +1096,7 @@ export default function HealthPage() {
 }
 
 function HealthPageContent() {
+  const separateRunningHistory = useContext(RunningVo2Context) !== null;
   const { user, sessionEpoch, isSessionCurrent } = useAuth();
   const userId = user?.uid ?? "";
   useClientPagePerformance("/health");
@@ -2085,11 +2087,14 @@ function HealthPageContent() {
           <div className="sm:hidden"><ReportingPeriodSelector label="Period" options={RING_TIMEFRAME_OPTIONS} value={overviewPeriod} onChange={setRingTimeframe} /></div>
           {overviewRange.end === localDay && <span>Today · partial daily totals</span>}
         </div>
+        <RunningVo2Evidence uid={userId} epoch={sessionEpoch} isSessionCurrent={isSessionCurrent} end={overviewRange.end} />
         {overviewPeriod === "custom" && <CustomDates earliest={wakeDateMin} latest={localDay} value={custom} onChange={setCustom} />}
         {!archiveWaiting && <>
           {!overviewLoaded && <p role="status">{pendingRanges.length ? "Loading dates…" : "Partial history · select All to include earlier dates."}</p>}
           <HealthOverviewEvidence failed={overviewFailed} {...evidence} {...overviewRange} onRecovery={openWakeDate}
-            empty={hasReadings || overviewFailed ? undefined : overviewLoaded && <p role="status" className={styles.notice}>{history.length
+            empty={hasReadings || overviewFailed ? undefined : overviewLoaded && <p role="status" className={styles.notice}>{separateRunningHistory
+              ? "No daily summary measurements in these dates. Choose another period."
+              : history.length
               ? "No observations in these dates. Choose another period."
               : "No health data yet in the loaded history. Select All to check earlier dates."}</p>}>
           {/* Historic ring calculations use the existing period and denominator. */}
@@ -2194,9 +2199,12 @@ function HealthPageContent() {
       {activeTab === "trends" && (
       <>
 
+      <RunningVo2Evidence uid={userId} epoch={sessionEpoch} isSessionCurrent={isSessionCurrent} end={trendPeriod?.end ?? localDay} />
       {hourlyFailed && <p role="alert">Hourly heart rate could not load.</p>}
       {needsTrendYtd && pendingRanges.length > 0 && <p role="status">Loading historical dates…</p>}
-      {!archiveWaiting && !trendPeriod && <p className={styles.notice}>No recorded measurements in this history. Choose another period.</p>}
+      {!archiveWaiting && !trendPeriod && <p className={styles.notice}>
+        {separateRunningHistory ? "No daily summary measurements in this history." : "No recorded measurements in this history."} Choose another period.
+      </p>}
       {!archiveWaiting && recoveryTrendPeriod && <GarminRecoveryTrends {...garmin}
         dates={eachDate(recoveryTrendPeriod.start, recoveryTrendPeriod.end)} onInspect={openWakeDate} />}
       {!archiveWaiting && trendPeriod && <Explorer {...evidence} {...trendPeriod} failed={garminFailed(trendPeriod.start, trendPeriod.end)}

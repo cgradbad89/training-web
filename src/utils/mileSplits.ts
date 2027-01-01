@@ -17,7 +17,7 @@ export interface MileSplit {
   paceSecPerMile: number;
   /** Whether this is a partial (final) mile */
   isPartial: boolean;
-  /** Average heart rate for this mile from iOS-synced mileSplits subcollection */
+  /** Native split HR, or a qualified display-only Garmin value. */
   avgBpm?: number;
 }
 
@@ -176,6 +176,21 @@ export function computeMileSplits(
   avgHeartRate?: number | null,
   authoritativeTotalMiles?: number
 ): MileSplit[] {
+  return computeMileSplitWindows(points, authoritativeTotalMiles).map(window => window.split);
+}
+
+export interface MileSplitWindow {
+  split: MileSplit;
+  startMs: number;
+  endMs: number;
+}
+
+/** The very same crossings used by pace, including an eligible final fraction.
+ * Keep timestamps out of cached splits and never infer a clock from moving pace. */
+export function computeMileSplitWindows(
+  points: GeometryPoint[],
+  authoritativeTotalMiles?: number
+): MileSplitWindow[] {
   if (points.length < 2) return [];
 
   // Build RAW cumulative distance (miles) and timestamps.
@@ -212,7 +227,8 @@ export function computeMileSplits(
   const totalDist = cumDist[cumDist.length - 1];
 
   const fullMiles = Math.floor(totalDist);
-  const splits: MileSplit[] = [];
+  const windows: MileSplitWindow[] = [];
+  let startTimestamp = timestamps[0];
 
   let segStart = 0; // index into points where current mile starts
 
@@ -240,27 +256,6 @@ export function computeMileSplits(
       return (
         timestamps[segEnd - 1] +
         fraction * (timestamps[segEnd] - timestamps[segEnd - 1])
-      );
-    })();
-
-    // Start timestamp for this segment
-    const startMileDist = mile === 1 ? 0 : mile - 1;
-    const startTimestamp = (() => {
-      if (mile === 1) return timestamps[0];
-      // Find interpolated timestamp at (mile-1) boundary
-      let idx = 0;
-      while (idx < cumDist.length - 1 && cumDist[idx] < startMileDist) {
-        idx++;
-      }
-      if (idx === 0) return timestamps[0];
-      const prevDist = cumDist[idx - 1];
-      const currDist = cumDist[idx];
-      const distRange = currDist - prevDist;
-      if (distRange === 0) return timestamps[idx];
-      const fraction = (startMileDist - prevDist) / distRange;
-      return (
-        timestamps[idx - 1] +
-        fraction * (timestamps[idx] - timestamps[idx - 1])
       );
     })();
 
@@ -297,15 +292,16 @@ export function computeMileSplits(
     const paceSecPerMile =
       segmentMiles > 0 ? effectiveSec / segmentMiles : 0;
 
-    splits.push({
-      mile,
-      segmentMiles,
-      paceSecPerMile,
-      isPartial: isLast,
+    windows.push({
+      split: { mile, segmentMiles, paceSecPerMile, isPartial: isLast },
+      startMs: startTimestamp,
+      endMs: interpTimestamp,
     });
 
+    // Each end crossing is exactly the next start. No second route scan.
+    startTimestamp = interpTimestamp;
     segStart = segEnd;
   }
 
-  return splits;
+  return windows;
 }
