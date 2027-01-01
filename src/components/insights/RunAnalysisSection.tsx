@@ -303,6 +303,7 @@ export function RunAnalysisSection({
     RunAnalysisMetric[]
   >(initialReturn?.selection.metrics ?? ["pace"]);
   const [window, setWindow] = React.useState<TrendWindow>(initialReturn?.selection.window ?? "3m");
+  const rangeId = React.useId();
   const [minMiles, setMinMiles] = React.useState(initialReturn?.selection.minMiles ?? 3);
   const [maxMiles, setMaxMiles] = React.useState(initialReturn?.selection.maxMiles ?? 5);
   // Clicked bucket (by its local YYYY-MM-DD period start) + table visibility.
@@ -489,9 +490,6 @@ export function RunAnalysisSection({
     setMaxMiles(Math.max(v, minMiles + SLIDER_STEP));
   }
 
-  const fillLeft = ((minMiles - SLIDER_MIN) / (SLIDER_MAX - SLIDER_MIN)) * 100;
-  const fillRight = ((maxMiles - SLIDER_MIN) / (SLIDER_MAX - SLIDER_MIN)) * 100;
-
   // Custom dot: clickable, and visibly ringed when its bucket is selected. Null
   // buckets render an empty <g> — no dot and nothing to click, matching
   // connectNulls={false}'s gap. Recharts clones the returned element, so a null
@@ -639,7 +637,7 @@ export function RunAnalysisSection({
         Both endpoints are included. A 5 mi run matches either of the first two ranges.
       </p>
 
-      {/* Dual-handle mileage slider */}
+      {/* Separate tracks keep both endpoints reachable even a half mile apart. */}
       <div className="mb-5">
         <div className="flex flex-wrap items-center justify-between mb-2">
           <span className="text-xs font-medium text-textSecondary">
@@ -649,26 +647,27 @@ export function RunAnalysisSection({
             {minMiles.toFixed(1)} – {maxMiles.toFixed(1)} mi
           </span>
         </div>
-        <div className="dual-range relative h-5">
-          {/* Track */}
-          <div className="absolute top-1/2 -translate-y-1/2 w-full h-1.5 rounded-full bg-surface" />
-          {/* Selected range */}
-          <div
-            className="absolute top-1/2 -translate-y-1/2 h-1.5 rounded-full bg-primary"
-            style={{ left: `${fillLeft}%`, right: `${100 - fillRight}%` }}
-          />
+        <div className={s.distanceRange}>
+          <label htmlFor={rangeId + "-min"}>Minimum</label>
           <input
             type="range"
             aria-label="Minimum distance (miles)"
+            id={rangeId + "-min"}
+            aria-valuetext={`${minMiles.toFixed(1)} miles`}
+            aria-valuemax={maxMiles - SLIDER_STEP}
             min={SLIDER_MIN}
             max={SLIDER_MAX}
             step={SLIDER_STEP}
             value={minMiles}
             onChange={(e) => handleMin(Number(e.target.value))}
           />
+          <label htmlFor={rangeId + "-max"}>Maximum</label>
           <input
             type="range"
             aria-label="Maximum distance (miles)"
+            id={rangeId + "-max"}
+            aria-valuetext={`${maxMiles.toFixed(1)} miles`}
+            aria-valuemin={minMiles + SLIDER_STEP}
             min={SLIDER_MIN}
             max={SLIDER_MAX}
             step={SLIDER_STEP}
@@ -836,45 +835,6 @@ export function RunAnalysisSection({
               }, focusKey)}
             />
           )}
-      <style jsx>{`
-        .dual-range input[type="range"] {
-          -webkit-appearance: none;
-          appearance: none;
-          position: absolute;
-          top: 0;
-          left: 0;
-          width: 100%;
-          height: 100%;
-          margin: 0;
-          background: transparent;
-          pointer-events: none;
-        }
-        .dual-range input[type="range"]::-webkit-slider-thumb {
-          -webkit-appearance: none;
-          appearance: none;
-          pointer-events: auto;
-          height: 18px;
-          width: 18px;
-          border-radius: 9999px;
-          background: var(--color-primary);
-          border: 2px solid var(--color-card);
-          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-          cursor: pointer;
-        }
-        .dual-range input[type="range"]::-moz-range-thumb {
-          pointer-events: auto;
-          height: 18px;
-          width: 18px;
-          border-radius: 9999px;
-          background: var(--color-primary);
-          border: 2px solid var(--color-card);
-          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-          cursor: pointer;
-        }
-        .dual-range input[type="range"]::-moz-range-track {
-          background: transparent;
-        }
-      `}</style>
     </div>
   );
 }

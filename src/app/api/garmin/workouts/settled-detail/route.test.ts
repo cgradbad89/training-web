@@ -180,6 +180,7 @@ it.each([["pilates", 10, 44], ["strength", 10, 20], ["hiit", 62, 0], ["cycling",
     const { projection, laps } = await request(raw, summary);
     expect(laps).toEqual([]);
     expect(projection).not.toHaveProperty("runningDynamics");
+    expect(projection).not.toHaveProperty("maxHeartRate");
     expect(projection.geometry.status).toBe("unavailable");
     expect(projection.hrStream).toEqual({ status: "available", values: [115, 188, 120].map((hr, i) => ({
       hr, timestamp: new Date(startMs + i * 1000).toISOString(),
@@ -190,6 +191,23 @@ it.each([["pilates", 10, 44], ["strength", 10, 20], ["hiit", 62, 0], ["cycling",
     broken.coverage.hr.validCount++;
     await request(encodeAddedDetail(kind, broken).toString(), summary, summary, "", 409);
   });
+
+it("returns the recorded session maximum only on the full settled run read", async () => {
+  const input = structuredClone(detail);
+  Object.assign(input.sessions[0], { avgHeartRate: 141, maxHeartRate: 179 });
+  const raw = encodeRunDetail(wire, input).toString();
+  h.read.mockClear();
+  h.getAll.mockClear();
+  const { projection } = await request(raw, wire);
+  expect(projection.maxHeartRate).toBe(179);
+  expect(h.read).toHaveBeenCalledOnce();
+  expect(h.getAll).toHaveBeenCalledTimes(2);
+  expect((await request(raw, wire, undefined, "&start=1")).projection).not.toHaveProperty("maxHeartRate");
+  expect(await request(raw, wire, { ...wire, activeGeneration: "b".repeat(64) }, "", 409)).toEqual({});
+  delete input.sessions[0].maxHeartRate;
+  const missing = await request(encodeRunDetail(wire, input).toString(), wire);
+  expect(missing.projection).not.toHaveProperty("maxHeartRate");
+});
 
 it.each([
   { avgPowerW: 0, maxPowerW: 350, stepLengthM: 1.135, groundContactMs: 233, verticalOscillationCm: 8.6, verticalRatioPct: 7.4 },

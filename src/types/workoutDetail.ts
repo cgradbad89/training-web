@@ -116,6 +116,8 @@ export type RunningDynamics = Pick<DetailSession,
 export interface DetailProjection {
   /** Disabled Garmin candidate. Verification only, never a native mile HR cache. */
   splitHeartRate?: import("@/utils/garminSplitHr").SplitHeartRateProof;
+  /** Original session maximum in bpm, only on full settled running detail. */
+  maxHeartRate?: number;
   runningDynamics?: RunningDynamics;
   geometry: Observations<GeometryPoint>;
   /** Full-resolution input only. Consumers still apply their own calculation gates. */

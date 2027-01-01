@@ -6,6 +6,22 @@
 .page :is(p,dd,dt) {text-wrap:pretty}
 .page :is(select,input[type=date]),.control {max-width:100%;padding:.45rem .65rem;min-height:40px;border-radius:.6rem;background:var(--color-card);border:1px solid var(--color-border);color:var(--color-textPrimary);font-size:.8125rem;font-weight:550}
 .page input[type=date] {width:min(100%,11rem)}
+.distanceRange {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr);
+  align-items:center;
+  gap:4px 12px;
+  font-size:.8125rem;
+  color:var(--color-textSecondary);
+}
+.distanceRange input {
+  width:100%;
+  min-width:0;
+  height:44px;
+  margin:0;
+  accent-color:var(--color-primary);
+  cursor:pointer;
+}
 .page button:disabled {opacity:.55}
 .page .control[aria-pressed=true],.page .control:hover {color:var(--color-primary-raw);background:color-mix(in srgb,var(--color-primary) 10%,var(--color-card))}
 .panel {background:var(--color-card);border:1px solid var(--color-border);border-radius:1rem;padding:clamp(12px,1.4vw,18px);min-width:0}

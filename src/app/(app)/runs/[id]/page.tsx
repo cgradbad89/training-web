@@ -41,6 +41,7 @@ import {
   selectSimilarRuns,
 } from "@/components/detail/detailHelpers";
 import s from "@/components/detail/detail.module.css";
+import { settledGarminIdentity } from "@/utils/garminWorkout";
 import { detailDurability, RunningMetrics } from "@/components/detail/RunEvidence";
 import { useAuth } from "@/hooks/useAuth";
 import { useAppData } from "@/contexts/AppDataContext";
@@ -1631,6 +1632,10 @@ export default function RunDetailPage() {
     sharedParent.activityType !== workout.activityType
   );
   const publicationChanged = !!direct && !!sharedParent && sharedPublicationBasis !== workoutPublicationBasis(direct);
+  const showRecordedMax = direct?.isRunLike && !!settledGarminIdentity(direct);
+  const sessionMax = showRecordedMax && !routeLoading && !publicationChanged ? projection?.maxHeartRate : undefined;
+  const recordedMax = sessionMax !== undefined && Number.isFinite(sessionMax) &&
+    sessionMax > 0 && sessionMax >= (workout.avgHeartRate ?? 0) ? Math.round(sessionMax) : undefined;
   const comparisonUnavailable = workoutsResolution === "error" || overridesResolution === "error"
     ? "Workout history or corrections could not be loaded"
     : workoutsResolution !== "success" || overridesResolution !== "success"
@@ -2024,6 +2029,14 @@ export default function RunDetailPage() {
             value={displayWorkout.avgHeartRate ? Math.round(displayWorkout.avgHeartRate) : "\u2014"}
             unit={displayWorkout.avgHeartRate ? "bpm" : undefined}
           />
+          {showRecordedMax && (
+            <DetailMetric
+              label="Recorded max HR"
+              value={recordedMax ?? (routeLoading ? "Loading…" : "Unavailable")}
+              unit={recordedMax !== undefined ? "bpm" : undefined}
+              unavailable={recordedMax === undefined}
+            />
+          )}
           <DetailMetric
             label="Training Web Load"
             value={detailLoad ? detailLoad.score : "Unavailable"}

@@ -106,6 +106,7 @@ export async function GET(request: Request) {
     // Keep the coordinate-only response and immutable publication unchanged.
     const session = detail.sessions[0];
     if (session.sport === "running") {
+      if (session.maxHeartRate !== undefined) projection.maxHeartRate = session.maxHeartRate;
       if (garminSplitHrEnabled()) {
         // Only the approved v2 policy. Never retry a held mile with a
         // different method, recover withheld geometry or read another object.
